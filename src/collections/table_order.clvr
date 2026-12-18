@@ -1,0 +1,103 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// TableView row order, kept between frames while neither the sort nor the rows change.
+
+private const COL_TABLE_ORDER_HEAD: U64 = 8u64
+
+/// Which row shows where. `sorted` holds the stamp of what it was sorted from and then four
+/// little-endian bytes per row; it is empty while the rows show as given.
+internal data ColTableOrder(val count: U32, val sorted: Bytes)
+
+/// The row displayed at `visibleIndex`.
+internal fun colTableRowAt(order: &ColTableOrder, visibleIndex: U32): U32 =
+  readU32Le(order.sorted, COL_TABLE_ORDER_HEAD + visibleIndex.toU64() * 4u64) ?: visibleIndex
+
+/// Where `row` is displayed.
+internal fun colTableDisplayIndex(order: &ColTableOrder, row: U32): U32 {
+  if (order.sorted.len > 0u64) {
+    for (i in 0u32 until order.count) {
+      if (colTableRowAt(order, i) == row) { return i }
+    }
+  }
+  row
+}
+
+/// Identifies the rows as far as the order by `columnIndex` goes: by `version` if the app gave one,
+/// else by the text in that column.
+private fun colTableRowsStamp(
+  rows: &Buf<Buf<String>>,
+  columnIndex: U64,
+  version: U64?
+): U64 {
+  if (version != null) { return widgetIdMixU64(0x5645_5253u64, version) }
+  var stamp = 0x5445_5854u64
+  for (i in 0u64 until rows.len) {
+    stamp = if (columnIndex < rows[i].len) {
+      widgetIdMixTag(stamp, rows[i][columnIndex])
+    } else {
+      widgetIdMixU64(stamp, 0u64)
+    }
+  }
+  stamp
+}
+
+private fun colTableOrderStamp(
+  rows: &Buf<Buf<String>>,
+  column: &TableColumn,
+  sort: TableSortState,
+  version: U64?
+): U64 {
+  val descending = if (sort.sortDirection == TableSortDir.Desc) { 2u64 } else { 0u64 }
+  val how = descending | (if (column.numeric) { 1u64 } else { 0u64 })
+  val columnStamp = widgetIdMixU64(widgetIdMixTag(how, column.id), sort.sortColumnIndex.toU64())
+  widgetIdMixU64(columnStamp, colTableRowsStamp(rows, sort.sortColumnIndex.toU64(), version))
+}
+
+/// Order of `rows` under `sort`. Sorts only if it changed since the last frame, or the rows did.
+internal fun colTableOrder(
+  ui: &mut Ui,
+  nodeId: U64,
+  columns: &Buf<TableColumn>,
+  rows: &Buf<Buf<String>>,
+  sort: TableSortState,
+  version: U64?
+): ColTableOrder {
+  val count = rows.len.truncU32()
+  val slotId = widgetIdMixU64(nodeId, FL_SALT_TABLE_ORDER)
+  val column = columns.get(sort.sortColumnIndex.toU64())
+  if (column == null || sort.sortDirection == TableSortDir.None) {
+    ui.removeSlot(slotId)
+    return ColTableOrder(count, Bytes())
+  }
+  val stamp = colTableOrderStamp(rows, column, sort, version)
+  val length = COL_TABLE_ORDER_HEAD + rows.len * 4u64
+  var cached = Bytes()
+  var cacheHit = false
+  val _ = ui.withSlotBytes(slotId) { payload ->
+      if (payload.len == length && readU64Le(payload, 0u64) == Some(stamp)) {
+        cached = Bytes.withCapacity(payload.len)
+        cached.append(payload)
+        cacheHit = true
+      }
+  }
+  if (cacheHit) {
+    val _ = ui.touchUntrackedSlot(slotId)
+    return ColTableOrder(count, cached)
+  }
+  val order =
+    colSortedRows(
+      rows,
+      sort.sortColumnIndex,
+      column.numeric,
+      sort.sortDirection == TableSortDir.Desc
+    )
+  var sorted = Bytes.withCapacity(length)
+  writeU64Le(sorted, stamp)
+  for (row in order) { writeU32Le(sorted, row) }
+  // Not through `putSlot`: a memo around the table would hash every row in every frame.
+  ui.putUntrackedSlotBytes(slotId, sorted)
+  ColTableOrder(count, sorted)
+}

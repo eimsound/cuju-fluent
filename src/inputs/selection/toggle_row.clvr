@@ -1,0 +1,91 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.shared.*
+
+// "20px glyph + label" row layout and on/off fill colors shared by CheckBox, RadioButton and ToggleSwitch.
+
+internal const FL_SEL_GLYPH_PX: F32 = 20.0f32
+private const FL_SEL_LABEL_GAP_PX: F32 = 8.0f32
+
+/// Allocated rect and label metrics of one glyph + label row.
+internal data FlSelRow(val bounds: Rect, val labelWidth: F32, val fontSize: F32)
+
+internal fun flSelAllocRow(
+  ui: &mut Ui,
+  theme: &FluentTheme,
+  label: &String,
+  size: &FlInpLayout
+): FlSelRow {
+  val effectiveCompact = theme.compactDensity || size.compact
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact)
+  val labelSize =
+    if (label.len > 0u64) { ui.measureText(label, typography.fontSize) } else { sizeZero() }
+  val minHeight = if (effectiveCompact) { 28.0f32 } else { 32.0f32 }
+  val autoWidth = if (label.len > 0u64) {
+    f32Max(120.0f32, FL_SEL_GLYPH_PX + FL_SEL_LABEL_GAP_PX + labelSize.width)
+  } else {
+    FL_SEL_GLYPH_PX
+  }
+  val totalWidth = fluentResolveWidth(size.width, size.minWidth, autoWidth)
+  val autoHeight = f32Max(minHeight, labelSize.height)
+  val totalHeight =
+    fluentResolveHeight(size.height, autoHeight, autoHeight, effectiveCompact, FL_SEL_GLYPH_PX)
+  FlSelRow(ui.allocRect(totalWidth, totalHeight), labelSize.width, typography.fontSize)
+}
+
+/// Glyph box at the leading edge, vertically centered.
+internal fun flSelGlyphRect(ui: &Ui, bounds: Rect, hasLabel: Bool): Rect {
+  val x =
+    if (ui.isRtl() && hasLabel) { bounds.x + bounds.width - FL_SEL_GLYPH_PX } else { bounds.x }
+  val y = bounds.y + (bounds.height - FL_SEL_GLYPH_PX) * 0.5f32
+  Rect(x, y, FL_SEL_GLYPH_PX, FL_SEL_GLYPH_PX)
+}
+
+internal fun flSelPaintRowLabel(
+  ui: &mut Ui,
+  row: FlSelRow,
+  glyphX: F32,
+  label: &String,
+  color: U32
+) {
+  if (label.len == 0u64) { return }
+  val labelX = if (ui.isRtl()) {
+    f32Max(row.bounds.x, glyphX - FL_SEL_LABEL_GAP_PX - row.labelWidth)
+  } else {
+    glyphX + FL_SEL_GLYPH_PX + FL_SEL_LABEL_GAP_PX
+  }
+  val labelY = row.bounds.y + (row.bounds.height - ui.scaledFontSize(row.fontSize)) * 0.5f32
+  ui.paintText(labelX, labelY, label, row.fontSize, color, false)
+}
+
+/// Radio circle / switch track fill: brand surface when on, alternate control fill when off.
+internal fun flSelToggleFill(colors: &FluentColors, on: Bool, state: InteractionState): U32 =
+  if (on) {
+    when (state) {
+      InteractionState.Disabled -> colors.accentFillDisabled
+      InteractionState.Pressed -> colors.brandFillTertiary
+      InteractionState.Hovered -> colors.brandFillSecondary
+      InteractionState.Focused -> colors.brandFillDefault
+      InteractionState.Idle -> colors.brandFillDefault
+    }
+  } else {
+    when (state) {
+      InteractionState.Disabled -> colors.controlAlternativeFillTransparent
+      InteractionState.Pressed -> colors.controlAlternativeFillQuarternary
+      InteractionState.Hovered -> colors.controlAlternativeFillTertiary
+      InteractionState.Focused -> colors.controlAlternativeFillSecondary
+      InteractionState.Idle -> colors.controlAlternativeFillSecondary
+    }
+  }
+
+/// Radio circle / switch track border; follows the animated `fill` when on.
+internal fun flSelToggleBorder(theme: &FluentTheme, on: Bool, enabled: Bool, fill: U32): U32 =
+  if (on) {
+    if (theme.highContrast) { theme.colors.controlStrokeDefault } else { fill }
+  } else if (!enabled) {
+    theme.colors.textDisabled
+  } else {
+    theme.colors.controlStrongStrokeDefault
+  }

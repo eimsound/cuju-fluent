@@ -1,0 +1,257 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import cuju.icons.fluent.*
+
+// Keyed TabView painting: tab body, clipped text and scroll / add action buttons.
+
+internal data KtvTabMeta(
+  val baseBounds: Rect,
+  val closeBounds: Rect,
+  val tabState: InteractionState,
+  val tabNodeId: U64,
+  val closeState: InteractionState,
+  val closeNodeId: U64,
+  val visible: Bool,
+  val closeVisible: Bool
+)
+
+private fun ktvScaleAlpha(rgba: U32, factor: F32): U32 = fluentScaleAlpha(rgba, factor)
+
+private fun ktvSubtleFill(
+  colors: &FluentColors,
+  state: InteractionState,
+  highContrast: Bool = false
+): U32 = fluentSubtleFill(colors, state, false, highContrast)
+
+internal fun ktvKeyedId(prefix: &String, middle: &String, key: &String): String {
+  var buffer = Bytes()
+  buffer.append(prefix.utf8)
+  buffer.append(middle.utf8)
+  buffer.append(key.utf8)
+  String.fromUtf8(buffer) ?: ""
+}
+
+private fun ktvPaintClippedText(
+  ui: &mut Ui,
+  x: F32,
+  y: F32,
+  maxWidth: F32,
+  maxHeight: F32,
+  text: &String,
+  fontSize: F32,
+  colorRgba: U32,
+  bold: Bool,
+  rtl: Bool
+) {
+  if (rgbaA(colorRgba) == 0u8) { return }
+  fluentPaintClippedText(ui, x, y, maxWidth, maxHeight, text, fontSize, colorRgba, bold, rtl)
+}
+
+/// One tab as drawn: `floating` is the tear-out ghost, `opacity` is below 1 while dragged.
+internal data KtvTabFace(
+  val tabBounds: Rect,
+  val closeBounds: Rect,
+  val isSelected: Bool,
+  val tabState: InteractionState,
+  val tabNodeId: U64,
+  val closeState: InteractionState,
+  val closeNodeId: U64,
+  val opacity: F32,
+  val floating: Bool
+)
+
+internal fun ktvTabFace(
+  metadata: KtvTabMeta,
+  tabBounds: Rect,
+  closeBounds: Rect,
+  isSelected: Bool,
+  opacity: F32,
+  floating: Bool
+): KtvTabFace = KtvTabFace(
+  tabBounds = tabBounds,
+  closeBounds = closeBounds,
+  isSelected = isSelected,
+  tabState = metadata.tabState,
+  tabNodeId = metadata.tabNodeId,
+  closeState = metadata.closeState,
+  closeNodeId = metadata.closeNodeId,
+  opacity = opacity,
+  floating = floating
+)
+
+private fun ktvPaintFloatingSurface(ui: &mut Ui, face: KtvTabFace, theme: &FluentTheme) {
+  val shadow = fluentShadowRecipe(FluentElevation.Flyout, theme.isDark, theme.highContrast)
+  if (shadow.blurRadius > 0.0f32 && rgbaA(shadow.colorRgba8) != 0u8) {
+    ui.paintShadow(
+      face.tabBounds,
+      FLUENT_RADIUS_CARD,
+      shadow.blurRadius * 0.5f32,
+      shadow.colorRgba8,
+      0.0f32,
+      shadow.offsetY
+    )
+  }
+  val background = ktvScaleAlpha(theme.colors.solidBackgroundTertiary, face.opacity)
+  val border = ktvScaleAlpha(theme.colors.accentFillDefault, face.opacity)
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val _ = ui.paintQuad(face.tabBounds, background, border, borderWidth, FLUENT_RADIUS_CARD)
+}
+
+/// Card surface whose lower corners are squared off to join the content below.
+private fun ktvPaintSelectedSurface(ui: &mut Ui, face: KtvTabFace, theme: &FluentTheme) {
+  val tabBounds = face.tabBounds
+  val background = ktvScaleAlpha(theme.colors.solidBackgroundTertiary, face.opacity)
+  val border = ktvScaleAlpha(theme.colors.cardStrokeDefault, face.opacity)
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val _ = ui.paintQuad(tabBounds, background, border, borderWidth, FLUENT_RADIUS_CARD)
+  if (face.opacity >= 0.999f32) {
+    val joinBounds = Rect(
+      tabBounds.x + borderWidth,
+      tabBounds.y + tabBounds.height - 8.0f32,
+      f32Max(1.0f32, tabBounds.width - borderWidth * 2.0f32),
+      8.0f32
+    )
+    val _ = ui.paintQuad(fluentSnapRect(ui, joinBounds), background, 0u32, 0.0f32, 0.0f32)
+  }
+}
+
+/// Subtle state fill, or a translucent card while dragged.
+private fun ktvPaintPlainSurface(ui: &mut Ui, face: KtvTabFace, theme: &FluentTheme) {
+  val isDragged = face.opacity < 0.999f32
+  val rawFill =
+    if (isDragged) { theme.colors.solidBackgroundTertiary } else { ktvSubtleFill(
+      theme.colors,
+      face.tabState
+    ) }
+  val fill = ktvScaleAlpha(rawFill, face.opacity)
+  val border =
+    if (isDragged) { ktvScaleAlpha(theme.colors.cardStrokeDefault, face.opacity) } else { 0u32 }
+  if (rgbaA(fill) != 0u8 || rgbaA(border) != 0u8) {
+    val borderWidth =
+      if (rgbaA(border) != 0u8) { fluentStrokeWidth(theme.highContrast) } else { 0.0f32 }
+    val _ = ui.paintQuad(face.tabBounds, fill, border, borderWidth, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+/// Leading icon and title, clipped before the close button.
+private fun ktvPaintTabContent(
+  ui: &mut Ui,
+  item: &FluentKeyedTabItem,
+  face: KtvTabFace,
+  fontSize: F32,
+  colors: &FluentColors
+) {
+  val rtl = ui.isRtl()
+  val tabBounds = face.tabBounds
+  val rawForeground = if (face.isSelected) { colors.textPrimary } else { colors.textSecondary }
+  val foreground = ktvScaleAlpha(rawForeground, face.opacity)
+  val leadingPadding = 10.0f32
+  val icon = item.icon.share()
+  val iconPadding = if (icon != null) { 22.0f32 } else { 0.0f32 }
+  if (icon != null) {
+    val iconSize = 14.0f32
+    val iconX =
+      if (rtl) { tabBounds.x + tabBounds.width - leadingPadding - iconSize } else { tabBounds.x + leadingPadding }
+    val iconY = tabBounds.y + (tabBounds.height - iconSize) * 0.5f32
+    fluentSystemIconPaintAt(ui, icon, Rect(iconX, iconY, iconSize, iconSize), foreground)
+  }
+  val closePadding = if (item.closable) { 24.0f32 } else { 8.0f32 }
+  val textStart = leadingPadding + iconPadding
+  val textY = tabBounds.y + (tabBounds.height - ui.scaledFontSize(fontSize)) * 0.5f32
+  ktvPaintClippedText(
+    ui,
+    if (rtl) { tabBounds.x + closePadding } else { tabBounds.x + textStart },
+    textY,
+    f32Max(1.0f32, tabBounds.width - textStart - closePadding),
+    f32Max(1.0f32, tabBounds.y + tabBounds.height - textY),
+    item.title,
+    fontSize,
+    foreground,
+    face.isSelected,
+    rtl
+  )
+}
+
+private fun ktvPaintCloseButton(
+  ui: &mut Ui,
+  face: KtvTabFace,
+  focusable: Bool,
+  colors: &FluentColors
+) {
+  val bounds = face.closeBounds
+  val fill = ktvScaleAlpha(ktvSubtleFill(colors, face.closeState), face.opacity)
+  if (rgbaA(fill) != 0u8) {
+    val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  val iconBounds = Rect(
+    bounds.x + (bounds.width - 10.0f32) * 0.5f32,
+    bounds.y + (bounds.height - 10.0f32) * 0.5f32,
+    10.0f32,
+    10.0f32
+  )
+  val foreground = ktvScaleAlpha(colors.textSecondary, face.opacity)
+  fluentSystemIconPaintAt(ui, fluentIconDismiss12Regular(), iconBounds, foreground)
+  if (focusable && face.closeNodeId != 0u64 && ui.isFocusVisible(face.closeNodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+internal fun ktvPaintTab(
+  ui: &mut Ui,
+  item: &FluentKeyedTabItem,
+  face: KtvTabFace,
+  fontSize: F32,
+  theme: &FluentTheme
+) {
+  if (face.floating) {
+    ktvPaintFloatingSurface(ui, face, theme)
+  } else if (face.isSelected) {
+    ktvPaintSelectedSurface(ui, face, theme)
+  } else {
+    ktvPaintPlainSurface(ui, face, theme)
+  }
+  ktvPaintTabContent(ui, item, face, fontSize, theme.colors)
+  val focusable = !face.floating && face.opacity >= 0.999f32
+  if (item.closable) {
+    ktvPaintCloseButton(ui, face, focusable, theme.colors)
+  }
+  if (focusable && ui.isFocusVisible(face.tabNodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, face.tabBounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+internal fun ktvPaintActionButton(
+  ui: &mut Ui,
+  colors: &FluentColors,
+  bounds: Rect,
+  icon: &FluentSystemIcon,
+  iconSize: F32,
+  state: InteractionState,
+  nodeId: U64,
+  enabled: Bool
+) {
+  val fill = ktvSubtleFill(colors, state)
+  if (rgbaA(fill) != 0u8) {
+    val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  val foreground = if (!enabled) {
+    colors.textDisabled
+  } else if (state == InteractionState.Pressed) {
+    colors.textSecondary
+  } else {
+    colors.textPrimary
+  }
+  val iconBounds = Rect(
+    bounds.x + (bounds.width - iconSize) * 0.5f32,
+    bounds.y + (bounds.height - iconSize) * 0.5f32,
+    iconSize,
+    iconSize
+  )
+  fluentSystemIconPaintAt(ui, icon, iconBounds, foreground)
+  if (enabled && ui.isFocusVisible(nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+}

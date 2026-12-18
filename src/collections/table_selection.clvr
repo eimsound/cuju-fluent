@@ -1,0 +1,131 @@
+package cuju.fluent
+
+import std.*
+import cuju.*
+
+// TableView selection by click and keyboard. It holds row numbers, so sorting keeps it, in
+// ascending order.
+
+/// How one gesture selects: `toggle` keeps the other rows and flips the one it is on, `extend`
+/// takes the range from the anchor.
+internal data ColTableGesture(val toggle: Bool, val extend: Bool)
+
+/// Modifiers that count: the others are the lock keys.
+internal fun colTableHeldMods(modifiers: U32): U32 =
+  modifiers & (MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_META)
+
+internal fun colTableGesture(modifiers: U32, multiSelect: Bool): ColTableGesture =
+  ColTableGesture(
+    multiSelect && (modifiers & (MOD_CONTROL | MOD_META)) != 0u32,
+    multiSelect && (modifiers & MOD_SHIFT) != 0u32
+  )
+
+private fun colTableIsRowSet(rows: &Buf<U32>, rowCount: U32): Bool {
+  for (i in 0u64 until rows.len) {
+    if (rows[i] >= rowCount || (i > 0u64 && rows[i] <= rows[i - 1u64])) { return false }
+  }
+  true
+}
+
+/// `rows` below `rowCount` in ascending order, each once.
+private fun colTableRowSet(rows: &Buf<U32>, rowCount: U32): Buf<U32> {
+  var set = Buf<U32>()
+  for (i in 0u64 until rows.len) {
+    if (rows[i] < rowCount) { set.push(rows[i]) }
+  }
+  set.sort()
+  set.dedup()
+  set
+}
+
+private fun colTableToggled(rows: &Buf<U32>, row: U32): Buf<U32> {
+  val at = rows.lowerBound(row)
+  var next = Buf<U32>.withCapacity(rows.len + 1u64)
+  for (i in 0u64 until at) { next.push(rows[i]) }
+  var rest = at
+  if (at < rows.len && rows[at] == row) { rest = at + 1u64 } else { next.push(row) }
+  for (i in rest until rows.len) { next.push(rows[i]) }
+  next
+}
+
+/// Moves the focus to the row displayed at `visibleIndex` and selects it.
+internal fun colTableSelect(
+  model: &mut TableModel,
+  order: &ColTableOrder,
+  visibleIndex: U32,
+  gesture: ColTableGesture,
+  multiSelect: Bool
+) {
+  val row = colTableRowAt(order, visibleIndex)
+  if (!multiSelect) {
+    model = model.copy(selectedRow = Some(row), activeRow = Some(row))
+    return
+  }
+  var anchor = row
+  var selected = Buf<U32>()
+  if (gesture.extend) {
+    val modelAnchor = model.anchorRow
+    if (modelAnchor != null) { anchor = modelAnchor }
+    val range = selectionRangeBounds(colTableDisplayIndex(order, anchor), visibleIndex, order.count)
+    for (i in range.low until range.high + 1u32) { selected.push(colTableRowAt(order, i)) }
+    if (gesture.toggle) {
+      val kept = model.selectedRows.share()
+      selected.append(kept)
+    }
+    selected = colTableRowSet(selected, order.count)
+  } else if (gesture.toggle) {
+    selected = colTableToggled(model.selectedRows, row)
+  } else {
+    selected.push(row)
+  }
+  val isSelected = selected.binarySearch(row) != null
+  model = model.copy(
+    selectedRow = if (isSelected) { Some(row) } else { null },
+    activeRow = Some(row),
+    selectedRows = selected,
+    anchorRow = Some(anchor)
+  )
+}
+
+internal fun colTableIsSelected(model: &TableModel, row: U32, multiSelect: Bool): Bool =
+  if (multiSelect) {
+    model.selectedRows.binarySearch(row) != null
+  } else {
+    model.selectedRow == Some(row)
+  }
+
+private fun colTableFitRow(row: U32?, rowCount: U32): U32? {
+  val value = row ?: return null
+  if (value >= rowCount) { null } else { Some(value) }
+}
+
+/// Drops rows that do not exist from the model and puts the selected ones in order. Returns
+/// `true` if that changed it.
+internal fun colTableFitModel(model: &mut TableModel, rowCount: U32): Bool {
+  val rowsFit = colTableIsRowSet(model.selectedRows, rowCount)
+  val selectedRow = colTableFitRow(model.selectedRow, rowCount)
+  val anchorRow = colTableFitRow(model.anchorRow, rowCount)
+  val currentActive = model.activeRow
+  val activeRow: U32? = if (rowCount == 0u32 || currentActive == null) {
+    null
+  } else {
+    Some(minU32(currentActive, rowCount -% 1u32))
+  }
+  if (
+    rowsFit && selectedRow == model.selectedRow && anchorRow == model.anchorRow &&
+      activeRow == model.activeRow
+  ) {
+    return false
+  }
+  model = model.copy(
+    selectedRow = selectedRow,
+    activeRow = activeRow,
+    selectedRows = if (rowsFit) {
+    model.selectedRows.share()
+  } else {
+    colTableRowSet(model.selectedRows, rowCount)
+  },
+    anchorRow = anchorRow
+  )
+  true
+}

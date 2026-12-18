@@ -1,0 +1,161 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// TableView smoke: cell numbers, row order and model clean-up.
+
+private fun tbSmokeNumberIs(text: &String, value: F64?): Bool {
+  val parsed = colNumericValue(text)
+  if (parsed == null) { return value == null }
+  if (value == null) { return false }
+  parsed == value
+}
+
+private fun tbSmokeNumbers(): I32 {
+  val none: F64? = null
+  if (
+    !tbSmokeNumberIs("", none) || !tbSmokeNumberIs("n/a", none) || !tbSmokeNumberIs("-", none) ||
+      !tbSmokeNumberIs(".", none) || !tbSmokeNumberIs("(\$)", none)
+  ) {
+    return 400i32
+  }
+  if (
+    !tbSmokeNumberIs("\$10.00 (est.)", 10.0) || !tbSmokeNumberIs("10-20", 10.0) ||
+      !tbSmokeNumberIs("Dr. 5", 5.0) || !tbSmokeNumberIs("Dr.5", 5.0) ||
+      !tbSmokeNumberIs("A-5", 5.0) || !tbSmokeNumberIs("5 eggs", 5.0) ||
+      !tbSmokeNumberIs("12%", 12.0) || !tbSmokeNumberIs("€ 12.5", 12.5)
+  ) {
+    return 401i32
+  }
+  if (
+    !tbSmokeNumberIs("-3", -3.0) || !tbSmokeNumberIs("-\$5", -5.0) ||
+      !tbSmokeNumberIs("\$ -5", -5.0) || !tbSmokeNumberIs("−7", -7.0) ||
+      !tbSmokeNumberIs("-€7", -7.0) || !tbSmokeNumberIs("(\$50.00)", -50.0) ||
+      !tbSmokeNumberIs("(50 %)", -50.0) || !tbSmokeNumberIs("(5 items)", 5.0)
+  ) {
+    return 402i32
+  }
+  if (
+    !tbSmokeNumberIs("\$1,234.50", 1234.5) || !tbSmokeNumberIs("1,234,567", 1234567.0) ||
+      !tbSmokeNumberIs("3, 4", 3.0) || !tbSmokeNumberIs("1,23", 1.0) ||
+      !tbSmokeNumberIs("1,2345", 1.0)
+  ) {
+    return 403i32
+  }
+  if (
+    !tbSmokeNumberIs("10.", 10.0) || !tbSmokeNumberIs("7...", 7.0) ||
+      !tbSmokeNumberIs(".5", 0.5) || !tbSmokeNumberIs("-.5", -0.5) ||
+      !tbSmokeNumberIs("1.2.3", 1.2) || !tbSmokeNumberIs("0012", 12.0)
+  ) {
+    return 404i32
+  }
+  if (
+    !tbSmokeNumberIs("1e6", 1000000.0) || !tbSmokeNumberIs("1.5E-3 s", 0.0015) ||
+      !tbSmokeNumberIs("2e+2", 200.0) || !tbSmokeNumberIs("2e", 2.0) ||
+      !tbSmokeNumberIs("2e-x", 2.0)
+  ) {
+    return 405i32
+  }
+  1i32
+}
+
+/// One-column rows with the given texts.
+private fun tbSmokeColumnOf(texts: &Array<String, 5>): Buf<Buf<String>> {
+  var rows = Buf<Buf<String>>()
+  for (i in 0u64 until 5u64) {
+    var row = Buf<String>()
+    row.push(texts[i].share())
+    rows.push(row)
+  }
+  rows
+}
+
+private fun tbSmokeList(order: &ColTableOrder): String {
+  var list = ""
+  for (i in 0u32 until order.count) { list = "${list}${colTableRowAt(order, i)}" }
+  list
+}
+
+private fun tbSmokeOrder(
+  ui: &mut Ui,
+  rows: &Buf<Buf<String>>,
+  direction: TableSortDir,
+  numeric: Bool = false,
+  version: U64? = null
+): String {
+  var columns = Buf<TableColumn>()
+  columns.push(tableColumn("c", "C", numeric = numeric))
+  val order = colTableOrder(ui, 1u64, columns, rows, TableSortState(0u32, direction), version)
+  tbSmokeList(order)
+}
+
+private fun tbSmokeOrders(): I32 {
+  var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var ui = uiBeginFrame(runtime, Bytes(), RenderMode.GpuScene.discriminant, true, true, false)
+  // Equal cells keep their order both ways.
+  val text = tbSmokeColumnOf(["b", "a", "c", "a", "b"])
+  val orderSlot = widgetIdMixU64(1u64, FL_SALT_TABLE_ORDER)
+  if (ui.hasSlot(orderSlot)) { return 409i32 }
+  if (tbSmokeOrder(ui, text, TableSortDir.None) != "01234") { return 410i32 }
+  if (ui.hasSlot(orderSlot)) { return 410i32 }
+  if (tbSmokeOrder(ui, text, TableSortDir.Asc) != "13042") { return 411i32 }
+  if (tbSmokeOrder(ui, text, TableSortDir.Desc) != "20413") { return 412i32 }
+  val numbers = tbSmokeColumnOf(["10", "9", "", "9.0", "-1"])
+  if (tbSmokeOrder(ui, numbers, TableSortDir.Asc, true) != "24130") { return 413i32 }
+  if (tbSmokeOrder(ui, numbers, TableSortDir.Desc, true) != "01342") { return 414i32 }
+  if (tbSmokeOrder(ui, numbers, TableSortDir.Asc) != "24013") { return 415i32 }
+
+  // Without a version a changed cell changes the order, with one only a new version does.
+  val other = tbSmokeColumnOf(["a", "b", "c", "d", "e"])
+  if (tbSmokeOrder(ui, text, TableSortDir.Asc) != "13042") { return 416i32 }
+  if (tbSmokeOrder(ui, other, TableSortDir.Asc) != "01234") { return 417i32 }
+  if (tbSmokeOrder(ui, text, TableSortDir.Asc, version = Some(1u64)) != "13042") { return 418i32 }
+  if (tbSmokeOrder(ui, other, TableSortDir.Asc, version = Some(1u64)) != "13042") { return 419i32 }
+  if (tbSmokeOrder(ui, other, TableSortDir.Asc, version = Some(2u64)) != "01234") { return 420i32 }
+  var fewer = text.share()
+  fewer.truncate(2u64)
+  if (tbSmokeOrder(ui, fewer, TableSortDir.Asc, version = Some(2u64)) != "10") { return 421i32 }
+  if (!ui.hasSlot(orderSlot)) { return 422i32 }
+  if (tbSmokeOrder(ui, text, TableSortDir.None) != "01234") { return 423i32 }
+  if (ui.hasSlot(orderSlot)) { return 424i32 }
+  1i32
+}
+
+private fun tbDataRowList(model: &TableModel): String {
+  val rows = model.selectedRows.share()
+  var list = ""
+  for (row in rows) {
+    list = if (list.len == 0u64) { "${row}" } else { "${list} ${row}" }
+  }
+  list
+}
+
+private fun tbSmokeFit(): I32 {
+  var rows = Buf<U32>()
+  rows.push(7u32)
+  rows.push(3u32)
+  rows.push(3u32)
+  rows.push(11u32)
+  var model = TableModel(tableSortNone(), Some(11u32), Some(11u32), rows, Some(11u32))
+  if (!colTableFitModel(model, 9u32)) { return 430i32 }
+  if (tbDataRowList(model) != "3 7") { return 431i32 }
+  if (model.selectedRow != null || model.anchorRow != null || model.activeRow != Some(8u32)) {
+    return 432i32
+  }
+  if (colTableFitModel(model, 9u32)) { return 433i32 }
+  if (!colTableFitModel(model, 0u32) || model != tableModelNew()) {
+    return 434i32
+  }
+  var fresh = tableModelNew()
+  if (colTableFitModel(fresh, 9u32) || colTableFitModel(fresh, 0u32)) { return 435i32 }
+  1i32
+}
+
+internal fun tbSmokeData(): I32 {
+  val numbersResult = tbSmokeNumbers()
+  if (numbersResult != 1i32) { return numbersResult }
+  val ordersResult = tbSmokeOrders()
+  if (ordersResult != 1i32) { return ordersResult }
+  tbSmokeFit()
+}

@@ -1,0 +1,207 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+import self.pages.*
+import self.shell.*
+
+// Paint-stream inspection, synthetic input and page render harness for the gallery smokes.
+
+private fun gPaintOpcodeTag(opcode: PaintOpcode): I32 = when (opcode) {
+  PaintOpcode.BeginNode -> 1i32
+  PaintOpcode.EndNode -> -1i32
+  PaintOpcode.PushClip -> 2i32
+  PaintOpcode.PopClip -> -2i32
+  PaintOpcode.PushLayer -> 3i32
+  PaintOpcode.PopLayer -> -3i32
+  PaintOpcode.PushTransform -> 4i32
+  PaintOpcode.PopTransform -> -4i32
+  else -> 0i32
+}
+
+internal fun gCheckPaintSinkBalanced(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var layerDepth = 0i32
+  var transformDepth = 0i32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val header = readRecordHeader(bytes, offset) ?: return false
+    val opcode = PaintOpcode.fromDiscriminant(header.operation) ?: return false
+    val tag = gPaintOpcodeTag(opcode)
+    if (tag == 1i32) {
+      nodeDepth = nodeDepth +% 1i32
+    } else if (tag == -1i32) {
+      nodeDepth = nodeDepth -% 1i32
+      if (nodeDepth < 0i32) { return false }
+    } else if (tag == 2i32) {
+      clipDepth = clipDepth +% 1i32
+    } else if (tag == -2i32) {
+      clipDepth = clipDepth -% 1i32
+      if (clipDepth < 0i32) { return false }
+    } else if (tag == 3i32) {
+      layerDepth = layerDepth +% 1i32
+    } else if (tag == -3i32) {
+      layerDepth = layerDepth -% 1i32
+      if (layerDepth < 0i32) { return false }
+    } else if (tag == 4i32) {
+      transformDepth = transformDepth +% 1i32
+    } else if (tag == -4i32) {
+      transformDepth = transformDepth -% 1i32
+      if (transformDepth < 0i32) { return false }
+    }
+    if (header.nextOffset <= offset) { return false }
+    offset = header.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32 && layerDepth == 0i32 && transformDepth == 0i32
+}
+
+internal fun gMakeTickInput(timestampMilliseconds: U64): Bytes {
+  var buffer = Bytes()
+  encodeInputEvent(buffer, InputEvent.Tick(timestampMilliseconds))
+  buffer
+}
+
+/// Where the control `label` names is on the last frame.
+internal fun gNamedRect(runtime: &UiRuntime, label: String): Rect? {
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    if (runtime.prevA11y.nodes[i].label == label) {
+      return Some(rectFromBits(runtime.prevA11y.nodes[i].boundsBits))
+    }
+  }
+  null
+}
+
+/// A click near the left edge of `bounds`.
+internal fun gMakeClickInput(bounds: Rect): Bytes {
+  val x = bounds.x + 8.0f32
+  val y = bounds.y + bounds.height * 0.5f32
+  var input = Bytes()
+  encodeInputEvent(input, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(input, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  encodeInputEvent(input, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+  input
+}
+
+internal fun gMakeKeyDownInput(keyCode: U32): Bytes {
+  var buffer = Bytes()
+  encodeInputEvent(buffer, InputEvent.KeyDown(keyCode, 0u32, 0u32))
+  buffer
+}
+
+private fun gBeginNodeRectIfMatch(operation: &PaintOp, targetTestId: &Bytes): Rect? =
+  when (operation) {
+    is PaintOp.BeginNode -> if (operation.testId == targetTestId) {
+      Some(Rect(operation.x, operation.y, operation.width, operation.height))
+    } else {
+      null
+    }
+    else -> null
+  }
+
+internal fun gFindPaintNodeRect(bytes: &Bytes, targetTestId: &Bytes): Rect? {
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val header = readRecordHeader(bytes, offset) ?: return null
+    if (header.operation == PaintOpcode.BeginNode.discriminant) {
+      val decoded = decodePaintOp(bytes, offset) ?: return null
+      val boundsOption = gBeginNodeRectIfMatch(decoded.operation, targetTestId)
+      if (boundsOption != null) { return boundsOption }
+    }
+    if (header.nextOffset <= offset) { return null }
+    offset = header.nextOffset
+  }
+  null
+}
+
+private fun gGlyphTextMatches(operation: &PaintOp, target: &Bytes): Bool = when (operation) {
+  is PaintOp.DrawGlyphSpan -> operation.utf8 == target
+  else -> false
+}
+
+internal fun gPaintNodeContainsText(
+  bytes: &Bytes,
+  targetTestId: &Bytes,
+  targetText: &Bytes
+): Bool {
+  var offset = 0u64
+  var inTarget = false
+  var depth = 0i32
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val header = readRecordHeader(bytes, offset) ?: return false
+    if (!inTarget) {
+      if (header.operation == PaintOpcode.BeginNode.discriminant) {
+        val decoded = decodePaintOp(bytes, offset) ?: return false
+        val boundsOption = gBeginNodeRectIfMatch(decoded.operation, targetTestId)
+        if (boundsOption != null) {
+          inTarget = true
+          depth = 1i32
+        }
+      }
+    } else {
+      if (header.operation == PaintOpcode.DrawGlyphSpan.discriminant) {
+        val decoded = decodePaintOp(bytes, offset) ?: return false
+        if (gGlyphTextMatches(decoded.operation, targetText)) { return true }
+      } else if (header.operation == PaintOpcode.BeginNode.discriminant) {
+        depth = depth +% 1i32
+      } else if (header.operation == PaintOpcode.EndNode.discriminant) {
+        depth = depth -% 1i32
+        if (depth <= 0i32) { return false }
+      }
+    }
+    if (header.nextOffset <= offset) { return false }
+    offset = header.nextOffset
+  }
+  false
+}
+
+internal fun gPaintStreamContainsText(bytes: &Bytes, targetText: &Bytes): Bool {
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val header = readRecordHeader(bytes, offset) ?: return false
+    if (header.operation == PaintOpcode.DrawGlyphSpan.discriminant) {
+      val decoded = decodePaintOp(bytes, offset) ?: return false
+      if (gGlyphTextMatches(decoded.operation, targetText)) { return true }
+    }
+    if (header.nextOffset <= offset) { return false }
+    offset = header.nextOffset
+  }
+  false
+}
+
+internal fun gRenderPageOnly(ui: &mut Ui, state: &mut GalleryState) {
+  galleryApplyAppearance(ui, state)
+  ui.withDirection(state.rtl) {
+    var effects = effectQueueNew()
+    galleryRenderPageHost(this, state, effects)
+  }
+}
+
+internal fun gRenderPageMetaOnly(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryApplyAppearance(ui, state)
+  ui.withDirection(state.rtl) {
+    val pageId = page.id.share()
+    val viewWidth = f32Max(280.0f32, availableWidth())
+    val viewHeight = f32Max(200.0f32, availableHeight())
+    val contentWidth = f32Min(GALLERY_CONTENT_MAX_WIDTH, f32Max(240.0f32, viewWidth - 48.0f32))
+    val scrollbar = galleryScrollbar(this)
+    val _ = scrollView(
+      "pg.scroll.${pageId}",
+      viewWidth,
+      viewHeight,
+      16.0f32,
+      24.0f32,
+      true,
+      Style(),
+      scrollbar
+    ) {
+      column(Style(id = "pg.host.${pageId}", gap = 16.0f32, width = contentWidth)) {
+        var effects = effectQueueNew()
+        galleryDispatchPage(this, state, effects, page)
+      }
+    }
+  }
+}

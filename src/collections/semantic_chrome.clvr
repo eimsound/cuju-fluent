@@ -1,0 +1,44 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Helpers shared by AnnotatedScrollBar and SemanticZoom: ids, hit rects, aligned text, alpha scaling.
+
+internal const ASB_MAX_DIM: F32 = 16384.0f32
+
+internal fun semColFiniteClamp(value: F32, fallback: F32, low: F32, high: F32): F32 {
+  val safe = if (f32IsFinite(value)) { value } else { fallback }
+  clampF32(safe, low, high)
+}
+
+internal fun semColIndexedId(prefix: &String, suffix: &String, index: U32): String =
+  flIndexedId(prefix, suffix, index)
+
+internal fun semColResolveHitRect(ui: &Ui, nodeId: U64, fallback: Rect): Rect =
+  flResolvePrevRect(ui, nodeId, fallback)
+
+internal fun semColPaintTextAligned(
+  ui: &mut Ui,
+  x: F32,
+  y: F32,
+  maxWidth: F32,
+  maxHeight: F32,
+  text: &String,
+  fontSize: F32,
+  colorRgba: U32,
+  bold: Bool,
+  alignRight: Bool
+) {
+  if (!(maxWidth > 0.0f32) || !(maxHeight > 0.0f32) || text.len == 0u64) { return }
+  if (!alignRight) {
+    ui.paintTextClipped(x, y, maxWidth, maxHeight, text, fontSize, colorRgba, bold)
+  } else {
+    val truncated = ui.truncateText(text, fontSize, maxWidth, bold = bold)
+    if (truncated.len == 0u64) { return }
+    val textWidth = ui.measureText(truncated, fontSize, bold = bold).width
+    val drawX = f32Max(x, x + maxWidth - textWidth)
+    val drawWidth = f32Min(maxWidth, f32Max(1.0f32, x + maxWidth - drawX + 1.0f32))
+    ui.paintTextClipped(drawX, y, drawWidth, maxHeight, truncated, fontSize, colorRgba, bold)
+  }
+}

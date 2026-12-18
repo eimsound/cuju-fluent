@@ -1,0 +1,373 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+// Desktop/async state encoder/decoder.
+
+fun galleryDesktopAsyncStateToBytes(state: &GalleryDesktopAsyncState): Bytes {
+  var output = Bytes()
+  galleryEncodeDesktopAsyncState(output, state)
+  output
+}
+
+fun galleryDesktopAsyncStateBytesInit(): Bytes {
+  val initial = galleryDesktopAsyncStateDefault()
+  galleryDesktopAsyncStateToBytes(initial)
+}
+
+fun galleryDesktopAsyncStateFromBytes(raw: &Bytes): GalleryDesktopAsyncState? {
+  var sliceCursor = 0u64
+  val state = galleryDecodeDesktopAsyncState(raw, sliceCursor) ?: return null
+  if (sliceCursor != raw.len) { return null }
+  Some(state)
+}
+
+fun galleryDesktopAsyncStateOrDefault(raw: &Bytes): GalleryDesktopAsyncState =
+  galleryDesktopAsyncStateFromBytes(raw) ?: galleryDesktopAsyncStateDefault()
+
+fun galleryEncodeDesktopAsyncStateBytes(raw: &Bytes, output: &mut Buf<U8>) {
+  writeBytesPrefixed(output, raw)
+}
+
+fun galleryDecodeDesktopAsyncStateBytes(bytes: &Bytes, cursor: &mut U64): Bytes? {
+  val raw = gTakeBytesPrefixed(bytes, cursor) ?: return null
+  if (galleryDesktopAsyncStateFromBytes(raw) == null) { return null }
+  Some(raw)
+}
+
+private const DA_STATE_MAGIC: U32 = 0x4441_5354u32 // "DAST"
+
+private const DA_STATE_VERSION: U32 = 5u32
+
+private fun daWriteBool(output: &mut Buf<U8>, value: Bool) {
+  writeU8(output, if (value) { 1u8 } else { 0u8 })
+}
+
+private fun daWriteStr(output: &mut Buf<U8>, text: &String) {
+  writeBytesPrefixed(output, text.utf8)
+}
+
+private fun daWriteStrBuf(output: &mut Buf<U8>, buffer: &Buf<String>) {
+  writeU32Le(output, buffer.len.truncU32())
+  for (i in 0u64 until buffer.len) {
+    val item = buffer.get(i)
+    if (item != null) { daWriteStr(output, item) }
+  }
+}
+
+private fun daTakeU8(bytes: &Bytes, cursor: &mut U64): U8? {
+  if (cursor > bytes.len || 1u64 > bytes.len -% cursor) { return null }
+  val value = readU8(bytes, cursor) ?: return null
+  cursor = cursor +% 1u64
+  Some(value)
+}
+
+private fun daTakeBool(bytes: &Bytes, cursor: &mut U64): Bool? {
+  val value = daTakeU8(bytes, cursor) ?: return null
+  if (value > 1u8) { return null }
+  Some(value != 0u8)
+}
+
+private fun daTakeU32(bytes: &Bytes, cursor: &mut U64): U32? {
+  if (cursor > bytes.len || 4u64 > bytes.len -% cursor) { return null }
+  val value = readU32Le(bytes, cursor) ?: return null
+  cursor = cursor +% 4u64
+  Some(value)
+}
+
+private fun daTakeU64(bytes: &Bytes, cursor: &mut U64): U64? {
+  if (cursor > bytes.len || 8u64 > bytes.len -% cursor) { return null }
+  val value = readU64Le(bytes, cursor) ?: return null
+  cursor = cursor +% 8u64
+  Some(value)
+}
+
+private fun daTakeF32(bytes: &Bytes, cursor: &mut U64): F32? {
+  val raw = daTakeU32(bytes, cursor) ?: return null
+  val value = bitsToF32(raw)
+  if (!f32IsFinite(value)) { return null }
+  Some(value)
+}
+
+private fun daTakeBytes(bytes: &Bytes, cursor: &mut U64): Bytes? {
+  val lengthU32 = daTakeU32(bytes, cursor) ?: return null
+  val length = lengthU32.toU64()
+  if (length > 4_194_304u64 || cursor > bytes.len || length > bytes.len -% cursor) { return null }
+  val slice = sliceBytes(bytes, ByteSpan(cursor, length))
+  cursor = cursor +% length
+  Some(slice)
+}
+
+private fun daTakeStr(bytes: &Bytes, cursor: &mut U64): String? {
+  val raw = daTakeBytes(bytes, cursor) ?: return null
+  if (!isValidUtf8(raw)) { return null }
+  String.fromUtf8(raw)
+}
+
+private fun daTakeStrBufBounded(bytes: &Bytes, cursor: &mut U64, maxItems: U64): Buf<String>? {
+  val countU32 = daTakeU32(bytes, cursor) ?: return null
+  val count = countU32.toU64()
+  if (count > maxItems) { return null }
+  if (cursor > bytes.len || count > (bytes.len -% cursor) / 4u64) { return null }
+  var output = Buf<String>.withCapacity(count)
+  for (i in 0u64 until count) {
+    val item = daTakeStr(bytes, cursor) ?: return null
+    output.push(item)
+  }
+  Some(output)
+}
+
+private fun daEncodeDragDropState(output: &mut Buf<U8>, dragDrop: &DragDropState) {
+  writeU8(output, dragDrop.phase.discriminant)
+  writeU64Le(output, dragDrop.sourceId)
+  writeU32Le(output, dragDrop.allowedEffects)
+  writeU32Le(output, dragDrop.activeEffect)
+  writeF32Bits(output, dragDrop.pressX)
+  writeF32Bits(output, dragDrop.pressY)
+  writeF32Bits(output, dragDrop.pointerX)
+  writeF32Bits(output, dragDrop.pointerY)
+  val payloadOption = dragDrop.payload.share()
+  if (payloadOption != null) {
+    daWriteBool(output, true)
+    var wire = Bytes()
+    encodeDragDropPayload(wire, payloadOption)
+    writeBytesPrefixed(output, wire)
+  } else {
+    daWriteBool(output, false)
+  }
+  writeU64Le(output, dragDrop.previousHoveredTargetId)
+  writeU64Le(output, dragDrop.hoveredTargetId)
+  daWriteBool(output, dragDrop.dropRequestedThisFrame)
+  daWriteBool(output, dragDrop.dropConsumedThisFrame)
+  writeU64Le(output, dragDrop.completedSourceId)
+  writeU32Le(output, dragDrop.completedEffect)
+  daWriteBool(output, dragDrop.completedCancelled)
+  daWriteBool(output, dragDrop.completedPending)
+  daWriteBool(output, dragDrop.externalFilesPending)
+}
+
+private fun daDecodeDragDropState(bytes: &Bytes, cursor: &mut U64): DragDropState? {
+  val phaseRaw = daTakeU8(bytes, cursor) ?: return null
+  val phase = DragPhase.fromDiscriminant(phaseRaw) ?: return null
+  val sourceId = daTakeU64(bytes, cursor) ?: return null
+  val allowedEffects = daTakeU32(bytes, cursor) ?: return null
+  val activeEffect = daTakeU32(bytes, cursor) ?: return null
+  val pressX = daTakeF32(bytes, cursor) ?: return null
+  val pressY = daTakeF32(bytes, cursor) ?: return null
+  val pointerX = daTakeF32(bytes, cursor) ?: return null
+  val pointerY = daTakeF32(bytes, cursor) ?: return null
+  val hasPayload = daTakeBool(bytes, cursor) ?: return null
+  val payload: DragDropPayload? = if (hasPayload) {
+    val payloadBytes = daTakeBytes(bytes, cursor) ?: return null
+    val decoded = decodeDragDropPayload(payloadBytes, 0u64) ?: return null
+    Some(decoded)
+  } else {
+    null
+  }
+  val previousHoveredTargetId = daTakeU64(bytes, cursor) ?: return null
+  val hoveredTargetId = daTakeU64(bytes, cursor) ?: return null
+  val dropRequestedThisFrame = daTakeBool(bytes, cursor) ?: return null
+  val dropConsumedThisFrame = daTakeBool(bytes, cursor) ?: return null
+  val completedSourceId = daTakeU64(bytes, cursor) ?: return null
+  val completedEffect = daTakeU32(bytes, cursor) ?: return null
+  val completedCancelled = daTakeBool(bytes, cursor) ?: return null
+  val completedPending = daTakeBool(bytes, cursor) ?: return null
+  val externalFilesPending = daTakeBool(bytes, cursor) ?: return null
+  Some(
+    DragDropState(
+      phase = phase,
+      sourceId = sourceId,
+      allowedEffects = allowedEffects,
+      activeEffect = activeEffect,
+      pressX = pressX,
+      pressY = pressY,
+      pointerX = pointerX,
+      pointerY = pointerY,
+      payload = payload,
+      previousHoveredTargetId = previousHoveredTargetId,
+      hoveredTargetId = hoveredTargetId,
+      dropRequestedThisFrame = dropRequestedThisFrame,
+      dropConsumedThisFrame = dropConsumedThisFrame,
+      completedSourceId = completedSourceId,
+      completedEffect = completedEffect,
+      completedCancelled = completedCancelled,
+      completedPending = completedPending,
+      externalFilesPending = externalFilesPending
+    )
+  )
+}
+
+fun galleryEncodeDesktopAsyncState(output: &mut Buf<U8>, state: &GalleryDesktopAsyncState) {
+  writeU32Le(output, DA_STATE_MAGIC)
+  writeU32Le(output, DA_STATE_VERSION)
+
+  // 1. File pickers
+  writeU32Le(output, state.filePickers.nextRequestId)
+  writeU32Le(output, state.filePickers.openRequest)
+  daWriteStr(output, state.filePickers.openName)
+  writeU64Le(output, state.filePickers.openTask)
+  daWriteStr(output, state.filePickers.openStatus)
+  daWriteBool(output, state.filePickers.openFailed)
+  daWriteStr(output, state.filePickers.notes)
+  writeU32Le(output, state.filePickers.saveRequest)
+  daWriteStr(output, state.filePickers.savePath)
+  writeU64Le(output, state.filePickers.saveTask)
+  daWriteStr(output, state.filePickers.saveStatus)
+  daWriteBool(output, state.filePickers.saveFailed)
+  writeU32Le(output, state.filePickers.folderRequest)
+  daWriteStr(output, state.filePickers.folderStatus)
+
+  // 2. Drag and drop
+  daEncodeDragDropState(output, state.dragDrop.dragDropState)
+  daWriteStr(output, state.dragDrop.dropStatus)
+  writeU32Le(output, state.dragDrop.enterCount)
+  writeU32Le(output, state.dragDrop.overCount)
+  writeU32Le(output, state.dragDrop.leaveCount)
+  writeU32Le(output, state.dragDrop.dropCount)
+  daWriteStr(output, state.dragDrop.sourceStatus)
+  writeU8(output, state.dragDrop.effectMode.discriminant)
+  daWriteStrBuf(output, state.dragDrop.tasks)
+  daWriteStrBuf(output, state.dragDrop.droppedTasks)
+  daWriteStr(output, state.dragDrop.outerStatus)
+  daWriteStr(output, state.dragDrop.innerStatus)
+  daWriteStrBuf(output, state.dragDrop.thereTasks)
+
+  // 3. Notifications
+  daWriteStr(output, state.notifications.title)
+  daWriteStr(output, state.notifications.body)
+  writeU8(output, state.notifications.urgency.discriminant)
+  daEncodeNotification(output, state.notifications.simple)
+  daEncodeNotification(output, state.notifications.buttons)
+  daEncodeNotification(output, state.notifications.counter)
+  writeU32Le(output, state.notifications.count)
+}
+
+fun galleryDecodeDesktopAsyncState(bytes: &Bytes, cursor: &mut U64): GalleryDesktopAsyncState? {
+  val magic = daTakeU32(bytes, cursor) ?: return null
+  val version = daTakeU32(bytes, cursor) ?: return null
+  if (magic != DA_STATE_MAGIC || version != DA_STATE_VERSION) { return null }
+
+  val filePickers = daDecodeFilePickersPage(bytes, cursor) ?: return null
+  val dragDrop = daDecodeDragDropPage(bytes, cursor) ?: return null
+  val notifications = daDecodeNotificationsPage(bytes, cursor) ?: return null
+  Some(GalleryDesktopAsyncState(
+    filePickers = filePickers,
+    dragDrop = dragDrop,
+    notifications = notifications
+  ))
+}
+
+// 1. File pickers
+private fun daDecodeFilePickersPage(bytes: &Bytes, cursor: &mut U64): DaFilePickersState? {
+  val nextRequestId = daTakeU32(bytes, cursor) ?: return null
+  if (nextRequestId == 0u32) { return null }
+  val openRequest = daTakeU32(bytes, cursor) ?: return null
+  val openName = daTakeStr(bytes, cursor) ?: return null
+  val openTask = daTakeU64(bytes, cursor) ?: return null
+  val openStatus = daTakeStr(bytes, cursor) ?: return null
+  val openFailed = daTakeBool(bytes, cursor) ?: return null
+  val notes = daTakeStr(bytes, cursor) ?: return null
+  val saveRequest = daTakeU32(bytes, cursor) ?: return null
+  val savePath = daTakeStr(bytes, cursor) ?: return null
+  val saveTask = daTakeU64(bytes, cursor) ?: return null
+  val saveStatus = daTakeStr(bytes, cursor) ?: return null
+  val saveFailed = daTakeBool(bytes, cursor) ?: return null
+  val folderRequest = daTakeU32(bytes, cursor) ?: return null
+  val folderStatus = daTakeStr(bytes, cursor) ?: return null
+  Some(
+    DaFilePickersState(
+      nextRequestId = nextRequestId,
+      openRequest = openRequest,
+      openName = openName,
+      openTask = openTask,
+      openStatus = openStatus,
+      openFailed = openFailed,
+      notes = notes,
+      saveRequest = saveRequest,
+      savePath = savePath,
+      saveTask = saveTask,
+      saveStatus = saveStatus,
+      saveFailed = saveFailed,
+      folderRequest = folderRequest,
+      folderStatus = folderStatus
+    )
+  )
+}
+
+// 2. Drag and drop
+private fun daDecodeDragDropPage(bytes: &Bytes, cursor: &mut U64): DaDragDropPageState? {
+  val dragDropState = daDecodeDragDropState(bytes, cursor) ?: return null
+  val dropStatus = daTakeStr(bytes, cursor) ?: return null
+  val enterCount = daTakeU32(bytes, cursor) ?: return null
+  val overCount = daTakeU32(bytes, cursor) ?: return null
+  val leaveCount = daTakeU32(bytes, cursor) ?: return null
+  val dropCount = daTakeU32(bytes, cursor) ?: return null
+  val sourceStatus = daTakeStr(bytes, cursor) ?: return null
+  val effectRaw = daTakeU8(bytes, cursor) ?: return null
+  val effectMode = DaDragEffectMode.fromDiscriminant(effectRaw) ?: return null
+  val tasks = daTakeStrBufBounded(bytes, cursor, DA_MAX_TASKS) ?: return null
+  val droppedTasks = daTakeStrBufBounded(bytes, cursor, DA_MAX_DROPPED_TASKS) ?: return null
+  val outerStatus = daTakeStr(bytes, cursor) ?: return null
+  val innerStatus = daTakeStr(bytes, cursor) ?: return null
+  val thereTasks = daTakeStrBufBounded(bytes, cursor, DA_MAX_TASKS) ?: return null
+  Some(
+    DaDragDropPageState(
+      dragDropState = dragDropState,
+      dropStatus = dropStatus,
+      enterCount = enterCount,
+      overCount = overCount,
+      leaveCount = leaveCount,
+      dropCount = dropCount,
+      sourceStatus = sourceStatus,
+      effectMode = effectMode,
+      tasks = tasks,
+      droppedTasks = droppedTasks,
+      outerStatus = outerStatus,
+      innerStatus = innerStatus,
+      thereTasks = thereTasks
+    )
+  )
+}
+
+// 3. Notifications
+private fun daDecodeNotificationsPage(bytes: &Bytes, cursor: &mut U64): DaNotificationsPageState? {
+  val title = daTakeStr(bytes, cursor) ?: return null
+  val body = daTakeStr(bytes, cursor) ?: return null
+  val urgencyRaw = daTakeU8(bytes, cursor) ?: return null
+  val urgency = NotificationUrgency.fromDiscriminant(urgencyRaw) ?: return null
+  val simple = daDecodeNotification(bytes, cursor) ?: return null
+  val buttons = daDecodeNotification(bytes, cursor) ?: return null
+  val counter = daDecodeNotification(bytes, cursor) ?: return null
+  val count = daTakeU32(bytes, cursor) ?: return null
+  Some(
+    DaNotificationsPageState(
+      title = title,
+      body = body,
+      urgency = urgency,
+      simple = simple,
+      buttons = buttons,
+      counter = counter,
+      count = count
+    )
+  )
+}
+
+private fun daEncodeNotification(output: &mut Buf<U8>, notification: &DaNotification) {
+  writeU64Le(output, notification.id)
+  writeU64Le(output, notification.withdrawTask)
+  daWriteBool(output, notification.onScreen)
+  daWriteBool(output, notification.answered)
+  daWriteBool(output, notification.failed)
+  daWriteStr(output, notification.status)
+}
+
+private fun daDecodeNotification(bytes: &Bytes, cursor: &mut U64): DaNotification? {
+  val id = daTakeU64(bytes, cursor) ?: return null
+  val withdrawTask = daTakeU64(bytes, cursor) ?: return null
+  val onScreen = daTakeBool(bytes, cursor) ?: return null
+  val answered = daTakeBool(bytes, cursor) ?: return null
+  val failed = daTakeBool(bytes, cursor) ?: return null
+  val status = daTakeStr(bytes, cursor) ?: return null
+  Some(DaNotification(id, withdrawTask, onScreen, answered, failed, status))
+}

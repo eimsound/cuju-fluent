@@ -1,0 +1,224 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Pickers page.
+
+internal fun renderPickersPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+
+  pickersDateCard(ui, state)
+  pickersTimeCard(ui, state)
+  pickersCalendarViewCard(ui, state)
+  pickersColorCard(ui, state)
+}
+
+// Card 1: DatePicker & CalendarDatePicker
+private fun pickersDateCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codePickersDate =
+    "val innerWidth = f32Max(200.0f32, availableWidth())\nval datePickerWidth = f32Min(innerWidth, 260.0f32)\nwrap(Style(id = \"pk.date.wrap\", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {\n  val initialDay = fluentDateToSerial(FluentDate(2026i32, 6i32, 15i32))\n  column(Style(id = \"pk.dp.col\", gap = 8.0f32, width = datePickerWidth)) {\n    val date = fluentDateFromSerial(rememberI32(\"pk.dp.day\", initialDay))\n    val nextDate = fluentDatePicker(\"pk.dp\", date,\n      header = \"DatePicker\", width = datePickerWidth)\n    fluentTextBlock(\"pk.dp.out\", \"Date: \${fluentDateFormat(nextDate)}\")\n    saveI32(\"pk.dp.day\", fluentDateToSerial(nextDate))\n  }\n  column(Style(id = \"pk.cdp.col\", gap = 8.0f32, width = datePickerWidth)) {\n    val calendarDate = fluentDateFromSerial(rememberI32(\"pk.cdp.day\", initialDay))\n    val nextCalendarDate = fluentCalendarDatePicker(\"pk.cdp\", calendarDate,\n      header = \"CalendarDatePicker\", placeholder = \"Pick a date\", width = datePickerWidth)\n    fluentTextBlock(\"pk.cdp.out\", \"ISO: \${fluentDateFormatIso(nextCalendarDate)}\")\n    saveI32(\"pk.cdp.day\", fluentDateToSerial(nextCalendarDate))\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "pickers-date",
+    "DatePicker and CalendarDatePicker",
+    "Three-segment DatePicker and calendar-dropdown CalendarDatePicker with light-dismiss flyouts.",
+    codePickersDate,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val datePickerWidth = f32Min(innerWidth, 260.0f32)
+    wrap(Style(id = "pk.date.wrap", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {
+      column(Style(id = "pk.dp.col", gap = 8.0f32, width = datePickerWidth)) {
+        val nextDate = fluentDatePicker(
+          "pk.dp",
+          state.pickerDate,
+          header = "DatePicker",
+          width = datePickerWidth,
+          minWidth = f32Min(datePickerWidth, 240.0f32),
+          testId = "picker-date"
+        )
+        if (nextDate != state.pickerDate) {
+          state = state.copy(pickerDate = nextDate)
+        }
+        galleryStatusPill(this, "Date: ${fluentDateFormat(state.pickerDate)}")
+      }
+
+      column(Style(id = "pk.cdp.col", gap = 8.0f32, width = datePickerWidth)) {
+        val nextCalendarDate = fluentCalendarDatePicker(
+          "pk.cdp",
+          state.pickerCalendarPickerDate,
+          header = "CalendarDatePicker",
+          placeholder = "Pick a date",
+          width = datePickerWidth,
+          minWidth = f32Min(datePickerWidth, 180.0f32),
+          testId = "picker-cal-date"
+        )
+        if (nextCalendarDate != state.pickerCalendarPickerDate) {
+          state = state.copy(pickerCalendarPickerDate = nextCalendarDate)
+        }
+        galleryStatusPill(this, "ISO: ${fluentDateFormatIso(state.pickerCalendarPickerDate)}")
+      }
+    }
+  }
+}
+
+// Card 2: TimePicker (12-hour & 24-hour)
+private fun pickersTimeCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codePickersTime =
+    "column(Style(id = \"pk.time.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val minutes = rememberI32(\"pk.time.mins\", 9i32 * 60i32 + 30i32)\n  var time = FluentTime(minutes / 60i32, minutes % 60i32)\n  wrap(Style(id = \"pk.time.wrap\", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {\n    time = fluentTimePicker(\"pk.tp12\", time,\n      header = \"12-hour clock\", use24HourClock = false,\n      width = f32Min(innerWidth, 220.0f32))\n    time = fluentTimePicker(\"pk.tp24\", time,\n      header = \"24-hour clock (15-min)\", use24HourClock = true,\n      minuteIncrement = 15i32, width = f32Min(innerWidth, 180.0f32))\n  }\n  wrap(Style(id = \"pk.time.stat\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {\n    fluentTextBlock(\"pk.tp.12\", \"12h: \${fluentTimeFormat(time, false)}\")\n    fluentTextBlock(\"pk.tp.24\", \"24h: \${fluentTimeFormat(time, true)}\")\n  }\n  saveI32(\"pk.time.mins\", time.hour * 60i32 + time.minute)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "pickers-time",
+    "TimePicker (12-hour and 24-hour)",
+    "Segmented TimePicker supporting 12-hour AM/PM and 24-hour clocks synced to the same FluentTime.",
+    codePickersTime,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val timePicker12Width = f32Min(innerWidth, 220.0f32)
+    val timePicker24Width = f32Min(innerWidth, 180.0f32)
+    wrap(Style(id = "pk.time.wrap", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {
+      val next12 = fluentTimePicker(
+        "pk.tp12",
+        state.pickerTime,
+        header = "12-hour clock",
+        use24HourClock = false,
+        minuteIncrement = 1i32,
+        width = timePicker12Width,
+        minWidth = f32Min(timePicker12Width, 180.0f32),
+        testId = "picker-time-12"
+      )
+      if (next12 != state.pickerTime) {
+        state = state.copy(pickerTime = next12)
+      }
+
+      val next24 = fluentTimePicker(
+        "pk.tp24",
+        state.pickerTime,
+        header = "24-hour clock (15-min)",
+        use24HourClock = true,
+        minuteIncrement = 15i32,
+        width = timePicker24Width,
+        minWidth = f32Min(timePicker24Width, 160.0f32),
+        testId = "picker-time-24"
+      )
+      if (next24 != state.pickerTime) {
+        state = state.copy(pickerTime = next24)
+      }
+    }
+
+    wrap(Style(id = "pk.time.stat", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      galleryStatusPill(this, "12h: ${fluentTimeFormat(state.pickerTime, false)}")
+      galleryStatusPill(this, "24h: ${fluentTimeFormat(state.pickerTime, true)}")
+    }
+  }
+}
+
+// Card 3: Standalone CalendarView
+private fun pickersCalendarViewCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codePickersCalendarView =
+    "val innerWidth = f32Max(200.0f32, availableWidth())\nval initialDay = fluentDateToSerial(FluentDate(2026i32, 6i32, 15i32))\nval date = fluentDateFromSerial(rememberI32(\"pk.cal.day\", initialDay))\nwrap(Style(id = \"pk.cal.wrap\", gap = 20.0f32, rowGap = 12.0f32, width = innerWidth)) {\n  val nextCalendarDate = fluentCalendarView(\"pk.calview\", date, width = f32Min(innerWidth, 294.0f32))\n  column(Style(id = \"pk.cal.info\", gap = 8.0f32, width = f32Min(innerWidth, 240.0f32))) {\n    fluentTextBlock(\"pk.cal.sel.lbl\", \"Selected date\", FluentTypeRamp.BodyStrong)\n    fluentTextBlock(\"pk.cal.sel\", fluentDateFormat(nextCalendarDate))\n    fluentTextBlock(\"pk.cal.iso\", \"ISO: \${fluentDateFormatIso(nextCalendarDate)}\")\n  }\n  saveI32(\"pk.cal.day\", fluentDateToSerial(nextCalendarDate))\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "pickers-calendar-view",
+    "CalendarView",
+    "Standalone calendar with clickable Month, Year, and Decade drill-out navigation.",
+    codePickersCalendarView,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val calendarWidth = f32Min(innerWidth, 294.0f32)
+    wrap(Style(id = "pk.cal.wrap", gap = 20.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      val nextCalendarDate = fluentCalendarView(
+        "pk.calview",
+        state.pickerCalendarDate,
+        width = calendarWidth,
+        testId = "picker-calendar-view"
+      )
+      if (nextCalendarDate != state.pickerCalendarDate) {
+        state = state.copy(pickerCalendarDate = nextCalendarDate)
+      }
+
+      column(Style(id = "pk.cal.info", gap = 8.0f32, width = f32Min(innerWidth, 240.0f32))) {
+        fluentTextBlock("pk.cal.sel.lbl", "Selected date", FluentTypeRamp.BodyStrong)
+        galleryStatusPill(this, fluentDateFormat(state.pickerCalendarDate))
+        galleryStatusPill(this, "ISO: ${fluentDateFormatIso(state.pickerCalendarDate)}")
+      }
+    }
+  }
+}
+
+// Card 4: Full ColorPicker
+private fun pickersColorCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codePickersColor =
+    "column(Style(id = \"pk.cp.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  var alphaEnabled = rememberBool(\"pk.cp.alpha.val\", false)\n  var rgba = rememberI32(\"pk.cp.rgba\", 0x0078_d4ffu32.truncI32()).truncU32()\n  fluentCheckBox(\"pk.cp.alpha\", \"Enable alpha channel\", alphaEnabled)\n  wrap(Style(id = \"pk.cp.wrap\", gap = 20.0f32, rowGap = 12.0f32, width = innerWidth)) {\n    rgba = fluentColorPicker(\n      \"pk.cp\",\n      rgba,\n      isAlphaEnabled = alphaEnabled,\n      showHex = true,\n      showChannels = true,\n      showSwatches = true,\n      width = f32Min(innerWidth, 296.0f32)\n    )\n    val r = (rgba >> 24u32) & 0xffu32\n    val g = (rgba >> 16u32) & 0xffu32\n    val b = (rgba >> 8u32) & 0xffu32\n    val a = rgba & 0xffu32\n    column(Style(id = \"pk.cp.info\", gap = 10.0f32, width = f32Min(innerWidth, 220.0f32))) {\n      fluentTextBlock(\"pk.cp.prev.lbl\", \"Selected colour\", FluentTypeRamp.BodyStrong)\n      box(\"pk.cp.swatch\", Style(width = 72.0f32, height = 72.0f32, bg = rgba,\n        border = colors.controlStrokeDefault, borderWidth = 1.0f32,\n        radius = FLUENT_RADIUS_CARD)) {}\n      fluentTextBlock(\"pk.cp.hex\", \"Hex: \${fluentRgba8ToHex(rgba, alphaEnabled)}\")\n      fluentTextBlock(\"pk.cp.rgba.txt\", \"RGBA: \${r}, \${g}, \${b}, \${a}\")\n    }\n  }\n  saveBool(\"pk.cp.alpha.val\", alphaEnabled)\n  saveI32(\"pk.cp.rgba\", rgba.truncI32())\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "pickers-color",
+    "ColorPicker",
+    "HSV spectrum, hue and optional alpha sliders, Fluent swatches, Hex editor, and RGBA steppers.",
+    codePickersColor,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    val colorPickerWidth = f32Min(innerWidth, 296.0f32)
+
+    var alphaEnabled = state.pickerAlphaEnabled
+    val _ = fluentCheckBox(
+      "pk.cp.alpha",
+      "Enable alpha channel",
+      alphaEnabled,
+      testId = "picker-color-alpha"
+    )
+    if (alphaEnabled != state.pickerAlphaEnabled) {
+      state = state.copy(pickerAlphaEnabled = alphaEnabled)
+    }
+
+    wrap(Style(id = "pk.cp.wrap", gap = 20.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      val nextRgba = fluentColorPicker(
+        "pk.cp",
+        state.pickerColorRgba8,
+        isAlphaEnabled = state.pickerAlphaEnabled,
+        showHex = true,
+        showChannels = true,
+        showSwatches = true,
+        width = colorPickerWidth,
+        testId = "picker-color"
+      )
+      if (nextRgba != state.pickerColorRgba8) {
+        state = state.copy(pickerColorRgba8 = nextRgba)
+      }
+
+      val currentRgba = state.pickerColorRgba8
+      val redChannel = (currentRgba >> 24u32) & 0xffu32
+      val greenChannel = (currentRgba >> 16u32) & 0xffu32
+      val blueChannel = (currentRgba >> 8u32) & 0xffu32
+      val alphaChannel = currentRgba & 0xffu32
+      val hexText = fluentRgba8ToHex(currentRgba, state.pickerAlphaEnabled)
+
+      column(Style(id = "pk.cp.info", gap = 10.0f32, width = f32Min(innerWidth, 220.0f32))) {
+        fluentTextBlock("pk.cp.prev.lbl", "Selected colour", FluentTypeRamp.BodyStrong)
+        box(
+          "pk.cp.swatch",
+          Style(
+            width = 72.0f32,
+            height = 72.0f32,
+            bg = currentRgba,
+            border = colors.controlStrokeDefault,
+            borderWidth = 1.0f32,
+            radius = FLUENT_RADIUS_CARD
+          )
+        ) {}
+        galleryStatusPill(this, "Hex: ${hexText}")
+        galleryStatusPill(
+          this,
+          "RGBA: ${redChannel}, ${greenChannel}, ${blueChannel}, ${alphaChannel}"
+        )
+      }
+    }
+  }
+}

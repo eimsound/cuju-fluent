@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: slider card titles, descriptions, tick-mark notes, and labels are adapted from
+// `SliderPage` in `samples/Gallery/Gallery/Pages/BasicInput/SliderPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Slider page.
+
+private fun biFormatOneDecimal(value: F32): String {
+  if (!f32IsFinite(value)) { return "0.0" }
+  val negative = value < 0.0f32
+  val tenths = f32Round(value.abs() * 10.0f32).truncI32()
+  val whole = tenths / 10i32
+  val fraction = tenths % 10i32
+  if (negative && tenths > 0i32) {
+    "-${whole}.${fraction}"
+  } else {
+    "${whole}.${fraction}"
+  }
+}
+
+/// A label beside a slider in steps of 10, with its tick marks at `placement`.
+private fun sliderLabelledSteps(
+  ui: &mut Ui,
+  id: String,
+  label: String,
+  value: &mut F32,
+  labelWidth: F32,
+  sliderWidth: F32,
+  placement: FluentTickPlacement
+) {
+  val name = "Ticks: ${label}"
+  ui.row(Style(id = "${id}.row", gap = 12.0f32, align = Align.Center)) {
+    row(Style(id = "${id}.lbl", width = labelWidth)) {
+      fluentTextBlock("${id}.lbl.t", label)
+    }
+    val _ = fluentSlider(
+      id.share(),
+      value,
+      0.0f32,
+      100.0f32,
+      10.0f32,
+      width = sliderWidth,
+      testId = id,
+      tickFrequency = 10.0f32,
+      tickPlacement = placement,
+      label = name
+    )
+  }
+}
+
+internal fun renderSliderPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+
+  sliderBasicCard(ui, state)
+  sliderStepsCard(ui, state)
+  sliderVerticalCard(ui, state)
+  sliderDisabledCard(ui, state)
+  sliderTemperatureCard(ui, state)
+}
+
+// Card 1: A slider bound to a value
+private fun sliderBasicCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeSliderBasic =
+    "row(Style(id = \"sld.vol.row\", gap = 16.0f32, align = Align.Center)) {\n  var volume = rememberF32(\"sld.vol.val\", 50.0f32)\n  fluentSlider(\"sld.vol\", volume, 0.0f32, 100.0f32, 1.0f32, width = 300.0f32)\n  fluentTextBlock(\"sld.vol.value\", \"\${f32Round(volume).truncI32()}\", width = 40.0f32)\n  saveF32(\"sld.vol.val\", volume)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "slider-basic",
+    "A slider bound to a value",
+    "",
+    codeSliderBasic,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val sliderWidth = f32Min(f32Max(120.0f32, innerWidth - 56.0f32), 300.0f32)
+    var volume = state.sliderVolume
+    row(Style(id = "sld.vol.row", gap = 16.0f32, align = Align.Center)) {
+      val _ = fluentSlider(
+        "sld.vol",
+        volume,
+        0.0f32,
+        100.0f32,
+        1.0f32,
+        width = sliderWidth,
+        testId = "slider-volume",
+        label = "Volume"
+      )
+      fluentTextBlock(
+        "sld.vol.value",
+        "${f32Round(volume).truncI32()}",
+        width = 40.0f32,
+        testId = "slider-volume-value"
+      )
+    }
+    if (volume != state.sliderVolume) {
+      state = state.copy(sliderVolume = volume)
+    }
+  }
+}
+
+// Card 2: Steps and tick marks (step 10)
+private fun sliderStepsCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeSliderStep =
+    "column(Style(id = \"sld.step.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val labelWidth = f32Max(76.0f32, measureText(\"Outside\", 14.0f32).width + 8.0f32)\n  val sliderWidth = f32Min(f32Max(120.0f32, innerWidth - labelWidth - 12.0f32), 300.0f32)\n  var value = rememberF32(\"sld.step.val\", 40.0f32)\n  row(Style(id = \"inline.row\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"inline.lbl\", \"Inline\", width = labelWidth)\n    fluentSlider(\"inline\", value, 0.0f32, 100.0f32, 10.0f32,\n      width = sliderWidth, tickFrequency = 10.0f32)\n  }\n  row(Style(id = \"before.row\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"before.lbl\", \"Before\", width = labelWidth)\n    fluentSlider(\"before\", value, 0.0f32, 100.0f32, 10.0f32,\n      width = sliderWidth, tickFrequency = 10.0f32, tickPlacement = FluentTickPlacement.Before)\n  }\n  row(Style(id = \"after.row\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"after.lbl\", \"After\", width = labelWidth)\n    fluentSlider(\"after\", value, 0.0f32, 100.0f32, 10.0f32,\n      width = sliderWidth, tickFrequency = 10.0f32, tickPlacement = FluentTickPlacement.After)\n  }\n  row(Style(id = \"outside.row\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"outside.lbl\", \"Outside\", width = labelWidth)\n    fluentSlider(\"outside\", value, 0.0f32, 100.0f32, 10.0f32,\n      width = sliderWidth, tickFrequency = 10.0f32, tickPlacement = FluentTickPlacement.Outside)\n  }\n  fluentTextBlock(\"sld.step.value\", \"Value: \${f32Round(value).truncI32()}\")\n  saveF32(\"sld.step.val\", value)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "slider-steps",
+    "Steps and tick marks",
+    "Snaps to multiples of 10; the tick marks in each placement.",
+    codeSliderStep,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val bodyFontSize =
+      fluentTypographyStyle(FluentTypeRamp.Body, readFluentTheme().compactDensity).fontSize
+    val labelWidth = f32Max(76.0f32, measureText("Outside", bodyFontSize).width + 8.0f32)
+    val sliderWidth = f32Min(f32Max(120.0f32, innerWidth - labelWidth - 12.0f32), 300.0f32)
+    var stepValue = state.sliderStep
+    column(Style(id = "sld.step.col", gap = 8.0f32, width = innerWidth)) {
+      sliderLabelledSteps(
+        this,
+        "slider-step-inline",
+        "Inline",
+        stepValue,
+        labelWidth,
+        sliderWidth,
+        FluentTickPlacement.Inline
+      )
+      sliderLabelledSteps(
+        this,
+        "slider-step-before",
+        "Before",
+        stepValue,
+        labelWidth,
+        sliderWidth,
+        FluentTickPlacement.Before
+      )
+      sliderLabelledSteps(
+        this,
+        "slider-step-after",
+        "After",
+        stepValue,
+        labelWidth,
+        sliderWidth,
+        FluentTickPlacement.After
+      )
+      sliderLabelledSteps(
+        this,
+        "slider-step-outside",
+        "Outside",
+        stepValue,
+        labelWidth,
+        sliderWidth,
+        FluentTickPlacement.Outside
+      )
+      fluentTextBlock(
+        "sld.step.value",
+        "Value: ${f32Round(stepValue).truncI32()}",
+        testId = "slider-step-value"
+      )
+    }
+    if (stepValue != state.sliderStep) {
+      state = state.copy(sliderStep = stepValue)
+    }
+  }
+}
+
+// Card 3: Vertical and reversed sliders on one value
+private fun sliderVerticalCard(ui: &mut Ui, state: &GalleryState) {
+  val codeSliderVertical =
+    "val innerWidth = f32Max(200.0f32, availableWidth())\nvar level = rememberF32(\"sld.level\", 30.0f32)\nwrap(Style(id = \"sld.vert.row\", gap = 24.0f32, rowGap = 12.0f32,\n  width = innerWidth, align = Align.Center)) {\n  fluentSlider(\"up\", level, height = 160.0f32, vertical = true,\n    tickFrequency = 25.0f32, tickPlacement = FluentTickPlacement.Outside)\n  fluentSlider(\"down\", level, height = 160.0f32, vertical = true,\n    reversed = true)\n  fluentSlider(\"back\", level, width = f32Min(innerWidth, 200.0f32), reversed = true)\n  fluentTextBlock(\"level\", \"\${f32Round(level).truncI32()}\", width = 40.0f32)\n}\nsaveF32(\"sld.level\", level)"
+  galleryExampleCardWithCode(
+    ui,
+    "slider-vertical",
+    "Vertical and reversed sliders",
+    "All three set the same value. A vertical slider grows upwards; a reversed one grows the other way.",
+    codeSliderVertical,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    var level = rememberF32("sld.level", 30.0f32)
+    wrap(
+      Style(
+        id = "sld.vert.row",
+        gap = 24.0f32,
+        rowGap = 12.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      {
+        val _ = fluentSlider(
+          "sld.up",
+          level,
+          height = 160.0f32,
+          testId = "slider-vertical-up",
+          vertical = true,
+          tickFrequency = 25.0f32,
+          tickPlacement = FluentTickPlacement.Outside,
+          label = "Level, upwards"
+        )
+      }
+      {
+        val _ = fluentSlider(
+          "sld.down",
+          level,
+          height = 160.0f32,
+          testId = "slider-vertical-down",
+          vertical = true,
+          reversed = true,
+          label = "Level, downwards"
+        )
+      }
+      {
+        val _ = fluentSlider(
+          "sld.rev",
+          level,
+          width = f32Min(innerWidth, 200.0f32),
+          testId = "slider-reversed",
+          reversed = true,
+          label = "Level, reversed"
+        )
+      }
+      fluentTextBlock(
+        "sld.level.value",
+        "${f32Round(level).truncI32()}",
+        width = 40.0f32,
+        testId = "slider-level-value"
+      )
+    }
+    saveF32("sld.level", level)
+  }
+}
+
+// Card 4: Disabled
+private fun sliderDisabledCard(ui: &mut Ui, state: &GalleryState) {
+  val codeSliderDisabled =
+    "row(Style(id = \"sld.dis.row\")) {\n  var locked = 60.0f32\n  fluentSlider(\"sld.dis\", locked, 0.0f32, 100.0f32, 1.0f32,\n    enabled = false, width = 300.0f32)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "slider-disabled",
+    "Disabled",
+    "",
+    codeSliderDisabled,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    var disabledValue = 60.0f32
+    val _ = fluentSlider(
+      "sld.dis",
+      disabledValue,
+      0.0f32,
+      100.0f32,
+      1.0f32,
+      enabled = false,
+      width = f32Min(innerWidth, 300.0f32),
+      testId = "slider-disabled",
+      label = "Locked"
+    )
+  }
+}
+
+// Card 5: Temperature range (-20..40)
+private fun sliderTemperatureCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeSliderTemperature =
+    "column(Style(id = \"sld.temp.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var temperature = rememberF32(\"sld.temp.v\", 20.0f32)\n  fluentTextBlock(\"sld.temp.lbl\", \"Target temperature\", FluentTypeRamp.BodyStrong)\n  wrap(Style(id = \"sld.temp.row\", gap = 12.0f32, rowGap = 8.0f32,\n    width = innerWidth, align = Align.Center)) {\n    fluentSlider(\"sld.temp\", temperature, -20.0f32, 40.0f32, 0.5f32,\n      width = f32Min(innerWidth, 340.0f32))\n    val tenths = f32Round(temperature.abs() * 10.0f32).truncI32()\n    val sign = if (temperature < 0.0f32 && tenths > 0i32) { \"-\" } else { \"\" }\n    fluentTextBlock(\"sld.temp.val\", \"\${sign}\${tenths / 10i32}.\${tenths % 10i32} °C\")\n  }\n  saveF32(\"sld.temp.v\", temperature)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "slider-temp",
+    "Temperature range",
+    "From -20 °C to 40 °C in steps of 0.5 °C.",
+    codeSliderTemperature,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val sliderWidth = f32Min(innerWidth, 340.0f32)
+    var temperature = state.sliderTemperature
+
+    fluentTextBlock(
+      "sld.temp.lbl",
+      "Target temperature",
+      FluentTypeRamp.BodyStrong
+    )
+    wrap(
+      Style(
+        id = "sld.temp.row",
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      val _ = fluentSlider(
+        "sld.temp",
+        temperature,
+        -20.0f32,
+        40.0f32,
+        0.5f32,
+        width = sliderWidth,
+        testId = "slider-temp",
+        label = "Target temperature"
+      )
+      galleryStatusPill(this, "${biFormatOneDecimal(temperature)} °C")
+    }
+    if (temperature != state.sliderTemperature) {
+      state = state.copy(sliderTemperature = temperature)
+    }
+  }
+}

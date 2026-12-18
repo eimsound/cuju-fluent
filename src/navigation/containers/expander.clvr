@@ -1,0 +1,160 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.navigation.shared.*
+
+// WinUI 3 `Expander`.
+
+private fun ctExpanderPaintChevron(
+  ui: &mut Ui,
+  id: &String,
+  bounds: Rect,
+  height: F32,
+  state: InteractionState,
+  expanded: Bool,
+  colors: &FluentColors
+) {
+  val size = 32.0f32
+  val x =
+    if (ui.isRtl()) { bounds.x + 8.0f32 } else { bounds.x + bounds.width - size - 8.0f32 }
+  val box = fluentSnapRect(ui, Rect(x, bounds.y + (height - size) * 0.5f32, size, size))
+  val targetFill = navSubtleFill(colors, state, false)
+  val fill = ui.useAnimatedColor("${id}.chev.bg", targetFill, 83u32, EaseCurve.Linear)
+  if (fill != 0u32) {
+    val _ = ui.paintQuad(box, fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  fluentSystemIconPaintAt(
+    ui,
+    if (expanded) { fluentIconChevronUp12Regular() } else { fluentIconChevronDown12Regular() },
+    Rect(box.x + 10.0f32, box.y + 10.0f32, 12.0f32, 12.0f32),
+    colors.textPrimary
+  )
+}
+
+/// Clickable card header. Toggles `expanded`.
+private fun ctExpanderHeader(
+  ui: &mut Ui,
+  id: &String,
+  header: &String,
+  subtitle: &String,
+  expanded: &mut Bool,
+  totalWidth: F32,
+  heightOverride: F32,
+  compactOverride: Bool,
+  testId: &String,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val compact = theme.compactDensity || compactOverride
+  val hasSubtitle = subtitle.len > 0u64
+  val defaultHeight = if (hasSubtitle) { 64.0f32 } else { 48.0f32 }
+  val compactHeight = if (hasSubtitle) { 54.0f32 } else { 40.0f32 }
+  val height = fluentResolveHeight(heightOverride, defaultHeight, compactHeight, compact, 32.0f32)
+  val bounds = ui.allocRect(totalWidth, height)
+  val key = "${id}.header"
+  val spanStart = ui.beginSpan()
+  val nodeId = ui.childId(key)
+  val opened = ui.beginPaintNode(nodeId, bounds, fluentTestIdBytes(key, testId))
+
+  val click = ui.headlessClickable(key, bounds, false, A11yRole.Button, header.share())
+  val arenaIndex = if (ui.hasNode(click.nodeId)) { ui.lastArenaIndex() } else { NODE_NONE }
+  if (click.clicked) {
+    expanded = !expanded
+  }
+  ctApplyExpandAction(ui, click.nodeId, expanded)
+  ctPushExpanderA11y(ui, click.nodeId, bounds, header, expanded, true)
+
+  val targetBackground = navCardInteractiveFill(colors, click.state)
+  val background = ui.useAnimatedColor("${id}.hdr.bg", targetBackground, 83u32, EaseCurve.Linear)
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val _ =
+    ui.paintQuad(bounds, background, colors.cardStrokeDefault, borderWidth, FLUENT_RADIUS_CONTROL)
+  ctExpanderPaintChevron(ui, id, bounds, height, click.state, expanded, colors)
+  val text = CtCardText(
+    iconSpace = 0.0f32,
+    stackHeight = 36.0f32,
+    descriptionOffset = 22.0f32,
+    titleColor = colors.textPrimary,
+    descriptionColor = colors.textSecondary,
+    trailingSpace = 36.0f32
+  )
+  ctPaintCardText(ui, bounds, height, header, subtitle, text, compact)
+  if (ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+
+  if (opened) { ui.endPaintNode() }
+  val span = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  if (arenaIndex != NODE_NONE) {
+    ui.recordChildMeta(arenaIndex, span)
+  }
+}
+
+/// Content card revealed below the header.
+private fun ctExpanderBody(
+  ui: &mut Ui,
+  id: &String,
+  expanded: Bool,
+  totalWidth: F32,
+  theme: &FluentTheme,
+  content: once(&mut Ui).() -> Unit
+) {
+  val presence = ui.useAnimatedPresence("${id}.presence", expanded, 200u32, 167u32)
+  val heightSlot = widgetIdMixU64(ui.childId(id), FL_SALT_EXPANDER_HEIGHT)
+  val measuredHeight = ui.rememberF32ById(heightSlot, 0.0f32)
+  if (!presence.visible) { return }
+  val style = Style(
+    pad = 16.0f32,
+    gap = 8.0f32,
+    width = totalWidth,
+    height = ctRevealHeight(presence.progress, measuredHeight),
+    bg = theme.colors.cardBackgroundSecondary,
+    border = theme.colors.cardStrokeDefault,
+    borderWidth = fluentStrokeWidth(theme.highContrast),
+    radius = FLUENT_RADIUS_CONTROL,
+    clip = true
+  )
+  val contentNodeId = ui.childId("${id}.content")
+  ui.box("${id}.content", style, content)
+  ctSaveRevealHeight(ui, contentNodeId, presence.progress, measuredHeight, heightSlot)
+}
+
+impl Ui {
+  /// WinUI 3 `Expander`: card header with chevron toggle + collapsible content card,
+  /// keyboard/pointer activation, RTL mirroring, and A11y expanded/collapsed semantics.
+  fun fluentExpander(
+    &mut this,
+    id: String,
+    header: String,
+    expanded: &mut Bool,
+    subtitle: String = "",
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    content: once(&mut Ui).() -> Unit
+  ) {
+    val theme = readFluentTheme()
+    val totalWidth = fluentResolveWidth(width, minWidth, f32Max(160.0f32, availableWidth()))
+    val wrapper =
+      fluentBeginVerticalWrapper(this, id, totalWidth, if (expanded) { 1u64 } else { 0u64 })
+    ctExpanderHeader(
+      this,
+      id,
+      header,
+      subtitle,
+      expanded,
+      totalWidth,
+      height,
+      compact,
+      testId,
+      theme
+    )
+    ctExpanderBody(this, id, expanded, totalWidth, theme, content)
+    fluentEndVerticalWrapper(this, wrapper, header)
+  }
+}

@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: the 17-point chart series (`PATHS_CHART_POINTS`, `pathsChartValue`,
+// `pathsChartPoints`, `pathsChartArea`, `pathsChartCanvas`, `pathsChartLabels`, `pathsChartCard`)
+// is ported from `PathsPage.Chart` (`ValueAt`, `Draw`, `Build`) in
+// `samples/Gallery/Gallery/Pages/Media/PathsPage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (translated from C# to Clever by
+// the cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+
+// Vector paths page: the chart card.
+
+private const PATHS_CHART_POINTS: U32 = 17u32
+
+private const PATHS_CHART_HEIGHT: F32 = 144.0f32
+
+private const PATHS_CHART_INSET: F32 = 8.0f32
+
+private const PATHS_CHART_LABEL_WIDTH: F32 = 32.0f32
+
+private fun pathsChartValue(index: U32, phase: F32): F32 {
+  val x = (index.toF64() + phase.toF64()) * 0.6f64
+  (0.5f64 + 0.35f64 * x.sin() + 0.1f64 * (index.toF64() * 1.7f64).cos()).toF32()
+}
+
+// The series in canvas coordinates, starting at the reading edge.
+private fun pathsChartPoints(width: F32, phase: F32, rtl: Bool): Buf<Point> {
+  var points = Buf<Point>()
+  val span = width - PATHS_CHART_INSET * 2.0f32
+  for (i in 0u32 until PATHS_CHART_POINTS) {
+    val along = span * i.toF32() / (PATHS_CHART_POINTS - 1u32).toF32()
+    val x = PATHS_CHART_INSET + if (rtl) { span - along } else { along }
+    points.push(
+      Point(x, PATHS_CHART_INSET + PATHS_CHART_HEIGHT * (1.0f32 - pathsChartValue(i, phase)))
+    )
+  }
+  points
+}
+
+private fun pathsChartArea(points: &Buf<Point>): String {
+  val bottom = pathsNum(PATHS_CHART_INSET + PATHS_CHART_HEIGHT)
+  var pathData = "M${pathsNum(points[0u64].x)} ${bottom}"
+  for (point in points) {
+    pathData = "${pathData} L${pathsNum(point.x)} ${pathsNum(point.y)}"
+  }
+  "${pathData} L${pathsNum(points[points.len - 1u64].x)} ${bottom} Z"
+}
+
+private fun pathsChartCanvas(ui: &mut Ui, width: F32, phase: F32) {
+  val colors = ui.readFluentTheme().colors
+  val points = pathsChartPoints(width, phase, ui.isRtl())
+  val height = PATHS_CHART_HEIGHT + PATHS_CHART_INSET * 2.0f32
+  ui.customCanvas(
+    "pa.chart.canvas",
+    width,
+    height,
+    alternativeText = "A line chart of made-up numbers"
+  ) {
+    for (line in 0u32 until 5u32) {
+      val y = PATHS_CHART_INSET + PATHS_CHART_HEIGHT * line.toF32() / 4.0f32
+      fillRect(0.0f32, y, width, 1.0f32, colors.controlStrokeDefault)
+    }
+    drawPath(0u32, pathsChartArea(points), rgbaWithAlpha(colors.accentFillDefault, 41u8))
+    for (i in 1u64 until points.len) {
+      val startPoint = points[i - 1u64]
+      val endPoint = points[i]
+      drawLine(startPoint.x, startPoint.y, endPoint.x, endPoint.y, colors.accentFillDefault, 2.0f32)
+    }
+    for (i in 0u64 until points.len) {
+      if (i % 4u64 == 0u64) {
+        fillCircle(points[i].x, points[i].y, 3.5f32, colors.accentFillDefault)
+      }
+    }
+  }
+}
+
+// One label beside each grid line.
+private fun pathsChartLabels(ui: &mut Ui) {
+  ui.column(
+    Style(id = "pa.chart.labels", gap = 20.0f32, width = PATHS_CHART_LABEL_WIDTH, align = Align.End)
+  ) {
+    for (line in 0u32 until 5u32) {
+      fluentTextBlock(
+        "pa.chart.l${line}",
+        "${100u32 - line * 25u32}",
+        FluentTypeRamp.Caption,
+        true,
+        height = 16.0f32
+      )
+    }
+  }
+}
+
+internal fun pathsChartCard(ui: &mut Ui, showCode: Bool, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"pa.chart.root\", gap = 12.0f32)) {\n  val colors = readFluentColors()\n  val availableWidthValue = availableWidth()\n  var phase = rememberF32(\"pa.chart.phase\", 0.0f32)\n  val chartWidth = f32Max(80.0f32, availableWidthValue - 41.0f32)\n  val chartHeight = 144.0f32\n  val inset = 8.0f32\n  var points = Buf<Point>()\n  val span = chartWidth - inset * 2.0f32\n  for (i in 0u32 until 17u32) {\n    val value = (0.5f64 + 0.35f64 * ((i.toF64() + phase.toF64()) * 0.6f64).sin() +\n      0.1f64 * (i.toF64() * 1.7f64).cos()).toF32()\n    points.push(Point(inset + span * i.toF32() / 16.0f32, inset + chartHeight * (1.0f32 - value)))\n  }\n  val bottom = f32Round(inset + chartHeight).truncI32()\n  var area = \"M\${f32Round(points[0u64].x).truncI32()} \${bottom}\"\n  for (i in 0u64 until points.len) {\n    area = \"\${area} L\${f32Round(points[i].x).truncI32()} \${f32Round(points[i].y).truncI32()}\"\n  }\n  area = \"\${area} L\${f32Round(points[points.len - 1u64].x).truncI32()} \${bottom} Z\"\n  row(Style(id = \"pa.chart.row\", gap = 8.0f32)) {\n    column(Style(id = \"pa.labels\", gap = 20.0f32, width = 32.0f32, align = Align.End)) {\n      for (line in 0u32 until 5u32) {\n        fluentTextBlock(\"l.\${line}\", \"\${100u32 - line * 25u32}\", FluentTypeRamp.Caption, true, height = 16.0f32)\n      }\n    }\n    customCanvas(\"chart\", chartWidth, chartHeight + inset * 2.0f32, alternativeText = \"A line chart of made-up numbers\") {\n      for (line in 0u32 until 5u32) {\n        val y = inset + chartHeight * line.toF32() / 4.0f32\n        fillRect(0.0f32, y, chartWidth, 1.0f32, colors.controlStrokeDefault)\n      }\n      drawPath(0u32, area, rgbaWithAlpha(colors.accentFillDefault, 41u8))\n      for (i in 1u64 until points.len) {\n        drawLine(points[i - 1u64].x, points[i - 1u64].y, points[i].x, points[i].y,\n          colors.accentFillDefault, 2.0f32)\n      }\n      for (i in 0u64 until points.len) {\n        if (i % 4u64 == 0u64) {\n          fillCircle(points[i].x, points[i].y, 3.5f32, colors.accentFillDefault)\n        }\n      }\n    }\n  }\n  val _ = fluentSlider(\"phase\", phase, 0.0f32, 10.0f32, 0.1f32, width = f32Min(320.0f32, availableWidthValue))\n  saveF32(\"pa.chart.phase\", phase)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "paths-chart",
+    "A chart",
+    "fillRect draws the grid, drawPath the area, drawLine the line and fillCircle the dots, in the colours of the theme. Drag the slider to change the numbers.",
+    code,
+    showCode
+  ) {
+    var phase = rememberF32("pa.chart.phase", 0.0f32)
+    column(Style(id = "pa.chart", gap = 12.0f32, width = innerWidth)) {
+      row(Style(id = "pa.chart.row", gap = 8.0f32)) {
+        pathsChartLabels(this)
+        pathsChartCanvas(
+          this,
+          f32Max(80.0f32, innerWidth - PATHS_CHART_LABEL_WIDTH - 9.0f32),
+          phase
+        )
+      }
+      val _ = fluentSlider(
+        "pa.chart.slider",
+        phase,
+        0.0f32,
+        10.0f32,
+        0.1f32,
+        width = f32Min(320.0f32, innerWidth),
+        testId = "paths-chart-phase"
+      )
+    }
+    saveF32("pa.chart.phase", phase)
+  }
+}

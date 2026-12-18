@@ -1,0 +1,152 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+
+// Node scope, wrapped text and action button shared by InfoBar, Toast and ToolTip.
+
+/// Pushes the arena and alert / status accessibility node. Close with `fluentCloseInlineNode`.
+internal fun fbEnterMessage(
+  ui: &mut Ui,
+  nodeId: U64,
+  title: &String,
+  message: &String,
+  severity: FluentSeverity,
+  appearanceKey: U64,
+  bounds: Rect,
+  paintOpened: Bool,
+  extraFlags: U32 = 0u32
+): FluentNodeScope {
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Box,
+    NODE_FLAG_VISIBLE | extraFlags,
+    nodeId,
+    appearanceKey,
+    bounds,
+    NODE_NONE
+  )
+  val role = if (severity == FluentSeverity.Error) { A11yRole.Alert } else { A11yRole.Status }
+  val hasTitle = title.len > 0u64
+  val name = if (hasTitle) { title.share() } else { message.share() }
+  val value = if (hasTitle) { message.share() } else { "" }
+  ui.pushA11yNode(nodeId, role, 0u32, bounds, name, value)
+  fluentEnterNodeScope(ui, nodeId, arenaIndex, bounds, paintOpened)
+}
+
+/// Left edge of something `width` wide that starts `offset` after the leading edge of `bounds`.
+internal fun fbLeadingX(ui: &Ui, bounds: Rect, offset: F32, width: F32): F32 =
+  if (ui.isRtl()) { bounds.x + bounds.width - offset - width } else { bounds.x + offset }
+
+/// Text broken into lines, with the style they are painted in.
+internal data FbLines(
+  val lines: Buf<String>,
+  val fontSize: F32,
+  val lineHeight: F32,
+  val bold: Bool
+)
+
+/// Lines of `text` that fit `maxWidth`; none for an empty text.
+internal fun fbWrap(
+  ui: &Ui,
+  text: &String,
+  maxWidth: F32,
+  ramp: FluentTypeRamp,
+  compact: Bool
+): FbLines {
+  val typography = fluentTypographyStyle(ramp, compact)
+  val bold = typography.fontWeight >= 600u32
+  val lines = if (text.len == 0u64) {
+    Buf<String>()
+  } else {
+    fluentWrapLines(
+      text,
+      f32Max(1.0f32, maxWidth),
+      ui.scaledFontSize(typography.fontSize),
+      ui.textFace(bold)
+    )
+  }
+  FbLines(lines, typography.fontSize, typography.lineHeight * ui.fontScale(), bold)
+}
+
+internal fun fbLinesHeight(text: &FbLines): F32 = text.lineHeight * text.lines.len.toF32()
+
+internal fun fbLinesWidth(ui: &Ui, text: &FbLines): F32 {
+  var maxLineWidth = 0.0f32
+  val lines = text.lines.share()
+  for (line in lines) {
+    maxLineWidth =
+      f32Max(maxLineWidth, ui.measureText(line, text.fontSize, bold = text.bold).width)
+  }
+  maxLineWidth
+}
+
+/// Paints the lines from `y` down, starting `offset` after the leading edge of `bounds`.
+internal fun fbPaintLines(
+  ui: &mut Ui,
+  text: &FbLines,
+  bounds: Rect,
+  offset: F32,
+  y: F32,
+  color: U32
+) {
+  if (color == 0u32) { return }
+  var lineY = y + (text.lineHeight - ui.scaledFontSize(text.fontSize)) * 0.5f32
+  val lines = text.lines.share()
+  for (line in lines) {
+    val lineWidth = ui.measureText(line, text.fontSize, bold = text.bold).width
+    val x = fbLeadingX(ui, bounds, offset, lineWidth)
+    ui.paintText(x, lineY, line, text.fontSize, color, text.bold)
+    lineY = lineY + text.lineHeight
+  }
+}
+
+/// Size of the action button of a message; zero without a label.
+internal fun fbActionSize(ui: &Ui, label: &String, compact: Bool, theme: &FluentTheme): Size {
+  if (label.len == 0u64) { return Size(0.0f32, 0.0f32) }
+  val measurement = flBtnMeasure(ui, label, FlBtnProps(compact = compact), theme)
+  Size(f32Max(64.0f32, measurement.contentWidth), measurement.height)
+}
+
+internal fun fbScaleAlphaRgba8(rgba: U32, factor: F32): U32 = flScaleAlphaRgba8(rgba, factor)
+
+/// Standard button in `bounds`, faded by `opacity`. Returns `true` on click.
+internal fun fbActionButton(
+  ui: &mut Ui,
+  id: String,
+  label: &String,
+  parentArenaIndex: U32,
+  bounds: Rect,
+  compact: Bool,
+  opacity: F32 = 1.0f32
+): Bool {
+  val theme = ui.readFluentTheme()
+  val properties = FlBtnProps(compact = compact)
+  val savedDepth = ui.pushArenaParent(parentArenaIndex, bounds)
+  val clickResult = ui.headlessClickable(id.share(), bounds, false, A11yRole.Button, label.share())
+  val target = flBtnClickTarget(ui, clickResult, bounds)
+  val face = flBtnResolveFace(ui, target, id, FluentButtonKind.Standard, properties, theme)
+  val visual = face.visual
+  val faded = face.copy(
+    visual =
+      visual.copy(
+        background = fbScaleAlphaRgba8(visual.background, opacity),
+        border = fbScaleAlphaRgba8(visual.border, opacity),
+        edgeStroke = fbScaleAlphaRgba8(visual.edgeStroke, opacity),
+        foreground = fbScaleAlphaRgba8(visual.foreground, opacity)
+      )
+  )
+  val shape = flBtnUniformShape(faded, false, 0u64)
+  flBtnPaintStandardSurface(
+    ui,
+    target,
+    label,
+    fluentTestIdBytes(id, ""),
+    faded,
+    shape,
+    theme.colors
+  )
+  ui.popArenaParent(savedDepth)
+  clickResult.clicked
+}

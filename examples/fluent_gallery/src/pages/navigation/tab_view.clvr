@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: fixed, keyed, and overflow tab-view card titles, descriptions, and sample tab
+// content are adapted from `TabViewPage` in
+// `samples/Gallery/Gallery/Pages/Navigation/TabViewPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// TabView page: fixed tabs, the application's document list and overflow.
+
+/// Title of a document tab; keys are the document ids.
+private fun navTabDocTitle(key: &String): String =
+  if (galleryStrEq(key, "1")) {
+    "Notes.txt"
+  } else if (galleryStrEq(key, "2")) {
+    "Plan.md"
+  } else if (galleryStrEq(key, "3")) {
+    "Budget.csv"
+  } else {
+    "Untitled ${key}"
+  }
+
+private fun navTabDefaultDocKeys(): Buf<String> {
+  var keys = Buf<String>()
+  keys.push("1")
+  keys.push("2")
+  keys.push("3")
+  keys
+}
+
+/// Page-local key lists are kept as `key,` runs in a bytes slot.
+private fun navTabKeysEncode(keys: &Buf<String>): Bytes {
+  var output = Bytes()
+  for (i in 0u64 until keys.len) {
+    val keyOption = keys.get(i)
+    if (keyOption != null) {
+      output.append(keyOption.utf8)
+      output.push(44u8)
+    }
+  }
+  output
+}
+
+private fun navTabKeysDecode(raw: &Bytes): Buf<String> {
+  var output = Buf<String>()
+  var current = Bytes()
+  for (i in 0u64 until raw.len) {
+    val byte = raw.get(i) ?: 0u8
+    if (byte == 44u8) {
+      output.push(String.fromUtf8(current) ?: "")
+      current = Bytes()
+    } else {
+      current.push(byte)
+    }
+  }
+  output
+}
+
+private fun navTabMonthName(month: U32): String =
+  if (month == 1u32) {
+    "January"
+  } else if (month == 2u32) {
+    "February"
+  } else if (month == 3u32) {
+    "March"
+  } else if (month == 4u32) {
+    "April"
+  } else if (month == 5u32) {
+    "May"
+  } else if (month == 6u32) {
+    "June"
+  } else if (month == 7u32) {
+    "July"
+  } else if (month == 8u32) {
+    "August"
+  } else if (month == 9u32) {
+    "September"
+  } else if (month == 10u32) {
+    "October"
+  } else if (month == 11u32) {
+    "November"
+  } else {
+    "December"
+  }
+
+private fun navBuildFixedTabLabels(): Buf<String> {
+  var labels = Buf<String>()
+  labels.push("General")
+  labels.push("Appearance")
+  labels.push("Advanced")
+  labels
+}
+
+private fun navTabFindKey(keys: &Buf<String>, key: &String): I32 {
+  for (i in 0u64 until keys.len) {
+    val keyOption = keys.get(i)
+    if (keyOption != null && galleryStrEq(keyOption, key)) {
+      return i.truncI32()
+    }
+  }
+  -1i32
+}
+
+private fun navTabMoveKey(keys: &Buf<String>, fromIndex: I32, toIndex: I32): Buf<String> {
+  val length = keys.len.truncI32()
+  if (
+    fromIndex < 0i32 || toIndex < 0i32 || fromIndex >= length || toIndex >= length ||
+      fromIndex == toIndex
+  ) {
+    return keys.share()
+  }
+  val movedKey = keys.get(fromIndex.truncU32().toU64()) ?: return keys.share()
+  var without = Buf<String>.withCapacity(keys.len)
+  val fromOffset = fromIndex.truncU32().toU64()
+  for (i in 0u64 until keys.len) {
+    if (i != fromOffset) {
+      val keyOption = keys.get(i)
+      if (keyOption != null) { without.push(keyOption) }
+    }
+  }
+  var output = Buf<String>.withCapacity(keys.len)
+  var inserted = false
+  for (i in 0u64 until without.len) {
+    if (i.truncI32() == toIndex) {
+      output.push(movedKey.share())
+      inserted = true
+    }
+    val keyOption = without.get(i)
+    if (keyOption != null) { output.push(keyOption) }
+  }
+  if (!inserted) {
+    output.push(movedKey)
+  }
+  output
+}
+
+private fun navTabRemoveKey(keys: &Buf<String>, targetKey: &String): Buf<String> {
+  var output = Buf<String>.withCapacity(keys.len)
+  for (i in 0u64 until keys.len) {
+    val keyOption = keys.get(i)
+    if (keyOption != null && !galleryStrEq(keyOption, targetKey)) {
+      output.push(keyOption)
+    }
+  }
+  output
+}
+
+internal fun renderTabViewPage(ui: &mut Ui, state: &mut GalleryState) {
+  val innerWidth = navInnerWidth(ui)
+
+  tabViewFixedCard(ui, state, innerWidth)
+  tabViewDocumentsCard(ui, state, innerWidth)
+  tabViewManyCard(ui, state, innerWidth)
+}
+
+private fun tabViewFixedCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val codeFixedTabs =
+    "column(Style(id = \"tab.fixed.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var labels = Buf<String>()\n  labels.push(\"General\")\n  labels.push(\"Appearance\")\n  labels.push(\"Advanced\")\n  var selected = rememberI32(\"tab.fix.sel\", 0i32).truncU32()\n  var darkMode = rememberBool(\"tab.fix.dark\", false)\n  val shown = selected\n  var closeIndex = -1i32\n  fluentTabView(\"tab.fixed.strip\", labels, selected, closeIndex, closable = false, width = width, height = 180.0f32) {\n    if (shown == 0u32) {\n      fluentTextBlock(\"tab.fix.g\", \"General settings go here.\", FluentTypeRamp.Body, wrap = true)\n    } else if (shown == 1u32) {\n      column(Style(id = \"tab.fix.a.col\", gap = 8.0f32)) {\n        fluentTextBlock(\"tab.fix.a.t\", \"Theme of the gallery\", FluentTypeRamp.Body, wrap = true)\n        { val _ = fluentRadioButton(\"tab.fix.a.light\", \"Light\", !darkMode) { darkMode = false } }\n        { val _ = fluentRadioButton(\"tab.fix.a.dark\", \"Dark\", darkMode) { darkMode = true } }\n      }\n    } else {\n      fluentTextBlock(\"tab.fix.v\", \"Nothing to see; this tab is only here to be selected.\", wrap = true)\n    }\n  }\n  saveI32(\"tab.fix.sel\", selected.truncI32())\n  saveBool(\"tab.fix.dark\", darkMode)\n  fluentTextBlock(\"tab.fixed.sel\", \"Selected tab: \${selected +% 1u32}\", FluentTypeRamp.Body)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "tabs-fixed",
+    "Tabs with a bound selection",
+    "On a tab, the arrows, Home and End select another one; with the focus anywhere in the tabs, Ctrl+Tab and Ctrl+Shift+Tab select the next and the previous one.",
+    codeFixedTabs,
+    state.showExampleCodeByDefault
+  ) {
+    var selected = if (state.tabActiveIndex < 3u32) { state.tabActiveIndex } else { 0u32 }
+    val fixedLabels = navBuildFixedTabLabels()
+    val shown = selected
+    var mode = state.themeMode
+    var ignoredCloseIndex = -1i32
+    fluentTabView(
+      "tab.fixed.strip",
+      fixedLabels,
+      selected,
+      ignoredCloseIndex,
+      closable = false,
+      width = innerWidth,
+      height = 180.0f32,
+      testId = "tabs-fixed-strip"
+    ) {
+      if (shown == 0u32) {
+        fluentTextBlock("tab.fix.g", "General settings go here.", FluentTypeRamp.Body, wrap = true)
+      } else if (shown == 1u32) {
+        column(Style(id = "tab.fix.a.col", gap = 8.0f32)) {
+          fluentTextBlock("tab.fix.a.t", "Theme of the gallery", FluentTypeRamp.Body, wrap = true)
+          {
+            val _ = fluentRadioButton("tab.fix.a.light", "Light", mode == FluentThemeMode.Light) {
+              mode = FluentThemeMode.Light
+            }
+          }
+          {
+            val _ = fluentRadioButton("tab.fix.a.dark", "Dark", mode == FluentThemeMode.Dark) {
+              mode = FluentThemeMode.Dark
+            }
+          }
+        }
+      } else {
+        fluentTextBlock(
+          "tab.fix.v",
+          "Nothing to see; this tab is only here to be selected.",
+          wrap = true
+        )
+      }
+    }
+    if (selected != state.tabActiveIndex || mode != state.themeMode) {
+      state = state.copy(tabActiveIndex = selected, themeMode = mode)
+    }
+    fluentTextBlock(
+      "tab.fixed.sel",
+      "Selected tab: ${selected +% 1u32}",
+      FluentTypeRamp.Body,
+      testId = "tabs-fixed-selected"
+    )
+  }
+}
+
+private fun tabViewDocumentsCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeDocumentTabs =
+    "column(Style(id = \"tab.docs.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var initialKeys = Bytes()\n  initialKeys.push(1u8)\n  initialKeys.push(2u8)\n  initialKeys.push(3u8)\n  var keys = rememberBytes(\"tab.docs.keys\", initialKeys)\n  var nextId = rememberI32(\"tab.docs.next\", 4i32)\n  var current = rememberI32(\"tab.docs.cur\", 1i32)\n  var currentFound = false\n  for (i in 0u64 until keys.len) {\n    if ((keys.get(i) ?: 0u8).toI32() == current) { currentFound = true }\n  }\n  if (!currentFound && keys.len > 0u64) { current = (keys.get(0u64) ?: 1u8).toI32() }\n  var items = Buf<FluentKeyedTabItem>()\n  for (i in 0u64 until keys.len) {\n    val key = keys.get(i) ?: 0u8\n    val title = if (key == 1u8) { \"Notes.txt\" } else if (key == 2u8) { \"Plan.md\" } else if (key == 3u8) { \"Budget.csv\" } else { \"Untitled \${key}\" }\n    items.push(FluentKeyedTabItem(key = \"\${key}\", title = title, canTearOut = false))\n  }\n  val hasDocument = keys.len > 0u64\n  val currentTitle = if (current == 1i32) { \"Notes.txt\" } else if (current == 2i32) { \"Plan.md\" } else if (current == 3i32) { \"Budget.csv\" } else { \"Untitled \${current}\" }\n  val textSlot = \"tab.docs.txt.\${current}\"\n  val defaultText = \"The text of \${currentTitle}.\"\n  var text = String.fromUtf8(rememberBytes(textSlot, defaultText.utf8)) ?: defaultText.share()\n  val result = fluentKeyedTabViewPanel(\n    \"tab.docs\", items, \"\${current}\",\n    width = width, showAddButton = true, canReorder = true, canTearOut = false\n  ) {\n    if (hasDocument) {\n      val _ = fluentTextArea(\"tab.docs.text.\${current}\", text, width = f32Max(120.0f32, availableWidth()), height = 100.0f32)\n    }\n  }\n  if (hasDocument) { saveBytes(textSlot, text.utf8) }\n  if (result.selectionChanged && result.selectedKey.len > 0u64) {\n    for (i in 0u64 until keys.len) {\n      val key = keys.get(i) ?: 0u8\n      if (result.selectedKey == \"\${key}\") { current = key.toI32() }\n    }\n  }\n  if (result.movedKey.len > 0u64 && result.moveFromIndex >= 0i32 && result.moveToIndex >= 0i32 && result.moveFromIndex != result.moveToIndex) {\n    val fromIndex = result.moveFromIndex.truncU32().toU64()\n    val toIndex = result.moveToIndex.truncU32().toU64()\n    if (fromIndex < keys.len && toIndex < keys.len) {\n      val moved = keys.get(fromIndex) ?: 0u8\n      var without = Bytes()\n      for (i in 0u64 until keys.len) {\n        if (i != fromIndex) { without.push(keys.get(i) ?: 0u8) }\n      }\n      var reordered = Bytes()\n      var inserted = false\n      for (i in 0u64 until without.len) {\n        if (i == toIndex) {\n          reordered.push(moved)\n          inserted = true\n        }\n        reordered.push(without.get(i) ?: 0u8)\n      }\n      if (!inserted) { reordered.push(moved) }\n      keys = reordered\n    }\n  }\n  if (result.closedKey.len > 0u64) {\n    var closedIndex = -1i32\n    var kept = Bytes()\n    for (i in 0u64 until keys.len) {\n      val key = keys.get(i) ?: 0u8\n      if (result.closedKey == \"\${key}\") {\n        closedIndex = i.truncI32()\n      } else {\n        kept.push(key)\n      }\n    }\n    keys = kept\n    if (result.closedKey == \"\${current}\") {\n      val nextIndex = if (closedIndex > 0i32) { (closedIndex -% 1i32).truncU32().toU64() } else { 0u64 }\n      current = if (keys.len > 0u64) { (keys.get(nextIndex) ?: 0u8).toI32() } else { 0i32 }\n    }\n  }\n  if (result.addClicked && nextId < 250i32) {\n    keys.push(nextId.truncU8())\n    current = nextId\n    nextId = nextId +% 1i32\n  }\n  saveBytes(\"tab.docs.keys\", keys)\n  saveI32(\"tab.docs.next\", nextId)\n  saveI32(\"tab.docs.cur\", current)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "tabs-keyed",
+    "Tabs from the application's list",
+    "The add button and the close buttons change the list, and dragging a tab along the strip moves it. On a tab, Ctrl+W, Ctrl+F4 and Delete close it.",
+    codeDocumentTabs,
+    state.showExampleCodeByDefault
+  ) {
+    val listSlot = navSlot(this, "tab.docs.list")
+    val nextSlot = navSlot(this, "tab.docs.next")
+    val currentSlot = navSlot(this, "tab.docs.cur")
+    val defaults = navTabKeysEncode(navTabDefaultDocKeys())
+    var documents = navTabKeysDecode(rememberBytesById(listSlot, defaults))
+    var nextId = rememberI32ById(nextSlot, 4i32)
+    var current = navRememberString(this, currentSlot, "1")
+    if (navTabFindKey(documents, current) < 0i32) {
+      current = documents.get(0u64) ?: ""
+    }
+
+    var items = Buf<FluentKeyedTabItem>.withCapacity(documents.len)
+    for (i in 0u64 until documents.len) {
+      val keyOption = documents.get(i)
+      if (keyOption != null) {
+        items.push(FluentKeyedTabItem(
+          key = keyOption.share(),
+          title = navTabDocTitle(keyOption),
+          canTearOut = false
+        ))
+      }
+    }
+    val shownTitle = navTabDocTitle(current)
+    val textSlot = navSlot(this, "tab.docs.text.${current}")
+    var text = navRememberString(this, textSlot, "The text of ${shownTitle}.")
+    val hasDocument = documents.len > 0u64
+    val result = fluentKeyedTabViewPanel(
+      "tab.docs",
+      items,
+      current.share(),
+      width = innerWidth,
+      showAddButton = true,
+      canReorder = true,
+      canTearOut = false,
+      testId = "tabs-keyed-strip"
+    ) {
+      if (hasDocument) {
+        val _ = fluentTextArea(
+          "tab.docs.text.${current}",
+          text,
+          width = f32Max(120.0f32, availableWidth()),
+          height = 100.0f32
+        )
+      }
+    }
+    if (hasDocument) {
+      navSaveString(this, textSlot, text)
+    }
+
+    if (result.selectionChanged && result.selectedKey.len > 0u64) {
+      current = result.selectedKey.share()
+    }
+    if (
+      result.movedKey.len > 0u64 && result.moveFromIndex >= 0i32 && result.moveToIndex >= 0i32 &&
+        result.moveFromIndex != result.moveToIndex
+    ) {
+      documents = navTabMoveKey(documents, result.moveFromIndex, result.moveToIndex)
+    }
+    if (result.closedKey.len > 0u64) {
+      val oldIndex = navTabFindKey(documents, result.closedKey)
+      documents = navTabRemoveKey(documents, result.closedKey)
+      if (galleryStrEq(current, result.closedKey)) {
+        val nextIndex = if (oldIndex > 0i32) { (oldIndex -% 1i32).truncU32().toU64() } else { 0u64 }
+        current = documents.get(nextIndex) ?: ""
+      }
+    }
+    if (result.addClicked && nextId < 1000i32) {
+      val key = "${nextId}"
+      nextId = nextId +% 1i32
+      documents.push(key.share())
+      current = key
+    }
+
+    saveBytesById(listSlot, navTabKeysEncode(documents))
+    saveI32ById(nextSlot, nextId)
+    navSaveString(this, currentSlot, current)
+  }
+}
+
+private fun tabViewManyCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeMany =
+    "column(Style(id = \"tab.many.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var month = rememberI32(\"tab.many.m\", 1i32).truncU32()\n  val shown = month\n  var names = Buf<String>()\n  names.push(\"January\")\n  names.push(\"February\")\n  names.push(\"March\")\n  names.push(\"April\")\n  names.push(\"May\")\n  names.push(\"June\")\n  names.push(\"July\")\n  names.push(\"August\")\n  names.push(\"September\")\n  names.push(\"October\")\n  names.push(\"November\")\n  names.push(\"December\")\n  var items = Buf<FluentKeyedTabItem>()\n  for (monthIndex in 1u32 until 13u32) {\n    items.push(FluentKeyedTabItem(key = \"m\${monthIndex}\", title = names[(monthIndex -% 1u32).toU64()].share(), closable = false, canTearOut = false))\n  }\n  val result = fluentKeyedTabViewPanel(\n    \"tab.many\", items, \"m\${month}\",\n    width = width, tabWidth = 120.0f32,\n    showAddButton = false, canReorder = false, canTearOut = false\n  ) {\n    fluentTextBlock(\"tab.many.body\", \"Everything that happened in month \${shown}.\", FluentTypeRamp.Body, width = availableWidth(), wrap = true)\n  }\n  if (result.selectionChanged) {\n    for (monthIndex in 1u32 until 13u32) {\n      if (result.selectedKey == \"m\${monthIndex}\") { month = monthIndex }\n    }\n  }\n  saveI32(\"tab.many.m\", month.truncI32())\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "tabs-overflow",
+    "More tabs than fit",
+    "The strip scrolls, with a scroll button at each end and with the mouse wheel; a tab selected with the keyboard comes into view.",
+    codeMany,
+    state.showExampleCodeByDefault
+  ) {
+    val monthSlot = navSlot(this, "tab.many.month")
+    val stored = rememberI32ById(monthSlot, 1i32)
+    var month = if (stored >= 1i32 && stored <= 12i32) { stored.truncU32() } else { 1u32 }
+    var items = Buf<FluentKeyedTabItem>.withCapacity(12u64)
+    for (monthIndex in 1u32 until 13u32) {
+      items.push(
+        FluentKeyedTabItem(
+          key = "m${monthIndex}",
+          title = navTabMonthName(monthIndex),
+          closable = false,
+          canTearOut = false
+        )
+      )
+    }
+    val shownMonth = month
+    val result = fluentKeyedTabViewPanel(
+      "tab.many",
+      items,
+      "m${month}",
+      width = innerWidth,
+      tabWidth = 120.0f32,
+      showAddButton = false,
+      canReorder = false,
+      canTearOut = false,
+      testId = "tabs-many"
+    ) {
+      fluentTextBlock(
+        "tab.many.body",
+        "Everything that happened in month ${shownMonth}.",
+        FluentTypeRamp.Body,
+        width = availableWidth(),
+        wrap = true
+      )
+    }
+    if (result.selectionChanged) {
+      for (monthIndex in 1u32 until 13u32) {
+        if (galleryStrEq(result.selectedKey, "m${monthIndex}")) {
+          month = monthIndex
+        }
+      }
+    }
+    saveI32ById(monthSlot, month.truncI32())
+  }
+}

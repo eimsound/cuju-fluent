@@ -1,0 +1,62 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// WinUI 3 `DropDownButton`.
+
+impl Ui {
+  /// Fluent 2 DropDownButton: Standard/Subtle button with chevron glyph toggling `isOpen`.
+  fun fluentDropDownButton(
+    &mut this,
+    id: String,
+    label: String,
+    isOpen: &mut Bool,
+    kind: FluentButtonKind? = null,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    loading: Bool = false
+  ): Bool {
+    val properties = FlBtnProps(kind, enabled, width, minWidth, height, compact, testId, loading)
+    val theme = readFluentTheme()
+    val metrics = flBtnMeasure(this, label, properties, theme)
+    val chevronExtra = 20.0f32
+    val bounds = allocRect(
+      flBtnResolveWidth(properties, f32Max(64.0f32, metrics.contentWidth + chevronExtra)),
+      metrics.height
+    )
+
+    val interactive = flBtnInteractive(properties)
+    val testIdBytes = flInpTestIdBytes(id, properties.testId)
+    val click = headlessClickable(id.share(), bounds, !interactive, A11yRole.Button, label.share())
+    val target = flBtnClickTarget(this, click, bounds)
+    val toggled = click.clicked || fluentA11yToggles(this, click.nodeId, isOpen)
+    if (toggled && interactive) {
+      isOpen = !isOpen
+      markChanged()
+    }
+    val effectiveKind = properties.kind ?: FluentButtonKind.Standard
+    val face = flBtnResolveFace(this, target, id, effectiveKind, properties, theme)
+    val shape = flBtnUniformShape(face, true, if (isOpen) { 2u64 } else { 0u64 })
+    flBtnPaintStandardSurface(this, target, label, testIdBytes, face, shape, theme.colors)
+
+    var a11yFlags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+    if (!interactive) { a11yFlags = a11yFlags | A11Y_FLAG_DISABLED }
+    if (isOpen) { a11yFlags = a11yFlags | A11Y_FLAG_EXPANDED }
+    pushA11yNode(
+      click.nodeId,
+      A11yRole.Button,
+      a11yFlags,
+      bounds,
+      label,
+      if (isOpen) { "expanded" } else { "collapsed" }
+    )
+    toggled && interactive
+  }
+}

@@ -1,0 +1,62 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Keyboard focus in the list and tree views. Their rows share one Tab stop, which keeps the focus while it is
+// scrolled out of view.
+
+private const COL_ROW_FOCUS_SLOT: U64 = FL_SALT_ROW_FOCUS
+
+/// Row that had the focus in the last frame: its widget id, or 0, and the `key` by which its view finds it.
+@derive(Eq)
+internal data ColRowFocus(val widgetId: U64, val key: U64)
+
+internal fun colLastFocus(ui: &mut Ui, nodeId: U64): ColRowFocus {
+  val saved = ui.rememberBytesById(widgetIdMixU64(nodeId, COL_ROW_FOCUS_SLOT), Bytes())
+  ColRowFocus(readU64Le(saved, 0u64) ?: 0u64, readU64Le(saved, 8u64) ?: 0u64)
+}
+
+internal fun colSaveFocus(ui: &mut Ui, nodeId: U64, last: ColRowFocus, now: ColRowFocus) {
+  if (now == last) { return }
+  var saved = Bytes()
+  writeU64Le(saved, now.widgetId)
+  writeU64Le(saved, now.key)
+  ui.saveBytesById(widgetIdMixU64(nodeId, COL_ROW_FOCUS_SLOT), saved)
+}
+
+/// Whether the focus is where `last` had it, or on the view itself, where it waits for rows.
+internal fun colKeptFocus(ui: &Ui, nodeId: U64, last: ColRowFocus): Bool =
+  ui.isFocused(nodeId) || (last.widgetId != 0u64 && ui.isFocused(last.widgetId))
+
+/// Moves the focus of the view to row `focused`, whose widget id is `rowId`, if it was on a row that is gone.
+/// Scrolls to that row when it or the keyboard brings the focus there. Without rows, the view holds the focus.
+internal fun colSettleFocus(
+  ui: &mut Ui,
+  nodeId: U64,
+  last: ColRowFocus,
+  focused: U32,
+  rowId: U64,
+  rows: &mut ColRows
+) {
+  if (focused >= rows.count) {
+    if (!colKeptFocus(ui, nodeId, last)) { return }
+    if (!ui.isFocused(nodeId)) { ui.requestFocus(nodeId) }
+    ui.registerFocusable(nodeId, false)
+    return
+  }
+  val moved = !ui.isFocused(rowId)
+  if (moved) { ui.requestFocus(rowId) }
+  if ((moved || last.widgetId == 0u64) && ui.isAnyFocusVisible()) { colScrollToRow(rows, focused) }
+}
+
+/// The rows to build: those in view and the Tab stop, which needs its widget to get the focus and the keys.
+/// `INDEX_NONE` is no stop.
+internal fun colBuiltRows(rows: ColRows, stop: U32): Buf<U32> {
+  val range = colVisibleRows(rows)
+  var built = Buf<U32>()
+  if (stop < range.startIndex) { built.push(stop) }
+  for (i in range.startIndex until range.endIndex) { built.push(i) }
+  if (stop >= range.endIndex && stop < rows.count) { built.push(stop) }
+  built
+}

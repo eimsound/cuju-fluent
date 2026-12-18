@@ -1,0 +1,547 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Smoke for Expander, SettingsCard, SplitView and Separator.
+
+private fun containersBuildSample(
+  ui: &mut Ui,
+  expanded: &mut Bool,
+  paneWidth: &mut F32
+) {
+  ui.column(Style(id = "cont.root", pad = 8.0f32, gap = 8.0f32, width = 720.0f32)) {
+    fluentSettingsCard(
+      "sc1",
+      "Appearance",
+      "Choose Light, Dark, or High Contrast mode",
+      fluentIconSettings20Regular()
+    ) {
+      text("System")
+    }
+    fluentSeparator("sep.h", false)
+    fluentExpander("exp1", "Advanced options", expanded, "Configure runtime behavior") {
+      text("Expanded detail body")
+    }
+    row(Style(id = "sep.row", gap = 8.0f32, height = 24.0f32)) {
+      text("Left")
+      fluentSeparator("sep.v", true)
+      text("Right")
+    }
+    box("sv.wrap", Style(width = 700.0f32, height = 200.0f32)) {
+      fluentSplitView("sv", paneWidth, 120.0f32, 420.0f32, pane = {
+        text("Pane")
+      }, content = {
+        text("Content")
+      })
+    }
+  }
+}
+
+// Parity across Light, Dark, HighContrast, and RTL modes
+private fun ctCheckThemeParity(): I32 {
+  var fastRuntime = uiRuntimeNew(800u32, 640u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 640u32, 1.0f32, ThemeMode.Light)
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+
+  var fastExpanded = false
+  var naiveExpanded = false
+  var fastPaneWidth = 200.0f32
+  var naivePaneWidth = 200.0f32
+
+  for (step in 0u32 until 4u32) {
+    val mode = if (step == 0u32) {
+      FluentThemeMode.Light
+    } else if (step == 1u32) {
+      FluentThemeMode.Dark
+    } else if (step == 2u32) {
+      FluentThemeMode.HighContrast
+    } else {
+      FluentThemeMode.Light
+    }
+    val rtl = step == 3u32
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaint,
+        fastCommands,
+        fastA11y
+      ) {
+        setRtl(rtl)
+        withFluentMode(mode) {
+          containersBuildSample(this, fastExpanded, fastPaneWidth)
+        }
+      }
+    }
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaint,
+        naiveCommands,
+        naiveA11y
+      ) {
+        setRtl(rtl)
+        withFluentMode(mode) {
+          containersBuildSample(this, naiveExpanded, naivePaneWidth)
+        }
+      }
+    }
+    if (
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene) ||
+        !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena)
+    ) {
+      return 10i32 +% step.truncI32()
+    }
+  }
+
+  1i32
+}
+
+// Interactive Expander click toggle + SplitView handle drag resize
+private fun ctCheckInteractions(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+
+  var runtime = uiRuntimeNew(800u32, 640u32, 1.0f32, ThemeMode.Light)
+  var expanded = false
+  var paneWidth = 200.0f32
+  var expanderHeaderId = 0u64
+  var expanderContentId = 0u64
+  var splitId = 0u64
+
+  {
+    val _ = uiStepFast(
+      runtime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "cont.root", pad = 8.0f32, gap = 8.0f32, width = 720.0f32)) {
+        fluentSettingsCard("sc1", "Appearance", "Mode", fluentIconSettings20Regular()) {
+          text("System")
+        }
+        fluentSeparator("sep.h", false)
+        expanderHeaderId = childId("exp1.header")
+        expanderContentId = childId("exp1.content")
+        fluentExpander("exp1", "Advanced options", expanded, "Configure") {
+          text("Expanded detail body")
+        }
+        box("sv.wrap", Style(width = 700.0f32, height = 200.0f32)) {
+          splitId = childId("sv.split")
+          fluentSplitView("sv", paneWidth, 120.0f32, 420.0f32, pane = {
+            text("Pane")
+          }, content = {
+            text("Content")
+          })
+        }
+      }
+    }
+  }
+
+  val headerIndex = arenaFindByNodeId(runtime.prevArena, expanderHeaderId)
+  if (headerIndex == NODE_NONE) { return 20i32 }
+  val headerNode = runtime.prevArena.nodes.get(headerIndex.toU64()) ?: return 21i32
+  val headerBounds = rectFromBits(headerNode.boundsBits)
+  var events = Bytes()
+  val headerX = headerBounds.x + headerBounds.width * 0.5f32
+  val headerY = headerBounds.y + headerBounds.height * 0.5f32
+  encodeInputEvent(events, InputEvent.PointerMove(headerX, headerY, 0u32))
+  encodeInputEvent(
+    events,
+    InputEvent.PointerDown(headerX, headerY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(events, InputEvent.PointerUp(headerX, headerY, PointerButton.Primary, 0u32))
+  {
+    val _ = uiStepFast(
+      runtime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "cont.root", pad = 8.0f32, gap = 8.0f32, width = 720.0f32)) {
+        fluentSettingsCard("sc1", "Appearance", "Mode", fluentIconSettings20Regular()) {
+          text("System")
+        }
+        fluentSeparator("sep.h", false)
+        fluentExpander("exp1", "Advanced options", expanded, "Configure") {
+          text("Expanded detail body")
+        }
+        box("sv.wrap", Style(width = 700.0f32, height = 200.0f32)) {
+          fluentSplitView("sv", paneWidth, 120.0f32, 420.0f32, pane = {
+            text("Pane")
+          }, content = {
+            text("Content")
+          })
+        }
+      }
+    }
+  }
+  if (!expanded) { return 22i32 }
+  // Verify Expander header and expanded content stay flush (zero gap despite parent gap = 8)
+  val expanderHeaderIndex = arenaFindByNodeId(runtime.prevArena, expanderHeaderId)
+  val expanderBodyIndex = arenaFindByNodeId(runtime.prevArena, expanderContentId)
+  if (expanderHeaderIndex == NODE_NONE || expanderBodyIndex == NODE_NONE) { return 26i32 }
+  val expanderHeaderNode = runtime.prevArena.nodes.get(expanderHeaderIndex.toU64()) ?: return 27i32
+  val expanderBodyNode = runtime.prevArena.nodes.get(expanderBodyIndex.toU64()) ?: return 28i32
+  val expanderHeaderBounds = rectFromBits(expanderHeaderNode.boundsBits)
+  val expanderBodyBounds = rectFromBits(expanderBodyNode.boundsBits)
+  if ((expanderHeaderBounds.y + expanderHeaderBounds.height - expanderBodyBounds.y).abs() > 1.0f32) {
+    return 29i32
+  }
+
+  // Drag SplitView splitter handle +60px to the right
+  val splitIndex = arenaFindByNodeId(runtime.prevArena, splitId)
+  if (splitIndex == NODE_NONE) { return 23i32 }
+  val splitNode = runtime.prevArena.nodes.get(splitIndex.toU64()) ?: return 24i32
+  val splitBounds = rectFromBits(splitNode.boundsBits)
+  val splitX = splitBounds.x + splitBounds.width * 0.5f32
+  val splitY = splitBounds.y + splitBounds.height * 0.5f32
+  var pointerDownEvents = Bytes()
+  encodeInputEvent(pointerDownEvents, InputEvent.PointerMove(splitX, splitY, 0u32))
+  encodeInputEvent(
+    pointerDownEvents,
+    InputEvent.PointerDown(splitX, splitY, PointerButton.Primary, 1u32, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      runtime,
+      pointerDownEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "cont.root", pad = 8.0f32, gap = 8.0f32, width = 720.0f32)) {
+        fluentSettingsCard("sc1", "Appearance", "Mode", fluentIconSettings20Regular()) {
+          text("System")
+        }
+        fluentSeparator("sep.h", false)
+        fluentExpander("exp1", "Advanced options", expanded, "Configure") {
+          text("Expanded detail body")
+        }
+        box("sv.wrap", Style(width = 700.0f32, height = 200.0f32)) {
+          fluentSplitView("sv", paneWidth, 120.0f32, 420.0f32, pane = {
+            text("Pane")
+          }, content = {
+            text("Content")
+          })
+        }
+      }
+    }
+  }
+  val paneBefore = paneWidth
+  var dragEvents = Bytes()
+  encodeInputEvent(dragEvents, InputEvent.PointerMove(splitX + 60.0f32, splitY, 0u32))
+  {
+    val _ = uiStepFast(
+      runtime,
+      dragEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "cont.root", pad = 8.0f32, gap = 8.0f32, width = 720.0f32)) {
+        fluentSettingsCard("sc1", "Appearance", "Mode", fluentIconSettings20Regular()) {
+          text("System")
+        }
+        fluentSeparator("sep.h", false)
+        fluentExpander("exp1", "Advanced options", expanded, "Configure") {
+          text("Expanded detail body")
+        }
+        box("sv.wrap", Style(width = 700.0f32, height = 200.0f32)) {
+          fluentSplitView("sv", paneWidth, 120.0f32, 420.0f32, pane = {
+            text("Pane")
+          }, content = {
+            text("Content")
+          })
+        }
+      }
+    }
+  }
+  if (paneWidth <= paneBefore + 40.0f32) { return 25i32 }
+
+  1i32
+}
+
+private data CtLayoutIds(
+  val card: U64 = 0u64,
+  val separator: U64 = 0u64,
+  val expander: U64 = 0u64,
+  val splitView: U64 = 0u64
+)
+
+/// Every container with custom width, height, compact and testId.
+private fun ctLayoutPage(
+  ui: &mut Ui,
+  expanded: &mut Bool,
+  paneWidth: &mut F32,
+  ids: &mut CtLayoutIds
+) {
+  ui.column(Style(id = "cont.lay", gap = 6.0f32, width = 720.0f32)) {
+    ids = CtLayoutIds(
+      card = childId("scL"),
+      separator = childId("sepL"),
+      expander = childId("expL.header"),
+      splitView = childId("svL")
+    )
+    fluentSettingsCard(
+      "scL",
+      "Card",
+      "Desc",
+      fluentIconSettings20Regular(),
+      width = 440.0f32,
+      compact = true,
+      testId = "tid.cont.sc"
+    ) {
+      text("V")
+    }
+    fluentSeparator("sepL", false, width = 320.0f32, height = 2.0f32, testId = "tid.cont.sep")
+    fluentExpander(
+      "expL",
+      "Exp",
+      expanded,
+      width = 410.0f32,
+      compact = true,
+      testId = "tid.cont.exp"
+    ) {
+      text("Body")
+    }
+    fluentSplitView(
+      "svL",
+      paneWidth,
+      100.0f32,
+      320.0f32,
+      width = 520.0f32,
+      height = 150.0f32,
+      testId = "tid.cont.sv",
+      pane = { text("P") },
+      content = { text("C") }
+    )
+  }
+}
+
+/// The same containers with width and testId only (SplitView keeps its height).
+private fun ctLayoutWidthPage(ui: &mut Ui, expanded: &mut Bool, paneWidth: &mut F32) {
+  ui.column(Style(id = "cont.lay", gap = 6.0f32, width = 720.0f32)) {
+    fluentSettingsCard(
+      "scL",
+      "Card",
+      "Desc",
+      fluentIconSettings20Regular(),
+      width = 440.0f32,
+      testId = "tid.cont.sc"
+    ) {
+      text("V")
+    }
+    fluentSeparator("sepL", false, width = 320.0f32, testId = "tid.cont.sep")
+    fluentExpander(
+      "expL",
+      "Exp",
+      expanded,
+      width = 410.0f32,
+      testId = "tid.cont.exp"
+    ) {
+      text("Body")
+    }
+    fluentSplitView(
+      "svL",
+      paneWidth,
+      100.0f32,
+      320.0f32,
+      width = 520.0f32,
+      height = 150.0f32,
+      testId = "tid.cont.sv",
+      pane = { text("P") },
+      content = { text("C") }
+    )
+  }
+}
+
+private fun ctCheckLayoutSizes(runtime: &UiRuntime, ids: &CtLayoutIds): I32 {
+  val cardIndex = arenaFindByNodeId(runtime.prevArena, ids.card)
+  val separatorIndex = arenaFindByNodeId(runtime.prevArena, ids.separator)
+  val expanderIndex = arenaFindByNodeId(runtime.prevArena, ids.expander)
+  val splitViewIndex = arenaFindByNodeId(runtime.prevArena, ids.splitView)
+  if (
+    cardIndex == NODE_NONE || separatorIndex == NODE_NONE ||
+      expanderIndex == NODE_NONE || splitViewIndex == NODE_NONE
+  ) {
+    return 31i32
+  }
+  val cardBounds = rectFromBits(runtime.prevArena.nodes[cardIndex.toU64()].boundsBits)
+  val separatorBounds = rectFromBits(runtime.prevArena.nodes[separatorIndex.toU64()].boundsBits)
+  val expanderBounds = rectFromBits(runtime.prevArena.nodes[expanderIndex.toU64()].boundsBits)
+  val splitViewBounds = rectFromBits(runtime.prevArena.nodes[splitViewIndex.toU64()].boundsBits)
+  if (
+    (cardBounds.width - 440.0f32).abs() > 1.0f32 || (cardBounds.height - 58.0f32).abs() > 1.0f32 ||
+      (separatorBounds.width - 320.0f32).abs() > 1.0f32 ||
+      (separatorBounds.height - 2.0f32).abs() > 1.0f32 ||
+      (expanderBounds.width - 410.0f32).abs() > 1.0f32 ||
+      (expanderBounds.height - 40.0f32).abs() > 1.0f32 ||
+      (splitViewBounds.width - 520.0f32).abs() > 1.0f32 ||
+      (splitViewBounds.height - 150.0f32).abs() > 1.0f32
+  ) {
+    return 32i32
+  }
+  1i32
+}
+
+private fun ctCheckLayoutTestIds(expanded: &mut Bool, paneWidth: &mut F32): I32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val _ =
+    uiStepFast(runtime, Bytes(), RenderMode.PaintSink.discriminant, scene, paint, commands, a11y) {
+      ctLayoutWidthPage(this, expanded, paneWidth)
+    }
+  if (
+    !fluentPaintSinkBalanced(paint) || !fluentPaintSinkHasTestId(paint, "tid.cont.sc") ||
+      !fluentPaintSinkHasTestId(paint, "tid.cont.sep") ||
+      !fluentPaintSinkHasTestId(paint, "tid.cont.exp") ||
+      !fluentPaintSinkHasTestId(paint, "tid.cont.sv")
+  ) {
+    return 33i32
+  }
+  1i32
+}
+
+// Phase C: custom width/minWidth/height/compact/testId overrides + PaintSink balance + parity
+private fun ctCheckLayoutOverrides(): I32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var fastLayoutRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveLayoutRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var fastLayoutExpanded = false
+  var naiveLayoutExpanded = false
+  var fastLayoutPaneWidth = 160.0f32
+  var naiveLayoutPaneWidth = 160.0f32
+  var ids = CtLayoutIds()
+  var naiveIds = CtLayoutIds()
+  {
+    val _ = uiStepFast(
+      fastLayoutRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      ctLayoutPage(this, fastLayoutExpanded, fastLayoutPaneWidth, ids)
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveLayoutRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      ctLayoutPage(this, naiveLayoutExpanded, naiveLayoutPaneWidth, naiveIds)
+    }
+  }
+  if (
+    !arenasLayoutEq(fastLayoutRuntime.prevArena, naiveLayoutRuntime.prevArena) ||
+      !scenesPrimitivesEq(fastLayoutRuntime.prevScene, naiveLayoutRuntime.prevScene)
+  ) {
+    return 30i32
+  }
+  val sizesResult = ctCheckLayoutSizes(fastLayoutRuntime, ids)
+  if (sizesResult != 1i32) { return sizesResult }
+  ctCheckLayoutTestIds(fastLayoutExpanded, fastLayoutPaneWidth)
+}
+
+// Bug 5 regression: vertical fluentSeparator inside auto-height row defaults to 24px (not 600px!)
+private fun ctCheckVerticalSeparator(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+
+  var separatorRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var defaultSeparatorId = 0u64
+  var explicitSeparatorId = 0u64
+  val _ = uiStepFast(
+    separatorRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    column(Style(id = "sep.host", width = 400.0f32, gap = 8.0f32)) {
+      row(Style(id = "sep.auto.row", gap = 8.0f32)) {
+        text("A")
+        defaultSeparatorId = childId("sep.auto.v")
+        fluentSeparator("sep.auto.v", true)
+        text("B")
+      }
+      row(Style(id = "sep.exp.row", gap = 8.0f32, height = 40.0f32)) {
+        text("C")
+        explicitSeparatorId = childId("sep.exp.v")
+        fluentSeparator("sep.exp.v", true)
+        text("D")
+      }
+    }
+  }
+  val defaultSeparatorIndex = arenaFindByNodeId(separatorRuntime.prevArena, defaultSeparatorId)
+  val explicitSeparatorIndex = arenaFindByNodeId(separatorRuntime.prevArena, explicitSeparatorId)
+  if (defaultSeparatorIndex == NODE_NONE || explicitSeparatorIndex == NODE_NONE) { return 34i32 }
+  val defaultSeparatorBounds =
+    rectFromBits(separatorRuntime.prevArena.nodes[defaultSeparatorIndex.toU64()].boundsBits)
+  val explicitSeparatorBounds =
+    rectFromBits(separatorRuntime.prevArena.nodes[explicitSeparatorIndex.toU64()].boundsBits)
+  if (
+    (defaultSeparatorBounds.height - 24.0f32).abs() > 1.0f32 ||
+      (explicitSeparatorBounds.height - 40.0f32).abs() > 1.0f32
+  ) {
+    return 35i32
+  }
+
+  1i32
+}
+
+export fun containersSmoke(): I32 {
+  val parityResult = ctCheckThemeParity()
+  if (parityResult != 1i32) { return parityResult }
+  val interactionsResult = ctCheckInteractions()
+  if (interactionsResult != 1i32) { return interactionsResult }
+  val overridesResult = ctCheckLayoutOverrides()
+  if (overridesResult != 1i32) { return overridesResult }
+  val separatorResult = ctCheckVerticalSeparator()
+  if (separatorResult != 1i32) { return separatorResult }
+  1i32
+}

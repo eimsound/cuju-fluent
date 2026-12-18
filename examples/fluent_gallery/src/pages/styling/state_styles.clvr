@@ -1,0 +1,719 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: state-layers, shared-style, dynamic-style, and paint-only-effects card titles,
+// descriptions, and labels are adapted from `StateStylesPage` in
+// `samples/Gallery/Gallery/Pages/Styling/StateStylesPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// State styles page.
+
+private fun renderStateStylesInteractiveTile(ui: &mut Ui, id: String, label: String): Bool {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)
+  val bounds = ui.allocRect(156.0f32, 48.0f32)
+  val clickable = ui.headlessClickable(id.share(), bounds, false, A11yRole.Button, label.share())
+  val arenaIndex = mlsmLastArenaIdx(ui)
+
+  val targetBackground = if (clickable.pressed) {
+    colors.controlFillTertiary
+  } else if (clickable.hovered) {
+    colors.controlFillSecondary
+  } else {
+    colors.controlFillDefault
+  }
+  val animatedBackground =
+    ui.useAnimatedColor("${id}.bg", targetBackground, FLUENT_DURATION_FASTER_MS, EaseCurve.Linear)
+  val border = if (clickable.hovered && !clickable.pressed) {
+    colors.accentFillDefault
+  } else {
+    colors.controlStrokeDefault
+  }
+  val edge = if (clickable.pressed || theme.highContrast) {
+    FluentStrokeEdge.None
+  } else if (theme.isDark) {
+    FluentStrokeEdge.Top
+  } else {
+    FluentStrokeEdge.Bottom
+  }
+  val foreground = if (clickable.pressed) { colors.textSecondary } else { colors.textPrimary }
+  val stateTag = if (clickable.pressed) {
+    "Pressed"
+  } else if (clickable.hovered) {
+    "Hovered"
+  } else if (clickable.focused) {
+    "Focused"
+  } else {
+    "Rest"
+  }
+  val caption = "${label} (${stateTag})"
+  val textSize = ui.measureText(caption, typography.fontSize)
+
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(clickable.nodeId, bounds, id.utf8)
+  val _ = fluentPaintElevationSurface(
+    ui,
+    bounds,
+    animatedBackground,
+    border,
+    colors.controlStrokeSecondary,
+    edge,
+    borderWidth,
+    borderWidth,
+    cornerRadiiUniform(FLUENT_RADIUS_CONTROL),
+    true
+  )
+  if (ui.isFocusVisible(clickable.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+  val textX = bounds.x + f32Max(6.0f32, (bounds.width - textSize.width) * 0.5f32)
+  val textY = bounds.y + f32Max(2.0f32, (bounds.height - typography.fontSize) * 0.5f32)
+  ui.paintText(textX, textY, caption, typography.fontSize, foreground, false)
+  if (opened) { ui.endPaintNode() }
+  val finalSpan = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  ui.recordMemoEntry(
+    clickable.nodeId,
+    clickable.nodeId,
+    animatedBackground.toU64(),
+    bounds,
+    finalSpan
+  )
+  ui.recordChildMeta(arenaIndex, finalSpan)
+  clickable.clicked
+}
+
+internal fun renderStateStylesPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(240.0f32, contentWidth - 32.0f32)
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val controlEdge = if (theme.highContrast) {
+    FluentStrokeEdge.None
+  } else if (theme.isDark) {
+    FluentStrokeEdge.Top
+  } else {
+    FluentStrokeEdge.Bottom
+  }
+  val bottomEdge =
+    if (theme.highContrast) { FluentStrokeEdge.None } else { FluentStrokeEdge.Bottom }
+
+  galleryPageHeader(ui, page)
+
+  stateStylesLayersCard(ui, state, innerWidth)
+  stateStylesSharedCard(ui, state, innerWidth)
+  stateStylesDynamicCard(ui, state, innerWidth)
+  stateStylesEffectsCard(ui, state, innerWidth)
+  stateStylesMatrixCard(ui, state, innerWidth, colors, borderWidth, controlEdge, bottomEdge)
+  stateStylesBevelsCard(ui, state, innerWidth, theme, colors, borderWidth, controlEdge, bottomEdge)
+  stateStylesLiveCard(ui, state, innerWidth)
+}
+
+/// Paints a clickable node's surface (fill, stroke, focus ring) and its centred label.
+/// `paintBounds` may differ from the hit `bounds` when a scale is applied to the painting only.
+private fun ssPaintClickable(
+  ui: &mut Ui,
+  clickable: &HeadlessClickableOut,
+  arenaIndex: U32,
+  id: &String,
+  bounds: Rect,
+  paintBounds: Rect,
+  background: U32,
+  border: U32,
+  foreground: U32,
+  radius: F32,
+  label: &String
+) {
+  val theme = ui.readFluentTheme()
+  val borderWidth = if (border == 0u32) { 0.0f32 } else { fluentStrokeWidth(theme.highContrast) }
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)
+  val textSize = ui.measureText(label, typography.fontSize)
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(clickable.nodeId, bounds, id.utf8)
+  val _ = ui.paintQuad(paintBounds, background, border, borderWidth, radius)
+  if (ui.isFocusVisible(clickable.nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, paintBounds, radius)
+  }
+  val textX = paintBounds.x + f32Max(4.0f32, (paintBounds.width - textSize.width) * 0.5f32)
+  val textY = paintBounds.y + f32Max(2.0f32, (paintBounds.height - typography.fontSize) * 0.5f32)
+  ui.paintText(textX, textY, label, typography.fontSize, foreground, false)
+  if (opened) { ui.endPaintNode() }
+  val finalSpan = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  ui.recordMemoEntry(
+    clickable.nodeId,
+    clickable.nodeId,
+    widgetIdMixU64(widgetIdMixU64(background.toU64(), border.toU64()), foreground.toU64()),
+    bounds,
+    finalSpan
+  )
+  ui.recordChildMeta(arenaIndex, finalSpan)
+}
+
+private fun ssScaledRect(bounds: Rect, scale: F32): Rect {
+  val width = bounds.width * scale
+  val height = bounds.height * scale
+  Rect(
+    bounds.x + (bounds.width - width) * 0.5f32,
+    bounds.y + (bounds.height - height) * 0.5f32,
+    width,
+    height
+  )
+}
+
+/// A plain node with hover, pressed, focus-visible and disabled layers.
+private fun ssLayersNode(ui: &mut Ui, id: String, label: String, enabled: Bool): Bool {
+  val colors = ui.readFluentTheme().colors
+  val bounds = ui.allocRect(180.0f32, 56.0f32)
+  val clickable =
+    ui.headlessClickable(id.share(), bounds, !enabled, A11yRole.Button, "A plain clickable node")
+  val arenaIndex = mlsmLastArenaIdx(ui)
+  var background = colors.controlFillDefault
+  var border = colors.controlStrokeDefault
+  var foreground = colors.textPrimary
+  if (!enabled) {
+    background = colors.controlFillDisabled
+    foreground = colors.textDisabled
+  } else {
+    if (clickable.hovered || clickable.pressed) {
+      background = colors.controlFillSecondary
+      border = colors.accentFillDefault
+    }
+    if (clickable.pressed) {
+      background = colors.controlFillTertiary
+      foreground = colors.textSecondary
+    }
+  }
+  ssPaintClickable(
+    ui,
+    clickable,
+    arenaIndex,
+    id,
+    bounds,
+    bounds,
+    background,
+    border,
+    foreground,
+    FLUENT_RADIUS_CONTROL,
+    label
+  )
+  clickable.clicked
+}
+
+private fun stateStylesLayersCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeLayers =
+    "wrap(Style(id = \"ss.layers\", gap = 24.0f32, rowGap = 12.0f32, width = availableWidth(), align = Align.Center)) {\n  var enabled = rememberBool(\"enabled\", true)\n  var clicks = rememberI32(\"clicks\", 0i32)\n  val colors = readFluentColors()\n  val bounds = allocRect(180.0f32, 56.0f32)\n  val clickable = headlessClickable(\"node\", bounds, !enabled, A11yRole.Button, \"A plain clickable node\")\n  if (clickable.clicked) { clicks = clicks +% 1i32 }\n  var background = colors.controlFillDefault\n  var border = colors.controlStrokeDefault\n  var ink = colors.textPrimary\n  if (!enabled) {\n    background = colors.controlFillDisabled\n    ink = colors.textDisabled\n  } else if (clickable.pressed) {\n    background = colors.controlFillTertiary\n    border = colors.accentFillDefault\n    ink = colors.textSecondary\n  } else if (clickable.hovered) {\n    background = colors.controlFillSecondary\n    border = colors.accentFillDefault\n  }\n  { val _ = paintQuad(bounds, background, border, 1.0f32, FLUENT_RADIUS_CONTROL) }\n  if (isFocusVisible(clickable.nodeId)) { fluentPaintFocusRing(this, colors, bounds, FLUENT_RADIUS_CONTROL) }\n  paintText(bounds.x + 40.0f32, bounds.y + 20.0f32, \"Clicked \${clicks} times\", 14.0f32, ink, false)\n  { val _ = fluentCheckBox(\"check\", \"Enabled\", enabled) }\n  saveBool(\"enabled\", enabled)\n  saveI32(\"clicks\", clicks)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "state-styles-layers",
+    "State layers on a plain node",
+    "Hover it, press it, Tab to it, and disable it. Each state changes some of the colours and keeps the rest.",
+    codeLayers,
+    state.showExampleCodeByDefault
+  ) {
+    var allowed = rememberBool("ss.layers.allowed", true)
+    var clicks = rememberI32("ss.layers.clicks", 0i32)
+    wrap(
+      Style(
+        id = "ss.layers.row",
+        gap = 24.0f32,
+        rowGap = 12.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      if (ssLayersNode(this, "ss.layers.node", "Clicked ${clicks} times", allowed)) {
+        clicks = clicks +% 1i32
+      }
+      val _ =
+        fluentCheckBox("ss.layers.enabled", "Enabled", allowed, testId = "state-styles-enabled")
+    }
+    saveBool("ss.layers.allowed", allowed)
+    saveI32("ss.layers.clicks", clicks)
+  }
+}
+
+/// One look shared by several nodes, with a colour and a scale transition.
+private fun ssSharedTile(ui: &mut Ui, id: String, label: String): Bool {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)
+  val textSize = ui.measureText(label, typography.fontSize)
+  val bounds = ui.allocRect(textSize.width + 32.0f32, typography.lineHeight + 32.0f32)
+  val clickable = ui.headlessClickable(id.share(), bounds, false, A11yRole.Button, label.share())
+  val arenaIndex = mlsmLastArenaIdx(ui)
+  val hot = clickable.hovered || clickable.pressed
+  val background = ui.useAnimatedColor(
+    "${id}.bg",
+    if (hot) { colors.cardBackgroundSecondary } else { colors.cardBackgroundDefault },
+    FLUENT_DURATION_FAST_MS,
+    EaseCurve.Linear
+  )
+  val border = ui.useAnimatedColor(
+    "${id}.bd",
+    if (hot) { colors.accentFillDefault } else { colors.cardStrokeDefault },
+    FLUENT_DURATION_FAST_MS,
+    EaseCurve.Linear
+  )
+  val scale = ui.useAnimatedF32(
+    "${id}.sc",
+    if (clickable.pressed) { 0.97f32 } else { 1.0f32 },
+    FLUENT_DURATION_FAST_MS,
+    EaseCurve.FastOutSlowIn
+  )
+  ssPaintClickable(
+    ui,
+    clickable,
+    arenaIndex,
+    id,
+    bounds,
+    ssScaledRect(bounds, scale),
+    background,
+    border,
+    colors.textPrimary,
+    FLUENT_RADIUS_OVERLAY * scale,
+    label
+  )
+  clickable.clicked
+}
+
+private fun stateStylesSharedCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeShared =
+    "column(Style(id = \"ss.shared\", gap = 12.0f32)) {\n  val colors = readFluentColors()\n  var labels = Buf<String>()\n  labels.push(\"Mail\")\n  labels.push(\"Calendar\")\n  labels.push(\"People\")\n  var last = rememberI32(\"ss.last\", 0i32)\n  wrap(Style(id = \"tiles\", gap = 12.0f32, rowGap = 12.0f32, width = availableWidth())) {\n    for (i in 0u64 until labels.len) {\n      val label = labels.get(i) ?: \"\"\n      val bounds = allocRect(96.0f32, 52.0f32)\n      val clickable = headlessClickable(\"tile.\${i}\", bounds, false, A11yRole.Button, label.share())\n      if (clickable.clicked) { last = i.truncI32() +% 1i32 }\n      val hot = clickable.hovered || clickable.pressed\n      val background = useAnimatedColor(\"tile.\${i}.bg\",\n        if (hot) { colors.cardBackgroundSecondary } else { colors.cardBackgroundDefault },\n        FLUENT_DURATION_FAST_MS, EaseCurve.Linear)\n      val border = useAnimatedColor(\"tile.\${i}.bd\",\n        if (hot) { colors.accentFillDefault } else { colors.cardStrokeDefault },\n        FLUENT_DURATION_FAST_MS, EaseCurve.Linear)\n      val scale = useAnimatedF32(\"tile.\${i}.sc\", if (clickable.pressed) { 0.97f32 } else { 1.0f32 },\n        FLUENT_DURATION_FAST_MS, EaseCurve.FastOutSlowIn)\n      val width = bounds.width * scale\n      val height = bounds.height * scale\n      val face = Rect(bounds.x + (bounds.width - width) * 0.5f32, bounds.y + (bounds.height - height) * 0.5f32, width, height)\n      val _ = paintQuad(face, background, border, 1.0f32, FLUENT_RADIUS_OVERLAY * scale)\n      if (isFocusVisible(clickable.nodeId)) { fluentPaintFocusRing(this, colors, face, FLUENT_RADIUS_OVERLAY * scale) }\n      paintText(face.x + 16.0f32, face.y + 18.0f32, label, 14.0f32, colors.textPrimary, false)\n    }\n  }\n  val lastName = if (last == 1i32) { \"Mail\" } else if (last == 2i32) { \"Calendar\" } else if (last == 3i32) { \"People\" } else { \"none\" }\n  fluentTextBlock(\"ss.shared.last\", \"Last opened: \${lastName}\")\n  saveI32(\"ss.last\", last)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "state-styles-shared",
+    "A shared style",
+    "One function draws every tile, so they share their colours, hover state and press animation.",
+    codeShared,
+    state.showExampleCodeByDefault
+  ) {
+    var last = rememberI32("ss.shared.last", 0i32)
+    column(Style(id = "ss.shared.col", gap = 12.0f32, width = innerWidth)) {
+      wrap(Style(id = "ss.shared.row", gap = 12.0f32, rowGap = 12.0f32, width = innerWidth)) {
+        if (ssSharedTile(this, "ss.shared.mail", "Mail")) { last = 1i32 }
+        if (ssSharedTile(this, "ss.shared.cal", "Calendar")) { last = 2i32 }
+        if (ssSharedTile(this, "ss.shared.people", "People")) { last = 3i32 }
+      }
+      fluentTextBlock(
+        "ss.shared.last",
+        "Last opened: ${ssSharedName(last)}",
+        FluentTypeRamp.Body,
+        false
+      )
+    }
+    saveI32("ss.shared.last", last)
+  }
+}
+
+private fun ssSharedName(index: I32): String =
+  if (index == 1i32) {
+    "Mail"
+  } else if (index == 2i32) {
+    "Calendar"
+  } else if (index == 3i32) {
+    "People"
+  } else {
+    "none"
+  }
+
+/// A radio button that looks like a tab: the selected one takes the accent colours.
+private fun ssOption(ui: &mut Ui, id: String, label: String, selected: Bool): Bool {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)
+  val textSize = ui.measureText(label, typography.fontSize)
+  val bounds = ui.allocRect(textSize.width + 24.0f32, typography.lineHeight + 12.0f32)
+  val clickable =
+    ui.headlessClickable(id.share(), bounds, false, A11yRole.RadioButton, label.share())
+  val arenaIndex = mlsmLastArenaIdx(ui)
+  if (selected) {
+    val flags =
+      A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE | A11Y_FLAG_CHECKED | A11Y_FLAG_SELECTED
+    ui.pushA11yNode(clickable.nodeId, A11yRole.RadioButton, flags, bounds, label.share(), "")
+  }
+  val background = if (selected) {
+    colors.accentFillDefault
+  } else if (clickable.hovered || clickable.pressed) {
+    colors.subtleFillSecondary
+  } else {
+    colors.subtleFillTransparent
+  }
+  val foreground = if (selected) { colors.textOnAccentPrimary } else { colors.textPrimary }
+  ssPaintClickable(
+    ui,
+    clickable,
+    arenaIndex,
+    id,
+    bounds,
+    bounds,
+    background,
+    0u32,
+    foreground,
+    FLUENT_RADIUS_CONTROL,
+    label
+  )
+  clickable.clicked
+}
+
+private fun stateStylesDynamicCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeDynamic =
+    "row(Style(id = \"options\", gap = 4.0f32)) {\n  val colors = readFluentColors()\n  var choice = rememberI32(\"choice\", 0i32)\n  var items = Buf<String>()\n  items.push(\"Day\")\n  items.push(\"Week\")\n  items.push(\"Month\")\n  for (i in 0u64 until items.len) {\n    val label = items.get(i) ?: \"\"\n    val selected = choice == i.truncI32()\n    val bounds = allocRect(72.0f32, 32.0f32)\n    val clickable = headlessClickable(\"opt.\${i}\", bounds, false, A11yRole.RadioButton, label.share())\n    if (clickable.clicked) { choice = i.truncI32() }\n    if (selected) {\n      pushA11yNode(clickable.nodeId, A11yRole.RadioButton,\n        A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE | A11Y_FLAG_CHECKED | A11Y_FLAG_SELECTED,\n        bounds, label.share(), \"\")\n    }\n    val background = if (selected) { colors.accentFillDefault } else if (clickable.hovered) { colors.subtleFillSecondary } else { colors.subtleFillTransparent }\n    val ink = if (selected) { colors.textOnAccentPrimary } else { colors.textPrimary }\n    val _ = paintQuad(bounds, background, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)\n    if (isFocusVisible(clickable.nodeId)) { fluentPaintFocusRing(this, colors, bounds, FLUENT_RADIUS_CONTROL) }\n    paintText(bounds.x + 12.0f32, bounds.y + 9.0f32, label, 14.0f32, ink, false)\n  }\n  saveI32(\"choice\", choice)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "state-styles-dynamic",
+    "A style chosen by state",
+    "The selected option is drawn in the accent colours, the others without a background.",
+    codeDynamic,
+    state.showExampleCodeByDefault
+  ) {
+    var choice = rememberI32("ss.dyn.choice", 0i32)
+    row(Style(id = "ss.dyn.row", gap = 4.0f32)) {
+      if (ssOption(this, "ss.dyn.0", "Day", choice == 0i32)) { choice = 0i32 }
+      if (ssOption(this, "ss.dyn.1", "Week", choice == 1i32)) { choice = 1i32 }
+      if (ssOption(this, "ss.dyn.2", "Month", choice == 2i32)) { choice = 2i32 }
+    }
+    saveI32("ss.dyn.choice", choice)
+  }
+}
+
+private fun ssFade(rgba: U32, opacity: F32): U32 {
+  val alpha = (rgba & 0xffu32).toF32() * clampF32(opacity, 0.0f32, 1.0f32)
+  withAlphaRgba8(rgba, f32Round(alpha).truncI32().truncU8())
+}
+
+/// A 120 x 80 card with a flyout's shadow in a clipped stage area, painted with an opacity, a
+/// horizontal translation and a scale; the layout does not move.
+private fun ssPaintEffects(
+  ui: &mut Ui,
+  id: String,
+  stageWidth: F32,
+  opacity: F32,
+  offset: F32,
+  zoom: F32
+) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)
+  val nodeId = ui.childId(id)
+  val area = ui.allocRect(stageWidth, 160.0f32)
+  val cardWidth = 120.0f32 * zoom
+  val cardHeight = 80.0f32 * zoom
+  val card = Rect(
+    area.x + (area.width - cardWidth) * 0.5f32 + offset,
+    area.y + (area.height - cardHeight) * 0.5f32,
+    cardWidth,
+    cardHeight
+  )
+  val radius = FLUENT_RADIUS_OVERLAY * zoom
+  val fontSize = typography.fontSize * zoom
+  val textSize = ui.measureText("Card", fontSize)
+  val appHash = widgetIdMixU64(
+    widgetIdMixU64(f32ToBits(opacity).toU64(), f32ToBits(offset).toU64()),
+    f32ToBits(zoom).toU64()
+  )
+
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(nodeId, area, id.utf8)
+  val shadow = fluentShadowRecipe(FluentElevation.Flyout, theme.isDark, theme.highContrast)
+  if (shadow.blurRadius > 0.0f32 && shadow.colorRgba8 != 0u32) {
+    ui.paintShadow(
+      card,
+      radius,
+      shadow.blurRadius * 0.5f32 * zoom,
+      ssFade(shadow.colorRgba8, opacity),
+      0.0f32,
+      shadow.offsetY * zoom
+    )
+  }
+  val _ = ui.paintQuad(card, ssFade(colors.solidBackgroundTertiary, opacity), 0u32, 0.0f32, radius)
+  ui.paintText(
+    card.x + (card.width - textSize.width) * 0.5f32,
+    card.y + (card.height - fontSize) * 0.5f32,
+    "Card",
+    fontSize,
+    ssFade(colors.textPrimary, opacity),
+    false
+  )
+  if (opened) { ui.endPaintNode() }
+  val finalSpan = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  ui.recordMemoEntry(nodeId, nodeId, appHash, area, finalSpan)
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Box,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    appHash,
+    area,
+    NODE_NONE
+  )
+  ui.recordChildMeta(arenaIndex, finalSpan)
+}
+
+private fun stateStylesEffectsCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeEffects =
+    "column(Style(id = \"ss.fx\", gap = 10.0f32)) {\n  var opacity = rememberF32(\"opacity\", 100.0f32)\n  var offset = rememberF32(\"offset\", 0.0f32)\n  var zoom = rememberF32(\"zoom\", 100.0f32)\n  val theme = readFluentTheme()\n  val colors = theme.colors\n  val stageWidth = f32Min(260.0f32, availableWidth())\n  box(\"ss.fx.stage\", Style(width = stageWidth, height = 160.0f32, clip = true)) {\n    val area = allocRect(stageWidth, 160.0f32)\n    val scale = zoom / 100.0f32\n    val width = 120.0f32 * scale\n    val height = 80.0f32 * scale\n    val card = Rect(area.x + (area.width - width) * 0.5f32 + offset, area.y + (area.height - height) * 0.5f32, width, height)\n    val radius = FLUENT_RADIUS_OVERLAY * scale\n    val clampedOpacity = clampF32(opacity / 100.0f32, 0.0f32, 1.0f32)\n    val shadow = fluentShadowRecipe(FluentElevation.Flyout, theme.isDark, theme.highContrast)\n    if (shadow.blurRadius > 0.0f32 && shadow.colorRgba8 != 0u32) {\n      val shadowAlpha = f32Round((shadow.colorRgba8 & 0xffu32).toF32() * clampedOpacity).truncI32().truncU8()\n      paintShadow(card, radius, shadow.blurRadius * 0.5f32 * scale, withAlphaRgba8(shadow.colorRgba8, shadowAlpha), 0.0f32, shadow.offsetY * scale)\n    }\n    val backgroundAlpha = f32Round((colors.solidBackgroundTertiary & 0xffu32).toF32() * clampedOpacity).truncI32().truncU8()\n    val foregroundAlpha = f32Round((colors.textPrimary & 0xffu32).toF32() * clampedOpacity).truncI32().truncU8()\n    val _ = paintQuad(card, withAlphaRgba8(colors.solidBackgroundTertiary, backgroundAlpha), 0u32, 0.0f32, radius)\n    val fontSize = 14.0f32 * scale\n    val textSize = measureText(\"Card\", fontSize)\n    paintText(card.x + (card.width - textSize.width) * 0.5f32, card.y + (card.height - fontSize) * 0.5f32,\n      \"Card\", fontSize, withAlphaRgba8(colors.textPrimary, foregroundAlpha), false)\n  }\n  fluentTextBlock(\"opacity.lbl\", \"Opacity\", FluentTypeRamp.Caption)\n  { val _ = fluentSlider(\"opacity.slider\", opacity, 0.0f32, 100.0f32) }\n  fluentTextBlock(\"offset.lbl\", \"Translation\", FluentTypeRamp.Caption)\n  { val _ = fluentSlider(\"offset.slider\", offset, -60.0f32, 60.0f32) }\n  fluentTextBlock(\"zoom.lbl\", \"Scale\", FluentTypeRamp.Caption)\n  { val _ = fluentSlider(\"zoom.slider\", zoom, 50.0f32, 150.0f32) }\n  saveF32(\"opacity\", opacity)\n  saveF32(\"offset\", offset)\n  saveF32(\"zoom\", zoom)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "state-styles-effects",
+    "Paint-only effects",
+    "The card fades, moves and grows, but the space it takes in the layout stays the same.",
+    codeEffects,
+    state.showExampleCodeByDefault
+  ) {
+    var opacity = rememberF32("ss.fx.opacity", 100.0f32)
+    var offset = rememberF32("ss.fx.offset", 0.0f32)
+    var zoom = rememberF32("ss.fx.zoom", 100.0f32)
+    val stageWidth = f32Min(260.0f32, innerWidth)
+    val sliderWidth =
+      if (innerWidth >= 520.0f32) { innerWidth - stageWidth - 24.0f32 } else { f32Max(
+        160.0f32,
+        innerWidth
+      ) }
+    wrap(Style(
+      id = "ss.fx.row",
+      gap = 24.0f32,
+      rowGap = 12.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )) {
+      box("ss.fx.stage", Style(width = stageWidth, height = 160.0f32, clip = true)) {
+        ssPaintEffects(this, "ss.fx.card", stageWidth, opacity / 100.0f32, offset, zoom / 100.0f32)
+      }
+      column(Style(id = "ss.fx.sliders", gap = 8.0f32, width = sliderWidth)) {
+        column(Style(id = "ss.fx.c0", gap = 2.0f32, width = sliderWidth)) {
+          fluentTextBlock("ss.fx.l0", "Opacity", FluentTypeRamp.Caption, false)
+          val _ = fluentSlider("ss.fx.opacity", opacity, 0.0f32, 100.0f32, width = sliderWidth)
+        }
+        column(Style(id = "ss.fx.c1", gap = 2.0f32, width = sliderWidth)) {
+          fluentTextBlock("ss.fx.l1", "Translation", FluentTypeRamp.Caption, false)
+          val _ = fluentSlider("ss.fx.offset", offset, -60.0f32, 60.0f32, width = sliderWidth)
+        }
+        column(Style(id = "ss.fx.c2", gap = 2.0f32, width = sliderWidth)) {
+          fluentTextBlock("ss.fx.l2", "Scale", FluentTypeRamp.Caption, false)
+          val _ = fluentSlider("ss.fx.zoom", zoom, 50.0f32, 150.0f32, width = sliderWidth)
+        }
+      }
+    }
+    saveF32("ss.fx.opacity", opacity)
+    saveF32("ss.fx.offset", offset)
+    saveF32("ss.fx.zoom", zoom)
+  }
+}
+
+private fun stateStylesMatrixCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32,
+  controlEdge: FluentStrokeEdge,
+  bottomEdge: FluentStrokeEdge
+) {
+  val codeStateMatrix =
+    "val innerWidth = availableWidth()\nval colors = readFluentColors()\ncolumn(Style(id = \"ss.mat\", gap = 14.0f32, width = innerWidth)) {\n  fluentTextBlock(\"ss.std.h\", \"Standard control surface\", FluentTypeRamp.Caption, muted = true)\n  wrap(Style(id = \"ss.std.w\", gap = 12.0f32, rowGap = 12.0f32, width = innerWidth)) {\n    // Rest, Hover, Pressed, Focused (with focus ring), Disabled\n    val restBounds = allocRect(104.0f32, 36.0f32)\n    paintQuad(restBounds, colors.controlFillDefault, colors.controlStrokeDefault, 1.0f32, FLUENT_RADIUS_CONTROL)\n    paintText(restBounds.x + 36.0f32, restBounds.y + 11.0f32, \"Rest\", 14.0f32, colors.textPrimary, false)\n    val hoverBounds = allocRect(104.0f32, 36.0f32)\n    paintQuad(hoverBounds, colors.controlFillSecondary, colors.controlStrokeDefault, 1.0f32, FLUENT_RADIUS_CONTROL)\n    paintText(hoverBounds.x + 32.0f32, hoverBounds.y + 11.0f32, \"Hover\", 14.0f32, colors.textPrimary, false)\n    val pressedBounds = allocRect(104.0f32, 36.0f32)\n    paintQuad(pressedBounds, colors.controlFillTertiary, colors.controlStrokeDefault, 1.0f32, FLUENT_RADIUS_CONTROL)\n    paintText(pressedBounds.x + 26.0f32, pressedBounds.y + 11.0f32, \"Pressed\", 14.0f32, colors.textSecondary, false)\n    val focusedBounds = allocRect(104.0f32, 36.0f32)\n    paintQuad(focusedBounds, colors.controlFillDefault, colors.controlStrokeDefault, 1.0f32, FLUENT_RADIUS_CONTROL)\n    fluentPaintFocusRing(this, colors, focusedBounds, FLUENT_RADIUS_CONTROL)\n    paintText(focusedBounds.x + 24.0f32, focusedBounds.y + 11.0f32, \"Focused\", 14.0f32, colors.textPrimary, false)\n    val disabledBounds = allocRect(104.0f32, 36.0f32)\n    paintQuad(disabledBounds, colors.controlFillDisabled, colors.controlStrokeDefault, 1.0f32, FLUENT_RADIUS_CONTROL)\n    paintText(disabledBounds.x + 22.0f32, disabledBounds.y + 11.0f32, \"Disabled\", 14.0f32, colors.textDisabled, false)\n  }\n  fluentTextBlock(\"ss.acc.h\", \"Accent control surface\", FluentTypeRamp.Caption, muted = true)\n  wrap(Style(id = \"ss.acc.w\", gap = 12.0f32, rowGap = 12.0f32, width = innerWidth)) {\n    val accentRestBounds = allocRect(104.0f32, 36.0f32)\n    paintQuad(accentRestBounds, colors.accentFillDefault, colors.controlStrokeOnAccentDefault, 1.0f32, FLUENT_RADIUS_CONTROL)\n    paintText(accentRestBounds.x + 36.0f32, accentRestBounds.y + 11.0f32, \"Rest\", 14.0f32, colors.textOnAccentPrimary, false)\n    val accentHoverBounds = allocRect(104.0f32, 36.0f32)\n    paintQuad(accentHoverBounds, colors.accentFillSecondary, colors.controlStrokeOnAccentDefault, 1.0f32, FLUENT_RADIUS_CONTROL)\n    paintText(accentHoverBounds.x + 32.0f32, accentHoverBounds.y + 11.0f32, \"Hover\", 14.0f32, colors.textOnAccentPrimary, false)\n    val accentPressedBounds = allocRect(104.0f32, 36.0f32)\n    paintQuad(accentPressedBounds, colors.accentFillTertiary, colors.controlStrokeOnAccentDefault, 1.0f32, FLUENT_RADIUS_CONTROL)\n    paintText(accentPressedBounds.x + 26.0f32, accentPressedBounds.y + 11.0f32, \"Pressed\", 14.0f32, colors.textOnAccentSecondary, false)\n    val accentFocusedBounds = allocRect(104.0f32, 36.0f32)\n    paintQuad(accentFocusedBounds, colors.accentFillDefault, colors.controlStrokeOnAccentDefault, 1.0f32, FLUENT_RADIUS_CONTROL)\n    fluentPaintFocusRing(this, colors, accentFocusedBounds, FLUENT_RADIUS_CONTROL)\n    paintText(accentFocusedBounds.x + 24.0f32, accentFocusedBounds.y + 11.0f32, \"Focused\", 14.0f32, colors.textOnAccentPrimary, false)\n    val accentDisabledBounds = allocRect(104.0f32, 36.0f32)\n    paintQuad(accentDisabledBounds, colors.accentFillDisabled, colors.controlStrokeDefault, 1.0f32, FLUENT_RADIUS_CONTROL)\n    paintText(accentDisabledBounds.x + 22.0f32, accentDisabledBounds.y + 11.0f32, \"Disabled\", 14.0f32, colors.textOnAccentDisabled, false)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "state-styles-matrix",
+    "Control states",
+    "How a control looks at rest, hovered, pressed, focused and disabled, with the standard and the accent fill.",
+    codeStateMatrix,
+    state.showExampleCodeByDefault
+  ) {
+    column(Style(id = "ss.mat.col", gap = 14.0f32, width = innerWidth)) {
+      fluentTextBlock("ss.std.h", "Standard control surface", FluentTypeRamp.Caption, true)
+      wrap(Style(
+        id = "ss.std.w",
+        gap = 12.0f32,
+        rowGap = 12.0f32,
+        pad = 4.0f32,
+        width = innerWidth
+      )) {
+        mlsmPaintStyledTile(
+          this, "ss.s.rest", "Rest", 104.0f32, 36.0f32,
+          colors.controlFillDefault, colors.textPrimary,
+          colors.controlStrokeDefault, colors.controlStrokeSecondary, controlEdge,
+          borderWidth, borderWidth, FLUENT_RADIUS_CONTROL, true, FluentElevation.Rest, false
+        )
+        mlsmPaintStyledTile(
+          this, "ss.s.hov", "Hover", 104.0f32, 36.0f32,
+          colors.controlFillSecondary, colors.textPrimary,
+          colors.controlStrokeDefault, colors.controlStrokeSecondary, controlEdge,
+          borderWidth, borderWidth, FLUENT_RADIUS_CONTROL, true, FluentElevation.Rest, false
+        )
+        mlsmPaintStyledTile(
+          this, "ss.s.prs", "Pressed", 104.0f32, 36.0f32,
+          colors.controlFillTertiary, colors.textSecondary,
+          colors.controlStrokeDefault, 0u32, FluentStrokeEdge.None,
+          borderWidth, borderWidth, FLUENT_RADIUS_CONTROL, true, FluentElevation.Rest, false
+        )
+        mlsmPaintStyledTile(
+          this, "ss.s.foc", "Focused", 104.0f32, 36.0f32,
+          colors.controlFillDefault, colors.textPrimary,
+          colors.controlStrokeDefault, colors.controlStrokeSecondary, controlEdge,
+          borderWidth, borderWidth, FLUENT_RADIUS_CONTROL, true, FluentElevation.Rest, true
+        )
+        mlsmPaintStyledTile(
+          this, "ss.s.dis", "Disabled", 104.0f32, 36.0f32,
+          colors.controlFillDisabled, colors.textDisabled,
+          colors.controlStrokeDefault, 0u32, FluentStrokeEdge.None,
+          borderWidth, borderWidth, FLUENT_RADIUS_CONTROL, true, FluentElevation.Rest, false
+        )
+      }
+
+      fluentTextBlock("ss.acc.h", "Accent control surface", FluentTypeRamp.Caption, true)
+      wrap(Style(
+        id = "ss.acc.w",
+        gap = 12.0f32,
+        rowGap = 12.0f32,
+        pad = 4.0f32,
+        width = innerWidth
+      )) {
+        mlsmPaintStyledTile(
+          this, "ss.a.rest", "Rest", 104.0f32, 36.0f32,
+          colors.accentFillDefault, colors.textOnAccentPrimary,
+          colors.controlStrokeOnAccentDefault, colors.controlStrokeOnAccentSecondary, bottomEdge,
+          borderWidth, borderWidth, FLUENT_RADIUS_CONTROL, false, FluentElevation.Rest, false
+        )
+        mlsmPaintStyledTile(
+          this, "ss.a.hov", "Hover", 104.0f32, 36.0f32,
+          colors.accentFillSecondary, colors.textOnAccentPrimary,
+          colors.controlStrokeOnAccentDefault, colors.controlStrokeOnAccentSecondary, bottomEdge,
+          borderWidth, borderWidth, FLUENT_RADIUS_CONTROL, false, FluentElevation.Rest, false
+        )
+        mlsmPaintStyledTile(
+          this, "ss.a.prs", "Pressed", 104.0f32, 36.0f32,
+          colors.accentFillTertiary, colors.textOnAccentSecondary,
+          colors.controlStrokeOnAccentDefault, 0u32, FluentStrokeEdge.None,
+          borderWidth, borderWidth, FLUENT_RADIUS_CONTROL, false, FluentElevation.Rest, false
+        )
+        mlsmPaintStyledTile(
+          this, "ss.a.foc", "Focused", 104.0f32, 36.0f32,
+          colors.accentFillDefault, colors.textOnAccentPrimary,
+          colors.controlStrokeOnAccentDefault, colors.controlStrokeOnAccentSecondary, bottomEdge,
+          borderWidth, borderWidth, FLUENT_RADIUS_CONTROL, false, FluentElevation.Rest, true
+        )
+        mlsmPaintStyledTile(
+          this, "ss.a.dis", "Disabled", 104.0f32, 36.0f32,
+          colors.accentFillDisabled, colors.textOnAccentDisabled,
+          colors.controlStrokeDefault, 0u32, FluentStrokeEdge.None,
+          borderWidth, borderWidth, FLUENT_RADIUS_CONTROL, false, FluentElevation.Rest, false
+        )
+      }
+    }
+  }
+}
+
+private fun stateStylesBevelsCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  theme: &FluentTheme,
+  colors: &FluentColors,
+  borderWidth: F32,
+  controlEdge: FluentStrokeEdge,
+  bottomEdge: FluentStrokeEdge
+) {
+  val codeStateBevels =
+    "wrap(Style(id = \"ss.bev\", gap = 16.0f32, rowGap = 14.0f32, width = availableWidth())) {\n  val theme = readFluentTheme()\n  val colors = theme.colors\n  val borderWidth = fluentStrokeWidth(theme.highContrast)\n  val controlEdge = if (theme.highContrast) { FluentStrokeEdge.None } else if (theme.isDark) { FluentStrokeEdge.Top } else { FluentStrokeEdge.Bottom }\n  val bottomEdge = if (theme.highContrast) { FluentStrokeEdge.None } else { FluentStrokeEdge.Bottom }\n  // Control\n  val controlBounds = allocRect(156.0f32, 44.0f32)\n  { val _ = fluentPaintElevationSurface(this, controlBounds, colors.controlFillDefault,\n    colors.controlStrokeDefault, colors.controlStrokeSecondary, controlEdge, borderWidth, borderWidth,\n    cornerRadiiUniform(FLUENT_RADIUS_CONTROL), true) }\n  paintText(controlBounds.x + 52.0f32, controlBounds.y + 15.0f32, \"Control\", 14.0f32, colors.textPrimary, false)\n  // Accent\n  val accentBounds = allocRect(156.0f32, 44.0f32)\n  { val _ = fluentPaintElevationSurface(this, accentBounds, colors.accentFillDefault,\n    colors.controlStrokeOnAccentDefault, colors.controlStrokeOnAccentSecondary, bottomEdge, borderWidth, borderWidth,\n    cornerRadiiUniform(FLUENT_RADIUS_CONTROL), false) }\n  paintText(accentBounds.x + 54.0f32, accentBounds.y + 15.0f32, \"Accent\", 14.0f32, colors.textOnAccentPrimary, false)\n  // Text rest\n  val textRestBounds = allocRect(156.0f32, 44.0f32)\n  { val _ = fluentPaintElevationSurface(this, textRestBounds, colors.controlFillDefault,\n    colors.controlStrokeDefault, colors.controlStrongStrokeDefault, bottomEdge, borderWidth, borderWidth,\n    cornerRadiiUniform(FLUENT_RADIUS_CONTROL), true) }\n  paintText(textRestBounds.x + 48.0f32, textRestBounds.y + 15.0f32, \"Text rest\", 14.0f32, colors.textPrimary, false)\n  // Text focused\n  val textFocusedBounds = allocRect(156.0f32, 44.0f32)\n  { val _ = fluentPaintElevationSurface(this, textFocusedBounds, colors.controlFillInputActive,\n    if (theme.highContrast) { colors.textPrimary } else { colors.controlStrokeDefault },\n    colors.accentFillDefault, FluentStrokeEdge.Bottom, borderWidth, 2.0f32,\n    cornerRadiiUniform(FLUENT_RADIUS_CONTROL), true) }\n  paintText(textFocusedBounds.x + 36.0f32, textFocusedBounds.y + 15.0f32, \"Text focused\", 14.0f32, colors.textPrimary, false)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "state-styles-bevels",
+    "Control borders",
+    "One edge of a control's border has its own colour, which tapers off into the rounded corners.",
+    codeStateBevels,
+    state.showExampleCodeByDefault
+  ) {
+    val focusedBottomWidth = 2.0f32
+    val focusedMainStroke =
+      if (theme.highContrast) { colors.textPrimary } else { colors.controlStrokeDefault }
+    wrap(Style(id = "ss.bev.w", gap = 16.0f32, rowGap = 14.0f32, width = innerWidth)) {
+      mlsmPaintStyledTile(
+        this, "ss.bv.ctrl", "Control", 156.0f32, 44.0f32,
+        colors.controlFillDefault, colors.textPrimary,
+        colors.controlStrokeDefault, colors.controlStrokeSecondary, controlEdge,
+        borderWidth, borderWidth, FLUENT_RADIUS_CONTROL, true, FluentElevation.Rest, false
+      )
+
+      mlsmPaintStyledTile(
+        this, "ss.bv.acc", "Accent", 156.0f32, 44.0f32,
+        colors.accentFillDefault, colors.textOnAccentPrimary,
+        colors.controlStrokeOnAccentDefault, colors.controlStrokeOnAccentSecondary, bottomEdge,
+        borderWidth, borderWidth, FLUENT_RADIUS_CONTROL, false, FluentElevation.Rest, false
+      )
+
+      mlsmPaintStyledTile(
+        this, "ss.bv.txt", "Text rest", 156.0f32, 44.0f32,
+        colors.controlFillDefault, colors.textPrimary,
+        colors.controlStrokeDefault, colors.controlStrongStrokeDefault, bottomEdge,
+        borderWidth, borderWidth, FLUENT_RADIUS_CONTROL, true, FluentElevation.Rest, false
+      )
+
+      mlsmPaintStyledTile(
+        this, "ss.bv.txtf", "Text focused", 156.0f32, 44.0f32,
+        colors.controlFillInputActive, colors.textPrimary,
+        focusedMainStroke, colors.accentFillDefault, FluentStrokeEdge.Bottom,
+        borderWidth, focusedBottomWidth, FLUENT_RADIUS_CONTROL, true, FluentElevation.Rest, false
+      )
+    }
+  }
+}
+
+private fun stateStylesLiveCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val codeStateLive =
+    "val innerWidth = availableWidth()\ncolumn(Style(id = \"ss.live\", gap = 12.0f32)) {\n  wrap(Style(id = \"ss.btns\", gap = 12.0f32, rowGap = 10.0f32, width = innerWidth)) {\n    { val _ = fluentButton(\"standard\", \"Standard\") {} }\n    { val _ = fluentButton(\"accent\", \"Accent\", kind = Some(FluentButtonKind.Accent)) {} }\n    { val _ = fluentButton(\"subtle\", \"Subtle\", kind = Some(FluentButtonKind.Subtle)) {} }\n    { val _ = fluentButton(\"disabled\", \"Disabled\", enabled = false) {} }\n  }\n  wrap(Style(id = \"ss.live.r2\", gap = 12.0f32, rowGap = 10.0f32, width = innerWidth)) {\n    var text = String.fromUtf8(rememberBytes(\"ss.field\", Bytes())) ?: \"\"\n    { val _ = fluentTextBox(\"field\", text, \"Click to focus\", width = f32Min(280.0f32, innerWidth)) }\n    saveBytes(\"ss.field\", text.utf8)\n    // Interactive state tile with live state readout\n    val colors = readFluentColors()\n    val bounds = allocRect(156.0f32, 48.0f32)\n    val clickable = headlessClickable(\"tile\", bounds, false, A11yRole.Button, \"State tile\")\n    val target = if (clickable.pressed) { colors.controlFillTertiary } else if (clickable.hovered) { colors.controlFillSecondary } else { colors.controlFillDefault }\n    val background = useAnimatedColor(\"tile.bg\", target, FLUENT_DURATION_FASTER_MS, EaseCurve.Linear)\n    val tag = if (clickable.pressed) { \"Pressed\" } else if (clickable.hovered) { \"Hovered\" } else if (clickable.focused) { \"Focused\" } else { \"Rest\" }\n    { val _ = paintQuad(bounds, background, colors.controlStrokeDefault, 1.0f32, FLUENT_RADIUS_CONTROL) }\n    if (isFocusVisible(clickable.nodeId)) { fluentPaintFocusRing(this, colors, bounds, FLUENT_RADIUS_CONTROL) }\n    paintText(bounds.x + 14.0f32, bounds.y + 17.0f32, \"State tile (\${tag})\", 14.0f32, colors.textPrimary, false)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "state-styles-live",
+    "Try the states",
+    "Hover, press or Tab to the controls. Fills fade from one state to the next, Tab shows a focus ring, and a focused text field has an accent line.",
+    codeStateLive,
+    state.showExampleCodeByDefault
+  ) {
+    wrap(Style(id = "ss.live.w", gap = 12.0f32, rowGap = 10.0f32, width = innerWidth)) {
+      {
+        val _ = fluentButton("ss.lv.std", "Standard") {}
+      }
+      {
+        val _ = fluentButton("ss.lv.acc", "Accent", kind = Some(FluentButtonKind.Accent)) {}
+      }
+      {
+        val _ = fluentButton("ss.lv.sub", "Subtle", kind = Some(FluentButtonKind.Subtle)) {}
+      }
+      {
+        val _ = fluentButton("ss.lv.dis", "Disabled", enabled = false) {}
+      }
+    }
+
+    wrap(Style(id = "ss.live.r2", gap = 12.0f32, rowGap = 10.0f32, width = innerWidth)) {
+      var sample = state.textBasic.share()
+      {
+        val _ = fluentTextBox(
+          "ss.lv.tb",
+          sample,
+          "Click to focus",
+          width = f32Min(280.0f32, innerWidth)
+        )
+      }
+      if (sample.utf8 != state.textBasic.utf8) { state = state.copy(textBasic = sample) }
+
+      {
+        val _ = renderStateStylesInteractiveTile(this, "ss.lv.tile", "State tile")
+      }
+    }
+  }
+}

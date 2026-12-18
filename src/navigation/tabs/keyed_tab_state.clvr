@@ -1,0 +1,156 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Keyed TabView model: items, options, result, persisted drag / scroll state and drop math.
+
+data FluentKeyedTabItem(
+  val key: String,
+  val title: String,
+  val icon: FluentSystemIcon? = null,
+  val closable: Bool = true,
+  val canTearOut: Bool = true
+)
+
+internal data KtvOpts(
+  val width: F32 = 0.0f32,
+  val tabWidth: F32 = 160.0f32,
+  val showAddButton: Bool = true,
+  val canReorder: Bool = true,
+  val canTearOut: Bool = false,
+  val tearOutThreshold: F32 = 40.0f32,
+  val compact: Bool = false,
+  val testId: String = ""
+)
+
+data FluentKeyedTabViewResult(
+  val selectedKey: String,
+  val selectionChanged: Bool,
+  val closedKey: String,
+  val addClicked: Bool,
+  val movedKey: String,
+  val moveFromIndex: I32,
+  val moveToIndex: I32,
+  val tornOutKey: String,
+  val isDragging: Bool,
+  val isTearingOut: Bool
+)
+
+/// `revealSelected` scrolls the selected tab into view on the next frame.
+internal data KtvState(
+  val scrollX: F32,
+  val dragKey: String,
+  val pressX: F32,
+  val pressY: F32,
+  val dragging: Bool,
+  val dragFromIndex: I32,
+  val dropIndex: I32,
+  val tearingOut: Bool,
+  val suppressClick: Bool,
+  val revealSelected: Bool
+)
+
+private fun ktvEmptyState(): KtvState =
+  KtvState(0.0f32, "", 0.0f32, 0.0f32, false, -1i32, -1i32, false, false, false)
+
+internal fun ktvClearDrag(state: &mut KtvState) {
+  state = state.copy(
+    dragKey = "",
+    dragging = false,
+    dragFromIndex = -1i32,
+    dropIndex = -1i32,
+    tearingOut = false
+  )
+}
+
+internal fun ktvReadState(ui: &Ui, slotId: U64): KtvState {
+  var state = ktvEmptyState()
+  val _ = ui.withSlotBytes(slotId) { bytes ->
+      if (bytes.len >= 25u64) {
+        val scrollXRaw = readF32Bits(bytes, 0u64) ?: 0.0f32
+        val pressXRaw = readF32Bits(bytes, 4u64) ?: 0.0f32
+        val pressYRaw = readF32Bits(bytes, 8u64) ?: 0.0f32
+        val flags = readU8(bytes, 12u64) ?: 0u8
+        val fromUnsigned = readU32Le(bytes, 13u64) ?: 0xffff_ffffu32
+        val dropUnsigned = readU32Le(bytes, 17u64) ?: 0xffff_ffffu32
+        val keyLength = (readU32Le(bytes, 21u64) ?: 0u32).toU64()
+        var dragKey = ""
+        if (keyLength > 0u64 && 25u64 +% keyLength <= bytes.len) {
+          val slice = bytes.sub(25u64, keyLength).toBuf()
+          dragKey = String.fromUtf8(slice) ?: ""
+        }
+        state = KtvState(
+          scrollX = if (f32IsFinite(scrollXRaw)) { scrollXRaw } else { 0.0f32 },
+          dragKey = dragKey,
+          pressX = if (f32IsFinite(pressXRaw)) { pressXRaw } else { 0.0f32 },
+          pressY = if (f32IsFinite(pressYRaw)) { pressYRaw } else { 0.0f32 },
+          dragging = (flags & 1u8) != 0u8,
+          dragFromIndex = fromUnsigned.truncI32(),
+          dropIndex = dropUnsigned.truncI32(),
+          tearingOut = (flags & 2u8) != 0u8,
+          suppressClick = (flags & 4u8) != 0u8,
+          revealSelected = (flags & 8u8) != 0u8
+        )
+      }
+  }
+  state
+}
+
+internal fun ktvWriteState(ui: &mut Ui, slotId: U64, state: &KtvState) {
+  val keyBytes = state.dragKey.utf8
+  var bytes = Bytes.withCapacity(25u64 +% keyBytes.len)
+  writeF32Bits(bytes, state.scrollX)
+  writeF32Bits(bytes, state.pressX)
+  writeF32Bits(bytes, state.pressY)
+  val flags = (if (state.dragging) { 1u8 } else { 0u8 }) |
+    (if (state.tearingOut) { 2u8 } else { 0u8 }) |
+    (if (state.suppressClick) { 4u8 } else { 0u8 }) |
+    (if (state.revealSelected) { 8u8 } else { 0u8 })
+  writeU8(bytes, flags)
+  writeU32Le(bytes, state.dragFromIndex.truncU32())
+  writeU32Le(bytes, state.dropIndex.truncU32())
+  writeU32Le(bytes, keyBytes.len.truncU32())
+  bytes.append(keyBytes)
+  ui.saveBytesById(slotId, bytes)
+}
+
+internal fun ktvFindIndexByKey(items: &Buf<FluentKeyedTabItem>, key: &String): I32 {
+  val count = items.len.truncU32()
+  for (i in 0u32 until count) {
+    val itemOption = items.get(i.toU64())
+    if (itemOption != null && itemOption.key.utf8 == key.utf8) {
+      return i.truncI32()
+    }
+  }
+  -1i32
+}
+
+internal fun ktvComputeDropIndex(relativeX: F32, tabWidth: F32, count: U32): I32 {
+  if (count == 0u32) { return -1i32 }
+  if (!(tabWidth > 0.0f32) || !f32IsFinite(relativeX) || relativeX <= 0.0f32) { return 0i32 }
+  val maxIndex = (count -% 1u32).truncI32()
+  val scaled = relativeX / tabWidth
+  if (scaled >= maxIndex.toF32()) { return maxIndex }
+  val index = scaled.truncI32()
+  if (index < 0i32) { 0i32 } else if (index > maxIndex) { maxIndex } else { index }
+}
+
+internal fun ktvVisualShift(
+  index: I32,
+  dragFrom: I32,
+  dropTo: I32,
+  tabWidth: F32,
+  rtl: Bool
+): F32 {
+  if (dragFrom < 0i32 || dropTo < 0i32 || index == dragFrom) { return 0.0f32 }
+  val direction = if (rtl) { -1.0f32 } else { 1.0f32 }
+  if (dropTo > dragFrom && index > dragFrom && index <= dropTo) {
+    return 0.0f32 - tabWidth * direction
+  }
+  if (dropTo < dragFrom && index >= dropTo && index < dragFrom) {
+    return tabWidth * direction
+  }
+  0.0f32
+}

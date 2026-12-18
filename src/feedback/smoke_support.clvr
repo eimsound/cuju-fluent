@@ -1,0 +1,107 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+
+// Frames and lookups the feedback smokes share.
+
+/// Bounds of node `nodeId` in the last frame.
+internal fun fbNodeRect(runtime: &UiRuntime, nodeId: U64): Rect? {
+  val index = arenaFindByNodeId(runtime.prevArena, nodeId)
+  if (index == NODE_NONE) { return null }
+  Some(rectFromBits(runtime.prevArena.nodes[index.toU64()].boundsBits))
+}
+
+internal fun fbClickCenter(runtime: &UiRuntime, nodeId: U64): Point? {
+  val bounds = fbNodeRect(runtime, nodeId) ?: return null
+  Some(Point(bounds.x + bounds.width * 0.5f32, bounds.y + bounds.height * 0.5f32))
+}
+
+internal fun fbEncodeClick(output: &mut Buf<U8>, point: Point) {
+  encodeInputEvent(output, InputEvent.PointerMove(point.x, point.y, 0u32))
+  encodeInputEvent(
+    output,
+    InputEvent.PointerDown(point.x, point.y, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(output, InputEvent.PointerUp(point.x, point.y, PointerButton.Primary, 0u32))
+}
+
+internal fun fbEncodeKey(output: &mut Buf<U8>, code: U32) {
+  encodeInputEvent(output, InputEvent.KeyDown(code, 0u32, 0u32))
+}
+
+/// Accessibility node `nodeId` of the last frame.
+internal fun fbSmokeA11y(runtime: &UiRuntime, nodeId: U64): A11yNode? =
+  runtime.prevA11y.nodes.get(a11yFindNode(runtime.prevA11y, nodeId).toU64())
+
+/// What a frame painted, and how soon it asked for the next one.
+internal data FbSmokeFrame(val paint: Bytes, val wakeMilliseconds: U64)
+
+/// Runs one frame and returns its paint bytes.
+internal fun fbSmokeFrame(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  mode: RenderMode,
+  body: once(&mut Ui).() -> Unit
+): Bytes = fbSmokeStep(runtime, events, mode, body).paint.share()
+
+internal fun fbSmokeStep(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  mode: RenderMode,
+  body: once(&mut Ui).() -> Unit
+): FbSmokeFrame {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val result = uiStepFast(runtime, events, mode.discriminant, scene, paint, commands, a11y, body)
+  FbSmokeFrame(paint, result.header.nextFrameDelayMs)
+}
+
+internal fun fbSmokePress(x: F32, y: F32): Bytes {
+  var output = Bytes()
+  encodeInputEvent(output, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(output, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  output
+}
+
+internal fun fbSmokeRelease(x: F32, y: F32): Bytes {
+  var output = Bytes()
+  encodeInputEvent(output, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+  output
+}
+
+internal fun fbSmokeA11yRect(runtime: &UiRuntime, role: A11yRole, label: &Bytes): Rect {
+  var bounds = rectZero()
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == role && node.label.utf8 == label) {
+      bounds = rectFromBits(node.boundsBits)
+    }
+  }
+  bounds
+}
+
+/// Minimal Fluent button helper for feedback smokes so `src/feedback/` never imports `self.inputs.*`.
+internal fun fbSmokeButton(ui: &mut Ui, id: String, label: String, enabled: Bool = true) {
+  val theme = ui.readFluentTheme()
+  val properties = FlBtnProps(enabled = enabled)
+  val measurement = flBtnMeasure(ui, label, properties, theme)
+  val bounds = ui.allocRect(
+    flBtnResolveWidth(properties, f32Max(48.0f32, measurement.contentWidth)),
+    measurement.height
+  )
+  val clickResult =
+    ui.headlessClickable(id.share(), bounds, !enabled, A11yRole.Button, label.share())
+  fluentPaintButtonFace(
+    ui,
+    bounds,
+    label,
+    FluentButtonKind.Standard,
+    clickResult.state,
+    enabled && ui.isFocusVisible(clickResult.nodeId),
+    theme
+  )
+}

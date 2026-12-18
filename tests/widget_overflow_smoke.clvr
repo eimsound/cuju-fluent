@@ -1,0 +1,494 @@
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Focused narrow-width overflow, wrapping, stacking and clipping checks for cuju-fluent widgets.
+
+private data PaintCheckStats(
+  val balanced: Bool,
+  val clipCount: U32,
+  val textCount: U32,
+  val maxClippedRight: F32,
+  val minClippedLeft: F32,
+  val unclippedOverflowCount: U32
+)
+
+private fun intersectOpt(first: Rect?, second: Rect): Rect {
+  if (first == null) { return second }
+  val x0 = f32Max(first.x, second.x)
+  val y0 = f32Max(first.y, second.y)
+  val x1 = f32Min(first.x + first.width, second.x + second.width)
+  val y1 = f32Min(first.y + first.height, second.y + second.height)
+  Rect(x0, y0, f32Max(0.0f32, x1 - x0), f32Max(0.0f32, y1 - y0))
+}
+
+private fun sumAdvances(advances: &Buf<F32>): F32 {
+  var total = 0.0f32
+  for (i in 0u64 until advances.len) {
+    total = total + (advances.get(i) ?: 0.0f32)
+  }
+  total
+}
+
+/// Walks a PaintSink stream, checks BeginNode/EndNode and PushClip/PopClip balance,
+/// and tracks the effective clipped horizontal bounds of every DrawGlyphSpan.
+private fun analyzePaintSink(bytes: &Bytes, boundLeft: F32, boundRight: F32): PaintCheckStats {
+  if (bytes.len == 0u64) {
+    return PaintCheckStats(false, 0u32, 0u32, 0.0f32, 0.0f32, 0u32)
+  }
+  var nodeDepth = 0i32
+  var clipStack = Buf<Rect>()
+  var clipCount = 0u32
+  var textCount = 0u32
+  var maxRight = -1.0e9f32
+  var minLeft = 1.0e9f32
+  var overflows = 0u32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset)
+      ?: return PaintCheckStats(false, clipCount, textCount, maxRight, minLeft, overflows)
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.BeginNode -> {
+        nodeDepth = nodeDepth +% 1i32
+      }
+      is PaintOp.EndNode -> {
+        nodeDepth = nodeDepth -% 1i32
+        if (nodeDepth < 0i32) {
+          return PaintCheckStats(false, clipCount, textCount, maxRight, minLeft, overflows)
+        }
+      }
+      is PaintOp.PushClip -> {
+        val previous =
+          if (clipStack.len > 0u64) { clipStack.get(clipStack.len -% 1u64) } else { null }
+        clipStack.push(intersectOpt(previous, operation.bounds))
+        clipCount = clipCount +% 1u32
+      }
+      is PaintOp.PopClip -> {
+        if (clipStack.len == 0u64) {
+          return PaintCheckStats(false, clipCount, textCount, maxRight, minLeft, overflows)
+        }
+        clipStack.truncate(clipStack.len -% 1u64)
+      }
+      is PaintOp.DrawGlyphSpan -> {
+        textCount = textCount +% 1u32
+        val spanWidth = sumAdvances(operation.advances)
+        var x0 = operation.x
+        var x1 = operation.x + spanWidth
+        if (clipStack.len > 0u64) {
+          val clip = clipStack.get(clipStack.len -% 1u64)
+          if (clip != null) {
+            x0 = f32Max(x0, clip.x)
+            x1 = f32Min(x1, clip.x + clip.width)
+          }
+        }
+        if (x1 > x0) {
+          if (x0 < minLeft) { minLeft = x0 }
+          if (x1 > maxRight) { maxRight = x1 }
+          if (x0 < boundLeft - 1.0f32 || x1 > boundRight + 1.0f32) {
+            overflows = overflows +% 1u32
+          }
+        }
+      }
+      else -> {}
+    }
+    if (decoded.nextOffset <= offset) {
+      return PaintCheckStats(false, clipCount, textCount, maxRight, minLeft, overflows)
+    }
+    offset = decoded.nextOffset
+  }
+  PaintCheckStats(
+    balanced = nodeDepth == 0i32 && clipStack.len == 0u64,
+    clipCount = clipCount,
+    textCount = textCount,
+    maxClippedRight = maxRight,
+    minClippedLeft = minLeft,
+    unclippedOverflowCount = overflows
+  )
+}
+
+private fun findNodeRect(runtime: &UiRuntime, nodeId: U64): Rect? {
+  val index = arenaFindByNodeId(runtime.prevArena, nodeId)
+  if (index == NODE_NONE) { return null }
+  val node = runtime.prevArena.nodes.get(index.toU64()) ?: return null
+  Some(rectFromBits(node.boundsBits))
+}
+
+test "narrow segmented, selector bar, breadcrumb, title bar, tab view clip cleanly" {
+  var segmentedLabels = Buf<String>()
+  segmentedLabels.push("Extraordinary")
+  segmentedLabels.push("Configuration")
+  segmentedLabels.push("Diagnostics")
+  segmentedLabels.push("Performance")
+
+  var selectorItems = Buf<FluentSelectorBarItem>()
+  selectorItems.push(FluentSelectorBarItem("Overview Dashboard", fluentIconHome20Regular()))
+  selectorItems.push(FluentSelectorBarItem("System Preferences", fluentIconSettings20Regular()))
+  selectorItems.push(FluentSelectorBarItem("Notification Center", fluentIconAlert20Regular()))
+
+  var breadcrumbs = Buf<String>()
+  breadcrumbs.push("Organization")
+  breadcrumbs.push("Engineering")
+  breadcrumbs.push("Platform Services")
+  breadcrumbs.push("Deployment Pipelines")
+
+  var tabs = Buf<String>()
+  tabs.push("Document Alpha Long Title")
+  tabs.push("Document Beta Long Title")
+  tabs.push("Document Gamma Long Title")
+  tabs.push("Document Delta Long Title")
+
+  for (rtlPass in 0u32 until 2u32) {
+    val isRtl = rtlPass == 1u32
+    var runtime = uiRuntimeNew(220u32, 600u32, 1.0f32, ThemeMode.Light)
+    var scene = Bytes()
+    var paint = Bytes()
+    var commands = Bytes()
+    var a11y = Bytes()
+    var segmentedIndex = 0u32
+    var selectorIndex = 0u32
+    var breadcrumbClick = -1i32
+    var tabIndex = 0u32
+    var closeIndex = -1i32
+    var titleBarId = 0u64
+    var tabViewStripId = 0u64
+    var lastTabId = 0u64
+
+    val _ =
+      uiStepFast(
+        runtime,
+        Bytes(),
+        RenderMode.PaintSink.discriminant,
+        scene,
+        paint,
+        commands,
+        a11y
+      ) {
+        setRtl(isRtl)
+        setFontConfig(fontScale = 1.25f32)
+        column(Style(id = "narrow.nav", width = 200.0f32, gap = 6.0f32)) {
+          fluentSegmented("nseg", segmentedLabels, segmentedIndex, width = 200.0f32)
+          fluentSelectorBarItems("nsel", selectorItems, selectorIndex, width = 200.0f32)
+          fluentBreadcrumbBar("nbc", breadcrumbs, breadcrumbClick, width = 200.0f32)
+          titleBarId = childId("ntb")
+          fluentTitleBar(
+            "ntb",
+            "Extremely Long Application Window Title",
+            "With a very long workspace subtitle that would collide",
+            true,
+            width = 200.0f32
+          ) {}
+          tabViewStripId = childId("ntv.strip")
+          lastTabId = childId("ntv.tab.3")
+          fluentTabView("ntv", tabs, tabIndex, closeIndex, closable = true, width = 200.0f32) {
+            text("Tab body")
+          }
+        }
+      }
+    val statistics = analyzePaintSink(paint, 0.0f32, 200.0f32)
+    check(statistics.balanced)
+    check(statistics.textCount > 0u32)
+    checkEq(statistics.unclippedOverflowCount, 0u32)
+
+    val titleBarBounds = findNodeRect(runtime, titleBarId)
+    check(titleBarBounds != null)
+    val stripBounds = findNodeRect(runtime, tabViewStripId)
+    val lastTabBounds = findNodeRect(runtime, lastTabId)
+    if (stripBounds != null && lastTabBounds != null) {
+      check(lastTabBounds.x >= stripBounds.x - 1.0f32)
+      check(lastTabBounds.x + lastTabBounds.width <= stripBounds.x + stripBounds.width + 1.0f32)
+    } else {
+      check(false)
+    }
+  }
+}
+
+test "teaching tip wraps long text and stays inside narrow viewport" {
+  var runtime = uiRuntimeNew(260u32, 480u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var isOpen = true
+  var actionClicked = false
+  var teachingTipId = 0u64
+
+  val _ =
+    uiStepFast(runtime, Bytes(), RenderMode.PaintSink.discriminant, scene, paint, commands, a11y) {
+      fluentTeachingTip(
+        "ntip",
+        "A very long teaching tip title that must wrap cleanly across multiple lines",
+        Rect(20.0f32, 20.0f32, 60.0f32, 28.0f32),
+        isOpen,
+        actionClicked,
+        subtitle =
+          "And a long descriptive subtitle explaining how narrow callouts wrap without hitting the dismiss button.",
+        actionLabel = "Got it"
+      )
+      var ids = this.idStack.share()
+      val _ = idStackPushTag(ids, "ntip")
+      teachingTipId = idStackPushTag(ids, "tip")
+    }
+  val statistics = analyzePaintSink(paint, 0.0f32, 260.0f32)
+  check(statistics.balanced)
+  check(statistics.textCount >= 4u32)
+  checkEq(statistics.unclippedOverflowCount, 0u32)
+  val teachingTipBounds = findNodeRect(runtime, teachingTipId)
+  if (teachingTipBounds != null) {
+    // Wrapped multi-line tip grows taller than the single-line 126px default
+    check(teachingTipBounds.height > 126.0f32)
+    check(teachingTipBounds.x + teachingTipBounds.width <= 260.0f32 + 1.0f32)
+  } else {
+    check(false)
+  }
+}
+
+test "settings card and expander item stack cleanly at narrow width and stay single-row on desktop" {
+  var narrowRuntime = uiRuntimeNew(380u32, 600u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var settingsCardId = 0u64
+  var settingsCardTrailingId = 0u64
+  var settingsExpanderItemId = 0u64
+
+  {
+    val _ = uiStepFast(
+      narrowRuntime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "nset.root", width = 340.0f32, gap = 8.0f32)) {
+        settingsCardId = childId("nsc")
+        fluentSettingsCard(
+          "nsc",
+          "Display Profile",
+          "Configure color calibration and scaling",
+          fluentIconSettings20Regular(),
+          width = 340.0f32,
+          trailingWidth = 200.0f32
+        ) {
+          settingsCardTrailingId = childId("nsc.btn")
+          val _ = fluentButton("nsc.btn", "Configure Profile", width = 200.0f32) {}
+        }
+        box("nsei.wrap", Style(width = 240.0f32)) {
+          settingsExpanderItemId = childId("nsei")
+          fluentSettingsExpanderItem("nsei", "Auto Updates", "Install automatically", false) {
+            val _ = fluentButton("nsei.btn", "Check Now", width = 140.0f32) {}
+          }
+        }
+      }
+    }
+  }
+  val statistics = analyzePaintSink(paint, 0.0f32, 340.0f32)
+  check(statistics.balanced)
+  checkEq(statistics.unclippedOverflowCount, 0u32)
+
+  val settingsCardBounds = findNodeRect(narrowRuntime, settingsCardId)
+  val settingsCardTrailingBounds = findNodeRect(narrowRuntime, settingsCardTrailingId)
+  val settingsExpanderItemBounds = findNodeRect(narrowRuntime, settingsExpanderItemId)
+  if (
+    settingsCardBounds != null && settingsCardTrailingBounds != null &&
+      settingsExpanderItemBounds != null
+  ) {
+    // Narrow SettingsCard with trailingWidth=200 stacks -> taller than 68px, button inside card
+    check(settingsCardBounds.height > 80.0f32)
+    check(settingsCardTrailingBounds.x >= settingsCardBounds.x)
+    check(
+      settingsCardTrailingBounds.x + settingsCardTrailingBounds.width <=
+        settingsCardBounds.x + settingsCardBounds.width + 1.0f32
+    )
+    // Narrow SettingsExpanderItem (< 300px) stacks -> taller than 54px
+    check(settingsExpanderItemBounds.height > 70.0f32)
+  } else {
+    check(false)
+  }
+
+  // Desktop width stays single-row (68px with description)
+  var wideRuntime = uiRuntimeNew(760u32, 300u32, 1.0f32, ThemeMode.Light)
+  var wideSettingsCardId = 0u64
+  {
+    val _ = uiStepFast(
+      wideRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "wset.root", width = 640.0f32)) {
+        wideSettingsCardId = childId("wsc")
+        fluentSettingsCard(
+          "wsc",
+          "Display Profile",
+          "Configure color calibration",
+          fluentIconSettings20Regular(),
+          width = 640.0f32,
+          trailingWidth = 200.0f32
+        ) {
+          val _ = fluentButton("wsc.btn", "Configure", width = 200.0f32) {}
+        }
+      }
+    }
+  }
+  val wideSettingsCardBounds = findNodeRect(wideRuntime, wideSettingsCardId)
+  if (wideSettingsCardBounds != null) {
+    check((wideSettingsCardBounds.height - 68.0f32).abs() <= 1.0f32)
+  } else {
+    check(false)
+  }
+}
+
+test "narrow command bar overflows excess primary commands and menu bar clips" {
+  var commandItems = Buf<FluentCommandItem>()
+  commandItems.push(fluentCommandItem("new", "New File", fluentIconAdd16Regular()))
+  commandItems.push(fluentCommandItem("edit", "Edit Document", fluentIconEdit16Regular()))
+  commandItems.push(fluentCommandItem("copy", "Copy Link", fluentIconCopy16Regular()))
+  commandItems.push(fluentCommandItem("delete", "Delete Item", fluentIconDelete16Regular()))
+
+  var titles = Buf<String>()
+  titles.push("File")
+  titles.push("Edit")
+  titles.push("Selection")
+  titles.push("View")
+  titles.push("Terminal")
+  var menus = Buf<Buf<FluentMenuItem>>()
+  for (_ in 0u32 until 5u32) {
+    var menuItems = Buf<FluentMenuItem>()
+    menuItems.push(fluentMenuItem("a", "Action"))
+    menus.push(menuItems)
+  }
+
+  var runtime = uiRuntimeNew(240u32, 300u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var clickedIndex = -1i32
+  var openMenu = -1i32
+  var clickedMenu = -1i32
+  var clickedItem = -1i32
+  var moreId = 0u64
+
+  val _ =
+    uiStepFast(runtime, Bytes(), RenderMode.PaintSink.discriminant, scene, paint, commands, a11y) {
+      column(Style(id = "ov.narrow", width = 200.0f32, gap = 8.0f32)) {
+        moreId = childId("ncb.more")
+        fluentCommandBar("ncb", commandItems, clickedIndex, maxPrimary = 4u32, width = 200.0f32)
+        fluentMenuBar("nmb", titles, menus, openMenu, clickedMenu, clickedItem, width = 200.0f32)
+      }
+    }
+  val statistics = analyzePaintSink(paint, 0.0f32, 200.0f32)
+  check(statistics.balanced)
+  checkEq(statistics.unclippedOverflowCount, 0u32)
+  // Overflow `...` button must appear because 4 wide primary commands cannot fit in 200px
+  val moreBounds = findNodeRect(runtime, moreId)
+  if (moreBounds != null) {
+    check(moreBounds.x + moreBounds.width <= 200.0f32 + 1.0f32)
+  } else {
+    check(false)
+  }
+}
+
+test "narrow pager control, color picker, calendar view and date picker stay within bounds" {
+  var runtime = uiRuntimeNew(260u32, 900u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var pagerId = 0u64
+  var colorPickerId = 0u64
+  var calendarId = 0u64
+  var datePickerId = 0u64
+
+  {
+    val _ =
+      uiStepFast(
+        runtime,
+        Bytes(),
+        RenderMode.PaintSink.discriminant,
+        scene,
+        paint,
+        commands,
+        a11y
+      ) {
+        setFontConfig(fontScale = 1.25f32)
+        column(Style(id = "pk.narrow", width = 200.0f32, gap = 8.0f32)) {
+          pagerId = childId("npg")
+          {
+            val _ = fluentPagerControl(
+              "npg",
+              20u32,
+              10u32,
+              displayMode = FluentPagerControlDisplayMode.ButtonPanel
+            )
+          }
+          colorPickerId = childId("ncp")
+          { val _ = fluentColorPicker("ncp", 0x0078_d4ffu32, width = 200.0f32) }
+          calendarId = childId("ncal")
+          { val _ = fluentCalendarView("ncal", FluentDate(2026i32, 9i32, 15i32), width = 200.0f32) }
+          datePickerId = childId("ndp.btn")
+          {
+            val _ = fluentDatePicker(
+              "ndp",
+              FluentDate(2026i32, 9i32, 15i32),
+              width = 200.0f32,
+              minWidth = 200.0f32
+            )
+          }
+        }
+      }
+  }
+  val statistics = analyzePaintSink(paint, 0.0f32, 200.0f32)
+  check(statistics.balanced)
+  checkEq(statistics.unclippedOverflowCount, 0u32)
+
+  val pagerBounds = findNodeRect(runtime, pagerId)
+  val colorPickerBounds = findNodeRect(runtime, colorPickerId)
+  val calendarBounds = findNodeRect(runtime, calendarId)
+  val datePickerBounds = findNodeRect(runtime, datePickerId)
+  if (
+    pagerBounds != null && colorPickerBounds != null && calendarBounds != null &&
+      datePickerBounds != null
+  ) {
+    check(pagerBounds.width <= 200.0f32 + 1.0f32)
+    check((colorPickerBounds.width - 200.0f32).abs() <= 1.0f32)
+    check((calendarBounds.width - 200.0f32).abs() <= 1.0f32)
+    check((datePickerBounds.width - 200.0f32).abs() <= 1.0f32)
+  } else {
+    check(false)
+  }
+
+  // Verify DatePicker month segment ("September") is clipped strictly before the Month|Day divider
+  var datePickerRuntime = uiRuntimeNew(240u32, 120u32, 1.0f32, ThemeMode.Light)
+  var datePickerPaint = Bytes()
+  {
+    val _ = uiStepFast(
+      datePickerRuntime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      datePickerPaint,
+      commands,
+      a11y
+    ) {
+      setFontConfig(fontScale = 1.25f32)
+      val _ = fluentDatePicker(
+        "sep",
+        FluentDate(2026i32, 9i32, 15i32),
+        width = 200.0f32,
+        minWidth = 200.0f32
+      )
+    }
+  }
+  val datePickerStatistics = analyzePaintSink(datePickerPaint, 0.0f32, 200.0f32)
+  check(datePickerStatistics.balanced)
+  check(datePickerStatistics.clipCount > 0u32)
+  checkEq(datePickerStatistics.unclippedOverflowCount, 0u32)
+}

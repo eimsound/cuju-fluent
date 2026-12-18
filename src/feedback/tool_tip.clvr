@@ -1,0 +1,142 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// WinUI 3 `ToolTip`: hint beside its anchor, kept inside the window.
+
+private const TT_GAP: F32 = 4.0f32
+private const TT_PAD_X: F32 = 9.0f32
+
+/// Rect of a tip of `size` centered beside `anchor`, inside the window.
+private fun ttPlace(ui: &Ui, anchor: Rect, size: Size, side: OverlaySide): OverlayRectResult {
+  val upright = side == OverlaySide.Top || side == OverlaySide.Bottom
+  val around = if (upright) {
+    Rect(
+      anchor.x + (anchor.width - size.width) * 0.5f32,
+      anchor.y - TT_GAP,
+      size.width,
+      anchor.height + TT_GAP * 2.0f32
+    )
+  } else {
+    Rect(
+      anchor.x - TT_GAP,
+      anchor.y + (anchor.height - size.height) * 0.5f32,
+      anchor.width + TT_GAP * 2.0f32,
+      size.height
+    )
+  }
+  computeOverlayRect(
+    f32Round(around.x).truncI32(),
+    f32Round(around.y).truncI32(),
+    f32Max(0.0f32, f32Round(around.width)).truncI32(),
+    f32Max(0.0f32, f32Round(around.height)).truncI32(),
+    f32Max(1.0f32, f32Ceil(size.width)).truncI32(),
+    f32Max(1.0f32, f32Ceil(size.height)).truncI32(),
+    f32Max(1.0f32, f32Round(ui.viewportWidth())).truncI32(),
+    f32Max(1.0f32, f32Round(ui.viewportHeight())).truncI32(),
+    side
+  )
+}
+
+/// Shows the tip of node `nodeId` beside `anchor`.
+internal fun fbShowToolTip(
+  ui: &mut Ui,
+  nodeId: U64,
+  text: &String,
+  anchor: Rect,
+  side: OverlaySide,
+  layout: &FluentLayoutProps,
+  testIdBytes: &Bytes
+) {
+  val theme = ui.readFluentTheme()
+  val compact = theme.compactDensity || layout.compact
+  val viewportWidth = f32Max(1.0f32, ui.viewportWidth())
+  val viewportHeight = f32Max(1.0f32, ui.viewportHeight())
+  val maxTooltipWidth = f32Max(24.0f32, f32Min(320.0f32, viewportWidth - 16.0f32))
+  val autoMaximumWidth =
+    f32Min(viewportWidth, fluentResolveWidth(layout.width, layout.minWidth, maxTooltipWidth))
+  val wrapWidth = autoMaximumWidth - TT_PAD_X * 2.0f32
+  val lines = fbWrap(ui, text, wrapWidth, FluentTypeRamp.Caption, compact)
+  val textWidth = fbLinesWidth(ui, lines)
+  val textHeight = fbLinesHeight(lines)
+
+  val autoWidth =
+    clampF32(textWidth + TT_PAD_X * 2.0f32, f32Min(48.0f32, maxTooltipWidth), maxTooltipWidth)
+  val verticalPadding = if (compact) { 8.0f32 } else { 12.0f32 }
+  val autoHeight = f32Max(if (compact) { 24.0f32 } else { 28.0f32 }, textHeight + verticalPadding)
+  val size = Size(
+    f32Min(viewportWidth, fluentResolveWidth(layout.width, layout.minWidth, autoWidth)),
+    f32Min(
+      viewportHeight,
+      fluentResolveHeight(layout.height, autoHeight, autoHeight, compact, 20.0f32)
+    )
+  )
+  val placed = ttPlace(ui, anchor, size, side)
+  val tooltipBounds = fluentSnapRect(
+    ui,
+    Rect(placed.x.toF32(), placed.y.toF32(), placed.width.toF32(), placed.height.toF32())
+  )
+
+  ui.beginOverlay()
+  val opened = ui.beginPaintNode(nodeId, tooltipBounds, testIdBytes)
+  {
+    val _ = fluentPaintOverlayChrome(
+      ui,
+      theme,
+      tooltipBounds,
+      FluentElevation.Tooltip,
+      FLUENT_RADIUS_OVERLAY
+    )
+  }
+  val offsetX = f32Max(TT_PAD_X, (tooltipBounds.width - textWidth) * 0.5f32)
+  val textY = tooltipBounds.y + f32Max(0.0f32, (tooltipBounds.height - textHeight) * 0.5f32)
+  fbPaintLines(ui, lines, tooltipBounds, offsetX, textY, theme.colors.textPrimary)
+  if (opened) { ui.endPaintNode() }
+  ui.markFullRebuild()
+  {
+    val _ = ui.pushArenaNode(
+      nodeId,
+      NodeKind.Popup,
+      NODE_FLAG_VISIBLE,
+      nodeId,
+      placed.resolvedSide.discriminant.toU64(),
+      tooltipBounds,
+      NODE_NONE
+    )
+  }
+  ui.pushA11yNode(nodeId, A11yRole.Tooltip, 0u32, tooltipBounds, text.share(), "")
+  ui.endOverlay()
+}
+
+impl Ui {
+  /// WinUI 3 `ToolTip` beside a rectangle: shown while `visible`, wrapped to `width`, or to 320 px, on
+  /// `side` (above when null) unless there is only room opposite. `fluentToolTipFor` opens one by itself.
+  fun fluentToolTip(
+    &mut this,
+    id: String,
+    text: String,
+    anchorX: F32,
+    anchorY: F32,
+    anchorWidth: F32,
+    anchorHeight: F32,
+    visible: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    side: OverlaySide? = null
+  ) {
+    if (!visible) { return }
+    fbShowToolTip(
+      this,
+      childId(id),
+      text,
+      Rect(anchorX, anchorY, anchorWidth, anchorHeight),
+      side ?: OverlaySide.Top,
+      FluentLayoutProps(width, minWidth, height, compact, ""),
+      fluentTestIdBytes(id, testId)
+    )
+  }
+}

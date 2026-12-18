@@ -1,0 +1,270 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// WinUI 3 `DatePicker`: trigger field plus Month / Day / Year column flyout.
+
+private data PkDatePickerState(
+  val isOpen: Bool,
+  val draftYear: I32,
+  val draftMonth: I32,
+  val draftDay: I32
+)
+
+private fun pkDecodeDatePickerState(raw: &Bytes, fallback: FluentDate): PkDatePickerState {
+  if (raw.len < 13u64) {
+    return PkDatePickerState(false, fallback.year, fallback.month, fallback.day)
+  }
+  val open = (readU8(raw, 0u64) ?: 0u8) != 0u8
+  val year = (readU32Le(raw, 1u64) ?: fallback.year.truncU32()).truncI32()
+  val month = (readU32Le(raw, 5u64) ?: fallback.month.truncU32()).truncI32()
+  val day = (readU32Le(raw, 9u64) ?: fallback.day.truncU32()).truncI32()
+  PkDatePickerState(
+    open,
+    clampI32(year, 1i32, 9999i32),
+    clampI32(month, 1i32, 12i32),
+    clampI32(day, 1i32, 31i32)
+  )
+}
+
+private fun pkEncodeDatePickerState(state: &PkDatePickerState): Bytes {
+  var buffer = Bytes.withCapacity(13u64)
+  writeU8(buffer, if (state.isOpen) { 1u8 } else { 0u8 })
+  writeU32Le(buffer, state.draftYear.truncU32())
+  writeU32Le(buffer, state.draftMonth.truncU32())
+  writeU32Le(buffer, state.draftDay.truncU32())
+  buffer
+}
+
+/// Month | Day | Year texts split by 1px dividers (mirrored in RTL).
+private fun pkPaintDateSegments(
+  ui: &mut Ui,
+  trigger: PkTrigger,
+  date: FluentDate,
+  colors: &FluentColors
+) {
+  val box = trigger.box
+  val button = box.button
+  val fontSize = trigger.fontSize
+  val foreground = pkTriggerTextColor(trigger, colors)
+  val rtl = ui.isRtl()
+  val monthWidth = box.width * 0.50f32
+  val dayWidth = box.width * 0.25f32
+  val yearWidth = f32Max(20.0f32, box.width - monthWidth - dayWidth)
+  val firstWidth = if (rtl) { yearWidth } else { monthWidth }
+  val dayX = button.x + firstWidth
+  val lastX = button.x + firstWidth + dayWidth
+  val monthText = fluentMonthName(date.month)
+  val yearText = pkI32ToString(date.year)
+  val scaledSize = ui.scaledFontSize(fontSize)
+  val textY = button.y + f32Max(0.0f32, (box.height - scaledSize) * 0.5f32)
+  val textMaximumHeight = f32Max(1.0f32, button.y + box.height - textY)
+  val monthClipWidth = f32Max(1.0f32, monthWidth - 18.0f32)
+  if (rtl) {
+    pkPaintCenteredText(
+      ui,
+      Rect(button.x, button.y, yearWidth, box.height),
+      yearText,
+      fontSize,
+      foreground
+    )
+  } else {
+    ui.paintTextClipped(
+      button.x + 12.0f32,
+      textY,
+      monthClipWidth,
+      textMaximumHeight,
+      monthText,
+      fontSize,
+      foreground,
+      false
+    )
+  }
+  pkPaintSegmentDivider(ui, box, dayX, colors)
+  val dayText = pkI32ToString(date.day)
+  pkPaintCenteredText(ui, Rect(dayX, button.y, dayWidth, box.height), dayText, fontSize, foreground)
+  pkPaintSegmentDivider(ui, box, lastX, colors)
+  if (rtl) {
+    val shownMonth = ui.truncateText(monthText, fontSize, monthClipWidth, bold = false)
+    if (shownMonth.len > 0u64) {
+      val textWidth = ui.measureText(shownMonth, fontSize).width
+      val x = f32Max(lastX + 6.0f32, lastX + monthWidth - 12.0f32 - textWidth)
+      val drawWidth =
+        f32Max(1.0f32, f32Min(monthClipWidth, lastX + monthWidth - 12.0f32 - x + 1.0f32))
+      ui.paintTextClipped(
+        x,
+        textY,
+        drawWidth,
+        textMaximumHeight,
+        shownMonth,
+        fontSize,
+        foreground,
+        false
+      )
+    }
+  } else {
+    pkPaintCenteredText(
+      ui,
+      Rect(lastX, button.y, yearWidth, box.height),
+      yearText,
+      fontSize,
+      foreground
+    )
+  }
+}
+
+/// Month, day and year columns editing the draft in `state`; the day follows the month's length.
+private fun pkDateColumns(
+  ui: &mut Ui,
+  grid: PkColumnGrid,
+  state: &mut PkDatePickerState,
+  width: F32,
+  minYear: I32,
+  maxYear: I32,
+  theme: &FluentTheme
+) {
+  val rtl = ui.isRtl()
+  val monthColumnWidth = width * 0.50f32
+  val dayColumnWidth = width * 0.25f32
+  val yearColumnWidth = f32Max(20.0f32, width - monthColumnWidth - dayColumnWidth)
+
+  val monthColumn =
+    pkColumnSpan(
+      grid,
+      if (rtl) { yearColumnWidth + dayColumnWidth } else { 0.0f32 },
+      monthColumnWidth
+    )
+  val month = 1i32 +% pkFlyoutColumn(
+    ui,
+    "m",
+    monthColumn,
+    state.draftMonth -% 1i32,
+    12i32,
+    grid.rowHeight,
+    { index -> fluentMonthName(index +% 1i32) },
+    theme
+  )
+  val maxDays = fluentDaysInMonth(state.draftYear, month)
+  val dayColumn =
+    pkColumnSpan(grid, if (rtl) { yearColumnWidth } else { monthColumnWidth }, dayColumnWidth)
+  val dayIndex = pkFlyoutColumn(
+    ui,
+    "d",
+    dayColumn,
+    clampI32(state.draftDay, 1i32, maxDays) -% 1i32,
+    maxDays,
+    grid.rowHeight,
+    { index -> pkI32ToString(index +% 1i32) },
+    theme
+  )
+  val yearCount = maxYear -% minYear +% 1i32
+  val yearColumn =
+    pkColumnSpan(
+      grid,
+      if (rtl) { 0.0f32 } else { monthColumnWidth + dayColumnWidth },
+      yearColumnWidth
+    )
+  val year = minYear +% pkFlyoutColumn(
+    ui,
+    "y",
+    yearColumn,
+    clampI32(state.draftYear -% minYear, 0i32, yearCount -% 1i32),
+    yearCount,
+    grid.rowHeight,
+    { index -> pkI32ToString(minYear +% index) },
+    theme
+  )
+  state = state.copy(
+    draftYear = year,
+    draftMonth = month,
+    draftDay = clampI32(dayIndex +% 1i32, 1i32, fluentDaysInMonth(year, month))
+  )
+
+  val firstWidth = if (rtl) { yearColumnWidth } else { monthColumnWidth }
+  pkPaintColumnDivider(ui, grid, grid.frame.x + firstWidth, theme.colors)
+  pkPaintColumnDivider(ui, grid, grid.frame.x + firstWidth + dayColumnWidth, theme.colors)
+}
+
+impl Ui {
+  /// WinUI 3 `DatePicker`: 3-segment `Month | Day | Year` trigger button (32px height,
+  /// 4px radius, vertical dividers, optional header) opening a light-dismiss overlay
+  /// flyout with interactive Month / Day / Year columns and Accept/Dismiss bar.
+  fun fluentDatePicker(
+    &mut this,
+    id: String,
+    value: FluentDate,
+    header: String = "",
+    minYear: I32 = 1900i32,
+    maxYear: I32 = 2100i32,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 240.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): FluentDate {
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || compact
+    val clampedMinimumYear = clampI32(minYear, 1i32, 9999i32)
+    val clampedMaximumYear = clampI32(maxYear, clampedMinimumYear, 9999i32)
+    val minDate = FluentDate(clampedMinimumYear, 1i32, 1i32)
+    val maxDate = FluentDate(clampedMaximumYear, 12i32, 31i32)
+    val date = fluentDateClamp(value, minDate, maxDate)
+
+    val resolvedWidth = fluentResolveWidth(width, minWidth, 240.0f32)
+    val buttonHeight = fluentResolveHeight(height, 32.0f32, 28.0f32, effectiveCompact, 24.0f32)
+    val box = pkAllocTrigger(this, header, resolvedWidth, buttonHeight, effectiveCompact)
+    val slotId = widgetIdMixU64(childId(pkTriggerKey(id)), FL_SALT_PK_DATE_STATE)
+    var state = pkDecodeDatePickerState(rememberBytesById(slotId, Bytes()), date)
+    val hasHeader = header.len > 0u64
+    val label = if (hasHeader) { header.share() } else { fluentDateFormat(date, false) }
+    val trigger = pkPushTrigger(this, id, box, label, enabled, effectiveCompact)
+    if (pkTriggerToggled(this, trigger, state.isOpen)) {
+      state = if (state.isOpen) {
+        state.copy(isOpen = false)
+      } else {
+        PkDatePickerState(true, date.year, date.month, date.day)
+      }
+      markChanged()
+    }
+    if (!enabled && state.isOpen) {
+      state = state.copy(isOpen = false)
+    }
+
+    pkPaintTrigger(this, trigger, header, fluentTestIdBytes(id, testId), theme) {
+      pkPaintDateSegments(this, trigger, date, theme.colors)
+    }
+    val a11yLabel = if (hasHeader) { header.share() } else { "Date" }
+    pkPushTriggerA11y(this, trigger, state.isOpen, a11yLabel, fluentDateFormat(date, true))
+
+    val flyoutWidth = f32Max(240.0f32, resolvedWidth)
+    val isOpen = state.isOpen
+    val result = pkColumnFlyout(
+      this,
+      id,
+      isOpen,
+      trigger,
+      flyoutWidth,
+      effectiveCompact,
+      "Choose date",
+      theme
+    ) { grid ->
+        pkDateColumns(this, grid, state, flyoutWidth, clampedMinimumYear, clampedMaximumYear, theme)
+    }
+    var outputDate = date
+    if (result == PkFlyoutResult.Accepted) {
+      outputDate = fluentDateClamp(
+        FluentDate(state.draftYear, state.draftMonth, state.draftDay),
+        minDate,
+        maxDate
+      )
+    }
+    if (result != PkFlyoutResult.None) {
+      state = state.copy(isOpen = false)
+      markChanged()
+    }
+    saveBytesById(slotId, pkEncodeDatePickerState(state))
+    outputDate
+  }
+}

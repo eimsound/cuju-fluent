@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: text-tooltips card title and long-wrapping tooltip sample copy are adapted from
+// `ToolTipPage` (`TextTips`) in `samples/Gallery/Gallery/Pages/Status/ToolTipPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// ToolTip page.
+
+internal fun renderToolTipPage(ui: &mut Ui, state: &GalleryState) {
+  val innerWidth = soInnerWidth(ui)
+  toolTipAnchorsCard(ui, state, innerWidth)
+  toolTipSidesCard(ui, state, innerWidth)
+}
+
+private fun toolTipAnchorsCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "wrap(Style(id = \"tt.text.wrap\", gap = 16.0f32, rowGap = 10.0f32, width = availableWidth(), align = Align.Center)) {\n  fluentButton(\"save\", \"Save\") {}\n  fluentToolTipFor(childId(\"save\"), \"Save the document\")\n\n  fluentSystemIcon(\"bell\", fluentIconAlert20Regular(), 20.0f32)\n  fluentToolTipFor(childId(\"bell\"), \"Notifications\")\n\n  fluentInfoBadge(\"badge\", 7i32, FluentSeverity.Success)\n  fluentToolTipFor(childId(\"badge\"), \"7 unread messages\")\n\n  fluentTextBlock(\"text\", \"Plain text\")\n  fluentToolTipFor(childId(\"text\"), \"A tip works on anything that has an id.\")\n\n  fluentButton(\"print\", \"Print\", enabled = false) {}\n  fluentToolTipFor(childId(\"print\"), \"There is no printer\")\n\n  fluentButton(\"long\", \"A long one\") {}\n  fluentToolTipFor(childId(\"long\"),\n    \"A tip wraps when its text is long, so that it stays readable: it is never wider than 320 pixels.\")\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "tooltip-text",
+    "Text tooltips",
+    "Rest the pointer on one for half a second, or reach a button with Tab. A press or Escape puts the tip away.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    wrap(
+      Style(
+        id = "tt.text.wrap",
+        gap = 16.0f32,
+        rowGap = 10.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      fluentButton("tt.save", "Save", testId = "tooltip-save") {}
+      fluentToolTipFor(childId("tt.save"), "Save the document")
+
+      fluentSystemIcon("tt.bell", fluentIconAlert20Regular(), 20.0f32)
+      fluentToolTipFor(childId("tt.bell"), "Notifications")
+
+      fluentInfoBadge("tt.badge", 7i32, FluentSeverity.Success)
+      fluentToolTipFor(childId("tt.badge"), "7 unread messages")
+
+      fluentTextBlock("tt.text", "Plain text")
+      fluentToolTipFor(childId("tt.text"), "A tip works on anything that has an id.")
+
+      fluentButton("tt.print", "Print", enabled = false) {}
+      fluentToolTipFor(childId("tt.print"), "There is no printer")
+
+      fluentButton("tt.long", "A long one", testId = "tooltip-long") {}
+      fluentToolTipFor(
+        childId("tt.long"),
+        "A tip wraps when its text is long, so that it stays readable: it is never wider than 320 pixels."
+      )
+    }
+  }
+}
+
+private fun toolTipSidesCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "wrap(Style(id = \"tt.side.wrap\", gap = 12.0f32, rowGap = 10.0f32, width = availableWidth())) {\n  fluentButton(\"top\", \"Above\") {}\n  fluentToolTipFor(childId(\"top\"), \"The default\")\n  fluentButton(\"bottom\", \"Below\") {}\n  fluentToolTipFor(childId(\"bottom\"), \"Under the button\", OverlaySide.Bottom)\n  fluentButton(\"left\", \"Left\") {}\n  fluentToolTipFor(childId(\"left\"), \"On the left\", OverlaySide.Left)\n  fluentButton(\"right\", \"Right\") {}\n  fluentToolTipFor(childId(\"right\"), \"On the right\", OverlaySide.Right)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "tooltip-sides",
+    "Placement",
+    "On the side you ask for, or the opposite one where the window's edge leaves no room.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    wrap(Style(id = "tt.side.wrap", gap = 12.0f32, rowGap = 10.0f32, width = innerWidth)) {
+      fluentButton("tt.top", "Above", testId = "tooltip-top") {}
+      fluentToolTipFor(childId("tt.top"), "The default")
+      fluentButton("tt.bottom", "Below", testId = "tooltip-bottom") {}
+      fluentToolTipFor(childId("tt.bottom"), "Under the button", OverlaySide.Bottom)
+      fluentButton("tt.left", "Left", testId = "tooltip-left") {}
+      fluentToolTipFor(childId("tt.left"), "On the left", OverlaySide.Left)
+      fluentButton("tt.right", "Right", testId = "tooltip-right") {}
+      fluentToolTipFor(childId("tt.right"), "On the right", OverlaySide.Right)
+    }
+  }
+}

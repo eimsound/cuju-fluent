@@ -1,0 +1,186 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Primitives layer smoke: leaf memoization, vector arc SVG builder, text wrap,
+// unified high-contrast subtle fill, Fluent 2 button face, and popup host helpers.
+
+private fun primCheckArcSvg(): I32 {
+  val empty = fluentBuildArcSvg(16.0f32, 16.0f32, 12.0f32, 0.0f32, 0.2f32)
+  if (empty.len != 0u64) { return 10i32 }
+  val circle = fluentBuildCircleSvg(16.0f32, 16.0f32, 12.0f32)
+  val fullArc = fluentBuildArcSvg(16.0f32, 16.0f32, 12.0f32, 0.0f32, 360.0f32)
+  if (circle.len == 0u64 || fullArc != circle) { return 11i32 }
+  val quarter = fluentBuildArcSvg(16.0f32, 16.0f32, 12.0f32, 0.0f32, 90.0f32)
+  if (quarter.len == 0u64 || quarter == circle) { return 12i32 }
+  1i32
+}
+
+private fun primCheckSubtleAndWrap(): I32 {
+  val highContrast = fluentColorsHighContrast()
+  val light = fluentColorsLight(fluentDefaultAccentPalette())
+  // High Contrast must elevate hovered/pressed/selected subtle fills to accentFillDefault.
+  if (
+    fluentSubtleFill(highContrast, InteractionState.Hovered, false, true) !=
+      highContrast.accentFillDefault ||
+      fluentSubtleFill(highContrast, InteractionState.Pressed, false, true) !=
+      highContrast.accentFillDefault ||
+      fluentSubtleFill(highContrast, InteractionState.Idle, true, true) !=
+      highContrast.accentFillDefault ||
+      fluentSubtleFg(highContrast, InteractionState.Hovered, false, true) !=
+      highContrast.textOnAccentPrimary
+  ) {
+    return 20i32
+  }
+  if (
+    fluentSubtleFill(light, InteractionState.Idle, false, false) != light.subtleFillTransparent ||
+      fluentSubtleFill(light, InteractionState.Idle, true, false) != light.subtleFillSecondary ||
+      fluentSubtleFill(light, InteractionState.Idle, true, false, true) != light.subtleFillTertiary
+  ) {
+    return 21i32
+  }
+  val lines = fluentWrapLines("alpha beta\ngamma", 40.0f32, 14.0f32)
+  if (lines.len < 2u64) { return 22i32 }
+  1i32
+}
+
+private fun primCheckLeafAndPopupHost(): I32 {
+  var fastRuntime = uiRuntimeNew(640u32, 480u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(640u32, 480u32, 1.0f32, ThemeMode.Light)
+  var paintCalls = 0u32
+  var generation1 = 0u32
+  var generation2 = 0u32
+  var generation3 = 0u32
+
+  for (frame in 0u32 until 3u32) {
+    val isOpen = frame != 1u32
+    var fastScene = Bytes()
+    var fastPaintSink = Bytes()
+    var fastCommands = Bytes()
+    var fastA11y = Bytes()
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaintSink,
+        fastCommands,
+        fastA11y
+      ) {
+        val theme = readFluentTheme()
+        val bounds = Rect(12.0f32, 12.0f32, 96.0f32, 32.0f32)
+        val id = childId("prim.btn")
+        val leaf =
+          FluentLeaf(id, flHash2(id, 1u64), theme.colors.controlFillDefault.toU64(), bounds)
+        {
+          val _ = fluentPaintLeaf(this, leaf, b"prim.btn") {
+            paintCalls = paintCalls +% 1u32
+            fluentPaintButtonFace(
+              this,
+              bounds,
+              "Apply",
+              FluentButtonKind.Standard,
+              InteractionState.Idle,
+              false,
+              theme
+            )
+          }
+        }
+        val generationSlot = widgetIdMixU64(id, 0x5052_494du64)
+        val packed = rememberI32ById(generationSlot, 0i32)
+        val generation = fluentTrackOpenGeneration(this, generationSlot, packed, isOpen)
+        if (frame == 0u32) {
+          generation1 = generation
+        } else if (frame == 1u32) {
+          generation2 = generation
+        } else {
+          generation3 = generation
+        }
+        val popupBounds =
+          fluentComputePopupRect(this, bounds, 140.0f32, 80.0f32, OverlaySide.Bottom)
+        {
+          val _ = fluentWithPopupHost(
+            this,
+            "prim.pop",
+            isOpen,
+            bounds,
+            140.0f32,
+            80.0f32,
+            popupBounds
+          ) {
+            val _ = fluentPaintOverlayChrome(this, theme, popupBounds)
+          }
+        }
+      }
+    }
+
+    var naiveScene = Bytes()
+    var naivePaintSink = Bytes()
+    var naiveCommands = Bytes()
+    var naiveA11y = Bytes()
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaintSink,
+        naiveCommands,
+        naiveA11y
+      ) {
+        val theme = readFluentTheme()
+        val bounds = Rect(12.0f32, 12.0f32, 96.0f32, 32.0f32)
+        val id = childId("prim.btn")
+        val leaf =
+          FluentLeaf(id, flHash2(id, 1u64), theme.colors.controlFillDefault.toU64(), bounds)
+        {
+          val _ = fluentPaintLeaf(this, leaf, b"prim.btn") {
+            fluentPaintButtonFace(
+              this,
+              bounds,
+              "Apply",
+              FluentButtonKind.Standard,
+              InteractionState.Idle,
+              false,
+              theme
+            )
+          }
+        }
+        val generationSlot = widgetIdMixU64(id, 0x5052_494du64)
+        val packed = rememberI32ById(generationSlot, 0i32)
+        { val _ = fluentTrackOpenGeneration(this, generationSlot, packed, isOpen) }
+        val popupBounds =
+          fluentComputePopupRect(this, bounds, 140.0f32, 80.0f32, OverlaySide.Bottom)
+        {
+          val _ = fluentWithPopupHost(
+            this,
+            "prim.pop",
+            isOpen,
+            bounds,
+            140.0f32,
+            80.0f32,
+            popupBounds
+          ) {
+            val _ = fluentPaintOverlayChrome(this, theme, popupBounds)
+          }
+        }
+      }
+    }
+    if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) {
+      return 30i32 +% frame.truncI32()
+    }
+  }
+  if (paintCalls != 1u32) { return 35i32 }
+  if (generation1 != 1u32 || generation2 != 1u32 || generation3 != 2u32) { return 36i32 }
+  1i32
+}
+
+export fun primitivesSmoke(): I32 {
+  val arcResult = primCheckArcSvg()
+  if (arcResult != 1i32) { return arcResult }
+  val subtleAndWrapResult = primCheckSubtleAndWrap()
+  if (subtleAndWrapResult != 1i32) { return subtleAndWrapResult }
+  primCheckLeafAndPopupHost()
+}

@@ -1,0 +1,116 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+
+// WinUI 3 `InfoBadge`: dot or count.
+
+internal fun fbFormatBadgeValue(value: I32): String {
+  if (value > 99i32) { return "99+" }
+  val clampedValue = if (value < 0i32) { 0i32 } else { value }
+  var buffer = Bytes()
+  appendI32(buffer, clampedValue)
+  String.fromUtf8(buffer) ?: "0"
+}
+
+impl Ui {
+  /// WinUI 3 `InfoBadge`: compact circular dot (`isDot = true`) or numeric pill with `99+` cap.
+  /// Negative numeric values hide the badge (matching WinUI 3 behavior).
+  fun fluentInfoBadge(
+    &mut this,
+    id: String,
+    value: I32 = 0i32,
+    severity: FluentSeverity? = null,
+    isDot: Bool = false,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ) {
+    if (!isDot && value < 0i32) { return }
+    val effectiveSeverity = severity ?: FluentSeverity.Informational
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val effectiveCompact = theme.compactDensity || compact
+    val background = fluentSeverityAccentColor(colors, effectiveSeverity)
+    val foreground = if (theme.highContrast) {
+      colors.textOnAccentPrimary
+    } else {
+      pickReadableForeground(background, 0xffff_ffffu32, 0x0000_00ffu32)
+    }
+
+    val nodeId = childId(id)
+    val idBytes = fluentTestIdBytes(id, testId)
+
+    if (isDot) {
+      val dotSize = if (effectiveCompact) { 8.0f32 } else { 10.0f32 }
+      val dotWidth = fluentResolveWidth(width, minWidth, dotSize)
+      val dotHeight = fluentResolveHeight(height, dotSize, dotSize, effectiveCompact, 6.0f32)
+      val bounds = allocRect(dotWidth, dotHeight)
+      val severityCode = fluentSeverityCode(effectiveSeverity)
+      val propertiesHash = widgetIdMixBytes(
+        flHash2(nodeId, 1u64 | (severityCode.toU64() << 1u64)),
+        idBytes
+      )
+      val appearanceHash = flHashU32x4(FNV1A_OFFSET_64, background, severityCode, 1u32, 0u32)
+      val leaf = FluentLeaf(nodeId, propertiesHash, appearanceHash, bounds)
+      val finalSpan = fluentPaintLeaf(this, leaf, idBytes) {
+        val _ = paintQuad(bounds, background, 0u32, 0.0f32, f32Min(dotWidth, dotHeight) * 0.5f32)
+      }
+      val arenaIndex = pushArenaNode(
+        nodeId,
+        NodeKind.Box,
+        NODE_FLAG_VISIBLE,
+        nodeId,
+        severityCode.toU64(),
+        bounds,
+        NODE_NONE
+      )
+      recordChildMeta(arenaIndex, finalSpan)
+      pushA11yNode(nodeId, A11yRole.Label, 0u32, bounds, "Badge", "")
+    } else {
+      val text = fbFormatBadgeValue(value)
+      val fontSize = 11.0f32
+      val textSize = measureText(text, fontSize, bold = true)
+      val pillWidth = fluentResolveWidth(
+        width,
+        minWidth,
+        f32Max(16.0f32 * fontScale(), textSize.width + 8.0f32)
+      )
+      val baseHeight = fluentResolveHeight(height, 16.0f32, 14.0f32, effectiveCompact, 12.0f32)
+      val pillHeight = if (height > 0.0f32 || fontScale() == 1.0f32) {
+        baseHeight
+      } else {
+        f32Max(baseHeight, scaledFontSize(fontSize) + 5.0f32)
+      }
+      val bounds = allocRect(pillWidth, pillHeight)
+      val severityCode = fluentSeverityCode(effectiveSeverity)
+      var propertiesHash =
+        flHash2(nodeId, (severityCode.toU64() << 1u64) | (value.truncU32().toU64() << 8u64))
+      propertiesHash = flHash2(propertiesHash, f32ToBits(fontScale()).toU64())
+      propertiesHash = widgetIdMixBytes(flHashStr(propertiesHash, text), idBytes)
+      val appearanceHash =
+        flHashU32x4(FNV1A_OFFSET_64, background, foreground, severityCode, value.truncU32())
+      val leaf = FluentLeaf(nodeId, propertiesHash, appearanceHash, bounds)
+      val finalSpan = fluentPaintLeaf(this, leaf, idBytes) {
+        val _ = paintQuad(bounds, background, 0u32, 0.0f32, pillHeight * 0.5f32)
+        val textX = bounds.x + (bounds.width - textSize.width) * 0.5f32
+        val textY = bounds.y + (bounds.height - scaledFontSize(fontSize)) * 0.5f32
+        paintText(textX, textY, text, fontSize, foreground, true)
+      }
+      val arenaIndex = pushArenaNode(
+        nodeId,
+        NodeKind.Box,
+        NODE_FLAG_VISIBLE,
+        nodeId,
+        value.truncU32().toU64(),
+        bounds,
+        NODE_NONE
+      )
+      recordChildMeta(arenaIndex, finalSpan)
+      pushA11yNode(nodeId, A11yRole.Label, 0u32, bounds, text.share(), text)
+    }
+  }
+}

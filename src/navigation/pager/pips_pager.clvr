@@ -1,0 +1,444 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.navigation.shared.*
+
+// WinUI 3 `PipsPager`: sliding window of page dots with optional previous / next buttons.
+
+@derive(Eq, Show)
+enum FluentPipsPagerButtonVisibility: U8 {
+  Collapsed = 0,
+  Visible = 1,
+  VisibleOnPointerOver = 2,
+}
+
+private data NavPipsOpts(
+  val maxVisiblePips: U32 = 5u32,
+  val orientation: FluentOrientation? = null,
+  val previousButtonVisibility: FluentPipsPagerButtonVisibility? = null,
+  val nextButtonVisibility: FluentPipsPagerButtonVisibility? = null,
+  val enabled: Bool = true,
+  val width: F32 = 0.0f32,
+  val minWidth: F32 = 0.0f32,
+  val height: F32 = 0.0f32,
+  val compact: Bool = false,
+  val testId: String = ""
+)
+
+@derive(Eq)
+data FluentPipsWindow(
+  val start: U32,
+  val visibleCount: U32,
+  val hasOverflowBefore: Bool,
+  val hasOverflowAfter: Bool
+)
+
+/// Computes the sliding visible window of pips for `fluentPipsPager`, matching
+/// WinUI 3 / Fuju `PipsPager`.
+@noabort
+fun fluentPipsComputeWindow(
+  pageCount: U32,
+  selectedIndex: U32,
+  maxVisiblePips: U32
+): FluentPipsWindow {
+  if (pageCount == 0u32) {
+    return FluentPipsWindow(0u32, 0u32, false, false)
+  }
+  val effectiveMaximum = maxU32(1u32, maxVisiblePips)
+  val selected = minU32(selectedIndex, pageCount -% 1u32)
+  val visible = minU32(pageCount, effectiveMaximum)
+  val start = if (pageCount <= effectiveMaximum) {
+    0u32
+  } else {
+    val half = visible / 2u32
+    val raw = if (selected > half) { selected -% half } else { 0u32 }
+    minU32(raw, pageCount -% visible)
+  }
+  FluentPipsWindow(
+    start = start,
+    visibleCount = visible,
+    hasOverflowBefore = start > 0u32,
+    hasOverflowAfter = start +% visible < pageCount
+  )
+}
+
+/// Resolved metrics of a non-empty PipsPager. "Main" is the axis along the pips.
+private data NavPips(
+  val pageCount: U32,
+  val enabled: Bool,
+  val vertical: Bool,
+  val rtl: Bool,
+  val pipSize: F32,
+  val navigationSize: F32,
+  val leadingMain: F32,
+  val trailingMain: F32,
+  val totalMain: F32,
+  val totalCross: F32,
+  val originMain: F32,
+  val originCross: F32,
+  val bounds: Rect
+)
+
+private fun navPipsAllocEmpty(ui: &mut Ui, id: &String, options: &NavPipsOpts) {
+  val bounds = ui.allocRect(fluentResolveWidth(options.width, options.minWidth, 0.0f32), 0.0f32)
+  val nodeId = ui.childId(id)
+  val _ = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Container,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    0u64,
+    bounds,
+    NODE_NONE
+  )
+}
+
+/// Sizes the strip, reserving button space unless collapsed, and centers it in the allocated rect.
+private fun navPipsAllocLayout(
+  ui: &mut Ui,
+  options: &NavPipsOpts,
+  pageCount: U32,
+  visibleCount: U32,
+  hasPrevious: Bool,
+  hasNext: Bool,
+  compact: Bool
+): NavPips {
+  val vertical = (options.orientation ?: FluentOrientation.Horizontal) == FluentOrientation.Vertical
+  val pipSize = if (compact) { 10.0f32 } else { 12.0f32 }
+  val navigationSize = if (compact) { 18.0f32 } else { 20.0f32 }
+  val previousSize = if (hasPrevious) { navigationSize } else { 0.0f32 }
+  val nextSize = if (hasNext) { navigationSize } else { 0.0f32 }
+  val previousGap = if (hasPrevious) { 4.0f32 } else { 0.0f32 }
+  val nextGap = if (hasNext) { 4.0f32 } else { 0.0f32 }
+  val pipsSpan = visibleCount.toF32() * pipSize
+  val totalMain = previousSize + previousGap + pipsSpan + nextGap + nextSize
+  val totalCross = if (hasPrevious || hasNext) { f32Max(navigationSize, pipSize) } else { pipSize }
+
+  val defaultWidth = if (vertical) { totalCross } else { totalMain }
+  val defaultHeight = if (vertical) { totalMain } else { totalCross }
+  val resolvedWidth = fluentResolveWidth(options.width, options.minWidth, defaultWidth)
+  val resolvedHeight =
+    fluentResolveHeight(options.height, defaultHeight, defaultHeight, compact, pipSize)
+  val bounds = ui.allocRect(resolvedWidth, resolvedHeight)
+  val originX = bounds.x + f32Max(0.0f32, (bounds.width - defaultWidth) * 0.5f32)
+  val originY = bounds.y + f32Max(0.0f32, (bounds.height - defaultHeight) * 0.5f32)
+  NavPips(
+    pageCount = pageCount,
+    enabled = options.enabled,
+    vertical = vertical,
+    rtl = ui.isRtl(),
+    pipSize = pipSize,
+    navigationSize = navigationSize,
+    leadingMain = previousSize + previousGap,
+    trailingMain = nextSize + nextGap,
+    totalMain = totalMain,
+    totalCross = totalCross,
+    originMain = if (vertical) { originY } else { originX },
+    originCross = if (vertical) { originX } else { originY },
+    bounds = bounds
+  )
+}
+
+/// Square of `size` at `main` along the strip, centered across it.
+private fun navPipsSquare(ui: &Ui, pips: NavPips, main: F32, size: F32): Rect {
+  val cross = pips.originCross + (pips.totalCross - size) * 0.5f32
+  fluentSnapRect(
+    ui,
+    if (pips.vertical) { Rect(cross, main, size, size) } else { Rect(main, cross, size, size) }
+  )
+}
+
+private fun navPipsButtonVisible(
+  visibility: FluentPipsPagerButtonVisibility,
+  canNavigate: Bool,
+  pointerOver: Bool
+): Bool = canNavigate && (
+  visibility == FluentPipsPagerButtonVisibility.Visible ||
+    (visibility == FluentPipsPagerButtonVisibility.VisibleOnPointerOver && pointerOver)
+)
+
+/// Chevron button before (`forward = false`) or after the pips.
+private fun navPipsNavButton(
+  ui: &mut Ui,
+  pips: NavPips,
+  key: String,
+  label: String,
+  forward: Bool,
+  selected: &mut U32,
+  colors: &FluentColors
+) {
+  val atFarEnd = if (pips.vertical) { forward } else { forward != pips.rtl }
+  val main = if (atFarEnd) {
+    pips.originMain + pips.totalMain - pips.navigationSize
+  } else {
+    pips.originMain
+  }
+  val bounds = navPipsSquare(ui, pips, main, pips.navigationSize)
+  val click = ui.headlessClickable(key.share(), bounds, false, A11yRole.Button, label)
+  if (click.clicked) {
+    navPipsStep(ui, pips.pageCount, forward, selected)
+  }
+  val targetBackground = navSubtleFill(colors, click.state, false)
+  val background =
+    ui.useAnimatedColor("${key}.bg", targetBackground, FLUENT_DURATION_FASTER_MS, EaseCurve.Linear)
+  if (background != 0u32) {
+    val _ = ui.paintQuad(bounds, background, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  val foreground = if (click.pressed) {
+    colors.textTertiary
+  } else if (click.hovered) {
+    colors.textPrimary
+  } else {
+    colors.textSecondary
+  }
+  val icon = if (pips.vertical) {
+    if (forward) { fluentIconChevronDown12Regular() } else { fluentIconChevronUp12Regular() }
+  } else if (atFarEnd) {
+    fluentIconChevronRight12Regular()
+  } else {
+    fluentIconChevronLeft12Regular()
+  }
+  val iconBounds = Rect(
+    bounds.x + (bounds.width - 10.0f32) * 0.5f32,
+    bounds.y + (bounds.height - 10.0f32) * 0.5f32,
+    10.0f32,
+    10.0f32
+  )
+  fluentSystemIconPaintAt(ui, icon, iconBounds, foreground)
+  if (ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+private fun navPipsStep(ui: &mut Ui, pageCount: U32, forward: Bool, selected: &mut U32) {
+  if (forward && selected +% 1u32 < pageCount) {
+    selected = selected +% 1u32
+    ui.markChanged()
+  } else if (!forward && selected > 0u32) {
+    selected = selected -% 1u32
+    ui.markChanged()
+  }
+}
+
+/// Page selected by Home / End or the arrow keys along the strip, or null.
+private fun navPipsKeyTarget(pips: NavPips, selected: U32, keyCode: U32): U32? {
+  val back = if (pips.vertical) {
+    KEY_ARROW_UP
+  } else if (pips.rtl) {
+    KEY_ARROW_RIGHT
+  } else {
+    KEY_ARROW_LEFT
+  }
+  val forward = if (pips.vertical) {
+    KEY_ARROW_DOWN
+  } else if (pips.rtl) {
+    KEY_ARROW_LEFT
+  } else {
+    KEY_ARROW_RIGHT
+  }
+  if (keyCode == forward && selected +% 1u32 < pips.pageCount) { return Some(selected +% 1u32) }
+  if (keyCode == back && selected > 0u32) { return Some(selected -% 1u32) }
+  if (keyCode == KEY_HOME) { return Some(0u32) }
+  if (keyCode == KEY_END) { return Some(pips.pageCount -% 1u32) }
+  null
+}
+
+/// Dot that grows when selected or hovered; `isEdge` marks a window end with more pages beyond.
+private fun navPipsPaintDot(
+  ui: &mut Ui,
+  id: &String,
+  pageIndex: U32,
+  slotBounds: Rect,
+  click: HeadlessClickableOut,
+  isSelected: Bool,
+  isEdge: Bool,
+  enabled: Bool,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val hot = click.hovered || click.pressed
+  val targetSize = if (isSelected || (enabled && hot)) {
+    6.0f32
+  } else if (isEdge) {
+    3.0f32
+  } else {
+    4.0f32
+  }
+  val size = ui.useAnimatedF32(
+    navIndexedId(id, ".pipsz.", pageIndex),
+    targetSize,
+    FLUENT_DURATION_FASTER_MS,
+    EaseCurve.Linear
+  )
+  val targetFill = if (isSelected) {
+    if (enabled) { colors.accentFillDefault } else { colors.accentFillDisabled }
+  } else if (!enabled) {
+    colors.textDisabled
+  } else if (hot) {
+    if (theme.highContrast) { colors.accentFillDefault } else { colors.textPrimary }
+  } else {
+    colors.controlStrongStrokeDefault
+  }
+  val fill = ui.useAnimatedColor(
+    navIndexedId(id, ".pipbg.", pageIndex),
+    targetFill,
+    FLUENT_DURATION_FASTER_MS,
+    EaseCurve.Linear
+  )
+  val dotBounds = fluentSnapRect(
+    ui,
+    Rect(
+      slotBounds.x + (slotBounds.width - size) * 0.5f32,
+      slotBounds.y + (slotBounds.height - size) * 0.5f32,
+      size,
+      size
+    )
+  )
+  val _ = ui.paintQuad(dotBounds, fill, 0u32, 0.0f32, size * 0.5f32)
+  if (enabled && ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, colors, slotBounds, slotBounds.width * 0.5f32)
+  }
+}
+
+/// Pip in window position `slot`. A key press on it is reported in `keyTarget`.
+private fun navPipsPip(
+  ui: &mut Ui,
+  id: &String,
+  pips: NavPips,
+  window: FluentPipsWindow,
+  slot: U32,
+  selected: &mut U32,
+  keyTarget: &mut U32?,
+  theme: &FluentTheme
+) {
+  val pageIndex = window.start +% slot
+  val offset = if (!pips.vertical && pips.rtl) {
+    pips.trailingMain + (window.visibleCount -% 1u32 -% slot).toF32() * pips.pipSize
+  } else {
+    pips.leadingMain + slot.toF32() * pips.pipSize
+  }
+  val bounds = navPipsSquare(ui, pips, pips.originMain + offset, pips.pipSize)
+  val label = navExFormatU32(pageIndex +% 1u32)
+  val click = ui.headlessClickable(
+    navIndexedId(id, ".pip.", pageIndex),
+    bounds,
+    !pips.enabled,
+    A11yRole.RadioButton,
+    label.share()
+  )
+  if (click.clicked && pips.enabled) {
+    selected = pageIndex
+    ui.markChanged()
+  } else if (click.focused && pips.enabled && ui.input.keyDown && !ui.keyConsumed()) {
+    val target = navPipsKeyTarget(pips, selected, ui.input.keyDownCode)
+    if (target != null) {
+      keyTarget = Some(target)
+      ui.markKeyConsumed()
+    }
+  }
+  val isSelected = pageIndex == selected
+  val isEdge =
+    (slot == 0u32 && window.hasOverflowBefore) ||
+    (slot +% 1u32 == window.visibleCount && window.hasOverflowAfter)
+  var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (!pips.enabled) { flags = flags | A11Y_FLAG_DISABLED }
+  if (isSelected) { flags = flags | A11Y_FLAG_CHECKED }
+  ui.pushA11yNode(click.nodeId, A11yRole.RadioButton, flags, bounds, label, "")
+  navPipsPaintDot(ui, id, pageIndex, bounds, click, isSelected, isEdge, pips.enabled, theme)
+}
+
+/// Visible pips. Keyboard selection applies after the whole strip.
+private fun navPipsStrip(
+  ui: &mut Ui,
+  id: &String,
+  pips: NavPips,
+  window: FluentPipsWindow,
+  selected: &mut U32,
+  theme: &FluentTheme
+) {
+  var keyTarget: U32? = null
+  for (slot in 0u32 until window.visibleCount) {
+    navPipsPip(ui, id, pips, window, slot, selected, keyTarget, theme)
+  }
+  val target = keyTarget
+  if (target != null) {
+    selected = target
+    ui.requestFocus(ui.childId(navIndexedId(id, ".pip.", target)))
+    ui.markChanged()
+  }
+}
+
+impl Ui {
+  /// WinUI 3 `PipsPager`: compact sliding-window page indicator strip with optional
+  /// Previous/Next chevron buttons, animated pip dot scaling & fill transitions,
+  /// horizontal or vertical orientation, RTL mirroring, and keyboard navigation.
+  fun fluentPipsPager(
+    &mut this,
+    id: String,
+    pageCount: U32,
+    selectedIndex: U32,
+    maxVisiblePips: U32 = 5u32,
+    orientation: FluentOrientation? = null,
+    previousButtonVisibility: FluentPipsPagerButtonVisibility? = null,
+    nextButtonVisibility: FluentPipsPagerButtonVisibility? = null,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): U32 {
+    val options = NavPipsOpts(
+      maxVisiblePips = maxVisiblePips,
+      orientation = orientation,
+      previousButtonVisibility = previousButtonVisibility,
+      nextButtonVisibility = nextButtonVisibility,
+      enabled = enabled,
+      width = width,
+      minWidth = minWidth,
+      height = height,
+      compact = compact,
+      testId = testId
+    )
+    val theme = readFluentTheme()
+    if (pageCount == 0u32) {
+      navPipsAllocEmpty(this, id, options)
+      return 0u32
+    }
+    val previousVisibility =
+      options.previousButtonVisibility ?: FluentPipsPagerButtonVisibility.VisibleOnPointerOver
+    val nextVisibility =
+      options.nextButtonVisibility ?: FluentPipsPagerButtonVisibility.VisibleOnPointerOver
+    var nextSelected = minU32(selectedIndex, pageCount -% 1u32)
+    val window = fluentPipsComputeWindow(pageCount, nextSelected, options.maxVisiblePips)
+    val pips = navPipsAllocLayout(
+      this,
+      options,
+      pageCount,
+      window.visibleCount,
+      previousVisibility != FluentPipsPagerButtonVisibility.Collapsed,
+      nextVisibility != FluentPipsPagerButtonVisibility.Collapsed,
+      theme.compactDensity || options.compact
+    )
+
+    val nodeId = childId(id)
+    val spanStart = beginSpan()
+    val testIdBytes = fluentTestIdBytes(id, options.testId)
+    val scope =
+      navOpenGroup(this, nodeId, pips.bounds, nextSelected.toU64(), id.share(), testIdBytes)
+    val pointerOver = rectContains(pips.bounds, this.pointerX(), this.pointerY())
+    val canPrevious = options.enabled && pageCount > 1u32 && nextSelected > 0u32
+    val canNext = options.enabled && pageCount > 1u32 && nextSelected +% 1u32 < pageCount
+    if (navPipsButtonVisible(previousVisibility, canPrevious, pointerOver)) {
+      navPipsNavButton(this, pips, "${id}.prev", "Previous page", false, nextSelected, theme.colors)
+    }
+    navPipsStrip(this, id, pips, window, nextSelected, theme)
+    if (navPipsButtonVisible(nextVisibility, canNext, pointerOver)) {
+      navPipsNavButton(this, pips, "${id}.next", "Next page", true, nextSelected, theme.colors)
+    }
+    fluentCloseInlineNode(this, scope, spanStart)
+    nextSelected
+  }
+}

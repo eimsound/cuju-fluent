@@ -1,0 +1,91 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// WinUI 3 context menus: a menu at a point, and one that opens by itself over a node.
+
+/// Whether a context menu is open and where; `asked` in the frame that asked for it.
+internal data OvContextMenu(val isOpen: Bool, val x: F32, val y: F32, val asked: Bool)
+
+private fun ovContextOpenSlot(menuId: U64): U64 = widgetIdMixU64(menuId, FL_SALT_CTX_MENU_OPEN)
+
+/// State of the context menu `menuId` after what the user did on the node `targetId` this frame.
+internal fun ovContextRequest(ui: &mut Ui, menuId: U64, targetId: U64): OvContextMenu {
+  val xSlot = widgetIdMixU64(menuId, FL_SALT_CTX_MENU_X)
+  val ySlot = widgetIdMixU64(menuId, FL_SALT_CTX_MENU_Y)
+  val at = ui.headlessContextTrigger(targetId)
+  if (at != null) {
+    ui.saveF32ById(xSlot, at.x)
+    ui.saveF32ById(ySlot, at.y)
+    return OvContextMenu(true, at.x, at.y, true)
+  }
+  val isOpen = ui.rememberBoolById(ovContextOpenSlot(menuId), false)
+  val x = ui.rememberF32ById(xSlot, 0.0f32)
+  val y = ui.rememberF32ById(ySlot, 0.0f32)
+  OvContextMenu(isOpen, x, y, false)
+}
+
+internal fun ovContextSaveOpen(ui: &mut Ui, menuId: U64, isOpen: Bool) {
+  ui.saveBoolById(ovContextOpenSlot(menuId), isOpen)
+}
+
+impl Ui {
+  /// Menu at the point `(x, y)`; see `fluentMenuFlyout`.
+  fun fluentContextMenu(
+    &mut this,
+    id: String,
+    x: F32,
+    y: F32,
+    items: &Buf<FluentMenuItem>,
+    isOpen: &mut Bool,
+    clickedIndex: &mut I32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ) {
+    ovMenuFlyoutImpl(
+      this,
+      id,
+      Rect(x, y, 1.0f32, 1.0f32),
+      items,
+      isOpen,
+      clickedIndex,
+      false,
+      FluentLayoutProps(width, minWidth, height, compact, testId)
+    )
+  }
+
+  /// Context menu of the node `targetId` and everything in it: opens at the pointer on a right click, and at
+  /// the focused element on Shift+F10 or the Menu key. Call it every frame, after the target. It returns
+  /// nothing until an item is chosen; then `clickedIndex` is its index in `items`, else `-1`.
+  fun fluentContextMenuFor(
+    &mut this,
+    id: String,
+    targetId: U64,
+    items: &Buf<FluentMenuItem>,
+    clickedIndex: &mut I32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ) {
+    val menuId = childId(id)
+    val context = ovContextRequest(this, menuId, targetId)
+    var isOpen = context.isOpen
+    ovMenuFlyoutImpl(
+      this,
+      id,
+      Rect(context.x, context.y, 1.0f32, 1.0f32),
+      items,
+      isOpen,
+      clickedIndex,
+      context.asked,
+      FluentLayoutProps(width, minWidth, height, compact, testId)
+    )
+    ovContextSaveOpen(this, menuId, isOpen)
+  }
+}

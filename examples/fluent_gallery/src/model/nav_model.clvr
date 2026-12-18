@@ -1,0 +1,134 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Navigation pane rows built from the registry and search query.
+
+internal data GalleryNavModel(
+  val items: Buf<FluentNavItem>,
+  val pageIds: Buf<String>,
+  val firstMatchIndex: U32,
+  val firstMatchPageId: String
+)
+
+internal const NAV_IDX_NONE: U32 = 0xffff_ffffu32
+
+internal fun galleryBuildNavModel(searchQuery: &String): GalleryNavModel {
+  val pages = galleryPages()
+  val filtering = galleryQueryHasNonSpace(searchQuery)
+
+  var items = Buf<FluentNavItem>()
+  var pageIds = Buf<String>()
+  var firstMatchIndex = NAV_IDX_NONE
+  var firstMatchPageId = ""
+
+  if (filtering) {
+    // Fuju NavigationPane.cs: flat "Results" / "No results" section + pinned Settings footer
+    var matchedPages = Buf<GalleryPageMeta>()
+    for (i in 0u64 until pages.len) {
+      val pageOption = pages.get(i)
+      if (pageOption != null && galleryPageMatchesSearch(pageOption, searchQuery)) {
+        matchedPages.push(pageOption)
+      }
+    }
+    if (matchedPages.len == 0u64) {
+      items.push(fluentNavHeader("hdr.results", "No results"))
+      pageIds.push("")
+    } else {
+      items.push(fluentNavHeader("hdr.results", "Results"))
+      pageIds.push("")
+      for (i in 0u64 until matchedPages.len) {
+        val matchedOption = matchedPages.get(i)
+        if (matchedOption != null) {
+          val index = items.len.truncU32()
+          items.push(
+            fluentNavItem(
+              "nav.${matchedOption.id}",
+              matchedOption.title.share(),
+              matchedOption.icon.share(),
+              0u32
+            )
+          )
+          pageIds.push(matchedOption.id.share())
+          if (firstMatchIndex == NAV_IDX_NONE) {
+            firstMatchIndex = index
+            firstMatchPageId = matchedOption.id.share()
+          }
+        }
+      }
+    }
+    // Always keep Settings pinned at the footer (Fuju NavigationPane.cs line 97)
+    items.push(fluentNavFooterItem(
+      "nav.footer.settings",
+      "Settings",
+      fluentIconSettings20Regular(),
+      0u32
+    ))
+    pageIds.push("settings")
+    return GalleryNavModel(items, pageIds, firstMatchIndex, firstMatchPageId)
+  }
+
+  var hasGroup = false
+  var lastGroup = GalleryGroup.Overview
+  for (i in 0u64 until pages.len) {
+    val pageOption = pages.get(i)
+    if (pageOption != null) {
+      if (pageOption.groupId == GalleryGroup.Settings) {
+        val index = items.len.truncU32()
+        items.push(
+          fluentNavFooterItem(
+            "nav.${pageOption.id}",
+            pageOption.title.share(),
+            pageOption.icon.share(),
+            0u32
+          )
+        )
+        pageIds.push(pageOption.id.share())
+        if (firstMatchIndex == NAV_IDX_NONE) {
+          firstMatchIndex = index
+          firstMatchPageId = pageOption.id.share()
+        }
+      } else {
+        if (!hasGroup || pageOption.groupId != lastGroup) {
+          items.push(
+            fluentNavHeader(
+              "hdr.g${pageOption.groupId.discriminant}",
+              pageOption.groupTitle.share()
+            )
+          )
+          pageIds.push("")
+          hasGroup = true
+          lastGroup = pageOption.groupId
+        }
+        val index = items.len.truncU32()
+        items.push(
+          fluentNavItem(
+            "nav.${pageOption.id}",
+            pageOption.title.share(),
+            pageOption.icon.share(),
+            0u32
+          )
+        )
+        pageIds.push(pageOption.id.share())
+        if (firstMatchIndex == NAV_IDX_NONE) {
+          firstMatchIndex = index
+          firstMatchPageId = pageOption.id.share()
+        }
+      }
+    }
+  }
+
+  GalleryNavModel(items, pageIds, firstMatchIndex, firstMatchPageId)
+}
+
+internal fun galleryFindNavIndexForPage(pageIds: &Buf<String>, pageId: &String): U32 {
+  for (i in 0u64 until pageIds.len) {
+    val idOption = pageIds.get(i)
+    if (idOption != null && idOption.len > 0u64 && idOption.utf8 == pageId.utf8) {
+      return i.truncU32()
+    }
+  }
+  NAV_IDX_NONE
+}

@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: colour-tokens, type-ramp, metrics, and elevation card titles, descriptions, and
+// labels are adapted from `TokensPage` in `samples/Gallery/Gallery/Pages/Styling/TokensPage.cs` of
+// Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Design tokens page.
+
+internal fun renderTokensPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(240.0f32, contentWidth - 32.0f32)
+  val theme = ui.readFluentTheme()
+
+  galleryPageHeader(ui, page)
+
+  tokensColorsCard(ui, state, innerWidth, theme)
+  tokensTypeCard(ui, state, innerWidth)
+  tokensMetricsCard(ui, state, innerWidth, theme)
+  tokensElevationCard(ui, state, innerWidth, theme)
+}
+
+// The theme colours shown, by family.
+// Text 0..4, Fill 5..9, Stroke 10..13, Background 14..17, Signal 18..21.
+private fun tokensColorName(index: U32): String =
+  when (index) {
+    0u32 -> "textPrimary"
+    1u32 -> "textSecondary"
+    2u32 -> "textTertiary"
+    3u32 -> "textDisabled"
+    4u32 -> "accentTextPrimary"
+    5u32 -> "controlFillDefault"
+    6u32 -> "controlFillSecondary"
+    7u32 -> "subtleFillSecondary"
+    8u32 -> "accentFillDefault"
+    9u32 -> "accentFillSecondary"
+    10u32 -> "controlStrokeDefault"
+    11u32 -> "cardStrokeDefault"
+    12u32 -> "dividerStrokeDefault"
+    13u32 -> "focusStrokeOuter"
+    14u32 -> "solidBackgroundBase"
+    15u32 -> "layerFillDefault"
+    16u32 -> "cardBackgroundDefault"
+    17u32 -> "smokeFillDefault"
+    18u32 -> "systemSuccess"
+    19u32 -> "systemCaution"
+    20u32 -> "systemCritical"
+    else -> "systemAttention"
+  }
+
+private fun tokensColorPick(colors: &FluentColors, index: U32): U32 =
+  when (index) {
+    0u32 -> colors.textPrimary
+    1u32 -> colors.textSecondary
+    2u32 -> colors.textTertiary
+    3u32 -> colors.textDisabled
+    4u32 -> colors.accentTextPrimary
+    5u32 -> colors.controlFillDefault
+    6u32 -> colors.controlFillSecondary
+    7u32 -> colors.subtleFillSecondary
+    8u32 -> colors.accentFillDefault
+    9u32 -> colors.accentFillSecondary
+    10u32 -> colors.controlStrokeDefault
+    11u32 -> colors.cardStrokeDefault
+    12u32 -> colors.dividerStrokeDefault
+    13u32 -> colors.focusStrokeOuter
+    14u32 -> colors.solidBackgroundBase
+    15u32 -> colors.layerFillDefault
+    16u32 -> colors.cardBackgroundDefault
+    17u32 -> colors.smokeFillDefault
+    18u32 -> colors.systemSuccess
+    19u32 -> colors.systemCaution
+    20u32 -> colors.systemCritical
+    else -> colors.systemAttention
+  }
+
+private fun tokensColorFamily(familyIndex: U32): String =
+  if (familyIndex == 0u32) {
+    "Text"
+  } else if (familyIndex == 1u32) {
+    "Fill"
+  } else if (familyIndex == 2u32) {
+    "Stroke"
+  } else if (familyIndex == 3u32) {
+    "Background"
+  } else {
+    "Signal"
+  }
+
+private fun tokensColorFamilyStart(familyIndex: U32): U32 =
+  if (familyIndex == 0u32) {
+    0u32
+  } else if (familyIndex == 1u32) {
+    5u32
+  } else if (familyIndex == 2u32) {
+    10u32
+  } else if (familyIndex == 3u32) {
+    14u32
+  } else if (familyIndex == 4u32) {
+    18u32
+  } else {
+    22u32
+  }
+
+private fun tokensColorsCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  theme: &FluentTheme
+) {
+  val codeTokensColors =
+    "fun argbHex(rgba: U32): String {\n  val argb = rgba8ToArgb(rgba)\n  var raw = Bytes.withCapacity(9u64)\n  raw.push(35u8) // '#'\n  for (i in 0u32 until 8u32) {\n    val nibble = (argb >> ((7u32 -% i) *% 4u32)) & 15u32\n    raw.push(if (nibble < 10u32) { (48u32 +% nibble).truncU8() } else { (55u32 +% nibble).truncU8() })\n  }\n  String.fromUtf8(raw) ?: \"#00000000\"\n}\n\nrow(Style(id = \"tk.col\", gap = 12.0f32, align = Align.Center)) {\n  val theme = readFluentTheme()\n  val light = fluentColorsLight(theme.accentPalette)\n  val dark = fluentColorsDark(theme.accentPalette)\n  box(\"swatch\", Style(width = 32.0f32, height = 32.0f32,\n    bg = theme.colors.textPrimary, border = theme.colors.controlStrokeDefault,\n    borderWidth = fluentStrokeWidth(theme.highContrast), radius = FLUENT_RADIUS_CONTROL)) {}\n  val textWidth = f32Max(120.0f32, availableWidth() - 44.0f32)\n  column(Style(id = \"tk.col.t\", gap = 2.0f32, width = textWidth)) {\n    fluentTextBlock(\"name\", \"textPrimary\", FluentTypeRamp.Body, width = textWidth, wrap = true)\n    fluentTextBlock(\"vals\",\n      \"light \${argbHex(light.textPrimary)}   dark \${argbHex(dark.textPrimary)}\",\n      FluentTypeRamp.Caption, muted = true, width = textWidth, wrap = true)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "tokens-colors",
+    "Colour tokens",
+    "Colours of the theme in use. The values beside each are its #AARRGGBB in the light and in the dark theme.",
+    codeTokensColors,
+    state.showExampleCodeByDefault
+  ) {
+    val current = theme.colors
+    val light = fluentColorsLight(theme.accentPalette)
+    val dark = fluentColorsDark(theme.accentPalette)
+    val borderWidth = fluentStrokeWidth(theme.highContrast)
+    val textWidth = f32Max(120.0f32, innerWidth - 44.0f32)
+    column(Style(id = "tk.col.col", gap = 16.0f32, width = innerWidth)) {
+      for (familyIndex in 0u32 until 5u32) {
+        column(Style(id = "tk.fam.${familyIndex}", gap = 6.0f32, width = innerWidth)) {
+          fluentTextBlock(
+            "tk.fam.${familyIndex}.h",
+            tokensColorFamily(familyIndex),
+            FluentTypeRamp.BodyStrong,
+            false
+          )
+          for (i in tokensColorFamilyStart(familyIndex) until tokensColorFamilyStart(familyIndex +% 1u32)) {
+            row(Style(id = "tk.c.${i}", gap = 12.0f32, align = Align.Center)) {
+              box(
+                "tk.c.${i}.sw",
+                Style(
+                  width = 32.0f32,
+                  height = 32.0f32,
+                  bg = tokensColorPick(current, i),
+                  border = current.controlStrokeDefault,
+                  borderWidth = borderWidth,
+                  radius = FLUENT_RADIUS_CONTROL
+                )
+              ) {}
+              column(Style(id = "tk.c.${i}.t", gap = 2.0f32, width = textWidth)) {
+                fluentTextBlock(
+                  "tk.c.${i}.n",
+                  tokensColorName(i),
+                  FluentTypeRamp.Body,
+                  false,
+                  width = textWidth,
+                  wrap = true
+                )
+                fluentTextBlock(
+                  "tk.c.${i}.v",
+                  "light ${mlsmArgbHex(tokensColorPick(light, i))}   dark ${mlsmArgbHex(tokensColorPick(dark, i))}",
+                  FluentTypeRamp.Caption,
+                  true,
+                  width = textWidth,
+                  wrap = true
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun tokensRampAt(index: U32): FluentTypeRamp =
+  FluentTypeRamp.fromDiscriminant(index.truncU8()) ?: FluentTypeRamp.Body
+
+private fun tokensRampName(ramp: FluentTypeRamp): String =
+  when (ramp) {
+    FluentTypeRamp.Caption -> "Caption"
+    FluentTypeRamp.Body -> "Body"
+    FluentTypeRamp.BodyStrong -> "BodyStrong"
+    FluentTypeRamp.BodyLarge -> "BodyLarge"
+    FluentTypeRamp.Subtitle -> "Subtitle"
+    FluentTypeRamp.Title -> "Title"
+    FluentTypeRamp.TitleLarge -> "TitleLarge"
+    FluentTypeRamp.Display -> "Display"
+  }
+
+private fun tokensTypeCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeTokensType =
+    "val innerWidth = availableWidth()\ncolumn(Style(id = \"tk.type\", gap = 8.0f32, width = innerWidth)) {\n  for (i in 0u32 until 8u32) {\n    val ramp = FluentTypeRamp.fromDiscriminant(i.truncU8()) ?: FluentTypeRamp.Body\n    val metrics = fluentTypeRampMetrics(ramp)\n    fluentTextBlock(\"sample.\${i}\", \"Sample\", ramp, width = innerWidth, wrap = true)\n    fluentTextBlock(\"metrics.\${i}\",\n      \"\${metrics.fontSizePixels} / \${metrics.lineHeightPixels}, weight \${metrics.fontWeight}\", FluentTypeRamp.Caption, true)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "tokens-type",
+    "The type ramp",
+    "The size, line height and weight of each kind of text.",
+    codeTokensType,
+    state.showExampleCodeByDefault
+  ) {
+    column(Style(id = "tk.ty.col", gap = 8.0f32, width = innerWidth)) {
+      for (i in 0u32 until 8u32) {
+        val ramp = tokensRampAt(i)
+        val metrics = fluentTypeRampMetrics(ramp)
+        column(Style(id = "tk.ty.${i}", width = innerWidth)) {
+          fluentTextBlock(
+            "tk.ty.${i}.n",
+            tokensRampName(ramp),
+            ramp,
+            false,
+            width = innerWidth,
+            wrap = true
+          )
+          fluentTextBlock(
+            "tk.ty.${i}.m",
+            "${metrics.fontSizePixels} / ${metrics.lineHeightPixels}, weight ${metrics.fontWeight}",
+            FluentTypeRamp.Caption,
+            true,
+            width = innerWidth,
+            wrap = true
+          )
+        }
+      }
+    }
+  }
+}
+
+/// One sample: a 96 x 48 shape over its caption, 200 px wide.
+private fun tokensMetricSample(
+  ui: &mut Ui,
+  id: String,
+  name: String,
+  background: U32,
+  mainStroke: U32,
+  edgeStroke: U32,
+  edge: FluentStrokeEdge,
+  radius: F32,
+  insideBorder: Bool,
+  borderWidth: F32
+) {
+  ui.column(Style(id = "${id}.c", gap = 6.0f32, width = 200.0f32)) {
+    mlsmPaintStyledTile(
+      this,
+      id.share(),
+      "",
+      96.0f32,
+      48.0f32,
+      background,
+      0u32,
+      mainStroke,
+      edgeStroke,
+      edge,
+      borderWidth,
+      borderWidth,
+      radius,
+      insideBorder,
+      FluentElevation.Rest,
+      false
+    )
+    fluentTextBlock("${id}.l", name, FluentTypeRamp.Caption, false)
+  }
+}
+
+private fun tokensMetricsCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  theme: &FluentTheme
+) {
+  val codeTokensMetrics =
+    "wrap(Style(id = \"tk.metrics\", gap = 24.0f32, rowGap = 16.0f32, width = availableWidth())) {\n  val theme = readFluentTheme()\n  val colors = theme.colors\n  val borderWidth = fluentStrokeWidth(theme.highContrast)\n  val controlEdge = if (theme.highContrast) { FluentStrokeEdge.None } else if (theme.isDark) { FluentStrokeEdge.Top } else { FluentStrokeEdge.Bottom }\n  val bottomEdge = if (theme.highContrast) { FluentStrokeEdge.None } else { FluentStrokeEdge.Bottom }\n  column(Style(id = \"m.ctrl\", gap = 6.0f32, width = 200.0f32)) {\n    box(\"m.ctrl.b\", Style(width = 96.0f32, height = 48.0f32, bg = colors.controlFillDefault,\n      border = colors.controlStrokeDefault, borderWidth = borderWidth, radius = FLUENT_RADIUS_CONTROL)) {}\n    fluentTextBlock(\"m.ctrl.l\", \"Control radius\", FluentTypeRamp.Caption)\n  }\n  column(Style(id = \"m.ovl\", gap = 6.0f32, width = 200.0f32)) {\n    box(\"m.ovl.b\", Style(width = 96.0f32, height = 48.0f32, bg = colors.cardBackgroundDefault,\n      border = colors.cardStrokeDefault, borderWidth = borderWidth, radius = FLUENT_RADIUS_OVERLAY)) {}\n    fluentTextBlock(\"m.ovl.l\", \"Overlay radius\", FluentTypeRamp.Caption)\n  }\n  column(Style(id = \"m.ceb\", gap = 6.0f32, width = 200.0f32)) {\n    val bounds = allocRect(96.0f32, 48.0f32)\n    val _ = fluentPaintElevationSurface(this, bounds, colors.controlFillDefault,\n      colors.controlStrokeDefault, colors.controlStrokeSecondary, controlEdge, borderWidth, borderWidth,\n      cornerRadiiUniform(FLUENT_RADIUS_CONTROL), true)\n    fluentTextBlock(\"m.ceb.l\", \"Border of a control\", FluentTypeRamp.Caption)\n  }\n  column(Style(id = \"m.aceb\", gap = 6.0f32, width = 200.0f32)) {\n    val bounds = allocRect(96.0f32, 48.0f32)\n    val _ = fluentPaintElevationSurface(this, bounds, colors.accentFillDefault,\n      colors.controlStrokeOnAccentDefault, colors.controlStrokeOnAccentSecondary, bottomEdge, borderWidth, borderWidth,\n      cornerRadiiUniform(FLUENT_RADIUS_CONTROL), false)\n    fluentTextBlock(\"m.aceb.l\", \"Border on the accent colour\", FluentTypeRamp.Caption)\n  }\n  column(Style(id = \"m.teb\", gap = 6.0f32, width = 200.0f32)) {\n    val bounds = allocRect(96.0f32, 48.0f32)\n    val _ = fluentPaintElevationSurface(this, bounds, colors.controlFillDefault,\n      colors.controlStrokeDefault, colors.controlStrongStrokeDefault, bottomEdge, borderWidth, borderWidth,\n      cornerRadiiUniform(FLUENT_RADIUS_CONTROL), true)\n    fluentTextBlock(\"m.teb.l\", \"Border of a text field\", FluentTypeRamp.Caption)\n  }\n  column(Style(id = \"m.pill\", gap = 6.0f32, width = 200.0f32)) {\n    box(\"m.pill.b\", Style(width = 96.0f32, height = 48.0f32, bg = colors.accentFillDefault,\n      border = colors.controlStrokeOnAccentDefault, borderWidth = borderWidth, radius = 24.0f32)) {}\n    fluentTextBlock(\"m.pill.l\", \"Pill (half the height)\", FluentTypeRamp.Caption)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "tokens-metrics",
+    "Corner radii and borders",
+    "The corner radii of controls and of overlays, and the borders of controls, which have one edge in another colour.",
+    codeTokensMetrics,
+    state.showExampleCodeByDefault
+  ) {
+    val colors = theme.colors
+    val borderWidth = fluentStrokeWidth(theme.highContrast)
+    val controlEdge = if (theme.highContrast) {
+      FluentStrokeEdge.None
+    } else if (theme.isDark) {
+      FluentStrokeEdge.Top
+    } else {
+      FluentStrokeEdge.Bottom
+    }
+    val bottomEdge =
+      if (theme.highContrast) { FluentStrokeEdge.None } else { FluentStrokeEdge.Bottom }
+    wrap(Style(id = "tk.met.w", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {
+      tokensMetricSample(
+        this, "tk.m.ctrl", "Control radius",
+        colors.controlFillDefault, colors.controlStrokeDefault, colors.controlStrokeDefault,
+        FluentStrokeEdge.None, FLUENT_RADIUS_CONTROL, true, borderWidth
+      )
+      tokensMetricSample(
+        this, "tk.m.ovl", "Overlay radius",
+        colors.cardBackgroundDefault, colors.cardStrokeDefault, colors.cardStrokeDefault,
+        FluentStrokeEdge.None, FLUENT_RADIUS_OVERLAY, true, borderWidth
+      )
+      tokensMetricSample(
+        this, "tk.m.ceb", "Border of a control",
+        colors.controlFillDefault, colors.controlStrokeDefault, colors.controlStrokeSecondary,
+        controlEdge, FLUENT_RADIUS_CONTROL, true, borderWidth
+      )
+      tokensMetricSample(
+        this, "tk.m.aceb", "Border on the accent colour",
+        colors.accentFillDefault, colors.controlStrokeOnAccentDefault,
+        colors.controlStrokeOnAccentSecondary, bottomEdge, FLUENT_RADIUS_CONTROL, false, borderWidth
+      )
+      tokensMetricSample(
+        this, "tk.m.teb", "Border of a text field",
+        colors.controlFillDefault, colors.controlStrokeDefault, colors.controlStrongStrokeDefault,
+        bottomEdge, FLUENT_RADIUS_CONTROL, true, borderWidth
+      )
+      tokensMetricSample(
+        this, "tk.m.pill", "Pill (half the height)",
+        colors.accentFillDefault, colors.controlStrokeOnAccentDefault,
+        colors.controlStrokeOnAccentSecondary, FluentStrokeEdge.None, 24.0f32, false, borderWidth
+      )
+    }
+  }
+}
+
+private fun tokensElevationCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  theme: &FluentTheme
+) {
+  val codeTokensElevation =
+    "wrap(Style(id = \"tk.elev\", gap = 32.0f32, rowGap = 32.0f32, pad = 16.0f32, width = availableWidth())) {\n  val theme = readFluentTheme()\n  val colors = theme.colors\n  var names = Buf<String>()\n  names.push(\"Rest\")\n  names.push(\"Card\")\n  names.push(\"Tooltip\")\n  names.push(\"Flyout\")\n  names.push(\"Dialog\")\n  var levels = Buf<FluentElevation>()\n  levels.push(FluentElevation.Rest)\n  levels.push(FluentElevation.Card)\n  levels.push(FluentElevation.Tooltip)\n  levels.push(FluentElevation.Flyout)\n  levels.push(FluentElevation.Dialog)\n  for (i in 0u64 until names.len) {\n    val bounds = allocRect(120.0f32, 72.0f32)\n    fluentPaintElevationShadow(this, levels[i], bounds,\n      FLUENT_RADIUS_OVERLAY, theme.isDark, theme.highContrast)\n    val _ = paintQuad(bounds, colors.solidBackgroundTertiary, 0u32, 0.0f32, FLUENT_RADIUS_OVERLAY)\n    paintText(bounds.x + 36.0f32, bounds.y + 29.0f32, names[i].share(), 14.0f32, colors.textPrimary, false)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "tokens-elevation",
+    "Elevations",
+    "The shadows of cards, tooltips, flyouts and dialogs. High contrast draws none.",
+    codeTokensElevation,
+    state.showExampleCodeByDefault
+  ) {
+    tokensElevationTiles(this, innerWidth, theme.colors)
+  }
+}
+
+private fun tokensElevationTile(
+  ui: &mut Ui,
+  id: String,
+  name: String,
+  level: FluentElevation,
+  colors: &FluentColors
+) {
+  mlsmPaintStyledTile(
+    ui,
+    id,
+    name,
+    120.0f32,
+    72.0f32,
+    colors.solidBackgroundTertiary,
+    colors.textPrimary,
+    0u32,
+    0u32,
+    FluentStrokeEdge.None,
+    0.0f32,
+    0.0f32,
+    FLUENT_RADIUS_OVERLAY,
+    true,
+    level,
+    false
+  )
+}
+
+private fun tokensElevationTiles(ui: &mut Ui, innerWidth: F32, colors: &FluentColors) {
+  ui.wrap(Style(
+    id = "tk.el.w",
+    gap = 32.0f32,
+    rowGap = 32.0f32,
+    pad = 16.0f32,
+    width = innerWidth
+  )) {
+    tokensElevationTile(this, "tk.e.rest", "Rest", FluentElevation.Rest, colors)
+    tokensElevationTile(this, "tk.e.card", "Card", FluentElevation.Card, colors)
+    tokensElevationTile(this, "tk.e.tip", "Tooltip", FluentElevation.Tooltip, colors)
+    tokensElevationTile(this, "tk.e.fly", "Flyout", FluentElevation.Flyout, colors)
+    tokensElevationTile(this, "tk.e.dlg", "Dialog", FluentElevation.Dialog, colors)
+  }
+}

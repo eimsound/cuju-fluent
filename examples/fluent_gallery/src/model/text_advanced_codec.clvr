@@ -1,0 +1,431 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Advanced text state encoder/decoder.
+
+fun galleryTextAdvStateToBytes(state: &GalleryTextAdvState): Bytes {
+  var output = Bytes()
+  galleryEncodeTextAdvState(output, state)
+  output
+}
+
+fun galleryTextAdvStateBytesInit(): Bytes {
+  val initial = galleryTextAdvStateDefault()
+  galleryTextAdvStateToBytes(initial)
+}
+
+fun galleryTextAdvStateFromBytes(raw: &Bytes): GalleryTextAdvState? {
+  var cursor = 0u64
+  val state = galleryDecodeTextAdvState(raw, cursor) ?: return null
+  if (cursor != raw.len) { return null }
+  Some(state)
+}
+
+fun galleryTextAdvStateOrDefault(raw: &Bytes): GalleryTextAdvState =
+  galleryTextAdvStateFromBytes(raw) ?: galleryTextAdvStateDefault()
+
+fun galleryEncodeTextAdvStateBytes(raw: &Bytes, output: &mut Buf<U8>) {
+  writeBytesPrefixed(output, raw)
+}
+
+fun galleryDecodeTextAdvStateBytes(bytes: &Bytes, cursor: &mut U64): Bytes? {
+  val raw = gTakeBytesPrefixed(bytes, cursor) ?: return null
+  if (galleryTextAdvStateFromBytes(raw) == null) { return null }
+  Some(raw)
+}
+
+private const TEXT_ADVANCED_MAGIC: U32 = 0x5441_4456u32
+
+private const TEXT_ADVANCED_VERSION: U32 = 3u32
+
+private const TEXT_ADVANCED_MAXIMUM_REVEAL_UNITS: U64 = 65536u64
+
+private fun taWriteRevealState(output: &mut Buf<U8>, revealState: &TextRevealState) {
+  writeBytesPrefixed(output, revealState.lastText)
+  val minBoundaryCount =
+    if (revealState.unitStartBytes.len < revealState.unitEndBytes.len) {
+      revealState.unitStartBytes.len
+    } else {
+      revealState.unitEndBytes.len
+    }
+  val count =
+    if (minBoundaryCount < revealState.unitArrivalMilliseconds.len) {
+      minBoundaryCount
+    } else {
+      revealState.unitArrivalMilliseconds.len
+    }
+  writeU32Le(output, count.truncU32())
+  for (i in 0u64 until count) {
+    writeU64Le(output, revealState.unitStartBytes[i])
+    writeU64Le(output, revealState.unitEndBytes[i])
+    writeU64Le(output, revealState.unitArrivalMilliseconds[i])
+  }
+  writeU64Le(output, revealState.startMilliseconds)
+  taWriteBool(output, revealState.active)
+}
+
+private fun taTakeRevealState(bytes: &Bytes, cursor: &mut U64): TextRevealState? {
+  val lastText = gTakeBytesPrefixed(bytes, cursor) ?: return null
+  val countU32 = taTakeU32(bytes, cursor) ?: return null
+  val count = countU32.toU64()
+  if (count > TEXT_ADVANCED_MAXIMUM_REVEAL_UNITS || cursor > bytes.len || count *% 24u64 > bytes.len -% cursor) {
+    return null
+  }
+  var starts = Buf<U64>.withCapacity(count)
+  var ends = Buf<U64>.withCapacity(count)
+  var arrivals = Buf<U64>.withCapacity(count)
+  for (i in 0u64 until count) {
+    val unitStart = taTakeU64(bytes, cursor) ?: return null
+    val unitEnd = taTakeU64(bytes, cursor) ?: return null
+    val unitArrival = taTakeU64(bytes, cursor) ?: return null
+    if (unitStart > unitEnd || unitEnd > lastText.len) { return null }
+    starts.push(unitStart)
+    ends.push(unitEnd)
+    arrivals.push(unitArrival)
+  }
+  val startMilliseconds = taTakeU64(bytes, cursor) ?: return null
+  val active = taTakeBool(bytes, cursor) ?: return null
+  Some(
+    TextRevealState(
+      lastText = lastText,
+      unitStartBytes = starts,
+      unitEndBytes = ends,
+      unitArrivalMilliseconds = arrivals,
+      startMilliseconds = startMilliseconds,
+      active = active
+    )
+  )
+}
+
+private fun taWriteBool(output: &mut Buf<U8>, value: Bool) {
+  writeU8(output, if (value) { 1u8 } else { 0u8 })
+}
+
+private fun taWriteStr(output: &mut Buf<U8>, text: &String) {
+  writeBytesPrefixed(output, text.utf8)
+}
+
+private fun taTakeU8(bytes: &Bytes, cursor: &mut U64): U8? {
+  if (cursor >= bytes.len) { return null }
+  val value = readU8(bytes, cursor) ?: return null
+  cursor = cursor +% 1u64
+  value
+}
+
+private fun taTakeBool(bytes: &Bytes, cursor: &mut U64): Bool? {
+  val value = taTakeU8(bytes, cursor) ?: return null
+  if (value > 1u8) { return null }
+  value != 0u8
+}
+
+private fun taTakeU32(bytes: &Bytes, cursor: &mut U64): U32? {
+  if (cursor > bytes.len || 4u64 > bytes.len -% cursor) { return null }
+  val value = readU32Le(bytes, cursor) ?: return null
+  cursor = cursor +% 4u64
+  value
+}
+
+private fun taTakeU64(bytes: &Bytes, cursor: &mut U64): U64? {
+  if (cursor > bytes.len || 8u64 > bytes.len -% cursor) { return null }
+  val value = readU64Le(bytes, cursor) ?: return null
+  cursor = cursor +% 8u64
+  value
+}
+
+private fun taTakeF32(bytes: &Bytes, cursor: &mut U64): F32? {
+  val bits = taTakeU32(bytes, cursor) ?: return null
+  bitsToF32(bits)
+}
+
+private fun taTakeString(bytes: &Bytes, cursor: &mut U64): String? {
+  val lengthU32 = taTakeU32(bytes, cursor) ?: return null
+  val length = lengthU32.toU64()
+  if (cursor > bytes.len || length > bytes.len -% cursor) { return null }
+  var raw = Bytes.withCapacity(length)
+  for (i in 0u64 until length) {
+    val byteValue = readU8(bytes, cursor +% i) ?: return null
+    raw.push(byteValue)
+  }
+  cursor = cursor +% length
+  String.fromUtf8(raw)
+}
+
+fun galleryEncodeTextAdvState(output: &mut Buf<U8>, state: &GalleryTextAdvState) {
+  writeU32Le(output, TEXT_ADVANCED_MAGIC)
+  writeU32Le(output, TEXT_ADVANCED_VERSION)
+  // Page 1: text-area
+  taWriteStr(output, state.textAreaBoundNotes)
+  taWriteStr(output, textDocToString(state.textAreaSharedDocument))
+  writeU32Le(output, state.textAreaSharedInsertCount)
+  taWriteStr(output, state.textAreaUnwrappedText)
+  taWriteBool(output, state.textAreaLargeLoaded)
+  // Page 2: selection-area
+  taWriteStr(output, state.selectionArticle.lastCopied)
+  writeU32Le(output, state.selectionArticleDownloads)
+  writeU32Le(output, state.selectionArticleLinkClicks)
+  taWriteStr(output, state.selectionNestedOuter.lastCopied)
+  taWriteStr(output, state.selectionNestedInner.lastCopied)
+  taWriteStr(output, state.selectionSwatches.lastCopied)
+  taWriteStr(output, state.selectionSteps.lastCopied)
+  // Page 3: inline-content
+  writeU32Le(output, state.inlineLinkClicks)
+  taWriteStr(output, state.inlineLastLink)
+  taWriteBool(output, state.inlineWarmHighlight)
+  writeF32Bits(output, state.inlineWrapWidth)
+  // Page 4: emoji
+  writeF32Bits(output, state.emojiBoxWidth)
+  taWriteStr(output, state.emojiFieldText)
+  writeF32Bits(output, state.emojiOpacity)
+  taWriteStr(output, state.emojiSelectionArea.lastCopied)
+  // Page 5: streaming-text
+  writeU32Le(output, state.streamTokenIndex)
+  taWriteBool(output, state.streamRunning)
+  writeU64Le(output, state.streamLastStepMilliseconds)
+  writeU32Le(output, state.streamLinkClicks)
+  writeU32Le(output, state.streamRunCount)
+  taWriteBool(output, state.streamDocument.hasSelection)
+  writeU64Le(output, state.streamDocument.selectionAnchor)
+  writeU64Le(output, state.streamDocument.selectionFocus)
+  // Page 6: text-reveal
+  writeU8(output, state.revealMode.discriminant)
+  writeU8(output, state.revealUnit.discriminant)
+  taWriteStr(output, state.revealText)
+  writeU32Le(output, state.revealSentenceIndex)
+  taWriteRevealState(output, state.revealMainState)
+  writeU8(output, state.revealUnitsMode.discriminant)
+  taWriteRevealState(output, state.revealUnitsState)
+  taWriteRevealState(output, state.revealStyledState)
+  taWriteBool(output, state.revealForceReducedMotion)
+  writeU32Le(output, state.revealLinkClicks)
+}
+
+fun galleryDecodeTextAdvState(bytes: &Bytes, cursor: &mut U64): GalleryTextAdvState? {
+  val magic = taTakeU32(bytes, cursor) ?: return null
+  val version = taTakeU32(bytes, cursor) ?: return null
+  if (magic != TEXT_ADVANCED_MAGIC || version != TEXT_ADVANCED_VERSION) { return null }
+
+  // Page 1: text-area
+  val textAreaBoundNotes = taTakeString(bytes, cursor) ?: return null
+  val textAreaSharedText = taTakeString(bytes, cursor) ?: return null
+  val textAreaSharedInsertCount = taTakeU32(bytes, cursor) ?: return null
+  val textAreaUnwrappedText = taTakeString(bytes, cursor) ?: return null
+  val textAreaLargeLoaded = taTakeBool(bytes, cursor) ?: return null
+
+  // Page 2: selection-area
+  val selection = taDecodeSelectionFields(bytes, cursor) ?: return null
+
+  // Page 3: inline-content
+  val inlineLinkClicks = taTakeU32(bytes, cursor) ?: return null
+  val inlineLastLink = taTakeString(bytes, cursor) ?: return null
+  val inlineWarmHighlight = taTakeBool(bytes, cursor) ?: return null
+  val inlineWrapWidth = taTakeF32(bytes, cursor) ?: return null
+
+  // Page 4: emoji
+  val emojiBoxWidth = taTakeF32(bytes, cursor) ?: return null
+  val emojiFieldText = taTakeString(bytes, cursor) ?: return null
+  val emojiOpacity = taTakeF32(bytes, cursor) ?: return null
+  val emojiSelectionCopied = taTakeString(bytes, cursor) ?: return null
+
+  // Page 5: streaming-text
+  val stream = taDecodeStreamFields(bytes, cursor) ?: return null
+
+  // Page 6: text-reveal
+  val reveal = taDecodeRevealFields(bytes, cursor) ?: return null
+
+  val streamDocument = taRestoreStreamDoc(stream)
+
+  val selectionArticle =
+    selectionAreaStateNew().copy(lastCopied = selection.selectionArticleCopied.share())
+  val selectionNestedOuter =
+    selectionAreaStateNew().copy(lastCopied = selection.selectionOuterCopied.share())
+  val selectionNestedInner =
+    selectionAreaStateNew().copy(lastCopied = selection.selectionInnerCopied.share())
+  val selectionSwatches =
+    selectionAreaStateNew().copy(lastCopied = selection.selectionSwatchesCopied.share())
+  val selectionSteps =
+    selectionAreaStateNew().copy(lastCopied = selection.selectionStepsCopied.share())
+  val emojiSelectionArea = selectionAreaStateNew().copy(lastCopied = emojiSelectionCopied)
+
+  Some(
+    GalleryTextAdvState(
+      textAreaBoundNotes = textAreaBoundNotes,
+      textAreaSharedDocument = textDocNew(textAreaSharedText),
+      textAreaSharedInsertCount = textAreaSharedInsertCount,
+      textAreaUnwrappedText = textAreaUnwrappedText,
+      textAreaLargeLoaded = textAreaLargeLoaded,
+      textAreaLargeDocument = textDocEmpty(),
+      selectionArticle = selectionArticle,
+      selectionArticleDownloads = selection.selectionArticleDownloads,
+      selectionArticleLinkClicks = selection.selectionArticleLinkClicks,
+      selectionNestedOuter = selectionNestedOuter,
+      selectionNestedInner = selectionNestedInner,
+      selectionSwatches = selectionSwatches,
+      selectionSteps = selectionSteps,
+      inlineLinkClicks = inlineLinkClicks,
+      inlineLastLink = inlineLastLink,
+      inlineWarmHighlight = inlineWarmHighlight,
+      inlineWrapWidth = clampF32(
+        if (f32IsFinite(inlineWrapWidth)) { inlineWrapWidth } else { 520.0f32 },
+        200.0f32,
+        GALLERY_CONTENT_MAX_WIDTH
+      ),
+      emojiBoxWidth = clampF32(
+        if (f32IsFinite(emojiBoxWidth)) { emojiBoxWidth } else { 340.0f32 },
+        180.0f32,
+        GALLERY_CONTENT_MAX_WIDTH
+      ),
+      emojiFieldText = emojiFieldText,
+      emojiOpacity = clampF32(
+        if (f32IsFinite(emojiOpacity)) { emojiOpacity } else { 0.65f32 },
+        0.0f32,
+        1.0f32
+      ),
+      emojiSelectionArea = emojiSelectionArea,
+      streamDocument = streamDocument,
+      streamTokenIndex = stream.streamTokenIndex,
+      streamRunning = stream.streamRunning,
+      streamLastStepMilliseconds = stream.streamLastStepMilliseconds,
+      streamLinkClicks = stream.streamLinkClicks,
+      streamRunCount = stream.streamRunCount,
+      revealMode = reveal.revealMode,
+      revealUnit = reveal.revealUnit,
+      revealText = reveal.revealText.share(),
+      revealSentenceIndex = reveal.revealSentenceIndex,
+      revealMainState = reveal.revealMainState.share(),
+      revealUnitsMode = reveal.revealUnitsMode,
+      revealUnitsState = reveal.revealUnitsState.share(),
+      revealStyledState = reveal.revealStyledState.share(),
+      revealForceReducedMotion = reveal.revealForceReducedMotion,
+      revealLinkClicks = reveal.revealLinkClicks
+    )
+  )
+}
+
+/// Copied text and counters of the selection-area page.
+private data TaSelectionFields(
+  val selectionArticleCopied: String,
+  val selectionArticleDownloads: U32,
+  val selectionArticleLinkClicks: U32,
+  val selectionOuterCopied: String,
+  val selectionInnerCopied: String,
+  val selectionSwatchesCopied: String,
+  val selectionStepsCopied: String
+)
+
+private fun taDecodeSelectionFields(bytes: &Bytes, cursor: &mut U64): TaSelectionFields? {
+  val selectionArticleCopied = taTakeString(bytes, cursor) ?: return null
+  val selectionArticleDownloads = taTakeU32(bytes, cursor) ?: return null
+  val selectionArticleLinkClicks = taTakeU32(bytes, cursor) ?: return null
+  val selectionOuterCopied = taTakeString(bytes, cursor) ?: return null
+  val selectionInnerCopied = taTakeString(bytes, cursor) ?: return null
+  val selectionSwatchesCopied = taTakeString(bytes, cursor) ?: return null
+  val selectionStepsCopied = taTakeString(bytes, cursor) ?: return null
+  Some(
+    TaSelectionFields(
+      selectionArticleCopied = selectionArticleCopied,
+      selectionArticleDownloads = selectionArticleDownloads,
+      selectionArticleLinkClicks = selectionArticleLinkClicks,
+      selectionOuterCopied = selectionOuterCopied,
+      selectionInnerCopied = selectionInnerCopied,
+      selectionSwatchesCopied = selectionSwatchesCopied,
+      selectionStepsCopied = selectionStepsCopied
+    )
+  )
+}
+
+/// Raw streaming-text page fields.
+private data TaStreamFields(
+  val streamTokenIndex: U32,
+  val streamRunning: Bool,
+  val streamLastStepMilliseconds: U64,
+  val streamLinkClicks: U32,
+  val streamRunCount: U32,
+  val streamHasSelection: Bool,
+  val streamSelectionAnchor: U64,
+  val streamSelectionFocus: U64
+)
+
+private fun taDecodeStreamFields(bytes: &Bytes, cursor: &mut U64): TaStreamFields? {
+  val streamTokenIndexRaw = taTakeU32(bytes, cursor) ?: return null
+  val streamTokenIndex =
+    if (streamTokenIndexRaw <= taStreamTokenCount()) { streamTokenIndexRaw } else { taStreamTokenCount() }
+  val streamRunning = taTakeBool(bytes, cursor) ?: return null
+  val streamLastStepMilliseconds = taTakeU64(bytes, cursor) ?: return null
+  val streamLinkClicks = taTakeU32(bytes, cursor) ?: return null
+  val streamRunCount = taTakeU32(bytes, cursor) ?: return null
+  val streamHasSelection = taTakeBool(bytes, cursor) ?: return null
+  val streamSelectionAnchor = taTakeU64(bytes, cursor) ?: return null
+  val streamSelectionFocus = taTakeU64(bytes, cursor) ?: return null
+  Some(
+    TaStreamFields(
+      streamTokenIndex = streamTokenIndex,
+      streamRunning = streamRunning,
+      streamLastStepMilliseconds = streamLastStepMilliseconds,
+      streamLinkClicks = streamLinkClicks,
+      streamRunCount = streamRunCount,
+      streamHasSelection = streamHasSelection,
+      streamSelectionAnchor = streamSelectionAnchor,
+      streamSelectionFocus = streamSelectionFocus
+    )
+  )
+}
+
+/// Text-reveal page fields.
+private data TaRevealFields(
+  val revealMode: TextRevealMode,
+  val revealUnit: TextRevealUnit,
+  val revealText: String,
+  val revealSentenceIndex: U32,
+  val revealMainState: TextRevealState,
+  val revealUnitsMode: TextRevealUnit,
+  val revealUnitsState: TextRevealState,
+  val revealStyledState: TextRevealState,
+  val revealForceReducedMotion: Bool,
+  val revealLinkClicks: U32
+)
+
+private fun taDecodeRevealFields(bytes: &Bytes, cursor: &mut U64): TaRevealFields? {
+  val revealModeRaw = taTakeU8(bytes, cursor) ?: return null
+  val revealMode = TextRevealMode.fromDiscriminant(revealModeRaw) ?: return null
+  val revealUnitRaw = taTakeU8(bytes, cursor) ?: return null
+  val revealUnit = TextRevealUnit.fromDiscriminant(revealUnitRaw) ?: return null
+  val revealText = taTakeString(bytes, cursor) ?: return null
+  val revealSentenceIndex = taTakeU32(bytes, cursor) ?: return null
+  val revealMainState = taTakeRevealState(bytes, cursor) ?: return null
+  val revealUnitsModeRaw = taTakeU8(bytes, cursor) ?: return null
+  val revealUnitsMode = TextRevealUnit.fromDiscriminant(revealUnitsModeRaw) ?: return null
+  val revealUnitsState = taTakeRevealState(bytes, cursor) ?: return null
+  val revealStyledState = taTakeRevealState(bytes, cursor) ?: return null
+  val revealForceReducedMotion = taTakeBool(bytes, cursor) ?: return null
+  val revealLinkClicks = taTakeU32(bytes, cursor) ?: return null
+  Some(
+    TaRevealFields(
+      revealMode = revealMode,
+      revealUnit = revealUnit,
+      revealText = revealText,
+      revealSentenceIndex = revealSentenceIndex,
+      revealMainState = revealMainState,
+      revealUnitsMode = revealUnitsMode,
+      revealUnitsState = revealUnitsState,
+      revealStyledState = revealStyledState,
+      revealForceReducedMotion = revealForceReducedMotion,
+      revealLinkClicks = revealLinkClicks
+    )
+  )
+}
+
+/// Rebuilds the streamed document up to the saved token and restores its selection.
+private fun taRestoreStreamDoc(stream: &TaStreamFields): StreamingTextDoc {
+  var streamDocument = taStreamBuildUpTo(stream.streamTokenIndex)
+  if (stream.streamHasSelection) {
+    streamingTextSetSelection(
+      streamDocument,
+      stream.streamSelectionAnchor,
+      stream.streamSelectionFocus
+    )
+  }
+  streamDocument
+}

@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: two-state, three-state, indeterminate parent/children, and disabled check-box card
+// titles, descriptions, and labels are adapted from `CheckBoxPage` in
+// `samples/Gallery/Gallery/Pages/BasicInput/CheckBoxPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// CheckBox page.
+
+private fun biCheckStateLabel(checkState: FluentCheckState): String = when (checkState) {
+  FluentCheckState.Unchecked -> "Unchecked"
+  FluentCheckState.Checked -> "Checked"
+  FluentCheckState.Indeterminate -> "Indeterminate"
+}
+
+private fun biCheckStateCode(checkState: FluentCheckState): I32 = when (checkState) {
+  FluentCheckState.Unchecked -> 0i32
+  FluentCheckState.Checked -> 1i32
+  FluentCheckState.Indeterminate -> 2i32
+}
+
+private fun biCheckStateFromCode(code: I32): FluentCheckState =
+  if (code == 1i32) {
+    FluentCheckState.Checked
+  } else if (code == 2i32) {
+    FluentCheckState.Indeterminate
+  } else {
+    FluentCheckState.Unchecked
+  }
+
+internal fun renderCheckBoxPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+
+  checkBoxTwoStateCard(ui, state)
+  checkBoxThreeStateCard(ui, state)
+  checkBoxDisabledCard(ui, state)
+  checkBoxSelectAllCard(ui, state)
+}
+
+// Card 1: A two-state check box, with and without a label
+private fun checkBoxTwoStateCard(ui: &mut Ui, state: &GalleryState) {
+  val codeTwoState =
+    "column(Style(id = \"chk.sub.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var subscribed = rememberBool(\"chk.sub\", false)\n  fluentCheckBox(\"chk.sub.box\", \"Subscribe to the newsletter\", subscribed)\n  row(Style(id = \"chk.sub.row\", gap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    // The same value, without a label\n    fluentCheckBox(\"chk.sub.bare\", \"\", subscribed)\n    fluentTextBlock(\"chk.sub.note\",\n      \"The same value, in a check box without a label\", muted = true,\n      width = f32Max(80.0f32, innerWidth - 28.0f32), wrap = true)\n  }\n  fluentTextBlock(\"chk.sub.state\",\n    if (subscribed) { \"Subscribed\" } else { \"Not subscribed\" })\n  saveBool(\"chk.sub\", subscribed)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "checkbox-two-state",
+    "A two-state check box",
+    "Click it, or Tab to it and press Space.",
+    codeTwoState,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    var subscribed = rememberBool("chk.sub", false)
+    val _ = fluentCheckBox(
+      "chk.sub.box",
+      "Subscribe to the newsletter",
+      subscribed,
+      testId = "checkbox-subscribe"
+    )
+    row(Style(id = "chk.sub.row", gap = 8.0f32, width = innerWidth, align = Align.Center)) {
+      val _ = fluentCheckBox("chk.sub.bare", "", subscribed, testId = "checkbox-subscribe-bare")
+      fluentTextBlock(
+        "chk.sub.note",
+        "The same value, in a check box without a label",
+        muted = true,
+        width = f32Max(80.0f32, innerWidth - 28.0f32),
+        wrap = true
+      )
+    }
+    fluentTextBlock(
+      "chk.sub.state",
+      if (subscribed) { "Subscribed" } else { "Not subscribed" },
+      testId = "checkbox-subscribe-state"
+    )
+    saveBool("chk.sub", subscribed)
+  }
+}
+
+// Card 2: A three-state check box
+private fun checkBoxThreeStateCard(ui: &mut Ui, state: &GalleryState) {
+  val codeThreeState =
+    "column(Style(id = \"chk.three.col\", gap = 8.0f32)) {\n  // Cycles Unchecked -> Checked -> Indeterminate -> Unchecked\n  val saved = rememberI32(\"chk.three\", 0i32)\n  var value = if (saved == 1i32) {\n    FluentCheckState.Checked\n  } else if (saved == 2i32) {\n    FluentCheckState.Indeterminate\n  } else {\n    FluentCheckState.Unchecked\n  }\n  fluentTriStateCheckBox(\"chk.three.box\", \"Three states\", value)\n  fluentTextBlock(\"chk.three.state\", when (value) {\n    FluentCheckState.Checked -> \"Checked\"\n    FluentCheckState.Unchecked -> \"Unchecked\"\n    FluentCheckState.Indeterminate -> \"Indeterminate\"\n  })\n  saveI32(\"chk.three\", when (value) {\n    FluentCheckState.Unchecked -> 0i32\n    FluentCheckState.Checked -> 1i32\n    FluentCheckState.Indeterminate -> 2i32\n  })\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "checkbox-three-state",
+    "A three-state check box",
+    "A click cycles unchecked, checked, indeterminate.",
+    codeThreeState,
+    state.showExampleCodeByDefault
+  ) {
+    var value = biCheckStateFromCode(rememberI32("chk.three", 0i32))
+    val _ =
+      fluentTriStateCheckBox("chk.three.box", "Three states", value, testId = "checkbox-three")
+    fluentTextBlock(
+      "chk.three.state",
+      biCheckStateLabel(value),
+      testId = "checkbox-three-state-value"
+    )
+    saveI32("chk.three", biCheckStateCode(value))
+  }
+}
+
+// Card 3: Disabled, in each state
+private fun checkBoxDisabledCard(ui: &mut Ui, state: &GalleryState) {
+  val codeCheckBoxDisabled =
+    "val innerWidth = f32Max(200.0f32, availableWidth())\nwrap(Style(id = \"chk.dis.wrap\", gap = 16.0f32, rowGap = 8.0f32, width = innerWidth)) {\n  var unchecked = false\n  fluentCheckBox(\"chk.dis.u\", \"Unchecked\", unchecked, enabled = false)\n  var checked = true\n  fluentCheckBox(\"chk.dis.c\", \"Checked\", checked, enabled = false)\n  var indeterminate = FluentCheckState.Indeterminate\n  fluentTriStateCheckBox(\"chk.dis.i\", \"Indeterminate\", indeterminate, enabled = false)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "checkbox-disabled",
+    "Disabled, in each state",
+    "",
+    codeCheckBoxDisabled,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    wrap(Style(id = "chk.dis.wrap", gap = 16.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      var disabledUnchecked = false
+      {
+        val _ = fluentCheckBox("chk.dis.u", "Unchecked", disabledUnchecked, enabled = false)
+      }
+      var disabledChecked = true
+      {
+        val _ = fluentCheckBox("chk.dis.c", "Checked", disabledChecked, enabled = false)
+      }
+      var disabledIndeterminate = FluentCheckState.Indeterminate
+      {
+        val _ = fluentTriStateCheckBox(
+          "chk.dis.i",
+          "Indeterminate",
+          disabledIndeterminate,
+          enabled = false
+        )
+      }
+    }
+  }
+}
+
+// Card 4: Select all, a three-state parent summarising its children
+private fun checkBoxSelectAllCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeSelectAll =
+    "column(Style(id = \"chk.all.col\", gap = 8.0f32)) {\n  var apples = rememberBool(\"chk.all.a.v\", true)\n  var pears = rememberBool(\"chk.all.b.v\", false)\n  var plums = rememberBool(\"chk.all.c.v\", false)\n  val all = if (apples && pears && plums) {\n    FluentCheckState.Checked\n  } else if (apples || pears || plums) {\n    FluentCheckState.Indeterminate\n  } else {\n    FluentCheckState.Unchecked\n  }\n  var parent = all\n  if (fluentTriStateCheckBox(\"chk.all\", \"Select all\", parent)) {\n    // Clicking the indeterminate parent checks every child\n    val on = all != FluentCheckState.Checked\n    apples = on\n    pears = on\n    plums = on\n  }\n  row(Style(id = \"chk.all.indent\")) {\n    box(\"chk.all.sp\", Style(width = 28.0f32, height = 1.0f32)) {}\n    column(Style(id = \"chk.all.children\", gap = 4.0f32)) {\n      fluentCheckBox(\"chk.all.a\", \"Apples\", apples)\n      fluentCheckBox(\"chk.all.b\", \"Pears\", pears)\n      fluentCheckBox(\"chk.all.c\", \"Plums\", plums)\n    }\n  }\n  saveBool(\"chk.all.a.v\", apples)\n  saveBool(\"chk.all.b.v\", pears)\n  saveBool(\"chk.all.c.v\", plums)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "checkbox-select-all",
+    "Select all",
+    "The parent is indeterminate while some of its children are checked; clicking it checks or clears them all.",
+    codeSelectAll,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val derivedAll = if (state.checkboxOptionA && state.checkboxOptionB && state.checkboxOptionC) {
+      FluentCheckState.Checked
+    } else if (state.checkboxOptionA || state.checkboxOptionB || state.checkboxOptionC) {
+      FluentCheckState.Indeterminate
+    } else {
+      FluentCheckState.Unchecked
+    }
+
+    var parentState = derivedAll
+    val parentChanged = fluentTriStateCheckBox(
+      "chk.all.parent",
+      "Select all",
+      parentState,
+      testId = "checkbox-all"
+    )
+    if (parentChanged) {
+      val turnOn = derivedAll != FluentCheckState.Checked
+      state =
+        state.copy(checkboxOptionA = turnOn, checkboxOptionB = turnOn, checkboxOptionC = turnOn)
+    }
+
+    var apples = state.checkboxOptionA
+    var pears = state.checkboxOptionB
+    var plums = state.checkboxOptionC
+    row(Style(id = "chk.all.indent", gap = 0.0f32, width = innerWidth)) {
+      box("chk.all.sp", Style(width = 28.0f32, height = 1.0f32)) {}
+      column(Style(
+        id = "chk.all.children",
+        gap = 4.0f32,
+        width = f32Max(160.0f32, innerWidth - 28.0f32)
+      )) {
+        {
+          val _ = fluentCheckBox("chk.all.a", "Apples", apples, testId = "checkbox-apples")
+        }
+        {
+          val _ = fluentCheckBox("chk.all.b", "Pears", pears, testId = "checkbox-pears")
+        }
+        {
+          val _ = fluentCheckBox("chk.all.c", "Plums", plums, testId = "checkbox-plums")
+        }
+      }
+    }
+    if (
+      apples != state.checkboxOptionA ||
+        pears != state.checkboxOptionB ||
+        plums != state.checkboxOptionC
+    ) {
+      state = state.copy(checkboxOptionA = apples, checkboxOptionB = pears, checkboxOptionC = plums)
+    }
+  }
+}

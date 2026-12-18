@@ -1,0 +1,31 @@
+package fluent_gallery
+
+import self.pages.text.*
+
+// Gallery self-test entry: `clever run src/smoke/gallery_smoke.clvr gallerySmoke` (from
+// `examples/fluent_gallery`). Kept out of `main.clvr` (the app entry) so release and hot-reload
+// builds never compile the smoke suite.
+
+export fun gallerySmoke(): U32 {
+  val registryCode = gSmokeRegistryAndCodec()
+  if (registryCode != 0u32) { return registryCode }
+  val parityCode = gSmokeParity()
+  if (parityCode != 0u32) { return parityCode }
+  val paintSinkCode = gSmokePaintSink()
+  if (paintSinkCode != 0u32) { return paintSinkCode }
+  val regressionsCode = gSmokeRegressions()
+  if (regressionsCode != 0u32) { return regressionsCode }
+  val overlayAnchorsCode = gSmokeOverlayAnchors()
+  if (overlayAnchorsCode != 0u32) { return overlayAnchorsCode }
+  val toastsCode = gSmokeToasts()
+  if (toastsCode != 0u32) { return toastsCode }
+  val systemSettingsCode = gSmokeSystemSettings()
+  if (systemSettingsCode != 0u32) { return systemSettingsCode }
+  val homePageCode = gSmokeHomePage()
+  if (homePageCode != 0u32) { return homePageCode }
+  val listViewCode = gSmokeListView()
+  if (listViewCode != 0u32) { return listViewCode }
+  val textAdvancedCode = textAdvancedPagesSmoke()
+  if (textAdvancedCode != 1u32) { return textAdvancedCode }
+  1u32
+}

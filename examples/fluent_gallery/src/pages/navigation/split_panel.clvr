@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: horizontal, vertical, and bound-position split-panel card titles, descriptions,
+// and pane copy are adapted from `SplitPanelPage` in
+// `samples/Gallery/Gallery/Pages/Navigation/SplitPanelPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// SplitPanel page.
+// Mirrors Fuju `SplitPanelPage.cs`.
+
+private const NAV_SPLIT_DIVIDER: F32 = 8.0f32
+
+internal fun renderSplitPanelPage(ui: &mut Ui, state: &mut GalleryState) {
+  val innerWidth = navInnerWidth(ui)
+  val colors = ui.readFluentColors()
+
+  splitPanelHorizontalCard(ui, state, innerWidth, colors)
+  splitPanelVerticalCard(ui, state, innerWidth, colors)
+}
+
+/// One pane: a strong title over secondary wrapped text.
+private fun splitPanelPane(ui: &mut Ui, id: String, title: String, text: String) {
+  val titleId = "${id}.t"
+  val textId = "${id}.d"
+  val style = Style(id = id, gap = 4.0f32, pad = 12.0f32, width = ui.availableWidth())
+  ui.column(style) {
+    val contentWidth = f32Max(40.0f32, availableWidth())
+    fluentTextBlock(titleId, title, FluentTypeRamp.BodyStrong, width = contentWidth, wrap = true)
+    fluentTextBlock(textId, text, FluentTypeRamp.Body, true, width = contentWidth, wrap = true)
+  }
+}
+
+private fun splitPanelHorizontalCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  colors: &FluentColors
+) {
+  val codeSplitHorizontal =
+    "column(Style(id = \"sp.h.demo\", gap = 8.0f32)) {\n  val width = f32Max(120.0f32, availableWidth())\n  val usable = f32Max(1.0f32, width - 8.0f32)\n  val minSpan = f32Min(120.0f32, usable * 0.45f32)\n  var ratio = rememberF32(\"sp.h.ratio\", 0.35f32)\n  ratio = fluentSplitPanel(\n    \"sp.horiz\",\n    orientation = Some(FluentOrientation.Horizontal),\n    ratio = Some(ratio),\n    minFirst = minSpan, minSecond = minSpan,\n    width = width, height = 160.0f32,\n    first = {\n      column(Style(id = \"sp.h.first\", pad = 12.0f32, gap = 4.0f32, width = availableWidth())) {\n        val contentWidth = f32Max(40.0f32, availableWidth())\n        fluentTextBlock(\"sp.h.t1\", \"Folders\", FluentTypeRamp.BodyStrong, width = contentWidth, wrap = true)\n        fluentTextBlock(\"sp.h.d1\", \"Drag the divider, or Tab to it and use the arrows.\", FluentTypeRamp.Body, true, width = contentWidth, wrap = true)\n      }\n    },\n    second = {\n      column(Style(id = \"sp.h.second\", pad = 12.0f32, gap = 4.0f32, width = availableWidth())) {\n        val contentWidth = f32Max(40.0f32, availableWidth())\n        fluentTextBlock(\"sp.h.t2\", \"Files\", FluentTypeRamp.BodyStrong, width = contentWidth, wrap = true)\n        fluentTextBlock(\"sp.h.d2\", \"This pane takes what the other leaves.\", FluentTypeRamp.Body, true, width = contentWidth, wrap = true)\n      }\n    }\n  )\n  wrap(Style(id = \"sp.h.row\", gap = 8.0f32, rowGap = 6.0f32, width = width, align = Align.Center)) {\n    { val _ = fluentButton(\"sp.h.narrow\", \"Narrow\") { ratio = clampF32(minSpan / usable, 0.0f32, 1.0f32) } }\n    { val _ = fluentButton(\"sp.h.wide\", \"Wide\") { ratio = clampF32(400.0f32 / usable, 0.0f32, 1.0f32) } }\n    val clamped = fluentSplitComputeLayout(width, ratio, minSpan, minSpan, 8.0f32)\n    fluentTextBlock(\"sp.h.pos\", \"The start pane is \${f32Round(clamped.firstSpan).truncI32()} px wide.\", FluentTypeRamp.Body, wrap = true)\n  }\n  saveF32(\"sp.h.ratio\", ratio)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "split-horizontal",
+    "Side by side, with minimums",
+    "Neither pane goes below 120 px; the position is application state, so the buttons move the divider too.",
+    codeSplitHorizontal,
+    state.showExampleCodeByDefault
+  ) {
+    val panelWidth = f32Max(120.0f32, innerWidth - 2.0f32)
+    val usable = f32Max(1.0f32, panelWidth - NAV_SPLIT_DIVIDER)
+    val minSpan = f32Min(120.0f32, usable * 0.45f32)
+    var ratio = state.splitPanelHorizontal
+    box(
+      "sp.h.frame",
+      Style(width = innerWidth, border = colors.cardStrokeDefault, borderWidth = 1.0f32)
+    ) {
+      ratio = fluentSplitPanel(
+        "sp.horiz",
+        orientation = Some(FluentOrientation.Horizontal),
+        minFirst = minSpan,
+        minSecond = minSpan,
+        dividerSize = NAV_SPLIT_DIVIDER,
+        width = panelWidth,
+        height = 160.0f32,
+        testId = "split-horizontal-panel",
+        ratio = Some(ratio),
+        first = {
+        splitPanelPane(
+          this,
+          "sp.h.first",
+          "Folders",
+          "Drag the divider, or Tab to it and use the arrows."
+        )
+      },
+        second = {
+        splitPanelPane(this, "sp.h.second", "Files", "This pane takes what the other leaves.")
+      }
+      )
+    }
+
+    wrap(Style(
+      id = "sp.h.row",
+      gap = 8.0f32,
+      rowGap = 6.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )) {
+      {
+        val _ = fluentButton("sp.h.narrow", "Narrow", testId = "split-narrow") {
+          ratio = clampF32(minSpan / usable, 0.0f32, 1.0f32)
+        }
+      }
+      {
+        val _ = fluentButton("sp.h.wide", "Wide", testId = "split-wide") {
+          ratio = clampF32(400.0f32 / usable, 0.0f32, 1.0f32)
+        }
+      }
+      val clamped =
+        fluentSplitComputeLayout(panelWidth, ratio, minSpan, minSpan, NAV_SPLIT_DIVIDER)
+      val pixels = f32Round(clamped.firstSpan).truncI32()
+      fluentTextBlock(
+        "sp.h.pos",
+        "The start pane is ${pixels} px wide.",
+        FluentTypeRamp.Body,
+        testId = "split-position",
+        wrap = true
+      )
+    }
+
+    if ((ratio - state.splitPanelHorizontal).abs() > 0.0001f32) {
+      state = state.copy(splitPanelHorizontal = ratio)
+    }
+  }
+}
+
+private fun splitPanelVerticalCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  colors: &FluentColors
+) {
+  val codeSplitVertical =
+    "column(Style(id = \"sp.v.demo\", gap = 8.0f32)) {\n  val width = f32Max(120.0f32, availableWidth())\n  val _ = fluentSplitPanel(\n    \"sp.vert\",\n    orientation = Some(FluentOrientation.Vertical),\n    initialRatio = 0.5f32,\n    minFirst = 48.0f32, minSecond = 48.0f32,\n    width = width, height = 240.0f32,\n    first = {\n      column(Style(id = \"sp.v.first\", pad = 12.0f32, gap = 4.0f32, width = availableWidth())) {\n        val contentWidth = f32Max(40.0f32, availableWidth())\n        fluentTextBlock(\"sp.v.t1\", \"Editor\", FluentTypeRamp.BodyStrong, width = contentWidth, wrap = true)\n        fluentTextBlock(\"sp.v.d1\", \"The top pane.\", FluentTypeRamp.Body, true, width = contentWidth, wrap = true)\n      }\n    },\n    second = {\n      column(Style(id = \"sp.v.second\", pad = 12.0f32, gap = 4.0f32, width = availableWidth())) {\n        val contentWidth = f32Max(40.0f32, availableWidth())\n        fluentTextBlock(\"sp.v.t2\", \"Output\", FluentTypeRamp.BodyStrong, width = contentWidth, wrap = true)\n        fluentTextBlock(\"sp.v.d2\", \"The bottom pane.\", FluentTypeRamp.Body, true, width = contentWidth, wrap = true)\n      }\n    }\n  )\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "split-vertical",
+    "One above the other",
+    "The panel keeps the position itself, starting at half.",
+    codeSplitVertical,
+    state.showExampleCodeByDefault
+  ) {
+    val panelWidth = f32Max(120.0f32, innerWidth - 2.0f32)
+    box(
+      "sp.v.frame",
+      Style(width = innerWidth, border = colors.cardStrokeDefault, borderWidth = 1.0f32)
+    ) {
+      val _ = fluentSplitPanel(
+        "sp.vert",
+        orientation = Some(FluentOrientation.Vertical),
+        initialRatio = 0.5f32,
+        minFirst = 48.0f32,
+        minSecond = 48.0f32,
+        dividerSize = NAV_SPLIT_DIVIDER,
+        width = panelWidth,
+        height = 240.0f32,
+        testId = "split-vertical-panel",
+        first = {
+        splitPanelPane(this, "sp.v.first", "Editor", "The top pane.")
+      },
+        second = {
+        splitPanelPane(this, "sp.v.second", "Output", "The bottom pane.")
+      }
+      )
+    }
+  }
+}

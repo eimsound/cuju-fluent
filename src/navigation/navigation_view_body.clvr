@@ -1,0 +1,92 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.navigation.shared.*
+
+// NavigationView body: outer node, pane dispatch and content slot.
+
+private fun navEnsureSelectable(items: &Buf<FluentNavItem>, selectedIndex: &mut U32) {
+  if (items.len == 0u64) { return }
+  val current =
+    if (selectedIndex < items.len.truncU32()) { items.get(selectedIndex.toU64()) } else { null }
+  if (current == null || current.isHeader) {
+    selectedIndex = navFirstSelectable(items)
+  }
+}
+
+internal data NavViewLayoutOpts(
+  val width: F32,
+  val minWidth: F32,
+  val height: F32,
+  val compact: Bool,
+  val testId: String
+)
+
+private fun navAllocView(ui: &mut Ui, options: &NavViewLayoutOpts, compact: Bool): Rect {
+  val resolvedWidth =
+    fluentResolveWidth(options.width, options.minWidth, f32Max(240.0f32, ui.availableWidth()))
+  val defaultHeight = f32Max(220.0f32, ui.remainingHeight())
+  val resolvedHeight =
+    fluentResolveHeight(options.height, defaultHeight, defaultHeight, compact, 120.0f32)
+  ui.allocRect(resolvedWidth, resolvedHeight)
+}
+
+private fun navContentStyle(contentBounds: Rect, theme: &FluentTheme): Style = Style(
+  pad = 12.0f32,
+  gap = 8.0f32,
+  width = contentBounds.width,
+  height = contentBounds.height,
+  bg = theme.colors.layerFillDefault,
+  border = theme.colors.cardStrokeDefault,
+  borderWidth = fluentStrokeWidth(theme.highContrast),
+  radius = FLUENT_RADIUS_CARD,
+  clip = true
+)
+
+internal fun navViewImpl(
+  ui: &mut Ui,
+  id: String,
+  items: &Buf<FluentNavItem>,
+  selectedIndex: &mut U32,
+  paneOpen: &mut Bool,
+  paneMode: FluentNavPaneMode,
+  hideInlineToggle: Bool,
+  options: NavViewLayoutOpts,
+  content: once(&mut Ui).() -> Unit
+) {
+  val theme = ui.readFluentTheme()
+  val compact = theme.compactDensity || options.compact
+  val style = NavViewStyle(
+    bodySize = fluentTypographyStyle(FluentTypeRamp.Body, compact).fontSize,
+    captionSize = fluentTypographyStyle(FluentTypeRamp.Caption, compact).fontSize,
+    compact = compact
+  )
+  navEnsureSelectable(items, selectedIndex)
+  val bounds = navAllocView(ui, options, compact)
+  val nodeId = ui.childId(id)
+  val spanStart = ui.beginSpan()
+  val testIdBytes = fluentTestIdBytes(id, options.testId)
+  val scope = navOpenGroup(ui, nodeId, bounds, selectedIndex.toU64(), id.share(), testIdBytes)
+
+  val contentBounds = if (paneMode == FluentNavPaneMode.Top) {
+    navTopStrip(ui, id, items, bounds, selectedIndex, style, theme.colors)
+  } else {
+    navSidePane(
+      ui,
+      id,
+      nodeId,
+      items,
+      bounds,
+      selectedIndex,
+      paneOpen,
+      paneMode == FluentNavPaneMode.LeftCompact,
+      hideInlineToggle,
+      style,
+      theme
+    )
+  }
+  val contentStyle = navContentStyle(contentBounds, theme)
+  fluentRunInSlot(ui, scope.arenaIndex, "${id}.content", contentBounds, contentStyle, content)
+  fluentCloseInlineNode(ui, scope, spanStart)
+}

@@ -1,0 +1,1170 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.navigation.*
+
+// Keyed TabView dragging: reorder, Escape cancel, tear-out, overlay z-order and RTL.
+
+private fun nearF32(first: F32, second: F32, epsilon: F32 = 0.5f32): Bool =
+  (first - second).abs() <= epsilon
+
+private fun findA11yRect(tree: &A11yTree, role: A11yRole, label: &Bytes): Rect {
+  for (i in 0u64 until tree.nodes.len) {
+    val a11yNode = tree.nodes[i].share()
+    if (a11yNode.role == role && a11yNode.label.utf8 == label) {
+      return rectFromBits(a11yNode.boundsBits)
+    }
+  }
+  rectZero()
+}
+
+private fun clickDown(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(output, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+}
+
+private fun clickUp(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+}
+
+private fun makeBaseTabs(): Buf<FluentKeyedTabItem> {
+  var items = Buf<FluentKeyedTabItem>()
+  items.push(FluentKeyedTabItem("home", "Home", fluentIconHome16Regular(), true, true))
+  items.push(FluentKeyedTabItem("code", "Editor", fluentIconCode16Regular(), true, true))
+  items.push(FluentKeyedTabItem("notes", "Notes", fluentIconEdit16Regular(), true, false))
+  items
+}
+
+private fun emptyResult(): FluentKeyedTabViewResult =
+  FluentKeyedTabViewResult("", false, "", false, "", -1i32, -1i32, "", false, false)
+
+private data TabSpec(
+  val width: F32 = 0.0f32,
+  val tabWidth: F32 = 160.0f32,
+  val showAddButton: Bool = true,
+  val canReorder: Bool = true,
+  val canTearOut: Bool = false,
+  val tearOutThreshold: F32 = 40.0f32,
+  val compact: Bool = false,
+  val testId: String = ""
+)
+
+private fun stepKeyedWith(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  mode: RenderMode,
+  items: &Buf<FluentKeyedTabItem>,
+  selectedKey: &String,
+  specification: &TabSpec,
+  themeMode: FluentThemeMode,
+  rtl: Bool,
+  outputPaint: &mut Buf<U8>
+): FluentKeyedTabViewResult {
+  var fastScene = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var result = emptyResult()
+  val key = selectedKey.share()
+  val properties = specification.share()
+  val _ = uiStepFast(
+    runtime,
+    events.toBuf(),
+    mode.discriminant,
+    fastScene,
+    outputPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(themeMode) {
+      withDirection(rtl) {
+        column(Style(id = "ktv_root", pad = 12.0f32)) {
+          result = fluentKeyedTabViewPanel(
+            "tabs",
+            items,
+            key.share(),
+            width = properties.width,
+            tabWidth = properties.tabWidth,
+            showAddButton = properties.showAddButton,
+            canReorder = properties.canReorder,
+            canTearOut = properties.canTearOut,
+            tearOutThreshold = properties.tearOutThreshold,
+            compact = properties.compact,
+            testId = properties.testId.share()
+          ) {
+            text("Body")
+          }
+        }
+      }
+    }
+  }
+  result
+}
+
+private fun stepKeyedWithNaive(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  mode: RenderMode,
+  items: &Buf<FluentKeyedTabItem>,
+  selectedKey: &String,
+  specification: &TabSpec,
+  themeMode: FluentThemeMode,
+  rtl: Bool,
+  outputPaint: &mut Buf<U8>
+): FluentKeyedTabViewResult {
+  var naiveScene = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  var result = emptyResult()
+  val key = selectedKey.share()
+  val properties = specification.share()
+  val _ = uiStepNaive(
+    runtime,
+    events.toBuf(),
+    mode.discriminant,
+    naiveScene,
+    outputPaint,
+    naiveCommands,
+    naiveA11y
+  ) {
+    withFluentMode(themeMode) {
+      withDirection(rtl) {
+        column(Style(id = "ktv_root", pad = 12.0f32)) {
+          result = fluentKeyedTabViewPanel(
+            "tabs",
+            items,
+            key.share(),
+            width = properties.width,
+            tabWidth = properties.tabWidth,
+            showAddButton = properties.showAddButton,
+            canReorder = properties.canReorder,
+            canTearOut = properties.canTearOut,
+            tearOutThreshold = properties.tearOutThreshold,
+            compact = properties.compact,
+            testId = properties.testId.share()
+          ) {
+            text("Body")
+          }
+        }
+      }
+    }
+  }
+  result
+}
+
+private fun stepKeyedStripFast(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  items: &Buf<FluentKeyedTabItem>,
+  selectedKey: &String,
+  specification: &TabSpec,
+  themeMode: FluentThemeMode,
+  rtl: Bool
+): FluentKeyedTabViewResult {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var result = emptyResult()
+  val key = selectedKey.share()
+  val properties = specification.share()
+  val _ = uiStepFast(
+    runtime,
+    events.toBuf(),
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(themeMode) {
+      withDirection(rtl) {
+        column(Style(id = "ktv_strip", pad = 16.0f32)) {
+          result = fluentKeyedTabView(
+            "tabs",
+            items,
+            key.share(),
+            width = properties.width,
+            tabWidth = properties.tabWidth,
+            showAddButton = properties.showAddButton,
+            canReorder = properties.canReorder,
+            canTearOut = properties.canTearOut,
+            tearOutThreshold = properties.tearOutThreshold,
+            compact = properties.compact,
+            testId = properties.testId.share()
+          )
+        }
+      }
+    }
+  }
+  result
+}
+
+private fun stepKeyedStripNaive(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  items: &Buf<FluentKeyedTabItem>,
+  selectedKey: &String,
+  specification: &TabSpec,
+  themeMode: FluentThemeMode,
+  rtl: Bool
+): FluentKeyedTabViewResult {
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  var result = emptyResult()
+  val key = selectedKey.share()
+  val properties = specification.share()
+  val _ = uiStepNaive(
+    runtime,
+    events.toBuf(),
+    RenderMode.GpuScene.discriminant,
+    naiveScene,
+    naivePaint,
+    naiveCommands,
+    naiveA11y
+  ) {
+    withFluentMode(themeMode) {
+      withDirection(rtl) {
+        column(Style(id = "ktv_strip", pad = 16.0f32)) {
+          result = fluentKeyedTabView(
+            "tabs",
+            items,
+            key.share(),
+            width = properties.width,
+            tabWidth = properties.tabWidth,
+            showAddButton = properties.showAddButton,
+            canReorder = properties.canReorder,
+            canTearOut = properties.canTearOut,
+            tearOutThreshold = properties.tearOutThreshold,
+            compact = properties.compact,
+            testId = properties.testId.share()
+          )
+        }
+      }
+    }
+  }
+  result
+}
+
+private fun testDragReorderEscapeAndTearOut(): I32 {
+  var fastRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  val items = makeBaseTabs()
+  val properties = TabSpec(
+    width = 640.0f32,
+    tabWidth = 160.0f32,
+    canReorder = true,
+    canTearOut = true,
+    tearOutThreshold = 40.0f32
+  )
+  val selectedKey = "home"
+
+  // Initial mount
+  {
+    val _ =
+      stepKeyedStripFast(
+        fastRuntime,
+        Bytes(),
+        items,
+        selectedKey,
+        properties,
+        FluentThemeMode.Light,
+        false
+      )
+  }
+  {
+    val _ = stepKeyedStripNaive(
+      naiveRuntime,
+      Bytes(),
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) { return 30i32 }
+
+  val homeBounds = findA11yRect(fastRuntime.prevA11y, A11yRole.Tab, b"Home")
+  val codeBounds = findA11yRect(fastRuntime.prevA11y, A11yRole.Tab, b"Editor")
+  val notesBounds = findA11yRect(fastRuntime.prevA11y, A11yRole.Tab, b"Notes")
+  if (homeBounds.width <= 0.0f32 || codeBounds.width <= 0.0f32 || notesBounds.width <= 0.0f32) {
+    return 31i32
+  }
+
+  // 3a. Drag tab 0 ("home") right across tab 2 ("notes") -> isDragging == true, release emits move (0 -> 2)
+  var firstPressEvents = Bytes()
+  clickDown(firstPressEvents, homeBounds.x + 30.0f32, homeBounds.y + 16.0f32)
+  val fastPress = stepKeyedStripFast(
+    fastRuntime,
+    firstPressEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  val naivePress = stepKeyedStripNaive(
+    naiveRuntime,
+    firstPressEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (fastPress.isDragging || naivePress.isDragging) { return 32i32 }
+
+  var firstMoveEvents = Bytes()
+  encodeInputEvent(
+    firstMoveEvents,
+    InputEvent.PointerMove(notesBounds.x + 40.0f32, homeBounds.y + 16.0f32, 0u32)
+  )
+  val fastMove = stepKeyedStripFast(
+    fastRuntime,
+    firstMoveEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  val naiveMove = stepKeyedStripNaive(
+    naiveRuntime,
+    firstMoveEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    !fastMove.isDragging || fastMove.isTearingOut || !naiveMove.isDragging ||
+      naiveMove.isTearingOut || !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 33i32
+  }
+
+  var firstReleaseEvents = Bytes()
+  clickUp(firstReleaseEvents, notesBounds.x + 40.0f32, homeBounds.y + 16.0f32)
+  val fastRelease = stepKeyedStripFast(
+    fastRuntime,
+    firstReleaseEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  val naiveRelease = stepKeyedStripNaive(
+    naiveRuntime,
+    firstReleaseEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    fastRelease.movedKey.utf8 != b"home" || fastRelease.moveFromIndex != 0i32 ||
+      fastRelease.moveToIndex != 2i32 || fastRelease.isDragging ||
+      fastRelease.tornOutKey.len != 0u64 || naiveRelease.movedKey.utf8 != b"home" ||
+      naiveRelease.moveFromIndex != 0i32 || naiveRelease.moveToIndex != 2i32 ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 34i32
+  }
+
+  // 3b. Escape cancels drag cleanly (no move emitted on subsequent release)
+  var secondPressEvents = Bytes()
+  clickDown(secondPressEvents, homeBounds.x + 30.0f32, homeBounds.y + 16.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      fastRuntime,
+      secondPressEvents,
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+
+  var secondMoveEvents = Bytes()
+  encodeInputEvent(
+    secondMoveEvents,
+    InputEvent.PointerMove(codeBounds.x + 40.0f32, homeBounds.y + 16.0f32, 0u32)
+  )
+  val escapeDragStart = stepKeyedStripFast(
+    fastRuntime,
+    secondMoveEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (!escapeDragStart.isDragging) { return 35i32 }
+
+  var escapeEvents = Bytes()
+  encodeInputEvent(escapeEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  val escapeCancelResult = stepKeyedStripFast(
+    fastRuntime,
+    escapeEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (escapeCancelResult.isDragging || escapeCancelResult.movedKey.len != 0u64) { return 36i32 }
+
+  var secondReleaseEvents = Bytes()
+  clickUp(secondReleaseEvents, codeBounds.x + 40.0f32, homeBounds.y + 16.0f32)
+  val escapeReleaseResult = stepKeyedStripFast(
+    fastRuntime,
+    secondReleaseEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    escapeReleaseResult.movedKey.len != 0u64 || escapeReleaseResult.tornOutKey.len != 0u64 ||
+      escapeReleaseResult.isDragging
+  ) {
+    return 37i32
+  }
+
+  // 3c. Vertical tear-out past 40px threshold on "code" (canTearOut = true) emits tornOutKey
+  var thirdPressEvents = Bytes()
+  clickDown(thirdPressEvents, codeBounds.x + 30.0f32, codeBounds.y + 16.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      fastRuntime,
+      thirdPressEvents,
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+
+  var tearMoveEvents = Bytes()
+  encodeInputEvent(
+    tearMoveEvents,
+    InputEvent.PointerMove(codeBounds.x + 30.0f32, codeBounds.y + 90.0f32, 0u32)
+  )
+  val tearMoveResult = stepKeyedStripFast(
+    fastRuntime,
+    tearMoveEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (!tearMoveResult.isDragging || !tearMoveResult.isTearingOut) { return 38i32 }
+
+  var tearReleaseEvents = Bytes()
+  clickUp(tearReleaseEvents, codeBounds.x + 30.0f32, codeBounds.y + 90.0f32)
+  val tearReleaseResult = stepKeyedStripFast(
+    fastRuntime,
+    tearReleaseEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    tearReleaseResult.tornOutKey.utf8 != b"code" || tearReleaseResult.movedKey.len != 0u64 ||
+      tearReleaseResult.moveFromIndex != -1i32 || tearReleaseResult.moveToIndex != -1i32 ||
+      tearReleaseResult.isDragging || tearReleaseResult.isTearingOut
+  ) {
+    return 39i32
+  }
+
+  // 3d. Tab with item.canTearOut = false ("notes") must NOT tear out when dragged vertically
+  var fourthPressEvents = Bytes()
+  clickDown(fourthPressEvents, notesBounds.x + 30.0f32, notesBounds.y + 16.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      fastRuntime,
+      fourthPressEvents,
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+
+  var noTearMoveEvents = Bytes()
+  encodeInputEvent(
+    noTearMoveEvents,
+    InputEvent.PointerMove(notesBounds.x + 30.0f32, notesBounds.y + 90.0f32, 0u32)
+  )
+  val noTearMoveResult = stepKeyedStripFast(
+    fastRuntime,
+    noTearMoveEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (noTearMoveResult.isTearingOut) { return 40i32 }
+
+  var noTearReleaseEvents = Bytes()
+  clickUp(noTearReleaseEvents, notesBounds.x + 30.0f32, notesBounds.y + 90.0f32)
+  val noTearReleaseResult = stepKeyedStripFast(
+    fastRuntime,
+    noTearReleaseEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (noTearReleaseResult.tornOutKey.len != 0u64) { return 41i32 }
+
+  0i32
+}
+
+/// Reorder and tear-out enabled, shared by the overlay and edge-case scenarios.
+private fun tearOutProps(): TabSpec = TabSpec(
+  width = 640.0f32,
+  tabWidth = 160.0f32,
+  canReorder = true,
+  canTearOut = true,
+  tearOutThreshold = 40.0f32,
+  testId = "tid.ktv.ov"
+)
+
+/// A 160px ghost quad below the strip, root-clipped and ordered above all normal content.
+private fun hasOverlayGhost(scene: &GpuScene, homeY: F32): Bool {
+  var maxNormalOrder = 0u32
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    if (quad.order < 0x4000_0000u32 && quad.order > maxNormalOrder) {
+      maxNormalOrder = quad.order
+    }
+  }
+  var sawOverlayGhostQuad = false
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    val quadWidth = bitsToF32(quad.boundsWidth)
+    val quadY = bitsToF32(quad.boundsY)
+    if (
+      quad.clip == SCENE_CLIP_ROOT && quad.order >= 0x4000_0000u32 && quad.order > maxNormalOrder &&
+        nearF32(quadWidth, 160.0f32, 1.0f32) && quadY > homeY + 40.0f32
+    ) {
+      sawOverlayGhostQuad = true
+    }
+  }
+  sawOverlayGhostQuad
+}
+
+/// 6a. canReorder = false, canTearOut = true:
+/// Horizontal drag must NOT reorder or slide tab; vertical drag past threshold emits tornOutKey.
+private fun testTearOutWithoutReorder(items: &Buf<FluentKeyedTabItem>): I32 {
+  val selectedHome = "home"
+  var noReorderRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  val noReorderProperties = TabSpec(
+    width = 640.0f32,
+    tabWidth = 160.0f32,
+    canReorder = false,
+    canTearOut = true,
+    tearOutThreshold = 40.0f32
+  )
+  {
+    val _ = stepKeyedStripFast(
+      noReorderRuntime,
+      Bytes(),
+      items,
+      selectedHome,
+      noReorderProperties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  val homeBounds = findA11yRect(noReorderRuntime.prevA11y, A11yRole.Tab, b"Home")
+  val codeBounds = findA11yRect(noReorderRuntime.prevA11y, A11yRole.Tab, b"Editor")
+
+  var horizontalDownEvents = Bytes()
+  clickDown(horizontalDownEvents, homeBounds.x + 30.0f32, homeBounds.y + 16.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      noReorderRuntime,
+      horizontalDownEvents,
+      items,
+      selectedHome,
+      noReorderProperties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+
+  var horizontalMoveEvents = Bytes()
+  encodeInputEvent(
+    horizontalMoveEvents,
+    InputEvent.PointerMove(homeBounds.x + 210.0f32, homeBounds.y + 16.0f32, 0u32)
+  )
+  val horizontalMoveResult = stepKeyedStripFast(
+    noReorderRuntime,
+    horizontalMoveEvents,
+    items,
+    selectedHome,
+    noReorderProperties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (horizontalMoveResult.isDragging || horizontalMoveResult.isTearingOut) { return 70i32 }
+  // Selected tab "Home" must remain painted in its stationary slot (not slid +180px)
+  var sawStationaryHome = false
+  var sawSlidHome = false
+  for (i in 0u64 until noReorderRuntime.prevScene.quads.len) {
+    val quad = noReorderRuntime.prevScene.quads[i]
+    val quadX = bitsToF32(quad.boundsX)
+    val quadWidth = bitsToF32(quad.boundsWidth)
+    val quadHeight = bitsToF32(quad.boundsHeight)
+    if (nearF32(quadWidth, 160.0f32, 1.0f32) && nearF32(quadHeight, 32.0f32, 1.0f32)) {
+      if (nearF32(quadX, homeBounds.x, 1.0f32)) { sawStationaryHome = true }
+      if (nearF32(quadX, homeBounds.x + 180.0f32, 2.0f32)) { sawSlidHome = true }
+    }
+  }
+  if (!sawStationaryHome || sawSlidHome) { return 71i32 }
+
+  var horizontalUpEvents = Bytes()
+  clickUp(horizontalUpEvents, homeBounds.x + 210.0f32, homeBounds.y + 16.0f32)
+  val horizontalUpResult = stepKeyedStripFast(
+    noReorderRuntime,
+    horizontalUpEvents,
+    items,
+    selectedHome,
+    noReorderProperties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    horizontalUpResult.movedKey.len != 0u64 || horizontalUpResult.tornOutKey.len != 0u64 ||
+      horizontalUpResult.isDragging
+  ) {
+    return 72i32
+  }
+
+  // Vertical drag past tearOutThreshold on "code" still tears out cleanly
+  var verticalDownEvents = Bytes()
+  clickDown(verticalDownEvents, codeBounds.x + 30.0f32, codeBounds.y + 16.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      noReorderRuntime,
+      verticalDownEvents,
+      items,
+      selectedHome,
+      noReorderProperties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  var verticalMoveEvents = Bytes()
+  encodeInputEvent(
+    verticalMoveEvents,
+    InputEvent.PointerMove(codeBounds.x + 30.0f32, codeBounds.y + 90.0f32, 0u32)
+  )
+  val verticalMoveResult = stepKeyedStripFast(
+    noReorderRuntime,
+    verticalMoveEvents,
+    items,
+    selectedHome,
+    noReorderProperties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (!verticalMoveResult.isDragging || !verticalMoveResult.isTearingOut) { return 73i32 }
+  var verticalUpEvents = Bytes()
+  clickUp(verticalUpEvents, codeBounds.x + 30.0f32, codeBounds.y + 90.0f32)
+  val verticalUpResult = stepKeyedStripFast(
+    noReorderRuntime,
+    verticalUpEvents,
+    items,
+    selectedHome,
+    noReorderProperties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    verticalUpResult.tornOutKey.utf8 != b"code" || verticalUpResult.movedKey.len != 0u64 ||
+      verticalUpResult.isDragging || verticalUpResult.isTearingOut
+  ) {
+    return 74i32
+  }
+  0i32
+}
+
+/// 6b. Floating tear-out ghost in fluentKeyedTabViewPanel renders in top-level overlay Z-bucket
+/// above the opaque content panel, with SCENE_CLIP_ROOT, balanced PaintSink, and fast == naive.
+private fun testTearOutOverlayGhost(items: &Buf<FluentKeyedTabItem>): I32 {
+  val selectedHome = "home"
+  val overlayProperties = tearOutProps()
+  var overlayFastRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  var overlayNaiveRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  var fastOverlayPaint = Bytes()
+  var naiveOverlayPaint = Bytes()
+  {
+    val _ = stepKeyedWith(
+      overlayFastRuntime,
+      Bytes(),
+      RenderMode.GpuScene,
+      items,
+      selectedHome,
+      overlayProperties,
+      FluentThemeMode.Light,
+      false,
+      fastOverlayPaint
+    )
+  }
+  {
+    val _ = stepKeyedWithNaive(
+      overlayNaiveRuntime,
+      Bytes(),
+      RenderMode.GpuScene,
+      items,
+      selectedHome,
+      overlayProperties,
+      FluentThemeMode.Light,
+      false,
+      naiveOverlayPaint
+    )
+  }
+  val homeBounds = findA11yRect(overlayFastRuntime.prevA11y, A11yRole.Tab, b"Home")
+  var overlayDownEvents = Bytes()
+  clickDown(overlayDownEvents, homeBounds.x + 30.0f32, homeBounds.y + 16.0f32)
+  {
+    val _ = stepKeyedWith(
+      overlayFastRuntime,
+      overlayDownEvents,
+      RenderMode.GpuScene,
+      items,
+      selectedHome,
+      overlayProperties,
+      FluentThemeMode.Light,
+      false,
+      fastOverlayPaint
+    )
+  }
+  {
+    val _ = stepKeyedWithNaive(
+      overlayNaiveRuntime,
+      overlayDownEvents,
+      RenderMode.GpuScene,
+      items,
+      selectedHome,
+      overlayProperties,
+      FluentThemeMode.Light,
+      false,
+      naiveOverlayPaint
+    )
+  }
+  var overlayTearEvents = Bytes()
+  encodeInputEvent(
+    overlayTearEvents,
+    InputEvent.PointerMove(homeBounds.x + 30.0f32, homeBounds.y + 90.0f32, 0u32)
+  )
+  val fastOverlayResult = stepKeyedWith(
+    overlayFastRuntime,
+    overlayTearEvents,
+    RenderMode.GpuScene,
+    items,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    false,
+    fastOverlayPaint
+  )
+  val naiveOverlayResult = stepKeyedWithNaive(
+    overlayNaiveRuntime,
+    overlayTearEvents,
+    RenderMode.GpuScene,
+    items,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    false,
+    naiveOverlayPaint
+  )
+  if (
+    !fastOverlayResult.isTearingOut || !naiveOverlayResult.isTearingOut ||
+      !arenasLayoutEq(overlayFastRuntime.prevArena, overlayNaiveRuntime.prevArena) ||
+      !scenesPrimitivesEq(overlayFastRuntime.prevScene, overlayNaiveRuntime.prevScene)
+  ) {
+    return 75i32
+  }
+  if (!hasOverlayGhost(overlayFastRuntime.prevScene, homeBounds.y)) { return 76i32 }
+  0i32
+}
+
+/// 6c. Empty items with non-empty selectedKey returns selectionChanged == true
+private fun testEmptyItemsSelection(): I32 {
+  val selectedHome = "home"
+  val overlayProperties = tearOutProps()
+  var emptyRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  val emptyItems = Buf<FluentKeyedTabItem>()
+  val nonEmptySelectionResult = stepKeyedStripFast(
+    emptyRuntime,
+    Bytes(),
+    emptyItems,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    nonEmptySelectionResult.selectedKey.len != 0u64 || !nonEmptySelectionResult.selectionChanged
+  ) {
+    return 77i32
+  }
+  val emptySelection = ""
+  val emptySelectionResult = stepKeyedStripFast(
+    emptyRuntime,
+    Bytes(),
+    emptyItems,
+    emptySelection,
+    overlayProperties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (emptySelectionResult.selectedKey.len != 0u64 || emptySelectionResult.selectionChanged) {
+    return 78i32
+  }
+  0i32
+}
+
+/// 6d. Escape-cancel followed by pointer release over original tab does NOT select that tab
+private fun testEscapeSuppressesClick(items: &Buf<FluentKeyedTabItem>): I32 {
+  val selectedHome = "home"
+  val overlayProperties = tearOutProps()
+  var escapeRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  {
+    val _ = stepKeyedStripFast(
+      escapeRuntime,
+      Bytes(),
+      items,
+      selectedHome,
+      overlayProperties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  val codeBounds = findA11yRect(escapeRuntime.prevA11y, A11yRole.Tab, b"Editor")
+  var escapeDownEvents = Bytes()
+  clickDown(escapeDownEvents, codeBounds.x + 30.0f32, codeBounds.y + 16.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      escapeRuntime,
+      escapeDownEvents,
+      items,
+      selectedHome,
+      overlayProperties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  var escapeMoveEvents = Bytes()
+  encodeInputEvent(
+    escapeMoveEvents,
+    InputEvent.PointerMove(codeBounds.x + 50.0f32, codeBounds.y + 16.0f32, 0u32)
+  )
+  val dragResult = stepKeyedStripFast(
+    escapeRuntime,
+    escapeMoveEvents,
+    items,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (!dragResult.isDragging) { return 79i32 }
+  var escapeKeyEvents = Bytes()
+  encodeInputEvent(escapeKeyEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  val cancelResult = stepKeyedStripFast(
+    escapeRuntime,
+    escapeKeyEvents,
+    items,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (cancelResult.isDragging) { return 80i32 }
+  var escapeUpEvents = Bytes()
+  clickUp(escapeUpEvents, codeBounds.x + 30.0f32, codeBounds.y + 16.0f32)
+  val releaseResult = stepKeyedStripFast(
+    escapeRuntime,
+    escapeUpEvents,
+    items,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    releaseResult.selectedKey.utf8 != b"home" || releaseResult.selectionChanged ||
+      releaseResult.movedKey.len != 0u64
+  ) {
+    return 81i32
+  }
+  // Subsequent fresh click on "code" works normally (suppressClick cleared on release)
+  var freshDownEvents = Bytes()
+  clickDown(freshDownEvents, codeBounds.x + 30.0f32, codeBounds.y + 16.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      escapeRuntime,
+      freshDownEvents,
+      items,
+      selectedHome,
+      overlayProperties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  var freshUpEvents = Bytes()
+  clickUp(freshUpEvents, codeBounds.x + 30.0f32, codeBounds.y + 16.0f32)
+  val freshClickResult = stepKeyedStripFast(
+    escapeRuntime,
+    freshUpEvents,
+    items,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (freshClickResult.selectedKey.utf8 != b"code" || !freshClickResult.selectionChanged) {
+    return 82i32
+  }
+  0i32
+}
+
+/// 6e. Dragged item removal mid-drag cleans SlotTable drag state cleanly
+private fun testRemovalMidDrag(items: &Buf<FluentKeyedTabItem>): I32 {
+  val selectedHome = "home"
+  val overlayProperties = tearOutProps()
+  var removalRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  {
+    val _ = stepKeyedStripFast(
+      removalRuntime,
+      Bytes(),
+      items,
+      selectedHome,
+      overlayProperties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  val codeBounds = findA11yRect(removalRuntime.prevA11y, A11yRole.Tab, b"Editor")
+  var removalDownEvents = Bytes()
+  clickDown(removalDownEvents, codeBounds.x + 30.0f32, codeBounds.y + 16.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      removalRuntime,
+      removalDownEvents,
+      items,
+      selectedHome,
+      overlayProperties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  var removalMoveEvents = Bytes()
+  encodeInputEvent(
+    removalMoveEvents,
+    InputEvent.PointerMove(codeBounds.x + 60.0f32, codeBounds.y + 16.0f32, 0u32)
+  )
+  val dragStartResult = stepKeyedStripFast(
+    removalRuntime,
+    removalMoveEvents,
+    items,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (!dragStartResult.isDragging) { return 83i32 }
+
+  var reducedItems = Buf<FluentKeyedTabItem>()
+  reducedItems.push(FluentKeyedTabItem("home", "Home", fluentIconHome16Regular(), true, true))
+  reducedItems.push(FluentKeyedTabItem("notes", "Notes", fluentIconEdit16Regular(), true, false))
+  val afterRemovalResult = stepKeyedStripFast(
+    removalRuntime,
+    Bytes(),
+    reducedItems,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    afterRemovalResult.isDragging || afterRemovalResult.isTearingOut ||
+      afterRemovalResult.movedKey.len != 0u64
+  ) {
+    return 84i32
+  }
+  // Re-adding "code" must NOT resurrect stale drag state
+  val afterReAddResult = stepKeyedStripFast(
+    removalRuntime,
+    Bytes(),
+    items,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (afterReAddResult.isDragging || afterReAddResult.isTearingOut) { return 85i32 }
+  0i32
+}
+
+/// 6f. RTL drag-to-reorder: drag index 0 ("home", rightmost) left across index 2 ("notes", leftmost)
+private fun testRtlReorder(items: &Buf<FluentKeyedTabItem>): I32 {
+  val selectedHome = "home"
+  val overlayProperties = tearOutProps()
+  var rtlFastRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  var rtlNaiveRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  {
+    val _ = stepKeyedStripFast(
+      rtlFastRuntime,
+      Bytes(),
+      items,
+      selectedHome,
+      overlayProperties,
+      FluentThemeMode.Light,
+      true
+    )
+  }
+  {
+    val _ = stepKeyedStripNaive(
+      rtlNaiveRuntime,
+      Bytes(),
+      items,
+      selectedHome,
+      overlayProperties,
+      FluentThemeMode.Light,
+      true
+    )
+  }
+  val rtlHomeBounds = findA11yRect(rtlFastRuntime.prevA11y, A11yRole.Tab, b"Home")
+  val rtlNotesBounds = findA11yRect(rtlFastRuntime.prevA11y, A11yRole.Tab, b"Notes")
+  if (!(rtlHomeBounds.x > rtlNotesBounds.x + 200.0f32)) { return 86i32 }
+
+  var rtlDownEvents = Bytes()
+  clickDown(rtlDownEvents, rtlHomeBounds.x + 30.0f32, rtlHomeBounds.y + 16.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      rtlFastRuntime,
+      rtlDownEvents,
+      items,
+      selectedHome,
+      overlayProperties,
+      FluentThemeMode.Light,
+      true
+    )
+  }
+  {
+    val _ = stepKeyedStripNaive(
+      rtlNaiveRuntime,
+      rtlDownEvents,
+      items,
+      selectedHome,
+      overlayProperties,
+      FluentThemeMode.Light,
+      true
+    )
+  }
+  var rtlMoveEvents = Bytes()
+  encodeInputEvent(
+    rtlMoveEvents,
+    InputEvent.PointerMove(rtlNotesBounds.x + 40.0f32, rtlHomeBounds.y + 16.0f32, 0u32)
+  )
+  val rtlFastMove = stepKeyedStripFast(
+    rtlFastRuntime,
+    rtlMoveEvents,
+    items,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    true
+  )
+  val rtlNaiveMove = stepKeyedStripNaive(
+    rtlNaiveRuntime,
+    rtlMoveEvents,
+    items,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    true
+  )
+  if (
+    !rtlFastMove.isDragging || rtlFastMove.isTearingOut || !rtlNaiveMove.isDragging ||
+      !scenesPrimitivesEq(rtlFastRuntime.prevScene, rtlNaiveRuntime.prevScene)
+  ) {
+    return 87i32
+  }
+  var rtlUpEvents = Bytes()
+  clickUp(rtlUpEvents, rtlNotesBounds.x + 40.0f32, rtlHomeBounds.y + 16.0f32)
+  val rtlFastRelease = stepKeyedStripFast(
+    rtlFastRuntime,
+    rtlUpEvents,
+    items,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    true
+  )
+  val rtlNaiveRelease = stepKeyedStripNaive(
+    rtlNaiveRuntime,
+    rtlUpEvents,
+    items,
+    selectedHome,
+    overlayProperties,
+    FluentThemeMode.Light,
+    true
+  )
+  if (
+    rtlFastRelease.movedKey.utf8 != b"home" || rtlFastRelease.moveFromIndex != 0i32 ||
+      rtlFastRelease.moveToIndex != 2i32 || rtlNaiveRelease.movedKey.utf8 != b"home" ||
+      rtlNaiveRelease.moveFromIndex != 0i32 || rtlNaiveRelease.moveToIndex != 2i32 ||
+      rtlFastRelease.isDragging ||
+      !scenesPrimitivesEq(rtlFastRuntime.prevScene, rtlNaiveRuntime.prevScene)
+  ) {
+    return 88i32
+  }
+  0i32
+}
+
+private fun testTearOutNoReorderOverlayAndEdgeCases(): I32 {
+  val items = makeBaseTabs()
+  val noReorderResult = testTearOutWithoutReorder(items)
+  if (noReorderResult != 0i32) { return noReorderResult }
+  val ghostResult = testTearOutOverlayGhost(items)
+  if (ghostResult != 0i32) { return ghostResult }
+  val emptyResult = testEmptyItemsSelection()
+  if (emptyResult != 0i32) { return emptyResult }
+  val escapeResult = testEscapeSuppressesClick(items)
+  if (escapeResult != 0i32) { return escapeResult }
+  val removalResult = testRemovalMidDrag(items)
+  if (removalResult != 0i32) { return removalResult }
+  testRtlReorder(items)
+}
+
+export fun keyedTabDragSmoke(): I32 {
+  val dragReorderResult = testDragReorderEscapeAndTearOut()
+  if (dragReorderResult != 0i32) { return dragReorderResult }
+  val edgeCasesResult = testTearOutNoReorderOverlayAndEdgeCases()
+  if (edgeCasesResult != 0i32) { return edgeCasesResult }
+  1i32
+}

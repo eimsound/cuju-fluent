@@ -1,0 +1,6 @@
+[package]
+name = "cuju.fluent"
+
+[deps]
+cuju = { path = "../cuju" }
+"cuju.icons.fluent" = { path = "../cuju-icons-fluent" }

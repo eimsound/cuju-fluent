@@ -1,0 +1,119 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+// The window's toasts in the gallery state.
+
+/// The toasts of `state`; put them back with `gallerySetToasts` after a change.
+internal fun galleryToasts(state: &GalleryState): FluentToasts =
+  FluentToasts(state.toasts.share(), state.toastNextId, state.toastPressedId)
+
+internal fun gallerySetToasts(state: &mut GalleryState, toasts: &FluentToasts) {
+  state = state.copy(
+    toasts = toasts.items.share(),
+    toastNextId = toasts.nextId,
+    toastPressedId = toasts.pressedId
+  )
+}
+
+fun galleryShowToast(
+  state: &mut GalleryState,
+  title: String,
+  message: String,
+  severity: FluentSeverity? = null
+) {
+  var toasts = galleryToasts(state)
+  toasts.show(title, message, severity)
+  gallerySetToasts(state, toasts)
+}
+
+/// Counts a file as deleted, which Undo on toast `toastId` can bring back.
+internal fun galleryFileDeleted(state: &mut GalleryState, toastId: U32) {
+  var ids = state.toastUndoIds.share()
+  ids.push(toastId)
+  state = state.copy(toastFilesDeleted = state.toastFilesDeleted +% 1u32, toastUndoIds = ids)
+}
+
+private fun galleryHasToast(toasts: &FluentToasts, id: U32): Bool {
+  for (i in 0u64 until toasts.items.len) {
+    if (toasts.items[i].id == id) { return true }
+  }
+  false
+}
+
+/// Brings back the file whose Undo was pressed, and forgets the ones whose toast has gone.
+internal fun galleryTakeUndo(state: &mut GalleryState, toasts: &mut FluentToasts) {
+  var deleted = state.toastFilesDeleted
+  var open = Buf<U32>()
+  val ids = state.toastUndoIds.share()
+  for (id in ids) {
+    if (toasts.takeAction(id)) {
+      deleted = if (deleted > 0u32) { deleted -% 1u32 } else { 0u32 }
+    } else if (galleryHasToast(toasts, id)) {
+      open.push(id)
+    }
+  }
+  state = state.copy(toastFilesDeleted = deleted, toastUndoIds = open)
+}
+
+internal fun galleryEncodeToasts(state: &GalleryState, output: &mut Buf<U8>) {
+  writeU32Le(output, state.toastNextId)
+  writeU32Le(output, state.toastPressedId)
+  writeU32Le(output, state.toasts.len.truncU32())
+  val toasts = state.toasts.share()
+  for (toast in toasts) {
+    writeU32Le(output, toast.id)
+    gWriteStr(output, toast.title)
+    gWriteStr(output, toast.message)
+    writeU32Le(output, fluentSeverityCode(toast.severity))
+    gWriteStr(output, toast.actionText)
+    writeU64Le(output, toast.remainingMilliseconds ?: 0u64)
+  }
+  writeU32Le(output, state.toastFilesDeleted)
+  writeU32Le(output, state.toastUndoIds.len.truncU32())
+  val ids = state.toastUndoIds.share()
+  for (id in ids) {
+    writeU32Le(output, id)
+  }
+}
+
+private fun gTakeToast(bytes: &Bytes, cursor: &mut U64): FluentToastItem? {
+  val id = gTakeU32(bytes, cursor) ?: return null
+  val title = gTakeString(bytes, cursor) ?: return null
+  val message = gTakeString(bytes, cursor) ?: return null
+  val severity = gTakeU32(bytes, cursor) ?: return null
+  val actionText = gTakeString(bytes, cursor) ?: return null
+  val remainingMilliseconds = gTakeU64(bytes, cursor) ?: return null
+  Some(
+    FluentToastItem(
+      id,
+      title,
+      message,
+      fluentSeverityFromCode(severity),
+      actionText,
+      if (remainingMilliseconds > 0u64) { Some(remainingMilliseconds) } else { null }
+    )
+  )
+}
+
+internal fun galleryDecodeToasts(bytes: &Bytes, cursor: &mut U64, state: &mut GalleryState): Bool {
+  val nextId = gTakeU32(bytes, cursor) ?: return false
+  val pressedId = gTakeU32(bytes, cursor) ?: return false
+  val toastCount = (gTakeU32(bytes, cursor) ?: return false).toU64()
+  if (cursor > bytes.len || toastCount > ((bytes.len -% cursor) >> 2u64)) { return false }
+  var items = Buf<FluentToastItem>()
+  for (_ in 0u64 until toastCount) {
+    items.push(gTakeToast(bytes, cursor) ?: return false)
+  }
+  val deleted = gTakeU32(bytes, cursor) ?: return false
+  val idCount = (gTakeU32(bytes, cursor) ?: return false).toU64()
+  if (cursor > bytes.len || idCount > ((bytes.len -% cursor) >> 2u64)) { return false }
+  var ids = Buf<U32>()
+  for (_ in 0u64 until idCount) {
+    ids.push(gTakeU32(bytes, cursor) ?: return false)
+  }
+  gallerySetToasts(state, FluentToasts(items, nextId, pressedId))
+  state = state.copy(toastFilesDeleted = deleted, toastUndoIds = ids)
+  true
+}

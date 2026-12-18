@@ -1,0 +1,1442 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.shared.*
+
+// Text controls smoke entry: pure helpers, NumberBox editing, PaintSink retention,
+// trailing icon rendering, and layout overrides.
+
+private fun txtDiscardBool(_: Bool) {}
+
+private fun txtDiscardBytes(_: Bytes) {}
+
+private fun txtDiscardStep(_: UiFrameResult) {}
+
+// Pure helper unit checks (bullet masking, numeric format/parse, overflow rejection, filter)
+private fun txtCheckPureHelpers(): I32 {
+  val maskedSample = flTxtMaskBullets(b"ab")
+  if (maskedSample.utf8 != x"e280a2e280a2") { return 10i32 }
+  val formattedPositive = flTxtFormatF32(12.5f32)
+  val formattedNegative = flTxtFormatF32(-3.0f32)
+  if (formattedPositive.utf8 != b"12.5" || formattedNegative.utf8 != b"-3") {
+    return 11i32
+  }
+  val parsed = flTxtParseF32(" -42.25 ")
+  if (parsed == null || (parsed + 42.25f32).abs() > 0.001f32) { return 12i32 }
+  if (flTxtParseF32("abc") != null) { return 13i32 }
+  if (flTxtParseF32("9999999999999999999999999999999999999999") != null) { return 15i32 }
+  if (!flTxtContainsIgnoreCase("Apricot", "PRI") || flTxtContainsIgnoreCase("Banana", "pri")) {
+    return 14i32
+  }
+
+  1i32
+}
+
+private data TxtLayoutIds(
+  val label: U64,
+  val textBox: U64,
+  val passwordBox: U64,
+  val numberField: U64,
+  val suggestBox: U64,
+  val comboBox: U64
+)
+
+private fun txtLayoutIds(ui: &Ui): TxtLayoutIds {
+  var numberIds = ui.idStack.share()
+  val _ = idStackPushTag(numberIds, "nbW")
+  TxtLayoutIds(
+    label = ui.childId("lblW"),
+    textBox = ui.childId("tbW"),
+    passwordBox = ui.childId("pwW"),
+    numberField = idStackPushTag(numberIds, "field"),
+    suggestBox = ui.childId("asW"),
+    comboBox = ui.childId("cbW")
+  )
+}
+
+/// Every text control with explicit width, height or density overrides.
+private fun txtLayoutPage(ui: &mut Ui) {
+  val suggestions = txtSmokeSuggestions()
+  var text = "Wide"
+  var password = "sec"
+  var number = 10.0f32
+  var query = ""
+  var suggestIndex = -1i32
+  var comboIndex = 0i32
+  ui.fluentTextBlock(
+    "lblW",
+    "Hi",
+    FluentTypeRamp.Body,
+    width = 180.0f32,
+    height = 26.0f32,
+    testId = "tid.txt.lbl"
+  )
+  txtDiscardBool(
+    ui.fluentTextBox(
+      "tbW",
+      text,
+      "Wide",
+      width = 360.0f32,
+      height = 40.0f32,
+      testId = "tid.txt.tb"
+    )
+  )
+  txtDiscardBool(
+    ui.fluentPasswordBox(
+      "pwW",
+      password,
+      "Secret",
+      width = 320.0f32,
+      compact = true,
+      testId = "tid.txt.pw"
+    )
+  )
+  txtDiscardBool(ui.fluentNumberBox("nbW", number, width = 340.0f32, testId = "tid.txt.nb"))
+  txtDiscardBool(
+    ui.fluentAutoSuggestBox(
+      "asW",
+      query,
+      suggestions,
+      suggestIndex,
+      "Find",
+      width = 380.0f32,
+      compact = true,
+      testId = "tid.txt.as"
+    )
+  )
+  txtDiscardBool(
+    ui.fluentComboBox(
+      "cbW",
+      suggestions,
+      comboIndex,
+      "Pick",
+      width = 350.0f32,
+      height = 38.0f32,
+      testId = "tid.txt.cb"
+    )
+  )
+}
+
+/// Same controls with width overrides only.
+private fun txtLayoutWidthPage(ui: &mut Ui) {
+  val suggestions = txtSmokeSuggestions()
+  var text = "Wide"
+  var password = "sec"
+  var number = 10.0f32
+  var query = ""
+  var suggestIndex = -1i32
+  var comboIndex = 0i32
+  ui.fluentTextBlock("lblW", "Hi", FluentTypeRamp.Body, width = 180.0f32, testId = "tid.txt.lbl")
+  txtDiscardBool(ui.fluentTextBox("tbW", text, "Wide", width = 360.0f32, testId = "tid.txt.tb"))
+  txtDiscardBool(
+    ui.fluentPasswordBox("pwW", password, "Secret", width = 320.0f32, testId = "tid.txt.pw")
+  )
+  txtDiscardBool(ui.fluentNumberBox("nbW", number, width = 340.0f32, testId = "tid.txt.nb"))
+  txtDiscardBool(
+    ui.fluentAutoSuggestBox(
+      "asW",
+      query,
+      suggestions,
+      suggestIndex,
+      "Find",
+      width = 380.0f32,
+      testId = "tid.txt.as"
+    )
+  )
+  txtDiscardBool(
+    ui.fluentComboBox(
+      "cbW",
+      suggestions,
+      comboIndex,
+      "Pick",
+      width = 350.0f32,
+      testId = "tid.txt.cb"
+    )
+  )
+}
+
+// Phase C: explicit width/minWidth/height/compact overrides (>260px unblocked!) + parity
+private fun txtCheckLayoutSizes(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+
+  var fastRuntime = uiRuntimeNew(800u32, 500u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 500u32, 1.0f32, ThemeMode.Light)
+  var ids = TxtLayoutIds(0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+  txtDiscardStep(
+    uiStepFast(
+      fastRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "txt.lay", gap = 6.0f32)) {
+        ids = txtLayoutIds(this)
+        txtLayoutPage(this)
+      }
+    }
+  )
+  txtDiscardStep(
+    uiStepNaive(
+      naiveRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      column(Style(id = "txt.lay", gap = 6.0f32)) {
+        txtLayoutPage(this)
+      }
+    }
+  )
+  if (!flInpSmokeSame(fastRuntime, naiveRuntime)) { return 56i32 }
+  val labelIndex = arenaFindByNodeId(fastRuntime.prevArena, ids.label)
+  val textBoxIndex = arenaFindByNodeId(fastRuntime.prevArena, ids.textBox)
+  val passwordBoxIndex = arenaFindByNodeId(fastRuntime.prevArena, ids.passwordBox)
+  val numberFieldIndex = arenaFindByNodeId(fastRuntime.prevArena, ids.numberField)
+  val suggestBoxIndex = arenaFindByNodeId(fastRuntime.prevArena, ids.suggestBox)
+  val comboBoxIndex = arenaFindByNodeId(fastRuntime.prevArena, ids.comboBox)
+  if (
+    labelIndex == NODE_NONE || textBoxIndex == NODE_NONE || passwordBoxIndex == NODE_NONE ||
+      numberFieldIndex == NODE_NONE || suggestBoxIndex == NODE_NONE || comboBoxIndex == NODE_NONE
+  ) {
+    return 57i32
+  }
+  val labelBounds = rectFromBits(fastRuntime.prevArena.nodes[labelIndex.toU64()].boundsBits)
+  val textBoxBounds = rectFromBits(fastRuntime.prevArena.nodes[textBoxIndex.toU64()].boundsBits)
+  val passwordBoxBounds =
+    rectFromBits(fastRuntime.prevArena.nodes[passwordBoxIndex.toU64()].boundsBits)
+  val numberFieldBounds =
+    rectFromBits(fastRuntime.prevArena.nodes[numberFieldIndex.toU64()].boundsBits)
+  val suggestBoxBounds =
+    rectFromBits(fastRuntime.prevArena.nodes[suggestBoxIndex.toU64()].boundsBits)
+  val comboBoxBounds = rectFromBits(fastRuntime.prevArena.nodes[comboBoxIndex.toU64()].boundsBits)
+  if (
+    (labelBounds.width - 180.0f32).abs() > 1.0f32 ||
+      (labelBounds.height - 26.0f32).abs() > 1.0f32 ||
+      (textBoxBounds.width - 360.0f32).abs() > 1.0f32 ||
+      (textBoxBounds.height - 40.0f32).abs() > 1.0f32 ||
+      (passwordBoxBounds.width - 320.0f32).abs() > 1.0f32 ||
+      (passwordBoxBounds.height - 28.0f32).abs() > 1.0f32 ||
+      numberFieldBounds.width < 220.0f32 || (suggestBoxBounds.width - 380.0f32).abs() > 1.0f32 ||
+      (suggestBoxBounds.height - 28.0f32).abs() > 1.0f32 ||
+      (comboBoxBounds.width - 350.0f32).abs() > 1.0f32 ||
+      (comboBoxBounds.height - 38.0f32).abs() > 1.0f32
+  ) {
+    return 58i32
+  }
+
+  1i32
+}
+
+// testId overrides + PaintSink balance
+private fun txtCheckLayoutTestIds(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var runtime = uiRuntimeNew(800u32, 500u32, 1.0f32, ThemeMode.Light)
+  val _ = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    column(Style(id = "txt.lay", gap = 6.0f32)) {
+      txtLayoutWidthPage(this)
+    }
+  }
+  if (
+    !fluentPaintSinkBalanced(fastPaint) || !fluentPaintSinkHasTestId(fastPaint, "tid.txt.lbl") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.txt.tb") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.txt.pw") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.txt.nb") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.txt.as") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.txt.cb")
+  ) {
+    return 59i32
+  }
+
+  1i32
+}
+
+private fun txtCheckLayoutOverrides(): I32 {
+  val sizes = txtCheckLayoutSizes()
+  if (sizes != 1i32) { return sizes }
+  txtCheckLayoutTestIds()
+}
+
+export fun textInputsSmoke(): I32 {
+  val pureResult = txtCheckPureHelpers()
+  if (pureResult != 1i32) { return pureResult }
+  val interactionResult = txtCheckInteractions()
+  if (interactionResult != 1i32) { return interactionResult }
+  val numberResult = txtCheckNumberBoxEditing()
+  if (numberResult != 1i32) { return numberResult }
+  val popupResult = txtCheckPopups()
+  if (popupResult != 1i32) { return popupResult }
+  val paintSinkResult = txtCheckPaintSink()
+  if (paintSinkResult != 1i32) { return paintSinkResult }
+  val trailingIconsResult = txtCheckTrailingIcons()
+  if (trailingIconsResult != 1i32) { return trailingIconsResult }
+  val layoutResult = txtCheckLayoutOverrides()
+  if (layoutResult != 1i32) { return layoutResult }
+  val mouseResult = txtCheckMouseSelection()
+  if (mouseResult != 1i32) { return mouseResult }
+  val overflowAndMetricsResult = txtCheckOverflowScrollAndMetrics()
+  if (overflowAndMetricsResult != 1i32) { return overflowAndMetricsResult }
+  val invalidResult = txtCheckInvalid()
+  if (invalidResult != 1i32) { return invalidResult }
+  txtCheckWrap()
+}
+
+private data TxtPaintScan(
+  val valid: Bool,
+  val sawRetain: Bool,
+  val sawTextField: Bool,
+  val sawReadOnlyTextField: Bool,
+  val sawPasswordFlag: Bool,
+  val sawTargetBytes: Bool
+)
+
+private fun txtBytesEq(left: &Bytes, right: &Bytes): Bool {
+  if (left.len != right.len) { return false }
+  for (i in 0u64 until left.len) {
+    if (left[i] != right[i]) { return false }
+  }
+  true
+}
+
+private fun txtScanPaintStream(bytes: &Bytes, targetBytes: &Bytes): TxtPaintScan {
+  var offset = 0u64
+  var count = 0u32
+  var sawRetain = false
+  var sawTextField = false
+  var sawReadOnly = false
+  var sawPassword = false
+  var sawTarget = false
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded =
+      decodePaintOp(bytes, offset) ?: return TxtPaintScan(false, false, false, false, false, false)
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.RetainNode -> sawRetain = true
+      is PaintOp.PlaceTextField -> {
+        sawTextField = true
+        if ((operation.fieldFlags & TEXT_FIELD_FLAG_READ_ONLY) != 0u32) { sawReadOnly = true }
+        if ((operation.fieldFlags & TEXT_FIELD_FLAG_PASSWORD) != 0u32) { sawPassword = true }
+        if (targetBytes.len > 0u64 && txtBytesEq(operation.text, targetBytes)) { sawTarget = true }
+      }
+      else -> {}
+    }
+    offset = decoded.nextOffset
+    count = count +% 1u32
+  }
+  TxtPaintScan(
+    offset == bytes.len && count > 0u32,
+    sawRetain,
+    sawTextField,
+    sawReadOnly,
+    sawPassword,
+    sawTarget
+  )
+}
+
+private data TxtTrailingPaintScan(
+  val valid: Bool,
+  val drawPathCount: U32,
+  val firstPathId: U32,
+  val sawForbiddenGlyph: Bool
+)
+
+private fun txtScanTrailingIcons(
+  bytes: &Bytes,
+  forbiddenFirst: &Bytes,
+  forbiddenSecond: &Bytes
+): TxtTrailingPaintScan {
+  var offset = 0u64
+  var count = 0u32
+  var drawPathCount = 0u32
+  var firstPathId = 0u32
+  var sawForbiddenGlyph = false
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded =
+      decodePaintOp(bytes, offset) ?: return TxtTrailingPaintScan(false, 0u32, 0u32, false)
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.DrawPath -> {
+        if (operation.bounds.width > 0.0f32 && operation.bounds.height > 0.0f32) {
+          drawPathCount = drawPathCount +% 1u32
+          if (firstPathId == 0u32) { firstPathId = operation.pathId }
+        }
+      }
+      is PaintOp.DrawGlyphSpan -> {
+        if (
+          (forbiddenFirst.len > 0u64 && txtBytesEq(operation.utf8, forbiddenFirst)) ||
+            (forbiddenSecond.len > 0u64 && txtBytesEq(operation.utf8, forbiddenSecond))
+        ) {
+          sawForbiddenGlyph = true
+        }
+      }
+      else -> {}
+    }
+    offset = decoded.nextOffset
+    count = count +% 1u32
+  }
+  TxtTrailingPaintScan(
+    offset == bytes.len && count > 0u32,
+    drawPathCount,
+    firstPathId,
+    sawForbiddenGlyph
+  )
+}
+
+private data TxtTrailingHoverScan(
+  val valid: Bool,
+  val sawRetain: Bool,
+  val sawHoverQuad: Bool,
+  val drawPathCount: U32,
+  val firstPathColor: U32
+)
+
+private fun txtColorMatchesRgba8(color: ColorF32, rgba8: U32): Bool {
+  val wanted = rgba8ToF32x4(rgba8)
+  color.r == wanted.r && color.g == wanted.g && color.b == wanted.b && color.a == wanted.a
+}
+
+private fun txtScanTrailingHover(bytes: &Bytes, expectedHoverFill: U32): TxtTrailingHoverScan {
+  var offset = 0u64
+  var count = 0u32
+  var sawRetain = false
+  var sawHoverQuad = false
+  var drawPathCount = 0u32
+  var firstPathColor = 0u32
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded =
+      decodePaintOp(bytes, offset) ?: return TxtTrailingHoverScan(false, false, false, 0u32, 0u32)
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.RetainNode -> sawRetain = true
+      is PaintOp.FillQuad -> {
+        if (
+          expectedHoverFill != 0u32 && operation.bounds.width > 0.0f32 &&
+            operation.bounds.width <= 28.0f32 && operation.bounds.height > 0.0f32 &&
+            txtColorMatchesRgba8(operation.background, expectedHoverFill)
+        ) {
+          sawHoverQuad = true
+        }
+      }
+      is PaintOp.DrawPath -> {
+        if (operation.bounds.width > 0.0f32 && operation.bounds.height > 0.0f32) {
+          drawPathCount = drawPathCount +% 1u32
+          if (firstPathColor == 0u32) { firstPathColor = operation.colorRgba8 }
+        }
+      }
+      else -> {}
+    }
+    offset = decoded.nextOffset
+    count = count +% 1u32
+  }
+  TxtTrailingHoverScan(
+    offset == bytes.len && count > 0u32,
+    sawRetain,
+    sawHoverQuad,
+    drawPathCount,
+    firstPathColor
+  )
+}
+
+private fun txtStepPasswordThemed(
+  runtime: &mut UiRuntime,
+  useFast: Bool,
+  renderMode: U32,
+  events: &Bytes,
+  password: &mut String,
+  mode: FluentThemeMode,
+  overrideColors: FluentColors?
+): Bytes {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var value = password.share()
+  if (useFast) {
+    val _ = uiStepFast(runtime, events, renderMode, scene, paint, commands, a11y) {
+      withFluentMode(mode) {
+        if (overrideColors != null) {
+          withFluentColors(overrideColors) {
+            column(Style(id = "pwd.hc.root", gap = 8.0f32, pad = 12.0f32)) {
+              val _ = fluentPasswordBox(
+                "pwd.hc",
+                value,
+                "Secret",
+                revealToggle = true,
+                enabled = true,
+                width = 220.0f32
+              )
+            }
+          }
+        } else {
+          column(Style(id = "pwd.hc.root", gap = 8.0f32, pad = 12.0f32)) {
+            val _ = fluentPasswordBox(
+              "pwd.hc",
+              value,
+              "Secret",
+              revealToggle = true,
+              enabled = true,
+              width = 220.0f32
+            )
+          }
+        }
+      }
+    }
+  } else {
+    val _ = uiStepNaive(runtime, events, renderMode, scene, paint, commands, a11y) {
+      withFluentMode(mode) {
+        if (overrideColors != null) {
+          withFluentColors(overrideColors) {
+            column(Style(id = "pwd.hc.root", gap = 8.0f32, pad = 12.0f32)) {
+              val _ = fluentPasswordBox(
+                "pwd.hc",
+                value,
+                "Secret",
+                revealToggle = true,
+                enabled = true,
+                width = 220.0f32
+              )
+            }
+          }
+        } else {
+          column(Style(id = "pwd.hc.root", gap = 8.0f32, pad = 12.0f32)) {
+            val _ = fluentPasswordBox(
+              "pwd.hc",
+              value,
+              "Secret",
+              revealToggle = true,
+              enabled = true,
+              width = 220.0f32
+            )
+          }
+        }
+      }
+    }
+  }
+  password = value
+  paint
+}
+
+private fun txtStepPasswordIcon(
+  runtime: &mut UiRuntime,
+  useFast: Bool,
+  renderMode: U32,
+  events: &Bytes,
+  password: &mut String,
+  revealToggle: Bool
+): Bytes {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var value = password.share()
+  if (useFast) {
+    val _ = uiStepFast(runtime, events, renderMode, scene, paint, commands, a11y) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "pwd.icon.root", gap = 8.0f32, pad = 12.0f32)) {
+          val _ = fluentPasswordBox(
+            "pwd.icon",
+            value,
+            "Secret",
+            revealToggle = revealToggle,
+            enabled = true,
+            width = 220.0f32
+          )
+        }
+      }
+    }
+  } else {
+    val _ = uiStepNaive(runtime, events, renderMode, scene, paint, commands, a11y) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "pwd.icon.root", gap = 8.0f32, pad = 12.0f32)) {
+          val _ = fluentPasswordBox(
+            "pwd.icon",
+            value,
+            "Secret",
+            revealToggle = revealToggle,
+            enabled = true,
+            width = 220.0f32
+          )
+        }
+      }
+    }
+  }
+  password = value
+  paint
+}
+
+private fun txtStepTextBoxIcon(
+  runtime: &mut UiRuntime,
+  useFast: Bool,
+  renderMode: U32,
+  events: &Bytes,
+  text: &mut String
+): Bytes {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var value = text.share()
+  if (useFast) {
+    val _ = uiStepFast(runtime, events, renderMode, scene, paint, commands, a11y) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "txt.icon.root", gap = 8.0f32, pad = 12.0f32)) {
+          val _ = fluentTextBox("txt.icon", value, "Name", width = 220.0f32)
+        }
+      }
+    }
+  } else {
+    val _ = uiStepNaive(runtime, events, renderMode, scene, paint, commands, a11y) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "txt.icon.root", gap = 8.0f32, pad = 12.0f32)) {
+          val _ = fluentTextBox("txt.icon", value, "Name", width = 220.0f32)
+        }
+      }
+    }
+  }
+  text = value
+  paint
+}
+
+private fun txtCheckPasswordTrailingIcons(): I32 {
+  val paintSinkMode = RenderMode.PaintSink.discriminant
+  var fastPaintRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var naivePaintRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var fastPassword = "sec"
+  var naivePassword = "sec"
+
+  val maskedFastPaint =
+    txtStepPasswordIcon(fastPaintRuntime, true, paintSinkMode, Bytes(), fastPassword, true)
+  val maskedNaivePaint =
+    txtStepPasswordIcon(naivePaintRuntime, false, paintSinkMode, Bytes(), naivePassword, true)
+  val maskedFastScan = txtScanTrailingIcons(maskedFastPaint, b"S", b"H")
+  val maskedNaiveScan = txtScanTrailingIcons(maskedNaivePaint, b"S", b"H")
+  if (
+    !maskedFastScan.valid || maskedFastScan.drawPathCount == 0u32 ||
+      maskedFastScan.firstPathId == 0u32 || maskedFastScan.sawForbiddenGlyph ||
+      maskedFastScan.firstPathId != maskedNaiveScan.firstPathId
+  ) {
+    return 80i32
+  }
+
+  val passwordBounds = flInpSmokeA11yRect(fastPaintRuntime, A11yRole.PasswordInput, b"Secret")
+  if (passwordBounds.width <= 0.0f32) { return 81i32 }
+  val revealX = passwordBounds.x + passwordBounds.width - 14.0f32
+  val revealY = passwordBounds.y + passwordBounds.height * 0.5f32
+
+  // Click reveal button -> switches from Eye16Regular to EyeOff16Regular and invalidates leaf.
+  val pressEvent = flInpSmokePress(revealX, revealY)
+  val releaseEvent = flInpSmokeRelease(revealX, revealY)
+  val revealedFastPaint =
+    txtStepPasswordIcon(fastPaintRuntime, true, paintSinkMode, pressEvent, fastPassword, true)
+  val revealedNaivePaint =
+    txtStepPasswordIcon(naivePaintRuntime, false, paintSinkMode, pressEvent, naivePassword, true)
+  val revealedFastScan = txtScanTrailingIcons(revealedFastPaint, b"S", b"H")
+  val revealedNaiveScan = txtScanTrailingIcons(revealedNaivePaint, b"S", b"H")
+  if (
+    !revealedFastScan.valid || revealedFastScan.drawPathCount == 0u32 ||
+      revealedFastScan.firstPathId == 0u32 || revealedFastScan.sawForbiddenGlyph ||
+      revealedFastScan.firstPathId == maskedFastScan.firstPathId ||
+      revealedFastScan.firstPathId != revealedNaiveScan.firstPathId
+  ) {
+    return 82i32
+  }
+  txtDiscardBytes(
+    txtStepPasswordIcon(fastPaintRuntime, true, paintSinkMode, releaseEvent, fastPassword, true)
+  )
+  txtDiscardBytes(
+    txtStepPasswordIcon(naivePaintRuntime, false, paintSinkMode, releaseEvent, naivePassword, true)
+  )
+
+  // Click reveal button again -> returns to masked Eye16Regular path id.
+  val remaskedFastPaint =
+    txtStepPasswordIcon(fastPaintRuntime, true, paintSinkMode, pressEvent, fastPassword, true)
+  txtDiscardBytes(
+    txtStepPasswordIcon(naivePaintRuntime, false, paintSinkMode, pressEvent, naivePassword, true)
+  )
+  val remaskedFastScan = txtScanTrailingIcons(remaskedFastPaint, b"S", b"H")
+  if (
+    !remaskedFastScan.valid || remaskedFastScan.drawPathCount == 0u32 ||
+      remaskedFastScan.sawForbiddenGlyph ||
+      remaskedFastScan.firstPathId != maskedFastScan.firstPathId
+  ) {
+    return 83i32
+  }
+  txtDiscardBytes(
+    txtStepPasswordIcon(fastPaintRuntime, true, paintSinkMode, releaseEvent, fastPassword, true)
+  )
+  txtDiscardBytes(
+    txtStepPasswordIcon(naivePaintRuntime, false, paintSinkMode, releaseEvent, naivePassword, true)
+  )
+
+  // Toggling revealToggle off while unfocused must invalidate leaf and drop icon path ops.
+  val hiddenTogglePaint =
+    txtStepPasswordIcon(fastPaintRuntime, true, paintSinkMode, Bytes(), fastPassword, false)
+  val hiddenToggleScan = txtScanTrailingIcons(hiddenTogglePaint, b"S", b"H")
+  if (!hiddenToggleScan.valid || hiddenToggleScan.drawPathCount != 0u32) { return 84i32 }
+
+  // GPU scene path verification + fast/naive parity across masked/revealed toggle.
+  val gpuMode = RenderMode.GpuScene.discriminant
+  var fastGpuRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var naiveGpuRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var gpuFastPassword = "sec"
+  var gpuNaivePassword = "sec"
+  txtDiscardBytes(txtStepPasswordIcon(
+    fastGpuRuntime,
+    true,
+    gpuMode,
+    Bytes(),
+    gpuFastPassword,
+    true
+  ))
+  txtDiscardBytes(
+    txtStepPasswordIcon(naiveGpuRuntime, false, gpuMode, Bytes(), gpuNaivePassword, true)
+  )
+  if (
+    !flInpSmokeSame(fastGpuRuntime, naiveGpuRuntime) ||
+      fastGpuRuntime.prevScene.pathFills.len == 0u64 ||
+      fastGpuRuntime.prevScene.pathVertices.len == 0u64
+  ) {
+    return 85i32
+  }
+  val maskedScene = fastGpuRuntime.prevScene.share()
+  txtDiscardBytes(
+    txtStepPasswordIcon(fastGpuRuntime, true, gpuMode, pressEvent, gpuFastPassword, true)
+  )
+  txtDiscardBytes(
+    txtStepPasswordIcon(naiveGpuRuntime, false, gpuMode, pressEvent, gpuNaivePassword, true)
+  )
+  if (
+    !flInpSmokeSame(fastGpuRuntime, naiveGpuRuntime) ||
+      fastGpuRuntime.prevScene.pathFills.len == 0u64 ||
+      fastGpuRuntime.prevScene.pathVertices.len == 0u64 ||
+      scenesPrimitivesEq(maskedScene, fastGpuRuntime.prevScene)
+  ) {
+    return 86i32
+  }
+  1i32
+}
+
+private fun txtCheckTextBoxTrailingIcons(): I32 {
+  val paintSinkMode = RenderMode.PaintSink.discriminant
+  var paintRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var paintText = "hello"
+
+  // Unfocused TextBox emits no clear icon path ops and no "x" glyph span.
+  val unfocusedPaint = txtStepTextBoxIcon(paintRuntime, true, paintSinkMode, Bytes(), paintText)
+  val unfocusedScan = txtScanTrailingIcons(unfocusedPaint, b"x", b"")
+  if (!unfocusedScan.valid || unfocusedScan.drawPathCount != 0u32 || unfocusedScan.sawForbiddenGlyph) {
+    return 87i32
+  }
+
+  val textBoxBounds = flInpSmokeA11yRect(paintRuntime, A11yRole.TextInput, b"Name")
+  if (textBoxBounds.width <= 0.0f32) { return 88i32 }
+  val focusX = textBoxBounds.x + 20.0f32
+  val centerY = textBoxBounds.y + textBoxBounds.height * 0.5f32
+  val clearX = textBoxBounds.x + textBoxBounds.width - 14.0f32
+
+  // Focus TextBox -> inline clear button renders Dismiss12Regular path op (not "x" text).
+  txtDiscardBytes(
+    txtStepTextBoxIcon(
+      paintRuntime,
+      true,
+      paintSinkMode,
+      flInpSmokePress(focusX, centerY),
+      paintText
+    )
+  )
+  val focusedPaint = txtStepTextBoxIcon(
+    paintRuntime,
+    true,
+    paintSinkMode,
+    flInpSmokeRelease(focusX, centerY),
+    paintText
+  )
+  val focusedScan = txtScanTrailingIcons(focusedPaint, b"x", b"")
+  if (
+    !focusedScan.valid || focusedScan.drawPathCount == 0u32 || focusedScan.firstPathId == 0u32 ||
+      focusedScan.sawForbiddenGlyph
+  ) {
+    return 89i32
+  }
+
+  // Click clear button -> clears text and removes clear icon path ops.
+  val clearedPaint = txtStepTextBoxIcon(
+    paintRuntime,
+    true,
+    paintSinkMode,
+    flInpSmokePress(clearX, centerY),
+    paintText
+  )
+  val clearedScan = txtScanTrailingIcons(clearedPaint, b"x", b"")
+  if (
+    paintText.len != 0u64 || !clearedScan.valid || clearedScan.drawPathCount != 0u32 ||
+      clearedScan.sawForbiddenGlyph
+  ) {
+    return 90i32
+  }
+
+  // GPU scene path verification + fast/naive parity for TextBox clear icon.
+  val gpuMode = RenderMode.GpuScene.discriminant
+  var fastGpuRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var naiveGpuRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var fastGpuText = "hello"
+  var naiveGpuText = "hello"
+  txtDiscardBytes(txtStepTextBoxIcon(fastGpuRuntime, true, gpuMode, Bytes(), fastGpuText))
+  txtDiscardBytes(txtStepTextBoxIcon(naiveGpuRuntime, false, gpuMode, Bytes(), naiveGpuText))
+  if (
+    !flInpSmokeSame(fastGpuRuntime, naiveGpuRuntime) ||
+      fastGpuRuntime.prevScene.pathFills.len != 0u64
+  ) {
+    return 91i32
+  }
+  val focusPress = flInpSmokePress(focusX, centerY)
+  val focusRelease = flInpSmokeRelease(focusX, centerY)
+  txtDiscardBytes(txtStepTextBoxIcon(fastGpuRuntime, true, gpuMode, focusPress, fastGpuText))
+  txtDiscardBytes(txtStepTextBoxIcon(naiveGpuRuntime, false, gpuMode, focusPress, naiveGpuText))
+  txtDiscardBytes(txtStepTextBoxIcon(fastGpuRuntime, true, gpuMode, focusRelease, fastGpuText))
+  txtDiscardBytes(txtStepTextBoxIcon(naiveGpuRuntime, false, gpuMode, focusRelease, naiveGpuText))
+  if (
+    !flInpSmokeSame(fastGpuRuntime, naiveGpuRuntime) ||
+      fastGpuRuntime.prevScene.pathFills.len == 0u64 ||
+      fastGpuRuntime.prevScene.pathVertices.len == 0u64
+  ) {
+    return 92i32
+  }
+  val clearPress = flInpSmokePress(clearX, centerY)
+  txtDiscardBytes(txtStepTextBoxIcon(fastGpuRuntime, true, gpuMode, clearPress, fastGpuText))
+  txtDiscardBytes(txtStepTextBoxIcon(naiveGpuRuntime, false, gpuMode, clearPress, naiveGpuText))
+  if (
+    fastGpuText.len != 0u64 || !flInpSmokeSame(fastGpuRuntime, naiveGpuRuntime) ||
+      fastGpuRuntime.prevScene.pathFills.len != 0u64
+  ) {
+    return 93i32
+  }
+  1i32
+}
+
+private fun txtCheckTrailingButtonHighContrastHover(): I32 {
+  val paintSinkMode = RenderMode.PaintSink.discriminant
+  val highContrastColors = fluentColorsHighContrast()
+  var fastRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.HighContrast)
+  var naiveRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.HighContrast)
+  var fastPassword = "sec"
+  var naivePassword = "sec"
+
+  // High Contrast rest: no hover quad, icon uses textSecondary.
+  val restFastPaint = txtStepPasswordThemed(
+    fastRuntime,
+    true,
+    paintSinkMode,
+    Bytes(),
+    fastPassword,
+    FluentThemeMode.HighContrast,
+    null
+  )
+  txtDiscardBytes(
+    txtStepPasswordThemed(
+      naiveRuntime,
+      false,
+      paintSinkMode,
+      Bytes(),
+      naivePassword,
+      FluentThemeMode.HighContrast,
+      null
+    )
+  )
+  val restScan = txtScanTrailingHover(restFastPaint, highContrastColors.accentFillDefault)
+  if (
+    !restScan.valid || restScan.sawHoverQuad || restScan.drawPathCount == 0u32 ||
+      restScan.firstPathColor != highContrastColors.textSecondary
+  ) {
+    return 94i32
+  }
+
+  val passwordBounds = flInpSmokeA11yRect(fastRuntime, A11yRole.PasswordInput, b"Secret")
+  if (passwordBounds.width <= 0.0f32) { return 95i32 }
+  val revealX = passwordBounds.x + passwordBounds.width - 14.0f32
+  val revealY = passwordBounds.y + passwordBounds.height * 0.5f32
+  val hoverEvent = flInpSmokeEvent(InputEvent.PointerMove(revealX, revealY, 0u32))
+  val awayEvent = flInpSmokeEvent(InputEvent.PointerMove(2.0f32, 2.0f32, 0u32))
+
+  // High Contrast hover while unfocused: invalidates leaf, paints accent hover quad + textOnAccentPrimary icon.
+  val hoverFastPaint = txtStepPasswordThemed(
+    fastRuntime,
+    true,
+    paintSinkMode,
+    hoverEvent,
+    fastPassword,
+    FluentThemeMode.HighContrast,
+    null
+  )
+  val hoverNaivePaint = txtStepPasswordThemed(
+    naiveRuntime,
+    false,
+    paintSinkMode,
+    hoverEvent,
+    naivePassword,
+    FluentThemeMode.HighContrast,
+    null
+  )
+  val hoverFastScan = txtScanTrailingHover(hoverFastPaint, highContrastColors.accentFillDefault)
+  val hoverNaiveScan = txtScanTrailingHover(hoverNaivePaint, highContrastColors.accentFillDefault)
+  if (
+    !hoverFastScan.valid || hoverFastScan.sawRetain || !hoverFastScan.sawHoverQuad ||
+      hoverFastScan.drawPathCount == 0u32 ||
+      hoverFastScan.firstPathColor != highContrastColors.textOnAccentPrimary ||
+      !hoverNaiveScan.valid || !hoverNaiveScan.sawHoverQuad ||
+      hoverNaiveScan.firstPathColor != highContrastColors.textOnAccentPrimary
+  ) {
+    return 96i32
+  }
+
+  // Idle frame while still hovered reuses the unfocused leaf.
+  val idleHoverPaint = txtStepPasswordThemed(
+    fastRuntime,
+    true,
+    paintSinkMode,
+    Bytes(),
+    fastPassword,
+    FluentThemeMode.HighContrast,
+    null
+  )
+  txtDiscardBytes(
+    txtStepPasswordThemed(
+      naiveRuntime,
+      false,
+      paintSinkMode,
+      Bytes(),
+      naivePassword,
+      FluentThemeMode.HighContrast,
+      null
+    )
+  )
+  val idleHoverScan = txtScanTrailingHover(idleHoverPaint, highContrastColors.accentFillDefault)
+  if (!idleHoverScan.valid || !idleHoverScan.sawRetain) { return 97i32 }
+
+  // Changing only accentFillDefault / textOnAccentPrimary while hovered & unfocused must
+  // invalidate cached unfocused leaf via appearanceHash and repaint with the new colors.
+  val customAccent = 0xffcc_00ffu32
+  val customOnAccent = 0x1122_33ffu32
+  val customHighContrast =
+    highContrastColors.copy(accentFillDefault = customAccent, textOnAccentPrimary = customOnAccent)
+  val customFastPaint = txtStepPasswordThemed(
+    fastRuntime,
+    true,
+    paintSinkMode,
+    Bytes(),
+    fastPassword,
+    FluentThemeMode.HighContrast,
+    Some(customHighContrast)
+  )
+  val customNaivePaint = txtStepPasswordThemed(
+    naiveRuntime,
+    false,
+    paintSinkMode,
+    Bytes(),
+    naivePassword,
+    FluentThemeMode.HighContrast,
+    Some(customHighContrast)
+  )
+  val customFastScan = txtScanTrailingHover(customFastPaint, customAccent)
+  val customNaiveScan = txtScanTrailingHover(customNaivePaint, customAccent)
+  if (
+    !customFastScan.valid || customFastScan.sawRetain || !customFastScan.sawHoverQuad ||
+      customFastScan.drawPathCount == 0u32 || customFastScan.firstPathColor != customOnAccent ||
+      !customNaiveScan.valid || !customNaiveScan.sawHoverQuad ||
+      customNaiveScan.firstPathColor != customOnAccent
+  ) {
+    return 98i32
+  }
+
+  // Moving pointer away invalidates the leaf, drops the hover quad, and restores textSecondary.
+  val unhoverFastPaint = txtStepPasswordThemed(
+    fastRuntime,
+    true,
+    paintSinkMode,
+    awayEvent,
+    fastPassword,
+    FluentThemeMode.HighContrast,
+    null
+  )
+  val unhoverScan = txtScanTrailingHover(unhoverFastPaint, highContrastColors.accentFillDefault)
+  if (
+    !unhoverScan.valid || unhoverScan.sawRetain || unhoverScan.sawHoverQuad ||
+      unhoverScan.drawPathCount == 0u32 ||
+      unhoverScan.firstPathColor != highContrastColors.textSecondary
+  ) {
+    return 99i32
+  }
+
+  // Light mode hover elevates icon from textSecondary to textPrimary over subtleFillSecondary.
+  val lightColors = fluentColorsLight(deriveAccentPalette(0x0078_d4ffu32))
+  var lightRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var lightPassword = "sec"
+  val lightRestPaint = txtStepPasswordThemed(
+    lightRuntime,
+    true,
+    paintSinkMode,
+    Bytes(),
+    lightPassword,
+    FluentThemeMode.Light,
+    null
+  )
+  val lightRestScan = txtScanTrailingHover(lightRestPaint, lightColors.subtleFillSecondary)
+  if (
+    !lightRestScan.valid || lightRestScan.sawHoverQuad || lightRestScan.drawPathCount == 0u32 ||
+      lightRestScan.firstPathColor != lightColors.textSecondary
+  ) {
+    return 100i32
+  }
+  val lightBounds = flInpSmokeA11yRect(lightRuntime, A11yRole.PasswordInput, b"Secret")
+  if (lightBounds.width <= 0.0f32) { return 101i32 }
+  val lightHoverEvent = flInpSmokeEvent(
+    InputEvent.PointerMove(
+      lightBounds.x + lightBounds.width - 14.0f32,
+      lightBounds.y + lightBounds.height * 0.5f32,
+      0u32
+    )
+  )
+  val lightHoverPaint = txtStepPasswordThemed(
+    lightRuntime,
+    true,
+    paintSinkMode,
+    lightHoverEvent,
+    lightPassword,
+    FluentThemeMode.Light,
+    null
+  )
+  val lightHoverScan = txtScanTrailingHover(lightHoverPaint, lightColors.subtleFillSecondary)
+  if (
+    !lightHoverScan.valid || lightHoverScan.sawRetain || !lightHoverScan.sawHoverQuad ||
+      lightHoverScan.drawPathCount == 0u32 ||
+      lightHoverScan.firstPathColor != lightColors.textPrimary
+  ) {
+    return 102i32
+  }
+
+  // GPU scene fast/naive parity for High Contrast hover invalidation.
+  val gpuMode = RenderMode.GpuScene.discriminant
+  var fastGpuRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.HighContrast)
+  var naiveGpuRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.HighContrast)
+  var fastGpuPassword = "sec"
+  var naiveGpuPassword = "sec"
+  txtDiscardBytes(
+    txtStepPasswordThemed(
+      fastGpuRuntime,
+      true,
+      gpuMode,
+      Bytes(),
+      fastGpuPassword,
+      FluentThemeMode.HighContrast,
+      null
+    )
+  )
+  txtDiscardBytes(
+    txtStepPasswordThemed(
+      naiveGpuRuntime,
+      false,
+      gpuMode,
+      Bytes(),
+      naiveGpuPassword,
+      FluentThemeMode.HighContrast,
+      null
+    )
+  )
+  if (!flInpSmokeSame(fastGpuRuntime, naiveGpuRuntime)) { return 103i32 }
+  val restScene = fastGpuRuntime.prevScene.share()
+  txtDiscardBytes(
+    txtStepPasswordThemed(
+      fastGpuRuntime,
+      true,
+      gpuMode,
+      hoverEvent,
+      fastGpuPassword,
+      FluentThemeMode.HighContrast,
+      null
+    )
+  )
+  txtDiscardBytes(
+    txtStepPasswordThemed(
+      naiveGpuRuntime,
+      false,
+      gpuMode,
+      hoverEvent,
+      naiveGpuPassword,
+      FluentThemeMode.HighContrast,
+      null
+    )
+  )
+  if (
+    !flInpSmokeSame(fastGpuRuntime, naiveGpuRuntime) ||
+      scenesPrimitivesEq(restScene, fastGpuRuntime.prevScene)
+  ) {
+    return 104i32
+  }
+  1i32
+}
+
+private fun txtCheckTrailingIcons(): I32 {
+  val passwordResult = txtCheckPasswordTrailingIcons()
+  if (passwordResult != 1i32) { return passwordResult }
+  val textBoxResult = txtCheckTextBoxTrailingIcons()
+  if (textBoxResult != 1i32) { return textBoxResult }
+  txtCheckTrailingButtonHighContrastHover()
+}
+
+private data TxtNumberModel(val number: F32, val degenerate: F32)
+
+/// NumberBox under test, one with a degenerate 5..5 range and a button to move focus to.
+private fun txtNumberStep(runtime: &mut UiRuntime, model: &mut TxtNumberModel, events: &Bytes) {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var number = model.number
+  var degenerate = model.degenerate
+  val _ = uiStepFast(
+    runtime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "nb_reg", gap = 8.0f32, pad = 12.0f32)) {
+        txtDiscardBool(fluentNumberBox("num", number, -10.0f32, 10.0f32, 2.0f32, true))
+        txtDiscardBool(fluentNumberBox("deg", degenerate, 5.0f32, 5.0f32, 1.0f32, true))
+        txtDiscardBool(flInpSmokeButton(this, "blur_btn", "Outside", 80.0f32))
+      }
+    }
+  }
+  model = TxtNumberModel(number, degenerate)
+}
+
+/// Whether the field under test exposes exactly `expected` as its accessibility value.
+private fun txtNumberShows(runtime: &UiRuntime, expected: &Bytes): Bool {
+  var matches = false
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == A11yRole.TextInput && node.label.utf8 == b"num") {
+      matches = node.value.utf8 == expected
+    }
+  }
+  matches
+}
+
+/// Spin-up button of the first NumberBox.
+private fun txtFirstSpinUpRect(runtime: &UiRuntime): Rect {
+  var bounds = rectZero()
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == A11yRole.Button && node.label.utf8 == b"+" && bounds.width <= 0.0f32) {
+      bounds = rectFromBits(node.boundsBits)
+    }
+  }
+  bounds
+}
+
+private fun txtCheckNumberTyping(
+  runtime: &mut UiRuntime,
+  model: &mut TxtNumberModel,
+  field: Rect
+): I32 {
+  // Focus field past end of "6", Backspace -> empty "" preserved across idle frame (not reset to "6")
+  val clickX = field.x + field.width - 10.0f32
+  val clickY = field.y + 10.0f32
+  txtNumberStep(runtime, model, flInpSmokePress(clickX, clickY))
+  var clearEvent = flInpSmokeRelease(clickX, clickY)
+  encodeInputEvent(clearEvent, InputEvent.KeyDown(KEY_BACKSPACE, 0u32, 0u32))
+  txtNumberStep(runtime, model, clearEvent)
+  txtNumberStep(runtime, model, Bytes())
+  if (!txtNumberShows(runtime, b"") || (model.number - 6.0f32).abs() > 0.001f32) { return 33i32 }
+
+  // Type "-" on Frame A, idle Frame B (must preserve "-"), then "3.5" on Frame C -> -3.5
+  txtNumberStep(runtime, model, flInpSmokeEvent(InputEvent.TextInput(b"-")))
+  txtNumberStep(runtime, model, Bytes())
+  if (!txtNumberShows(runtime, b"-")) { return 34i32 }
+  txtNumberStep(runtime, model, flInpSmokeEvent(InputEvent.TextInput(b"3.5")))
+  if ((model.number + 3.5f32).abs() > 0.001f32) { return 35i32 }
+  1i32
+}
+
+// Regression MUST_FIX-2 & NIT-5: NumberBox intermediate typing ("", "-", "-3.5"), invalid input
+// recovery on blur, zero-lag spin click, and degenerate range guard (5..5).
+private fun txtCheckNumberBoxEditing(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var model = TxtNumberModel(4.0f32, 8.0f32)
+  txtNumberStep(runtime, model, Bytes())
+  if ((model.degenerate - 5.0f32).abs() > 0.001f32) { return 30i32 }
+  val fieldBounds = flInpSmokeA11yRect(runtime, A11yRole.TextInput, b"num")
+  val upBounds = txtFirstSpinUpRect(runtime)
+  val blurBounds = flInpSmokeA11yRect(runtime, A11yRole.Button, b"Outside")
+  if (fieldBounds.width <= 0.0f32 || upBounds.width <= 0.0f32 || blurBounds.width <= 0.0f32) {
+    return 31i32
+  }
+
+  // Click '+' spin button -> value updates 4 -> 6 AND field A11y reflects "6" on the exact click frame (NIT-5)
+  txtNumberStep(runtime, model, flInpSmokePress(upBounds.x + 8.0f32, upBounds.y + 8.0f32))
+  txtNumberStep(runtime, model, flInpSmokeRelease(upBounds.x + 8.0f32, upBounds.y + 8.0f32))
+  if ((model.number - 6.0f32).abs() > 0.001f32 || !txtNumberShows(runtime, b"6")) { return 32i32 }
+
+  val typing = txtCheckNumberTyping(runtime, model, fieldBounds)
+  if (typing != 1i32) { return typing }
+
+  // Append invalid "x" -> blur to "Outside" button -> recovers formatted "-3.5"
+  txtNumberStep(runtime, model, flInpSmokeEvent(InputEvent.TextInput(b"x")))
+  txtNumberStep(runtime, model, flInpSmokePress(blurBounds.x + 10.0f32, blurBounds.y + 10.0f32))
+  if (!txtNumberShows(
+    runtime,
+    b"-3.5"
+  ) || (model.number + 3.5f32).abs() > 0.001f32) { return 36i32 }
+
+  1i32
+}
+
+// Regression MUST_FIX-6, NIT-4, & NIT-6: RenderMode.PaintSink.discriminant parity & psIsBalanced,
+// PlaceTextField invalidation on readOnly toggle and same-length masked password change,
+// plus persisted password reveal reset on disable.
+private fun txtCheckPaintSink(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+
+  var fastRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var fastText = "hello"
+  var naiveText = "hello"
+  var fastPassword = "abc"
+  var naivePassword = "abc"
+  val firstFrame = uiStepFast(
+    fastRuntime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "ps_reg", gap = 8.0f32, pad = 12.0f32)) {
+        txtDiscardBool(fluentTextBox("tb", fastText, "Txt", true, false))
+        txtDiscardBool(fluentPasswordBox("pw", fastPassword, "Pwd", true, true))
+      }
+    }
+  }
+  txtDiscardStep(
+    uiStepNaive(
+      naiveRuntime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "ps_reg", gap = 8.0f32, pad = 12.0f32)) {
+          txtDiscardBool(fluentTextBox("tb", naiveText, "Txt", true, false))
+          txtDiscardBool(fluentPasswordBox("pw", naivePassword, "Pwd", true, true))
+        }
+      }
+    }
+  )
+  val firstScan = txtScanPaintStream(fastPaint, b"abc")
+  if (
+    !firstFrame.isBoundary || !psIsBalanced(fastRuntime.prevPaintSink) || !firstScan.valid ||
+      !firstScan.sawTextField || firstScan.sawReadOnlyTextField || !firstScan.sawPasswordFlag ||
+      !firstScan.sawTargetBytes
+  ) {
+    return 50i32
+  }
+
+  // Idle frame in PaintSink mode -> RetainNode + memoHits > 0 + balanced
+  val secondFrame = uiStepFast(
+    fastRuntime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "ps_reg", gap = 8.0f32, pad = 12.0f32)) {
+        txtDiscardBool(fluentTextBox("tb", fastText, "Txt", true, false))
+        txtDiscardBool(fluentPasswordBox("pw", fastPassword, "Pwd", true, true))
+      }
+    }
+  }
+  val secondScan = txtScanPaintStream(fastPaint, b"")
+  if (
+    secondFrame.isBoundary || secondFrame.memoHits == 0u32 ||
+      !psIsBalanced(fastRuntime.prevPaintSink) || !secondScan.valid || !secondScan.sawRetain
+  ) {
+    return 51i32
+  }
+
+  // Toggle readOnly (false -> true) & programmatically change masked password with SAME length ("abc" -> "xyz")
+  fastPassword = "xyz"
+  naivePassword = "xyz"
+  txtDiscardStep(
+    uiStepFast(
+      fastRuntime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "ps_reg", gap = 8.0f32, pad = 12.0f32)) {
+          txtDiscardBool(fluentTextBox("tb", fastText, "Txt", true, true))
+          txtDiscardBool(fluentPasswordBox("pw", fastPassword, "Pwd", true, true))
+        }
+      }
+    }
+  )
+  txtDiscardStep(
+    uiStepNaive(
+      naiveRuntime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "ps_reg", gap = 8.0f32, pad = 12.0f32)) {
+          txtDiscardBool(fluentTextBox("tb", naiveText, "Txt", true, true))
+          txtDiscardBool(fluentPasswordBox("pw", naivePassword, "Pwd", true, true))
+        }
+      }
+    }
+  )
+  val thirdFastScan = txtScanPaintStream(fastPaint, b"xyz")
+  val thirdNaiveScan = txtScanPaintStream(naivePaint, b"xyz")
+  if (
+    !psIsBalanced(fastRuntime.prevPaintSink) || !thirdFastScan.valid ||
+      !thirdFastScan.sawTextField || !thirdFastScan.sawReadOnlyTextField ||
+      !thirdFastScan.sawTargetBytes || !thirdNaiveScan.sawReadOnlyTextField ||
+      !thirdNaiveScan.sawTargetBytes
+  ) {
+    return 52i32
+  }
+
+  // NIT-4: Reveal password, disable PasswordBox, re-enable -> reveal stays reset (PASSWORD flag restored)
+  var passwordBounds = rectZero()
+  for (i in 0u64 until fastRuntime.prevA11y.nodes.len) {
+    val node = fastRuntime.prevA11y.nodes[i].share()
+    if (node.role == A11yRole.PasswordInput) { passwordBounds = rectFromBits(node.boundsBits) }
+  }
+  if (passwordBounds.width <= 0.0f32) { return 53i32 }
+  val revealX = passwordBounds.x + passwordBounds.width - 14.0f32
+  val revealY = passwordBounds.y + passwordBounds.height * 0.5f32
+  var revealEvent = Bytes()
+  encodeInputEvent(revealEvent, InputEvent.PointerMove(revealX, revealY, 0u32))
+  encodeInputEvent(
+    revealEvent,
+    InputEvent.PointerDown(revealX, revealY, PointerButton.Primary, 1u32, 0u32)
+  )
+  txtDiscardStep(
+    uiStepFast(
+      fastRuntime,
+      revealEvent,
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "ps_reg", gap = 8.0f32, pad = 12.0f32)) {
+          txtDiscardBool(fluentTextBox("tb", fastText, "Txt", true, true))
+          txtDiscardBool(fluentPasswordBox("pw", fastPassword, "Pwd", true, true))
+        }
+      }
+    }
+  )
+  val fourthScan = txtScanPaintStream(fastPaint, b"xyz")
+  if (!fourthScan.valid || fourthScan.sawPasswordFlag) { return 54i32 }
+
+  // Disable then re-enable -> reveal slot was persisted as false, so PASSWORD flag is back!
+  var releaseEvent = Bytes()
+  encodeInputEvent(
+    releaseEvent,
+    InputEvent.PointerUp(revealX, revealY, PointerButton.Primary, 0u32)
+  )
+  txtDiscardStep(
+    uiStepFast(
+      fastRuntime,
+      releaseEvent,
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "ps_reg", gap = 8.0f32, pad = 12.0f32)) {
+          txtDiscardBool(fluentTextBox("tb", fastText, "Txt", true, true))
+          txtDiscardBool(fluentPasswordBox("pw", fastPassword, "Pwd", true, false))
+        }
+      }
+    }
+  )
+  txtDiscardStep(
+    uiStepFast(
+      fastRuntime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "ps_reg", gap = 8.0f32, pad = 12.0f32)) {
+          txtDiscardBool(fluentTextBox("tb", fastText, "Txt", true, true))
+          txtDiscardBool(fluentPasswordBox("pw", fastPassword, "Pwd", true, true))
+        }
+      }
+    }
+  )
+  val sixthScan = txtScanPaintStream(fastPaint, b"xyz")
+  if (!psIsBalanced(fastRuntime.prevPaintSink) || !sixthScan.valid || !sixthScan.sawPasswordFlag) {
+    return 55i32
+  }
+
+  1i32
+}

@@ -1,0 +1,151 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import cuju.icons.fluent.*
+
+// Chrome shared by the overlays: anchor sanitizing, popup placement, animated surface, subtle action buttons.
+
+internal const OV_MAX_COORD: F32 = FLUENT_MAX_COORD
+
+internal fun ovFiniteClamp(value: F32, fallback: F32, low: F32, high: F32): F32 =
+  fluentFiniteClamp(value, fallback, low, high)
+
+internal fun ovSanitizeAnchor(bounds: Rect): Rect = fluentSanitizeRect(bounds)
+
+internal fun ovResolvePrevRect(ui: &Ui, nodeId: U64, fallback: Rect): Rect =
+  fluentResolvePrevRect(ui, nodeId, fallback)
+
+internal fun ovScaleAlpha(rgba8: U32, factor: F32): U32 = fluentScaleAlpha(rgba8, factor)
+
+internal fun ovPaintAnimatedSurfaceChrome(
+  ui: &mut Ui,
+  bounds: Rect,
+  backgroundRgba8: U32,
+  borderRgba8: U32,
+  borderWidth: F32,
+  radius: F32,
+  elevation: FluentElevation,
+  isDark: Bool,
+  highContrast: Bool,
+  alphaFactor: F32
+): U32 {
+  val safeRadius = f32Max(0.0f32, radius)
+  val shadow = fluentShadowRecipe(elevation, isDark, highContrast)
+  if (shadow.blurRadius > 0.0f32 && shadow.colorRgba8 != 0u32) {
+    ui.paintShadow(
+      bounds,
+      safeRadius,
+      shadow.blurRadius * 0.5f32,
+      ovScaleAlpha(shadow.colorRgba8, alphaFactor),
+      0.0f32,
+      shadow.offsetY
+    )
+  }
+  ui.paintQuad(
+    bounds,
+    ovScaleAlpha(backgroundRgba8, alphaFactor),
+    ovScaleAlpha(borderRgba8, alphaFactor),
+    borderWidth,
+    safeRadius
+  )
+}
+
+internal fun ovIndexedId(prefix: &String, suffix: &String, index: U32): String =
+  flIndexedId(prefix, suffix, index)
+
+internal fun ovComputeRect(
+  ui: &Ui,
+  anchorBounds: Rect,
+  overlayWidth: F32,
+  overlayHeight: F32,
+  preferredSide: OverlaySide
+): Rect = fluentComputePopupRect(ui, anchorBounds, overlayWidth, overlayHeight, preferredSide)
+
+internal fun ovSubtleFill(
+  colors: &FluentColors,
+  state: InteractionState,
+  active: Bool,
+  highContrast: Bool
+): U32 = fluentSubtleFill(colors, state, active, highContrast, focusFill = true)
+
+internal fun ovSubtleFg(
+  colors: &FluentColors,
+  state: InteractionState,
+  active: Bool,
+  highContrast: Bool
+): U32 = fluentSubtleFg(colors, state, active, highContrast, focusFill = true)
+
+/// Subtle button fill for `state`; paints nothing while transparent.
+internal fun ovPaintSubtleFill(
+  ui: &mut Ui,
+  bounds: Rect,
+  state: InteractionState,
+  active: Bool,
+  theme: &FluentTheme
+) {
+  fluentPaintSubtleFill(ui, bounds, state, active, theme, focusFill = true)
+}
+
+/// Subtle icon-only button face for an already resolved click target.
+internal fun ovPaintIconButton(
+  ui: &mut Ui,
+  clickable: HeadlessClickableOut,
+  bounds: Rect,
+  icon: &FluentSystemIcon,
+  iconBounds: Rect,
+  active: Bool,
+  theme: &FluentTheme
+) {
+  ovPaintSubtleFill(ui, bounds, clickable.state, active, theme)
+  fluentSystemIconPaintAt(
+    ui,
+    icon,
+    iconBounds,
+    ovSubtleFg(theme.colors, clickable.state, active, theme.highContrast)
+  )
+  if (ui.isFocusVisible(clickable.nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+/// Keeps a press inside the overlay from reaching the content below it.
+internal fun ovCapturePress(ui: &mut Ui, bounds: Rect) {
+  fluentPopupCapturePress(ui, bounds)
+}
+
+/// Captures presses inside the popup and closes its node scope.
+internal fun ovCloseSurface(ui: &mut Ui, scope: FluentNodeScope, bounds: Rect) {
+  fluentPopupCapturePress(ui, bounds)
+  fluentLeaveNodeScope(ui, scope)
+  ui.markFullRebuild()
+}
+
+/// Advances the `(generation << 1) | isOpen` slot read as `packed`. Every opening gets a new generation,
+/// which restarts enter animations keyed by it.
+internal fun ovTrackOpenGeneration(ui: &mut Ui, slot: U64, packed: I32, isOpen: Bool): U32 =
+  fluentTrackOpenGeneration(ui, slot, packed, isOpen)
+
+internal fun ovPaintActionButton(
+  ui: &mut Ui,
+  key: String,
+  bounds: Rect,
+  label: &String,
+  accent: Bool,
+  theme: &FluentTheme,
+  disabled: Bool = false
+): Bool {
+  val clickable = ui.headlessClickable(key, bounds, disabled, A11yRole.Button, label.share())
+  val kind = if (accent) { FluentButtonKind.Accent } else { FluentButtonKind.Standard }
+  fluentPaintButtonFace(
+    ui,
+    bounds,
+    label,
+    kind,
+    clickable.state,
+    ui.isFocusVisible(clickable.nodeId),
+    theme
+  )
+  clickable.clicked
+}

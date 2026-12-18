@@ -1,0 +1,21 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+
+private const EFFECT_STATUS_SIZE: F32 = 14.0f32
+
+/// The last result of a card, wrapped to `width`, as paths and errors come from the system; a
+/// failure is drawn in red.
+internal fun daEffectStatus(ui: &mut Ui, id: String, status: &String, failed: Bool, width: F32) {
+  val colors = ui.readFluentColors()
+  val color = if (failed) { colors.systemCritical } else { colors.textPrimary }
+  val lines = textDocWrapLine(status.utf8, width, ui.scaledFontSize(EFFECT_STATUS_SIZE))
+  ui.column(Style(id = "${id}.lines", width = width)) {
+    for (i in 0u64 until lines.len) {
+      val line = String.fromUtf8(sliceBytes(status.utf8, lines[i])) ?: ""
+      text(line, EFFECT_STATUS_SIZE, color, id = "${id}.${i}")
+    }
+  }
+}

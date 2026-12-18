@@ -1,0 +1,224 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Keyed TabView strip painting: overflow buttons, resting tabs, the dragged tab and the tear-out ghost.
+
+private const KTV_DRAG_OPACITY: F32 = 0.80f32
+private const KTV_TEAR_OUT_OPACITY: F32 = 0.55f32
+
+private fun ktvSettledState(state: InteractionState, enabled: Bool): InteractionState =
+  if (!enabled) {
+    InteractionState.Disabled
+  } else if (state == InteractionState.Disabled) {
+    InteractionState.Idle
+  } else {
+    state
+  }
+
+private fun ktvPushScrollButtonA11y(
+  ui: &mut Ui,
+  nodeId: U64,
+  bounds: Rect,
+  label: String,
+  enabled: Bool
+) {
+  var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (!enabled) { flags = flags | A11Y_FLAG_DISABLED }
+  ui.pushA11yNode(nodeId, A11yRole.Button, flags, bounds, label, "")
+}
+
+/// Overflow buttons in the state that matches the settled scroll offset.
+internal fun ktvPaintScrollButtons(
+  ui: &mut Ui,
+  layout: KtvLayout,
+  buttons: KtvScrollButtons,
+  scrollX: F32,
+  colors: &FluentColors
+) {
+  val canBack = scrollX > 0.5f32
+  val canForward = scrollX < layout.maxScroll - 0.5f32
+  val back = buttons.back
+  val forward = buttons.forward
+  ktvPushScrollButtonA11y(ui, back.nodeId, layout.backBounds, "Scroll Tabs Back", canBack)
+  ktvPushScrollButtonA11y(
+    ui,
+    forward.nodeId,
+    layout.forwardBounds,
+    "Scroll Tabs Forward",
+    canForward
+  )
+  val rtl = ui.isRtl()
+  ktvPaintActionButton(
+    ui,
+    colors,
+    layout.backBounds,
+    if (rtl) { fluentIconChevronRight12Regular() } else { fluentIconChevronLeft12Regular() },
+    12.0f32,
+    ktvSettledState(back.state, canBack),
+    back.nodeId,
+    canBack
+  )
+  ktvPaintActionButton(
+    ui,
+    colors,
+    layout.forwardBounds,
+    if (rtl) { fluentIconChevronLeft12Regular() } else { fluentIconChevronRight12Regular() },
+    12.0f32,
+    ktvSettledState(forward.state, canForward),
+    forward.nodeId,
+    canForward
+  )
+}
+
+private fun ktvShiftX(ui: &Ui, bounds: Rect, dx: F32): Rect =
+  fluentSnapRect(ui, Rect(bounds.x + dx, bounds.y, bounds.width, bounds.height))
+
+/// Tab index whose slot in the strip stays empty because the tab is being dragged, or -1.
+private fun ktvHiddenIdx(strip: &KtvStrip, state: &KtvState): I32 =
+  if (state.dragging && (state.tearingOut || strip.canReorder)) { state.dragFromIndex } else { -1i32 }
+
+/// 1px line after tab `index` unless it or its neighbour is selected, hovered or dragged away.
+private fun ktvPaintSeparator(
+  ui: &mut Ui,
+  metadataList: &Buf<KtvTabMeta>,
+  index: U32,
+  drawBounds: Rect,
+  selectedIndex: I32,
+  hiddenIndex: I32,
+  colors: &FluentColors
+) {
+  val next = index +% 1u32
+  if (next.toU64() >= metadataList.len) { return }
+  val nextIndex = next.truncI32()
+  if (selectedIndex == index.truncI32() || nextIndex == selectedIndex || nextIndex == hiddenIndex) {
+    return
+  }
+  if (
+    metadataList[index.toU64()].tabState == InteractionState.Hovered ||
+      metadataList[next.toU64()].tabState == InteractionState.Hovered
+  ) {
+    return
+  }
+  val x = if (ui.isRtl()) { drawBounds.x } else { drawBounds.x + drawBounds.width - 1.0f32 }
+  val bounds = fluentSnapRect(ui, Rect(x, drawBounds.y + 7.0f32, 1.0f32, 18.0f32))
+  val _ = ui.paintQuad(bounds, colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32)
+}
+
+/// Tabs in their slots; while reordering, siblings shift to open the drop slot.
+private fun ktvPaintRestingTabs(
+  ui: &mut Ui,
+  strip: &KtvStrip,
+  items: &Buf<FluentKeyedTabItem>,
+  metadataList: &Buf<KtvTabMeta>,
+  state: &KtvState,
+  selectedIndex: I32,
+  theme: &FluentTheme
+) {
+  val viewport = strip.layout.viewportBounds
+  val hiddenIndex = ktvHiddenIdx(strip, state)
+  val reordering = state.dragging && !state.tearingOut && strip.canReorder
+  for (i in 0u32 until strip.layout.count) {
+    val index = i.truncI32()
+    if (index != hiddenIndex) {
+      val metadata = metadataList[i.toU64()]
+      val shiftX = if (reordering) {
+        ktvVisualShift(
+          index,
+          state.dragFromIndex,
+          state.dropIndex,
+          strip.layout.tabWidth,
+          ui.isRtl()
+        )
+      } else {
+        0.0f32
+      }
+      val drawBounds = ktvShiftX(ui, metadata.baseBounds, shiftX)
+      val closeBounds = ktvShiftX(ui, metadata.closeBounds, shiftX)
+      if (
+        drawBounds.x + drawBounds.width > viewport.x && drawBounds.x < viewport.x + viewport.width
+      ) {
+        val face =
+          ktvTabFace(metadata, drawBounds, closeBounds, selectedIndex == index, 1.0f32, false)
+        ktvPaintTab(ui, items[i.toU64()], face, strip.fontSize, theme)
+        ktvPaintSeparator(ui, metadataList, i, drawBounds, selectedIndex, hiddenIndex, theme.colors)
+      }
+    }
+  }
+}
+
+/// Clipped tabs with the reordered tab translucent on top, following the pointer.
+internal fun ktvPaintTabs(
+  ui: &mut Ui,
+  strip: &KtvStrip,
+  items: &Buf<FluentKeyedTabItem>,
+  metadataList: &Buf<KtvTabMeta>,
+  state: &KtvState,
+  selectedIndex: I32,
+  theme: &FluentTheme
+) {
+  val clip = fluentPushClip(ui, strip.layout.viewportBounds, 0.0f32)
+  ktvPaintRestingTabs(ui, strip, items, metadataList, state, selectedIndex, theme)
+  if (state.dragging && !state.tearingOut && strip.canReorder && state.dragFromIndex >= 0i32) {
+    val dragIndex = state.dragFromIndex.truncU32().toU64()
+    if (dragIndex < items.len && dragIndex < metadataList.len) {
+      val metadata = metadataList[dragIndex]
+      val dx = ui.pointerX() - state.pressX
+      val face = ktvTabFace(
+        metadata,
+        ktvShiftX(ui, metadata.baseBounds, dx),
+        ktvShiftX(ui, metadata.closeBounds, dx),
+        selectedIndex == state.dragFromIndex,
+        KTV_DRAG_OPACITY,
+        false
+      )
+      ktvPaintTab(ui, items[dragIndex], face, strip.fontSize, theme)
+    }
+  }
+  fluentPopClip(ui, clip)
+}
+
+private fun ktvShiftXY(ui: &Ui, bounds: Rect, dx: F32, dy: F32): Rect =
+  fluentSnapRect(ui, Rect(bounds.x + dx, bounds.y + dy, bounds.width, bounds.height))
+
+/// Floating copy of the torn-out tab in the overlay layer above sibling panels.
+internal fun ktvPaintTearGhost(
+  ui: &mut Ui,
+  strip: &KtvStrip,
+  items: &Buf<FluentKeyedTabItem>,
+  metadataList: &Buf<KtvTabMeta>,
+  state: &KtvState,
+  selectedIndex: I32,
+  theme: &FluentTheme
+) {
+  if (!state.dragging || !state.tearingOut || state.dragFromIndex < 0i32) { return }
+  val dragIndex = state.dragFromIndex.truncU32().toU64()
+  if (dragIndex >= items.len || dragIndex >= metadataList.len) { return }
+  val metadata = metadataList[dragIndex]
+  val stripAnchor = ui.prevNodeBounds(ui.childId(strip.id)) ?: strip.layout.stripBounds
+  val deltaX = (stripAnchor.x - strip.layout.stripBounds.x) + (ui.pointerX() - state.pressX)
+  val deltaY = (stripAnchor.y - strip.layout.stripBounds.y) + (ui.pointerY() - state.pressY)
+  val bounds = ktvShiftXY(ui, metadata.baseBounds, deltaX, deltaY)
+  val closeBounds = ktvShiftXY(ui, metadata.closeBounds, deltaX, deltaY)
+  val isSelected = selectedIndex == state.dragFromIndex
+  val face = ktvTabFace(metadata, bounds, closeBounds, isSelected, KTV_TEAR_OUT_OPACITY, true)
+  val ghostId = "${strip.id}.tear_ghost"
+  val nodeId = ui.childId(ghostId)
+  ui.beginOverlay()
+  val opened = ui.beginPaintNode(nodeId, bounds, fluentTestIdBytes(ghostId, ""))
+  ktvPaintTab(ui, items[dragIndex], face, strip.fontSize, theme)
+  if (opened) { ui.endPaintNode() }
+  ui.markFullRebuild()
+  val _ = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Popup,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    widgetIdMixU64(f32ToBits(bounds.x).toU64(), f32ToBits(bounds.y).toU64()),
+    bounds,
+    NODE_NONE
+  )
+  ui.endOverlay()
+}

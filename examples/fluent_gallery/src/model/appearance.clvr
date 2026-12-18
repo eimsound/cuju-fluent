@@ -1,0 +1,209 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Accent presets and the theme configuration derived from state.
+
+internal const GALLERY_CONTENT_MAX_WIDTH: F32 = 1040.0f32
+
+// Accent presets (0xRRGGBBAA)
+@derive(Eq, Show)
+enum GalleryAccent: U32 {
+  Blue = 0,
+  Emerald = 1,
+  Crimson = 2,
+  Violet = 3,
+  Orange = 4,
+  System = 5
+}
+
+/// Whether the gallery animates.
+@derive(Eq, Show)
+enum GalleryMotion: U32 {
+  System = 0,
+  Always = 1,
+  Reduced = 2
+}
+
+const ACCENT_RGBA_BLUE: U32 = 0x0078_d4ffu32
+
+const ACCENT_RGBA_EMERALD: U32 = 0x107c_10ffu32
+
+const ACCENT_RGBA_CRIMSON: U32 = 0xc42b_1cffu32
+
+const ACCENT_RGBA_VIOLET: U32 = 0x8764_b8ffu32
+
+const ACCENT_RGBA_ORANGE: U32 = 0xca50_10ffu32
+
+const GALLERY_ACCENT_COUNT: U32 = 6u32
+
+/// Canonical display order for accent options across Settings and Themes: System first, then presets.
+fun galleryAccentAt(index: U32): GalleryAccent =
+  if (index == 0u32) {
+    GalleryAccent.System
+  } else if (index == 1u32) {
+    GalleryAccent.Blue
+  } else if (index == 2u32) {
+    GalleryAccent.Emerald
+  } else if (index == 3u32) {
+    GalleryAccent.Crimson
+  } else if (index == 4u32) {
+    GalleryAccent.Violet
+  } else {
+    GalleryAccent.Orange
+  }
+
+/// Stable lowercase identifier for an accent option (used in widget IDs and test IDs).
+fun galleryAccentKey(accent: GalleryAccent): String =
+  when (accent) {
+    GalleryAccent.System -> "system"
+    GalleryAccent.Blue -> "blue"
+    GalleryAccent.Emerald -> "emerald"
+    GalleryAccent.Crimson -> "crimson"
+    GalleryAccent.Violet -> "violet"
+    GalleryAccent.Orange -> "orange"
+  }
+
+/// The colour of a preset; 0 for the system's accent, which only the theme knows.
+fun galleryAccentRgba8(accent: GalleryAccent): U32 =
+  when (accent) {
+    GalleryAccent.Blue -> ACCENT_RGBA_BLUE
+    GalleryAccent.Emerald -> ACCENT_RGBA_EMERALD
+    GalleryAccent.Crimson -> ACCENT_RGBA_CRIMSON
+    GalleryAccent.Violet -> ACCENT_RGBA_VIOLET
+    GalleryAccent.Orange -> ACCENT_RGBA_ORANGE
+    GalleryAccent.System -> 0u32
+  }
+
+/// Resolved preview RGBA8 for an accent option: presets use their fixed colour, while
+/// `System` resolves to the opaque live host system accent (or the Fluent default when transparent/0).
+fun galleryAccentResolvedRgba8(accent: GalleryAccent, systemAccentRgba8: U32): U32 =
+  when (accent) {
+    GalleryAccent.System ->
+      if (rgbaA(systemAccentRgba8) != 0u8) {
+        withAlphaRgba8(systemAccentRgba8, 255u8)
+      } else {
+        FLUENT_DEFAULT_ACCENT_RGBA8
+      }
+    else -> galleryAccentRgba8(accent)
+  }
+
+fun galleryAccentName(accent: GalleryAccent): String =
+  when (accent) {
+    GalleryAccent.Blue -> "Blue"
+    GalleryAccent.Emerald -> "Emerald"
+    GalleryAccent.Crimson -> "Crimson"
+    GalleryAccent.Violet -> "Violet"
+    GalleryAccent.Orange -> "Orange"
+    GalleryAccent.System -> "System"
+  }
+
+fun galleryThemeConfig(state: &GalleryState): FluentThemeConfig = FluentThemeConfig(
+  mode = state.themeMode,
+  useCustomAccent = state.accent != GalleryAccent.System,
+  customAccentRgba8 = galleryAccentRgba8(state.accent),
+  material = galleryWindowsMaterial(state.windowsState),
+  compactDensity = state.compact
+)
+
+/// Applies the gallery's theme, accent and motion settings to this frame.
+fun galleryApplyAppearance(ui: &mut Ui, state: &GalleryState) {
+  ui.setReducedMotion(
+    when (state.motion) {
+    GalleryMotion.System -> ui.systemReducedMotion()
+    GalleryMotion.Always -> false
+    GalleryMotion.Reduced -> true
+  }
+  )
+  ui.setFluentTheme(galleryThemeConfig(state))
+}
+
+fun gallerySanitizeFontScale(scale: F32): F32 = clampF32(validFontScale(scale), 0.75f32, 1.5f32)
+
+fun gallerySanitizeGlobalScale(scale: F32): F32 = clampF32(validUserScale(scale), 0.75f32, 2.0f32)
+
+fun galleryGlobalScaleFromIndex(index: I32): F32 =
+  if (index <= 0i32) {
+    0.75f32
+  } else if (index == 1i32) {
+    0.9f32
+  } else if (index == 2i32) {
+    1.0f32
+  } else if (index == 3i32) {
+    1.1f32
+  } else if (index == 4i32) {
+    1.25f32
+  } else if (index == 5i32) {
+    1.5f32
+  } else if (index == 6i32) {
+    1.75f32
+  } else {
+    2.0f32
+  }
+
+fun galleryGlobalScaleIndex(scale: F32): I32 {
+  val sanitized = gallerySanitizeGlobalScale(scale)
+  var bestIndex: I32 = 2i32
+  var bestDistance: F32 = (sanitized - 1.0f32).abs()
+  for (i in 0u32 until 8u32) {
+    val index = i.truncI32()
+    val distance = (sanitized - galleryGlobalScaleFromIndex(index)).abs()
+    if (distance < bestDistance) {
+      bestDistance = distance
+      bestIndex = index
+    }
+  }
+  bestIndex
+}
+
+fun galleryStepGlobalScaleUp(current: F32): F32 {
+  val sanitized = gallerySanitizeGlobalScale(current)
+  for (i in 0u32 until 8u32) {
+    val step = galleryGlobalScaleFromIndex(i.truncI32())
+    if (step > sanitized + 0.01f32) { return step }
+  }
+  2.0f32
+}
+
+fun galleryStepGlobalScaleDown(current: F32): F32 {
+  val sanitized = gallerySanitizeGlobalScale(current)
+  var previous = 0.75f32
+  for (i in 0u32 until 8u32) {
+    val step = galleryGlobalScaleFromIndex(i.truncI32())
+    if (step >= sanitized - 0.01f32) { return previous }
+    previous = step
+  }
+  previous
+}
+
+fun galleryFontScaleFromIndex(index: I32): F32 =
+  if (index <= 0i32) {
+    0.85f32
+  } else if (index == 1i32) {
+    0.9f32
+  } else if (index == 2i32) {
+    1.0f32
+  } else if (index == 3i32) {
+    1.1f32
+  } else if (index == 4i32) {
+    1.25f32
+  } else {
+    1.5f32
+  }
+
+fun galleryFontScaleIndex(scale: F32): I32 {
+  val sanitized = gallerySanitizeFontScale(scale)
+  var bestIndex: I32 = 2i32
+  var bestDistance: F32 = (sanitized - 1.0f32).abs()
+  for (i in 0u32 until 6u32) {
+    val index = i.truncI32()
+    val distance = (sanitized - galleryFontScaleFromIndex(index)).abs()
+    if (distance < bestDistance) {
+      bestDistance = distance
+      bestIndex = index
+    }
+  }
+  bestIndex
+}

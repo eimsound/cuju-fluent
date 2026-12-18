@@ -1,0 +1,242 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+
+// Trigger field shared by DatePicker, TimePicker and CalendarDatePicker: optional header above a button.
+
+/// `width` / `height` are the button's size before pixel snapping.
+internal data PkTriggerBox(
+  val total: Rect,
+  val button: Rect,
+  val width: F32,
+  val height: F32
+)
+
+internal fun pkAllocTrigger(
+  ui: &mut Ui,
+  header: &String,
+  width: F32,
+  height: F32,
+  compact: Bool
+): PkTriggerBox {
+  val lineHeight = fluentTypographyStyle(FluentTypeRamp.Body, compact).lineHeight
+  val headerHeight = if (header.len > 0u64) { lineHeight + 4.0f32 } else { 0.0f32 }
+  val total = ui.allocRect(width, headerHeight + height)
+  val button = fluentSnapRect(ui, Rect(total.x, total.y + headerHeight, width, height))
+  PkTriggerBox(total, button, width, height)
+}
+
+/// Trigger button of this frame; `outerNodeId` / `arenaIndex` belong to the node around header and button.
+internal data PkTrigger(
+  val box: PkTriggerBox,
+  val outerNodeId: U64,
+  val arenaIndex: U32,
+  val nodeId: U64,
+  val state: InteractionState,
+  val clicked: Bool,
+  val enabled: Bool,
+  val fontSize: F32
+)
+
+internal fun pkTriggerKey(id: &String): String = "${id}.btn"
+
+internal fun pkPushTrigger(
+  ui: &mut Ui,
+  id: &String,
+  box: PkTriggerBox,
+  label: String,
+  enabled: Bool,
+  compact: Bool
+): PkTrigger {
+  val outerNodeId = ui.childId(id)
+  val arenaIndex = ui.pushArenaNode(
+    outerNodeId,
+    NodeKind.Container,
+    NODE_FLAG_VISIBLE,
+    outerNodeId,
+    0u64,
+    box.total,
+    NODE_NONE
+  )
+  val savedContainerDepth = ui.pushArenaParent(arenaIndex, box.total)
+  val clickResult =
+    ui.headlessClickable(pkTriggerKey(id), box.button, !enabled, A11yRole.Button, label)
+  ui.popArenaParent(savedContainerDepth)
+  PkTrigger(
+    box = box,
+    outerNodeId = outerNodeId,
+    arenaIndex = arenaIndex,
+    nodeId = clickResult.nodeId,
+    state = clickResult.state,
+    clicked = clickResult.clicked,
+    enabled = enabled,
+    fontSize = fluentTypographyStyle(FluentTypeRamp.Body, compact).fontSize
+  )
+}
+
+private fun pkIsOpenToggleKey(ui: &Ui): Bool {
+  if (!ui.input.keyDown || ui.keyConsumed()) { return false }
+  val keyCode = ui.input.keyDownCode
+  val modifiers = ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META | MOD_SHIFT)
+  modifiers == MOD_ALT && (keyCode == KEY_ARROW_DOWN || keyCode == KEY_ARROW_UP)
+}
+
+/// Whether a click, Alt+Up / Alt+Down or assistive technology asks to open or close the flyout.
+internal fun pkTriggerToggled(ui: &mut Ui, trigger: PkTrigger, isOpen: Bool): Bool {
+  val toggleKey = trigger.enabled && ui.isFocused(trigger.nodeId) && pkIsOpenToggleKey(ui)
+  if (toggleKey) { ui.markKeyConsumed() }
+  trigger.enabled &&
+    (trigger.clicked || toggleKey || fluentA11yToggles(ui, trigger.nodeId, isOpen))
+}
+
+private fun pkButtonChromeBg(colors: &FluentColors, state: InteractionState): U32 = when (state) {
+  InteractionState.Disabled -> colors.controlFillDisabled
+  InteractionState.Pressed -> colors.controlFillTertiary
+  InteractionState.Hovered -> colors.controlFillSecondary
+  else -> colors.controlFillDefault
+}
+
+/// Paints a Fluent 2 `ControlElevationBorder` trigger button surface
+/// (Light: `Bottom` elevation stroke; Dark: `Top` specular stroke;
+/// Disabled/Pressed/HighContrast: uniform border without split edge).
+private fun pkPaintTriggerSurface(
+  ui: &mut Ui,
+  buttonBounds: Rect,
+  state: InteractionState,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val background = pkButtonChromeBg(colors, state)
+  val mainStroke = if (theme.highContrast && state == InteractionState.Disabled) {
+    colors.textDisabled
+  } else if (theme.highContrast && state == InteractionState.Hovered) {
+    colors.accentFillDefault
+  } else {
+    colors.controlStrokeDefault
+  }
+  val hasElevation =
+    !theme.highContrast && state != InteractionState.Pressed && state != InteractionState.Disabled
+  val edgeStroke = if (hasElevation) { colors.controlStrokeSecondary } else { 0u32 }
+  val edgeSide = if (!hasElevation) {
+    FluentStrokeEdge.None
+  } else if (theme.isDark) {
+    FluentStrokeEdge.Top
+  } else {
+    FluentStrokeEdge.Bottom
+  }
+  val _ = fluentPaintElevationSurface(
+    ui,
+    buttonBounds,
+    background,
+    mainStroke,
+    edgeStroke,
+    edgeSide,
+    borderWidth,
+    borderWidth,
+    cornerRadiiUniform(FLUENT_RADIUS_CONTROL),
+    true
+  )
+}
+
+private fun pkPaintTriggerHeader(
+  ui: &mut Ui,
+  trigger: PkTrigger,
+  header: &String,
+  colors: &FluentColors
+) {
+  if (header.len == 0u64) { return }
+  val total = trigger.box.total
+  val foreground = if (trigger.enabled) { colors.textPrimary } else { colors.textDisabled }
+  val textWidth = ui.measureText(header, trigger.fontSize).width
+  val x = if (ui.isRtl()) { total.x + total.width - textWidth } else { total.x }
+  ui.paintText(x, total.y, header, trigger.fontSize, foreground, false)
+}
+
+/// Paints header, button surface, `face` and focus ring, and records the field as the next child.
+internal fun pkPaintTrigger(
+  ui: &mut Ui,
+  trigger: PkTrigger,
+  header: &String,
+  testIdBytes: &Bytes,
+  theme: &FluentTheme,
+  face: once(&mut Ui).() -> Unit
+) {
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(trigger.outerNodeId, trigger.box.total, testIdBytes)
+  pkPaintTriggerHeader(ui, trigger, header, theme.colors)
+  pkPaintTriggerSurface(ui, trigger.box.button, trigger.state, theme)
+  face(ui)
+  if (trigger.enabled && ui.isFocusVisible(trigger.nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, trigger.box.button, FLUENT_RADIUS_CONTROL)
+  }
+  if (opened) { ui.endPaintNode() }
+  val span = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  ui.recordChildMeta(trigger.arenaIndex, span)
+}
+
+internal fun pkTriggerTextColor(trigger: PkTrigger, colors: &FluentColors): U32 =
+  if (!trigger.enabled) {
+    colors.textDisabled
+  } else if (trigger.state == InteractionState.Pressed) {
+    colors.textSecondary
+  } else {
+    colors.textPrimary
+  }
+
+internal fun pkTriggerIconColor(trigger: PkTrigger, colors: &FluentColors): U32 =
+  if (!trigger.enabled) {
+    colors.textDisabled
+  } else if (trigger.state == InteractionState.Pressed) {
+    colors.textTertiary
+  } else {
+    colors.textSecondary
+  }
+
+/// 1px line between two segments of the button.
+internal fun pkPaintSegmentDivider(
+  ui: &mut Ui,
+  box: PkTriggerBox,
+  x: F32,
+  colors: &FluentColors
+) {
+  val bounds = Rect(x, box.button.y + 1.0f32, 1.0f32, box.height - 2.0f32)
+  val _ =
+    ui.paintQuad(fluentSnapRect(ui, bounds), colors.controlStrokeDefault, 0u32, 0.0f32, 0.0f32)
+}
+
+/// Republishes the button with its value and expanded state.
+internal fun pkPushTriggerA11y(
+  ui: &mut Ui,
+  trigger: PkTrigger,
+  isOpen: Bool,
+  label: String,
+  value: String
+) {
+  var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (!trigger.enabled) { flags = flags | A11Y_FLAG_DISABLED }
+  if (isOpen) { flags = flags | A11Y_FLAG_EXPANDED }
+  ui.pushA11yNode(trigger.nodeId, A11yRole.Button, flags, trigger.box.button, label, value)
+}
+
+/// Anchor and viewport-space bounds of the flyout opened by a trigger.
+internal data PkFlyoutPlace(val anchor: Rect, val bounds: Rect)
+
+internal fun pkPlaceFlyout(
+  ui: &Ui,
+  trigger: PkTrigger,
+  width: F32,
+  height: F32
+): PkFlyoutPlace {
+  val anchor = pkResolvePrevRect(ui, trigger.nodeId, trigger.box.button)
+  val bounds = pkComputeOverlayRect(ui, anchor, width, height, OverlaySide.Bottom)
+  PkFlyoutPlace(anchor, bounds)
+}
+
+/// Keeps presses on the flyout background from reaching what is below it.
+internal fun pkSwallowFlyoutPress(ui: &mut Ui, screenBounds: Rect) {
+  fluentPopupCapturePress(ui, screenBounds)
+}

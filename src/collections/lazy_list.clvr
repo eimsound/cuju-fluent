@@ -1,0 +1,70 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Fluent styling and `Ui` wrappers for the anchored `LazyList`.
+
+/// Builds a Fluent Design 2 `LazyListStyle` mapped from the active `FluentTheme`,
+/// including optional Fluent layered container chrome and Fluent scrollbar colors.
+fun fluentLazyListStyle(
+  theme: &FluentTheme,
+  gap: F32 = 0.0f32,
+  disabled: Bool = false,
+  bordered: Bool = false,
+  overscanPixels: F32 = 120.0f32,
+  scrollbarMode: ScrollBarMode? = null
+): LazyListStyle {
+  val colors = theme.colors
+  val containerBackground = if (bordered) { colors.layerFillDefault } else { 0u32 }
+  val containerBorder = if (bordered) { colors.cardStrokeDefault } else { 0u32 }
+  val containerBorderWidth = if (bordered) { fluentStrokeWidth(theme.highContrast) } else { 0.0f32 }
+  val containerRadius = if (bordered) { FLUENT_RADIUS_CONTROL } else { 0.0f32 }
+  LazyListStyle(
+    gap = gap,
+    containerBackground = containerBackground,
+    containerBorder = containerBorder,
+    containerBorderWidth = containerBorderWidth,
+    containerRadius = containerRadius,
+    disabled = disabled,
+    overscanPixels = overscanPixels,
+    scrollbar = Some(flScrollbarStyle(theme, scrollbarMode))
+  )
+}
+
+impl Ui {
+  /// Fluent Design 2 styled variable-height anchored `LazyList` delegating to
+  /// `lazyList` with active `FluentTheme` semantic tokens and Fluent scrollbar styling.
+  /// Pass an explicit `style` to override the generated `fluentLazyListStyle`.
+  fun fluentLazyList(
+    &mut this,
+    id: String,
+    itemCount: U32,
+    viewportWidth: F32,
+    viewportHeight: F32,
+    state: &mut LazyListState,
+    gap: F32 = 0.0f32,
+    enabled: Bool = true,
+    bordered: Bool = false,
+    overscanPixels: F32 = 120.0f32,
+    scrollbarMode: ScrollBarMode? = null,
+    style: LazyListStyle? = null,
+    itemBuilder: (&mut Ui).(U32) -> Unit
+  ): LazyListResult {
+    val effectiveStyle = if (style != null) {
+      style
+    } else {
+      val theme = readFluentTheme()
+      fluentLazyListStyle(theme, gap, !enabled, bordered, overscanPixels, scrollbarMode)
+    }
+    lazyList(
+      id,
+      itemCount,
+      viewportWidth,
+      viewportHeight,
+      state,
+      effectiveStyle,
+      itemBuilder
+    )
+  }
+}

@@ -1,0 +1,448 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// ColorPicker hex input: seeds its editor from the color, commits on Enter / blur, reverts on Escape.
+
+internal const PK_HEX_ROW_H: F32 = 28.0f32
+private const PK_HEX_PADDING_X: F32 = 10.0f32
+private const PK_HEX_CARET_WIDTH: F32 = 1.5f32
+
+/// Last frame's focus, alpha mode, color and horizontal scroll, plus whether the text has uncommitted edits.
+private data PkHexState(
+  val hasSynchronized: Bool,
+  val previousFocused: Bool,
+  val previousAlpha: Bool,
+  val dirty: Bool,
+  val lastRgba8: U32,
+  val scrollX: F32
+)
+
+private fun pkReadHexState(
+  ui: &mut Ui,
+  nodeId: U64,
+  isAlphaEnabled: Bool,
+  rgba8: U32
+): PkHexState {
+  val raw = ui.rememberBytesById(widgetIdMixU64(nodeId, FL_SALT_PK_COLOR_HEX), Bytes())
+  if (raw.len < 8u64) {
+    return PkHexState(false, false, isAlphaEnabled, false, rgba8, 0.0f32)
+  }
+  val scrollX = if (raw.len >= 12u64) {
+    val decoded = F32.fromBits(readU32Le(raw, 8u64) ?: 0u32)
+    if (f32IsFinite(decoded) && decoded > 0.0f32) { decoded } else { 0.0f32 }
+  } else {
+    0.0f32
+  }
+  PkHexState(
+    hasSynchronized = (readU8(raw, 0u64) ?: 0u8) != 0u8,
+    previousFocused = (readU8(raw, 1u64) ?: 0u8) != 0u8,
+    previousAlpha = (readU8(raw, 2u64) ?: 0u8) != 0u8,
+    dirty = (readU8(raw, 3u64) ?: 0u8) != 0u8,
+    lastRgba8 = readU32Le(raw, 4u64) ?: rgba8,
+    scrollX = scrollX
+  )
+}
+
+private fun pkSaveHexState(
+  ui: &mut Ui,
+  nodeId: U64,
+  focused: Bool,
+  isAlphaEnabled: Bool,
+  dirty: Bool,
+  rgba8: U32,
+  scrollX: F32
+) {
+  var raw = Bytes.withCapacity(12u64)
+  raw.push(1u8)
+  raw.push(if (focused) { 1u8 } else { 0u8 })
+  raw.push(if (isAlphaEnabled) { 1u8 } else { 0u8 })
+  raw.push(if (dirty) { 1u8 } else { 0u8 })
+  writeU32Le(raw, rgba8)
+  writeU32Le(
+    raw,
+    f32ToBits(if (f32IsFinite(scrollX) && scrollX > 0.0f32) { scrollX } else { 0.0f32 })
+  )
+  ui.saveBytesById(widgetIdMixU64(nodeId, FL_SALT_PK_COLOR_HEX), raw)
+}
+
+private fun pkResetHexEditor(ui: &mut Ui, nodeId: U64) {
+  ui.headlessTextEditorReset(nodeId)
+}
+
+private enum PkHexKey { None, Commit, Revert }
+
+private fun pkTakeHexKey(ui: &mut Ui, focused: Bool): PkHexKey {
+  if (
+    !focused || !ui.input.keyDown || ui.keyConsumed() ||
+      (ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META)) != 0u32
+  ) {
+    return PkHexKey.None
+  }
+  val keyCode = ui.input.keyDownCode
+  if (keyCode == KEY_ENTER) {
+    ui.markKeyConsumed()
+    return PkHexKey.Commit
+  }
+  if (keyCode == KEY_ESCAPE) {
+    ui.markKeyConsumed()
+    return PkHexKey.Revert
+  }
+  PkHexKey.None
+}
+
+/// Text shown this frame with its selection, and what is left to persist.
+private data PkHexText(
+  val text: String,
+  val cursor: U64,
+  val anchor: U64,
+  val dirty: Bool,
+  val resetEditor: Bool
+)
+
+/// Shows the current color as text with the caret at its end.
+private fun pkHexTextOfColor(
+  edit: PkColorEdit,
+  isAlphaEnabled: Bool,
+  dirty: Bool,
+  resetEditor: Bool
+): PkHexText {
+  val text = fluentRgba8ToHex(edit.rgba8, isAlphaEnabled)
+  val end = text.utf8.len
+  PkHexText(text, end, end, dirty, resetEditor)
+}
+
+/// Adopts `text` as the picker color when it parses.
+private fun pkCommitHexText(text: &String, edit: &mut PkColorEdit, isAlphaEnabled: Bool) {
+  val parsedOption = fluentHexToRgba8(text)
+  if (parsedOption != null) {
+    val parsed = if (isAlphaEnabled) { parsedOption } else { withAlphaRgba8(parsedOption, 255u8) }
+    pkAdoptRgba8(edit, parsed)
+  }
+}
+
+/// Applies Enter / Escape / blur to the color and picks the text to show.
+private fun pkResolveHexText(
+  ui: &mut Ui,
+  editor: &HeadlessTextEditorOut,
+  key: PkHexKey,
+  focused: Bool,
+  blurred: Bool,
+  dirty: Bool,
+  edit: &mut PkColorEdit,
+  isAlphaEnabled: Bool
+): PkHexText {
+  if (key == PkHexKey.Revert) {
+    ui.markChanged()
+    return pkHexTextOfColor(edit, isAlphaEnabled, false, true)
+  }
+  if (key == PkHexKey.Commit || (blurred && dirty)) {
+    pkCommitHexText(editor.text, edit, isAlphaEnabled)
+    ui.markChanged()
+    return pkHexTextOfColor(edit, isAlphaEnabled, false, true)
+  }
+  if (!focused) {
+    return pkHexTextOfColor(edit, isAlphaEnabled, dirty && !blurred, blurred)
+  }
+  PkHexText(editor.text.share(), editor.cursor, editor.anchor, dirty, false)
+}
+
+/// Republishes the accessible value after the editor was reset past its own node.
+private fun pkPushHexA11y(ui: &mut Ui, nodeId: U64, bounds: Rect, text: &String, enabled: Bool) {
+  var flags = A11Y_FLAG_FOCUSABLE
+  if (!enabled) { flags = flags | A11Y_FLAG_DISABLED }
+  ui.pushA11yNode(nodeId, A11yRole.TextInput, flags, bounds, "Hex color", text.share())
+}
+
+private fun pkPaintHexSurface(
+  ui: &mut Ui,
+  box: Rect,
+  hovered: Bool,
+  focused: Bool,
+  enabled: Bool,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val background = if (!enabled) {
+    colors.controlFillDisabled
+  } else if (focused) {
+    colors.controlFillInputActive
+  } else if (hovered) {
+    colors.controlFillSecondary
+  } else {
+    colors.controlFillDefault
+  }
+  val borderColor = if (enabled && focused && theme.highContrast) {
+    colors.textPrimary
+  } else {
+    colors.controlStrokeDefault
+  }
+  val hasEdge = enabled && (focused || !theme.highContrast)
+  val edgeColor = if (!hasEdge) {
+    0u32
+  } else if (focused) {
+    colors.accentFillDefault
+  } else {
+    colors.controlStrongStrokeDefault
+  }
+  val _ = fluentPaintElevationSurface(
+    ui,
+    box,
+    background,
+    borderColor,
+    edgeColor,
+    if (hasEdge) { FluentStrokeEdge.Bottom } else { FluentStrokeEdge.None },
+    borderWidth,
+    if (enabled && focused) { 2.0f32 } else { borderWidth },
+    cornerRadiiUniform(FLUENT_RADIUS_CONTROL),
+    true
+  )
+}
+
+/// Paint-sink hosts overlay a native input, which draws text, selection and caret itself.
+private fun pkPlaceNativeHexField(
+  ui: &mut Ui,
+  nodeId: U64,
+  box: Rect,
+  shown: &PkHexText,
+  focused: Bool,
+  enabled: Bool,
+  theme: &FluentTheme,
+  fontSize: F32
+) {
+  var fieldFlags = 0u32
+  if (!enabled) { fieldFlags = fieldFlags | TEXT_FIELD_FLAG_DISABLED }
+  if (focused) { fieldFlags = fieldFlags | TEXT_FIELD_FLAG_FOCUSED }
+  val selectionStart = if (shown.cursor < shown.anchor) { shown.cursor } else { shown.anchor }
+  val selectionEnd = if (shown.cursor > shown.anchor) { shown.cursor } else { shown.anchor }
+  ui.placeNativeTextField(
+    nodeId,
+    box,
+    fieldFlags,
+    selectionStart.truncU32(),
+    selectionEnd.truncU32(),
+    fontSize,
+    if (enabled) { theme.colors.textPrimary } else { theme.colors.textDisabled },
+    shown.text.utf8
+  )
+}
+
+private fun pkHexClipBounds(box: Rect): Rect = Rect(
+  box.x + PK_HEX_PADDING_X,
+  box.y + 2.0f32,
+  f32Max(4.0f32, box.width - PK_HEX_PADDING_X * 2.0f32),
+  f32Max(4.0f32, box.height - 4.0f32)
+)
+
+private fun pkResolveHexScrollX(
+  ui: &Ui,
+  box: Rect,
+  shown: &PkHexText,
+  focused: Bool,
+  previousScrollX: F32,
+  fontSize: F32
+): F32 {
+  if (!focused || shown.resetEditor || shown.text.len == 0u64) { return 0.0f32 }
+  val clipBounds = pkHexClipBounds(box)
+  val visibleWidth = f32Max(2.0f32, clipBounds.width - PK_HEX_CARET_WIDTH)
+  val rawBytes = shown.text.utf8
+  val caretOffset = ui.measureBytesPrefix(rawBytes, shown.cursor, fontSize)
+  val totalWidth = ui.measureBytesPrefix(rawBytes, rawBytes.len, fontSize)
+  var nextScrollX =
+    if (f32IsFinite(previousScrollX) && previousScrollX > 0.0f32) { previousScrollX } else { 0.0f32 }
+  if (caretOffset < nextScrollX) {
+    nextScrollX = caretOffset
+  } else if (caretOffset > nextScrollX + visibleWidth) {
+    nextScrollX = caretOffset - visibleWidth
+  }
+  clampF32(nextScrollX, 0.0f32, f32Max(0.0f32, totalWidth - visibleWidth))
+}
+
+private fun pkPaintHexSelection(
+  ui: &mut Ui,
+  box: Rect,
+  textX: F32,
+  shown: &PkHexText,
+  fontSize: F32,
+  colors: &FluentColors
+) {
+  val selectionStart = if (shown.cursor < shown.anchor) { shown.cursor } else { shown.anchor }
+  val selectionEnd = if (shown.cursor > shown.anchor) { shown.cursor } else { shown.anchor }
+  val rawBytes = shown.text.utf8
+  val startOffset = ui.measureBytesPrefix(rawBytes, selectionStart, fontSize)
+  val endOffset = ui.measureBytesPrefix(rawBytes, selectionEnd, fontSize)
+  val selectionBounds = Rect(
+    textX + startOffset,
+    box.y + 4.0f32,
+    f32Max(2.0f32, endOffset - startOffset),
+    f32Max(4.0f32, box.height - 8.0f32)
+  )
+  val _ = ui.paintQuad(
+    selectionBounds,
+    withAlphaRgba8(colors.accentFillSelectedTextBackground, 0x66u8),
+    0u32,
+    0.0f32,
+    2.0f32
+  )
+}
+
+/// Clipped selection, text and caret.
+private fun pkPaintHexText(
+  ui: &mut Ui,
+  box: Rect,
+  shown: &PkHexText,
+  scrollX: F32,
+  focused: Bool,
+  enabled: Bool,
+  theme: &FluentTheme,
+  fontSize: F32
+) {
+  val colors = theme.colors
+  val clipBounds = pkHexClipBounds(box)
+  val textX = clipBounds.x - scrollX
+  val clip = ui.pushClip(clipBounds, 0.0f32)
+  if (focused && shown.cursor != shown.anchor && shown.text.len > 0u64) {
+    pkPaintHexSelection(ui, box, textX, shown, fontSize, colors)
+  }
+  val scaledSize = ui.scaledFontSize(fontSize)
+  if (shown.text.len > 0u64) {
+    val textY = box.y + (PK_HEX_ROW_H - scaledSize) * 0.5f32
+    val foreground = if (enabled) { colors.textPrimary } else { colors.textDisabled }
+    ui.paintText(textX, textY, shown.text, fontSize, foreground, false)
+  }
+  if (focused) {
+    val caretOffset = ui.measureBytesPrefix(shown.text.utf8, shown.cursor, fontSize)
+    val caretX = textX + caretOffset
+    val caretBounds =
+      Rect(caretX, box.y + 4.0f32, PK_HEX_CARET_WIDTH, f32Max(4.0f32, box.height - 8.0f32))
+    val _ = ui.paintQuad(caretBounds, colors.textPrimary, 0u32, 0.0f32, 0.0f32)
+  }
+  ui.popClip(clip)
+}
+
+/// Field surface, text and focus ring.
+private fun pkPaintHexField(
+  ui: &mut Ui,
+  nodeId: U64,
+  box: Rect,
+  shown: &PkHexText,
+  scrollX: F32,
+  focused: Bool,
+  enabled: Bool,
+  fontSize: F32,
+  theme: &FluentTheme
+) {
+  val hitBounds = pkResolvePrevRect(ui, nodeId, box)
+  val hovered =
+    enabled &&
+    (ui.isHovered(nodeId) || rectContains(hitBounds, ui.pointerX(), ui.pointerY()))
+  pkPaintHexSurface(ui, box, hovered, focused, enabled, theme)
+  if (ui.usesNativeTextFields()) {
+    pkPlaceNativeHexField(ui, nodeId, box, shown, focused, enabled, theme, fontSize)
+  } else {
+    pkPaintHexText(ui, box, shown, scrollX, focused, enabled, theme, fontSize)
+  }
+  if (enabled && ui.isFocusVisible(nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, box, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+/// Paints the "Hex" caption of the row starting at (`x`, `y`) and returns the input box beside it.
+private fun pkLayoutHexRow(
+  ui: &mut Ui,
+  x: F32,
+  y: F32,
+  innerWidth: F32,
+  enabled: Bool,
+  compact: Bool,
+  colors: &FluentColors
+): Rect {
+  val labelWidth = 30.0f32
+  val rtl = ui.isRtl()
+  val fontSize = fluentTypographyStyle(FluentTypeRamp.Caption, compact).fontSize
+  val labelX = if (rtl) { x + innerWidth - labelWidth } else { x }
+  val labelForeground = if (enabled) { colors.textSecondary } else { colors.textDisabled }
+  val scaledFontSize = ui.scaledFontSize(fontSize)
+  ui.paintText(
+    labelX,
+    y + (PK_HEX_ROW_H - scaledFontSize) * 0.5f32,
+    "Hex",
+    fontSize,
+    labelForeground,
+    false
+  )
+  val boxX = if (rtl) { x } else { x + labelWidth + 6.0f32 }
+  val boxWidth = f32Max(60.0f32, innerWidth - labelWidth - 6.0f32)
+  fluentSnapRect(ui, Rect(boxX, y, boxWidth, PK_HEX_ROW_H))
+}
+
+/// Labelled hex input row starting at (`x`, `y`).
+internal fun pkHexField(
+  ui: &mut Ui,
+  id: &String,
+  x: F32,
+  y: F32,
+  layout: PkColorLayout,
+  edit: &mut PkColorEdit,
+  options: &PkColorPickerOpts,
+  theme: &FluentTheme
+) {
+  val box =
+    pkLayoutHexRow(ui, x, y, layout.innerWidth, options.enabled, layout.compact, theme.colors)
+  val hexId = "${id}.hex"
+  val nodeId = ui.childId(hexId)
+  val saved = pkReadHexState(ui, nodeId, options.isAlphaEnabled, edit.rgba8)
+  val colorChanged =
+    !saved.hasSynchronized || saved.lastRgba8 != edit.rgba8 ||
+    saved.previousAlpha != options.isAlphaEnabled
+  val discardDraft = colorChanged || !options.enabled
+  if (discardDraft) {
+    pkResetHexEditor(ui, nodeId)
+  }
+
+  val focusedBefore = options.enabled && ui.isFocused(nodeId)
+  val key = if (options.enabled && fluentHasA11yAction(ui, nodeId, A11yAction.SetValue)) {
+    PkHexKey.Commit
+  } else {
+    pkTakeHexKey(ui, focusedBefore)
+  }
+  val hitBounds = pkResolvePrevRect(ui, nodeId, box)
+  val previousScrollX = if (discardDraft) { 0.0f32 } else { saved.scrollX }
+  val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, layout.compact).fontSize
+  val editor = ui.headlessTextEditorWithUndo(
+    hexId.share(),
+    box,
+    fluentRgba8ToHex(edit.rgba8, options.isAlphaEnabled),
+    32u32,
+    !options.enabled,
+    false,
+    "Hex color",
+    fontSize = fontSize,
+    textOriginX = hitBounds.x + PK_HEX_PADDING_X - previousScrollX,
+    hitBounds = Some(hitBounds)
+  )
+  val focused = options.enabled && ui.isFocused(editor.nodeId)
+  val blurred = saved.previousFocused && !focused && !colorChanged
+  val dirty = editor.changed || (saved.dirty && !discardDraft)
+  val shown =
+    pkResolveHexText(ui, editor, key, focused, blurred, dirty, edit, options.isAlphaEnabled)
+  if (shown.resetEditor) {
+    pkResetHexEditor(ui, nodeId)
+    pkPushHexA11y(ui, editor.nodeId, box, shown.text, options.enabled)
+  }
+  val nextScrollX = pkResolveHexScrollX(ui, box, shown, focused, previousScrollX, fontSize)
+  pkSaveHexState(ui, nodeId, focused, options.isAlphaEnabled, shown.dirty, edit.rgba8, nextScrollX)
+  pkPaintHexField(
+    ui,
+    editor.nodeId,
+    box,
+    shown,
+    nextScrollX,
+    focused,
+    options.enabled,
+    fontSize,
+    theme
+  )
+}

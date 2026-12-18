@@ -1,0 +1,291 @@
+import cuju.*
+import cuju.fluent.*
+
+// Smoke of the collapsible pane: geometry of each mode, animation, dismissal, what the pointer reaches.
+
+private data CtPaneModel(
+  val open: Bool,
+  val mode: FluentPaneDisplayMode,
+  val placeEnd: Bool,
+  val rtl: Bool,
+  val paneHits: U32,
+  val contentHits: U32
+)
+
+private data CtPaneIds(val pane: U64, val content: U64, val paneButton: U64)
+
+private fun ctPaneModel(mode: FluentPaneDisplayMode, open: Bool): CtPaneModel =
+  CtPaneModel(open, mode, false, false, 0u32, 0u32)
+
+/// A 600 x 200 view at the origin: a 200 wide pane with a wide button, and a button in the content.
+private fun ctPanePage(ui: &mut Ui, model: &mut CtPaneModel, ids: &mut CtPaneIds) {
+  var open = model.open
+  var paneHits = model.paneHits
+  var contentHits = model.contentHits
+  var pane = 0u64
+  var content = 0u64
+  var paneButton = 0u64
+  ui.withDirection(model.rtl) {
+    box("root", Style(width = 600.0f32, height = 200.0f32)) {
+      pane = childId("view.pane")
+      fluentCollapsiblePane(
+        "view",
+        open,
+        model.mode,
+        placeEnd = model.placeEnd,
+        paneWidth = 200.0f32,
+        width = 600.0f32,
+        height = 200.0f32,
+        pane = {
+        paneButton = childId("p")
+        val _ = fluentButton("p", "Pane", width = 200.0f32) { paneHits = paneHits +% 1u32 }
+      },
+        content = {
+        content = childId("c")
+        val _ = fluentButton("c", "Content", width = 300.0f32) {
+          contentHits = contentHits +% 1u32
+        }
+      }
+      )
+    }
+  }
+  ids = CtPaneIds(pane, content, paneButton)
+  model = model.copy(open = open, paneHits = paneHits, contentHits = contentHits)
+}
+
+private fun ctPaneStep(
+  runtime: &mut UiRuntime,
+  model: &mut CtPaneModel,
+  events: &Bytes
+): CtPaneIds {
+  var ids = CtPaneIds(0u64, 0u64, 0u64)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      ctPanePage(this, model, ids)
+    }
+  ids
+}
+
+private fun ctPaneTick(
+  runtime: &mut UiRuntime,
+  model: &mut CtPaneModel,
+  atMilliseconds: U64
+): CtPaneIds {
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.Tick(atMilliseconds))
+  ctPaneStep(runtime, model, events)
+}
+
+private fun ctPaneClick(runtime: &mut UiRuntime, model: &mut CtPaneModel, x: F32, y: F32) {
+  var down = Bytes()
+  encodeInputEvent(down, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(down, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  ctPaneStep(runtime, model, down)
+  var up = Bytes()
+  encodeInputEvent(up, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+  ctPaneStep(runtime, model, up)
+}
+
+private fun ctNodeRect(runtime: &UiRuntime, nodeId: U64): Rect {
+  val index = arenaFindByNodeId(runtime.prevArena, nodeId)
+  if (index == NODE_NONE) { return rectZero() }
+  rectFromBits(runtime.prevArena.nodes[index.toU64()].boundsBits)
+}
+
+private fun ctNear(first: F32, second: F32): Bool = (first - second).abs() < 1.0f32
+
+/// Where the settled pane and its content start, and how wide the pane is.
+private fun ctPaneIs(
+  model: &mut CtPaneModel,
+  paneX: F32,
+  paneWidth: F32,
+  contentX: F32
+): Bool {
+  var runtime = uiRuntimeNew(600u32, 200u32, 1.0f32, ThemeMode.Light)
+  ctPaneStep(runtime, model, Bytes())
+  val ids = ctPaneStep(runtime, model, Bytes())
+  val pane = ctNodeRect(runtime, ids.pane)
+  val content = ctNodeRect(runtime, ids.content)
+  ctNear(pane.x, paneX) && ctNear(pane.width, paneWidth) && ctNear(content.x, contentX)
+}
+
+private fun ctCheckPaneGeometry(): I32 {
+  var model = ctPaneModel(FluentPaneDisplayMode.Inline, true)
+  if (!ctPaneIs(model, 0.0f32, 200.0f32, 200.0f32)) { return 40i32 }
+  model = ctPaneModel(FluentPaneDisplayMode.Inline, false)
+  if (!ctPaneIs(model, 0.0f32, 0.0f32, 0.0f32)) { return 41i32 }
+  model = ctPaneModel(FluentPaneDisplayMode.Overlay, true)
+  if (!ctPaneIs(model, 0.0f32, 200.0f32, 0.0f32)) { return 42i32 }
+  model = ctPaneModel(FluentPaneDisplayMode.CompactOverlay, true)
+  if (!ctPaneIs(model, 0.0f32, 200.0f32, 48.0f32)) { return 43i32 }
+  model = ctPaneModel(FluentPaneDisplayMode.CompactInline, false)
+  if (!ctPaneIs(model, 0.0f32, 48.0f32, 48.0f32)) { return 44i32 }
+  model = ctPaneModel(FluentPaneDisplayMode.Inline, true).copy(placeEnd = true)
+  if (!ctPaneIs(model, 400.0f32, 200.0f32, 0.0f32)) { return 45i32 }
+  model = ctPaneModel(FluentPaneDisplayMode.CompactInline, false).copy(rtl = true)
+  if (!ctPaneIs(model, 552.0f32, 48.0f32, 252.0f32)) { return 46i32 }
+  1i32
+}
+
+private fun ctCheckPaneAnimation(): I32 {
+  var runtime = uiRuntimeNew(600u32, 200u32, 1.0f32, ThemeMode.Light)
+  var model = ctPaneModel(FluentPaneDisplayMode.Inline, false)
+  ctPaneTick(runtime, model, 1000u64)
+  model = model.copy(open = true)
+  ctPaneTick(runtime, model, 1000u64)
+  val ids = ctPaneTick(runtime, model, 1060u64)
+  val middleWidth = ctNodeRect(runtime, ids.pane).width
+  val middleContent = ctNodeRect(runtime, ids.content).x
+  if (middleWidth < 5.0f32 || middleWidth > 195.0f32 || !ctNear(middleWidth, middleContent)) {
+    return 47i32
+  }
+  ctPaneTick(runtime, model, 1400u64)
+  if (!ctNear(ctNodeRect(runtime, ids.pane).width, 200.0f32)) { return 48i32 }
+
+  var calm = Bytes()
+  encodeInputEvent(calm, InputEvent.Appearance(0u32, 0u32, 1u32, 0u32))
+  ctPaneStep(runtime, model, calm)
+  model = model.copy(open = false)
+  ctPaneTick(runtime, model, 1410u64)
+  ctPaneTick(runtime, model, 1411u64)
+  if (ctNodeRect(runtime, ids.pane).width > 0.0f32) { return 49i32 }
+  1i32
+}
+
+/// The open overlay pane and its scrim keep clicks from the content; the hidden part of a rail's
+/// pane takes none.
+private fun ctCheckPanePointer(): I32 {
+  var runtime = uiRuntimeNew(600u32, 200u32, 1.0f32, ThemeMode.Light)
+  var model = ctPaneModel(FluentPaneDisplayMode.Overlay, true)
+  ctPaneStep(runtime, model, Bytes())
+  ctPaneStep(runtime, model, Bytes())
+  ctPaneClick(runtime, model, 100.0f32, 16.0f32)
+  if (model.paneHits != 1u32 || model.contentHits != 0u32 || !model.open) { return 50i32 }
+  ctPaneClick(runtime, model, 250.0f32, 16.0f32)
+  if (model.open || model.contentHits != 0u32) { return 51i32 }
+  ctPaneTick(runtime, model, 5000u64)
+  ctPaneTick(runtime, model, 5500u64)
+  ctPaneClick(runtime, model, 250.0f32, 16.0f32)
+  if (model.contentHits != 1u32) { return 52i32 }
+
+  model = model.copy(open = true)
+  ctPaneTick(runtime, model, 6000u64)
+  var escapeEvents = Bytes()
+  encodeInputEvent(escapeEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  ctPaneStep(runtime, model, escapeEvents)
+  if (model.open) { return 53i32 }
+
+  var rail = ctPaneModel(FluentPaneDisplayMode.CompactInline, false)
+  var railRuntime = uiRuntimeNew(600u32, 200u32, 1.0f32, ThemeMode.Light)
+  ctPaneStep(railRuntime, rail, Bytes())
+  ctPaneClick(railRuntime, rail, 100.0f32, 16.0f32)
+  if (rail.paneHits != 0u32 || rail.contentHits != 1u32) { return 54i32 }
+  ctPaneClick(railRuntime, rail, 20.0f32, 16.0f32)
+  if (rail.paneHits != 1u32 || rail.contentHits != 1u32) { return 55i32 }
+  1i32
+}
+
+/// Fast and naive builds paint the same, and the paint sink stays balanced.
+private fun ctCheckPanePaint(): I32 {
+  var fast = uiRuntimeNew(600u32, 200u32, 1.0f32, ThemeMode.Dark)
+  var naive = uiRuntimeNew(600u32, 200u32, 1.0f32, ThemeMode.Dark)
+  var sink = uiRuntimeNew(600u32, 200u32, 1.0f32, ThemeMode.Dark)
+  var model = ctPaneModel(FluentPaneDisplayMode.CompactOverlay, true)
+  var ids = CtPaneIds(0u64, 0u64, 0u64)
+  var fastScene = Bytes()
+  var naiveScene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  for (step in 0u32 until 2u32) {
+    {
+      val _ =
+        uiStepFast(
+          fast,
+          Bytes(),
+          RenderMode.GpuScene.discriminant,
+          fastScene,
+          paint,
+          commands,
+          a11y
+        ) {
+          ctPanePage(this, model, ids)
+        }
+    }
+    {
+      val _ =
+        uiStepNaive(
+          naive,
+          Bytes(),
+          RenderMode.GpuScene.discriminant,
+          naiveScene,
+          paint,
+          commands,
+          a11y
+        ) {
+          ctPanePage(this, model, ids)
+        }
+    }
+    {
+      val _ =
+        uiStepFast(
+          sink,
+          Bytes(),
+          RenderMode.PaintSink.discriminant,
+          fastScene,
+          paint,
+          commands,
+          a11y
+        ) {
+          ctPanePage(this, model, ids)
+        }
+    }
+    if (!psIsBalanced(sink.prevPaintSink)) { return 56i32 }
+  }
+  {
+    val _ =
+      uiStepFast(
+        fast,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        paint,
+        commands,
+        a11y
+      ) {
+        ctPanePage(this, model, ids)
+      }
+  }
+  {
+    val _ =
+      uiStepNaive(
+        naive,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        paint,
+        commands,
+        a11y
+      ) {
+        ctPanePage(this, model, ids)
+      }
+  }
+  if (fastScene != naiveScene) { return 57i32 }
+  1i32
+}
+
+export fun collapsiblePaneSmoke(): I32 {
+  val geometryResult = ctCheckPaneGeometry()
+  if (geometryResult != 1i32) { return geometryResult }
+  val animationResult = ctCheckPaneAnimation()
+  if (animationResult != 1i32) { return animationResult }
+  val pointerResult = ctCheckPanePointer()
+  if (pointerResult != 1i32) { return pointerResult }
+  ctCheckPanePaint()
+}
+
+export fun main(): I32 = collapsiblePaneSmoke()

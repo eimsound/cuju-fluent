@@ -1,0 +1,79 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.shared.*
+
+// A slider in a clipping box keeps the drag when the box moves away from the pointer.
+
+private data SlDrag(val runtime: UiRuntime, val inView: Bool, val value: F32 = 50.0f32)
+
+private fun slDragSlider(ui: &mut Ui, value: &mut F32) {
+  ui.box("clip", Style(width = 300.0f32, height = 40.0f32, clip = true)) {
+    val _ =
+      fluentSlider("slider", value, 0.0f32, 100.0f32, 1.0f32, width = 200.0f32, label = "Level")
+  }
+}
+
+private fun slDragStep(drag: &mut SlDrag, events: &Bytes) {
+  val inView = drag.inView
+  var runtime = drag.runtime.share()
+  var value = drag.value
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      if (inView) {
+        val _ = scrollView("view", 320.0f32, 200.0f32) {
+          { val _ = allocRect(10.0f32, 80.0f32) }
+          slDragSlider(this, value)
+          val _ = allocRect(10.0f32, 800.0f32)
+        }
+      } else {
+        // Each step of the value moves the box by its own height.
+        val odd = (f32Round(value).truncU32() & 1u32) == 1u32
+        val _ = allocRect(10.0f32, if (odd) { 10.0f32 } else { 60.0f32 })
+        slDragSlider(this, value)
+      }
+    }
+  drag = SlDrag(runtime, inView, value)
+}
+
+private fun slDragPress(inView: Bool): SlDrag {
+  var drag = SlDrag(uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light), inView)
+  slDragStep(drag, Bytes())
+  slDragStep(drag, flInpSmokePress(120.0f32, slDragY(drag)))
+  drag
+}
+
+private fun slDragY(drag: &SlDrag): F32 {
+  val bounds = flInpSmokeA11yRect(drag.runtime, A11yRole.Slider, b"Level")
+  bounds.y + bounds.height * 0.5f32
+}
+
+internal fun sliderDragSmoke(): I32 {
+  var moved = slDragPress(false)
+  val y = slDragY(moved)
+  var last = moved.value
+  if (last < 40.0f32 || last > 70.0f32) { return 90i32 }
+  for (k in 1u32 until 12u32) {
+    slDragStep(moved, flInpSmokeEvent(InputEvent.PointerMove(120.0f32 + k.toF32(), y, 0u32)))
+    if (moved.value < last || moved.value > last + 3.0f32) { return 91i32 }
+    last = moved.value
+  }
+
+  var scrolled = slDragPress(true)
+  last = scrolled.value
+  if (last < 40.0f32 || last > 70.0f32) { return 92i32 }
+  for (k in 0u32 until 4u32) {
+    slDragStep(
+      scrolled,
+      flInpSmokeEvent(InputEvent.Scroll(120.0f32, 100.0f32, 0.0f32, 60.0f32, 0u32))
+    )
+    slDragStep(scrolled, Bytes())
+    if (scrolled.value != last) { return 93i32 }
+  }
+  1i32
+}

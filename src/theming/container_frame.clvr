@@ -1,0 +1,119 @@
+package cuju.fluent
+
+import cuju.*
+
+// Package-internal container frames on `Ui`: clip guards, arena parenting, vertical wrappers,
+// and inline node scopes delegated onto `cuju`'s controlled public primitives.
+
+internal data FluentClipGuard(
+  val gpuPushed: Bool,
+  val paintSinkPushed: Bool
+)
+
+/// Pushes a balanced, transform-aware clip rectangle across both GPU Scene and PaintSink modes.
+internal fun fluentPushClip(ui: &mut Ui, clipBounds: Rect, radius: F32): FluentClipGuard {
+  val guard = ui.pushClip(clipBounds, radius)
+  FluentClipGuard(guard.sceneClipPushed, guard.paintClipPushed)
+}
+
+/// Pops a clip previously pushed by `fluentPushClip`.
+internal fun fluentPopClip(ui: &mut Ui, guard: FluentClipGuard) {
+  ui.popClip(ClipGuard(guard.gpuPushed, guard.paintSinkPushed))
+}
+
+/// Executes `body` directly inside a positioned `box` anchored at `slotBounds`,
+/// without wrapping `once` lambdas inside closures or advancing the outer layout cursor.
+internal fun fluentRunInSlot(
+  ui: &mut Ui,
+  outerArenaIndex: U32,
+  slotId: String,
+  slotBounds: Rect,
+  style: Style,
+  body: once(&mut Ui).() -> Unit
+) {
+  val savedDepth = ui.pushArenaParent(outerArenaIndex, slotBounds)
+  ui.box(slotId, style, body)
+  ui.popArenaParent(savedDepth)
+}
+
+/// Executes `body` directly inside a positioned `row` anchored at `slotBounds`,
+/// honoring `style.align` and `style.justify` (plus RTL mirroring).
+internal fun fluentRunInRowSlot(
+  ui: &mut Ui,
+  outerArenaIndex: U32,
+  slotBounds: Rect,
+  style: Style,
+  body: once(&mut Ui).() -> Unit
+) {
+  val savedDepth = ui.pushArenaParent(outerArenaIndex, slotBounds)
+  ui.row(style, body)
+  ui.popArenaParent(savedDepth)
+}
+
+internal data FluentVerticalWrapper(
+  val outerArenaIndex: U32,
+  val surfaceFrame: SurfaceFrame
+)
+
+/// Begins a zero-gap vertical composite wrapper without altering `idStack`,
+/// keeping multi-part controls (`fluentTabView`, `fluentExpander`) unified inside
+/// parent `column`/`row` containers so they shift as a single subtree.
+internal fun fluentBeginVerticalWrapper(
+  ui: &mut Ui,
+  id: &String,
+  width: F32,
+  appearanceKey: U64
+): FluentVerticalWrapper {
+  val surfaceFrame = ui.beginSurface(
+    id.share(),
+    SurfaceStyle(
+      width = width,
+      minWidth = width,
+      pushId = false,
+      a11yRole = A11yRole.Group,
+      a11yLabel = id.share(),
+      appearanceKey = appearanceKey
+    )
+  )
+  FluentVerticalWrapper(surfaceFrame.arenaIndex, surfaceFrame)
+}
+
+internal fun fluentEndVerticalWrapper(
+  ui: &mut Ui,
+  wrapper: &FluentVerticalWrapper,
+  label: String
+) {
+  val _ = ui.endSurface(wrapper.surfaceFrame, label)
+}
+
+/// Paint, accessibility and container state to restore when a composite control's node closes.
+internal data FluentNodeScope(
+  val arenaIndex: U32,
+  val inner: NodeScope
+)
+
+/// Parents following arena and accessibility nodes under `nodeId`, laid out from `frameBounds`.
+/// `paintOpened` is the result of the node's `beginPaintNode`.
+internal fun fluentEnterNodeScope(
+  ui: &mut Ui,
+  nodeId: U64,
+  arenaIndex: U32,
+  frameBounds: Rect,
+  paintOpened: Bool
+): FluentNodeScope {
+  val scope = ui.beginNodeScope(nodeId, arenaIndex, frameBounds, paintOpened)
+  FluentNodeScope(arenaIndex, scope)
+}
+
+internal fun fluentLeaveNodeScope(ui: &mut Ui, scope: FluentNodeScope) {
+  ui.endNodeScope(scope.inner)
+}
+
+/// Leaves the scope of an in-flow control and records it as its container's next child.
+internal fun fluentCloseInlineNode(
+  ui: &mut Ui,
+  scope: FluentNodeScope,
+  spanStart: PrimitiveSpan
+) {
+  ui.closeInlineNode(scope.inner, Some(spanStart))
+}

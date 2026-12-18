@@ -1,0 +1,463 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: inline-code, RTL highlights, inline-objects, and alignments card titles,
+// descriptions, and inline sample prose are adapted from `InlineContentPage` in
+// `samples/Gallery/Gallery/Pages/Text/InlineContentPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Inline content page.
+
+/// Spans of the "Inline objects" example: a Save icon centred on the text, an Undo button on the
+/// baseline, and a PREVIEW badge. Objects 0 (icon) and 1 (button) get real content drawn over
+/// their placed rects.
+internal fun taBuildInlineObjectsSpans(colors: &FluentColors): Buf<RichTextSpan> {
+  var spans = Buf<RichTextSpan>()
+  spans.push(richSpan("Press "))
+  spans.push(
+    richInlineObjectSpan(
+      width = 16.0f32,
+      height = 16.0f32,
+      alternativeText = "Save",
+      align = Some(InlineObjectAlign.Center)
+    )
+  )
+  spans.push(richSpan(" to keep your changes, or "))
+  spans.push(
+    richInlineObjectSpan(
+      width = 52.0f32,
+      height = 28.0f32,
+      alternativeText = "Undo",
+      align = Some(InlineObjectAlign.Baseline),
+      label = "Undo",
+      backgroundColor = colors.controlFillDefault,
+      borderColor = colors.controlStrokeDefault,
+      cornerRadius = 4.0f32,
+      textColor = colors.textPrimary
+    )
+  )
+  spans.push(richSpan(" them. This build is "))
+  spans.push(
+    richInlineObjectSpan(
+      width = 60.0f32,
+      height = 18.0f32,
+      alternativeText = "preview",
+      align = Some(InlineObjectAlign.Baseline),
+      label = "PREVIEW",
+      backgroundColor = colors.accentFillDefault,
+      borderColor = 0u32,
+      cornerRadius = 4.0f32,
+      textColor = colors.textOnAccentPrimary
+    )
+  )
+  spans.push(richSpan("."))
+  spans
+}
+
+private fun taInlineBox(
+  colors: &FluentColors,
+  size: F32,
+  alternativeText: String,
+  align: InlineObjectAlign,
+  raise: F32
+): RichTextSpan =
+  richInlineObjectSpan(
+    width = size,
+    height = size,
+    alternativeText = alternativeText,
+    align = Some(align),
+    baselineOffset = raise,
+    backgroundColor = colors.accentFillDefault,
+    borderColor = 0u32,
+    cornerRadius = 2.0f32
+  )
+
+private fun taBuildInlineAlignmentsSpans(colors: &FluentColors): Buf<RichTextSpan> {
+  var spans = Buf<RichTextSpan>()
+  spans.push(richSpan("Tall "))
+  spans.push(taInlineBox(colors, 40.0f32, "tall", InlineObjectAlign.Baseline, 0.0f32))
+  spans.push(richSpan(" baseline "))
+  spans.push(taInlineBox(colors, 10.0f32, "baseline", InlineObjectAlign.Baseline, 0.0f32))
+  spans.push(richSpan(" raised "))
+  spans.push(taInlineBox(colors, 10.0f32, "raised", InlineObjectAlign.Baseline, 6.0f32))
+  spans.push(richSpan(" centre "))
+  spans.push(taInlineBox(colors, 10.0f32, "centre", InlineObjectAlign.Center, 0.0f32))
+  spans.push(richSpan(" top "))
+  spans.push(taInlineBox(colors, 10.0f32, "top", InlineObjectAlign.Top, 0.0f32))
+  spans.push(richSpan(" bottom "))
+  spans.push(taInlineBox(colors, 10.0f32, "bottom", InlineObjectAlign.Bottom, 0.0f32))
+  spans
+}
+
+internal fun renderInlineContentPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState,
+  page: &GalleryPageMeta
+) {
+  galleryPageHeader(ui, page)
+  galleryMutedNote(
+    ui,
+    "A span's background is drawn under its text and links, with its padding inside. An inline object is a node that is one character of the text: lines break around it and grow to fit it, and copying the text of a selectable block gives its alternative text."
+  )
+
+  inlineCodeCard(ui, compact, showCodeByDefault, textState)
+  inlineHighlightsCard(ui, showCodeByDefault, textState)
+  inlineObjectsCard(ui, showCodeByDefault)
+  inlineAlignmentsCard(ui, showCodeByDefault)
+  // Cuju-only card.
+  inlineLinksCard(ui, showCodeByDefault, textState)
+}
+
+// Example 1: Inline code spans that wrap, with padding only at their two ends
+private fun inlineCodeCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  val codeInline =
+    "column(Style(id = \"ic.code.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  var wrapWidth = clampF32(rememberF32(\"ic.code.w\", f32Min(innerWidth, 420.0f32)), 200.0f32, innerWidth)\n  wrap(Style(id = \"ic.w.row\", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    fluentTextBlock(\"ic.w.lbl\", \"Width\", FluentTypeRamp.Body)\n    val _ = fluentSlider(\"ic.code.slider\", wrapWidth, 200.0f32, f32Max(240.0f32, innerWidth), 10.0f32, width = f32Min(240.0f32, innerWidth))\n  }\n  saveF32(\"ic.code.w\", wrapWidth)\n  var spans = Buf<RichTextSpan>()\n  spans.push(richSpan(\"Install the package with \"))\n  spans.push(richCodeSpan(\"clever pkg add cuju\", cornerRadius = 4.0f32, paddingX = 4.0f32))\n  spans.push(richSpan(\", then call \"))\n  spans.push(richCodeSpan(\"ui.richText(id, spans)\", cornerRadius = 4.0f32, paddingX = 4.0f32))\n  spans.push(richSpan(\" from \"))\n  spans.push(richCodeSpan(\"main\", cornerRadius = 4.0f32, paddingX = 4.0f32))\n  spans.push(richSpan(\". A long command such as \"))\n  spans.push(richCodeSpan(\"clever c --exe --split-units --dev src/main.clvr\", cornerRadius = 4.0f32, paddingX = 4.0f32))\n  spans.push(richSpan(\" wraps like any other text.\"))\n  val boxWidth = f32Min(innerWidth, wrapWidth + 24.0f32)\n  box(\"ic.code.box\", Style(width = boxWidth, border = colors.cardStrokeDefault, borderWidth = 1.0f32, pad = 8.0f32)) {\n    val _ = richText(\"ic.code.rt\", spans, maxWidth = f32Max(120.0f32, boxWidth - 16.0f32), textColor = colors.textPrimary)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "inline-code",
+    "Inline code",
+    "Change the width: a span that wraps draws a box on each line, with its padding only at its two ends.",
+    codeInline,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    var wrapWidth = clampF32(textState.inlineWrapWidth, 200.0f32, innerWidth)
+    val maxSliderWidth = f32Max(240.0f32, innerWidth)
+
+    inlineCodeWidthRow(this, compact, innerWidth, wrapWidth, maxSliderWidth)
+    if (wrapWidth != textState.inlineWrapWidth) {
+      val previousLastLink = textState.inlineLastLink.share()
+      val previousLinkClicks = textState.inlineLinkClicks
+      val previousWarmHighlight = textState.inlineWarmHighlight
+      textState = taWithInline(
+        textState,
+        previousLinkClicks,
+        previousLastLink,
+        previousWarmHighlight,
+        wrapWidth
+      )
+    }
+
+    var spans = Buf<RichTextSpan>()
+    spans.push(richSpan("Install the package with "))
+    spans.push(richCodeSpan("clever pkg add cuju", cornerRadius = 4.0f32, paddingX = 4.0f32))
+    spans.push(richSpan(", then call "))
+    spans.push(richCodeSpan("ui.richText(id, spans)", cornerRadius = 4.0f32, paddingX = 4.0f32))
+    spans.push(richSpan(" from "))
+    spans.push(richCodeSpan("main", cornerRadius = 4.0f32, paddingX = 4.0f32))
+    spans.push(richSpan(". A long command such as "))
+    spans.push(
+      richCodeSpan(
+        "clever c --exe --split-units --dev src/main.clvr",
+        cornerRadius = 4.0f32,
+        paddingX = 4.0f32
+      )
+    )
+    spans.push(richSpan(" wraps like any other text."))
+
+    val boxWidth = f32Min(innerWidth, wrapWidth + 24.0f32)
+    inlineCodeBox(this, colors, spans, boxWidth)
+  }
+}
+
+private fun inlineCodeWidthRow(
+  ui: &mut Ui,
+  compact: Bool,
+  innerWidth: F32,
+  wrapWidth: &mut F32,
+  maxSliderWidth: F32
+) {
+  ui.wrap(
+    Style(
+      id = "ic.w.row",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    fluentTextBlock("ic.w.lbl", "Width", FluentTypeRamp.Body)
+    fluentSlider(
+      "ic.w.slider",
+      wrapWidth,
+      200.0f32,
+      maxSliderWidth,
+      10.0f32,
+      width = f32Min(240.0f32, innerWidth),
+      compact = compact
+    )
+  }
+}
+
+private fun inlineCodeBox(
+  ui: &mut Ui,
+  colors: &FluentColors,
+  spans: &mut Buf<RichTextSpan>,
+  boxWidth: F32
+) {
+  ui.box(
+    "ic.code.box",
+    Style(
+      width = boxWidth,
+      border = colors.cardStrokeDefault,
+      borderWidth = 1.0f32,
+      pad = 8.0f32
+    )
+  ) {
+    val _ = richText(
+      "ic.code.rt",
+      spans,
+      maxWidth = f32Max(120.0f32, boxWidth - 16.0f32),
+      fontSize = 14.0f32,
+      textColor = colors.textPrimary,
+      linkColor = colors.accentTextPrimary
+    )
+  }
+}
+
+// Example 2: A highlighted span split by right-to-left text; the button swaps its colour
+private fun inlineHighlightsCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  val codeRtl =
+    "column(Style(id = \"ic.hi.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  var warm = rememberBool(\"ic.hi.warm\", true)\n  val highlightBackground = if (warm) { 0xffb9_0066u32 } else { 0x00b7_c366u32 }\n  var spans = Buf<RichTextSpan>()\n  spans.push(richSpan(\"The words \"))\n  spans.push(richSpan(\"שלום עולם mean hello world\", backgroundColor = highlightBackground, cornerRadius = 3.0f32, paddingX = 2.0f32))\n  spans.push(richSpan(\" in Hebrew.\"))\n  { val _ = richText(\"ic.hi.mixed\", spans, maxWidth = innerWidth, textColor = colors.textPrimary) }\n  { val _ = fluentButton(\"ic.hi.toggle\", \"Change the colour\") { warm = !warm } }\n  var rtlSpans = Buf<RichTextSpan>()\n  rtlSpans.push(richSpan(\"שלום עולם — טקסט מימין לשמאל עם \"))\n  rtlSpans.push(richCodeSpan(\"richCodeSpan\", cornerRadius = 4.0f32, paddingX = 4.0f32))\n  rtlSpans.push(richSpan(\" והדגשה \"))\n  rtlSpans.push(richSpan(\"צבעונית\", bold = true, backgroundColor = highlightBackground, cornerRadius = 3.0f32, paddingX = 2.0f32))\n  rtlSpans.push(richSpan(\".\"))\n  box(\"ic.hi.rtl.box\", Style(width = innerWidth, bg = colors.layerFillDefault, border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, pad = 10.0f32)) {\n    val _ = richText(\"ic.hi.rtl\", rtlSpans, maxWidth = f32Max(120.0f32, innerWidth - 20.0f32), textColor = colors.textPrimary)\n  }\n  saveBool(\"ic.hi.warm\", warm)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "inline-highlights",
+    "Backgrounds and right-to-left text",
+    "A span that right-to-left text splits draws one box per piece. The button changes its colour.",
+    codeRtl,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    val yellowHighlight: U32 = 0xffb9_0066u32
+    val tealHighlight: U32 = 0x00b7_c366u32
+    val highlightBackground = if (textState.inlineWarmHighlight) {
+      yellowHighlight
+    } else {
+      tealHighlight
+    }
+
+    var mixedSpans = Buf<RichTextSpan>()
+    mixedSpans.push(richSpan("The words "))
+    mixedSpans.push(
+      richSpan(
+        "שלום עולם mean hello world",
+        backgroundColor = highlightBackground,
+        cornerRadius = 3.0f32,
+        paddingX = 2.0f32
+      )
+    )
+    mixedSpans.push(richSpan(" in Hebrew."))
+
+    val _ = richText(
+      "ic.hi.mixed",
+      mixedSpans,
+      maxWidth = innerWidth,
+      fontSize = 14.0f32,
+      textColor = colors.textPrimary,
+      linkColor = colors.accentTextPrimary
+    )
+    inlineHighlightButtons(this, textState)
+
+    // Cuju-only: a right-to-left paragraph with an inline code span and a highlight.
+    var rtlSpans = Buf<RichTextSpan>()
+    rtlSpans.push(richSpan("שלום עולם — טקסט מימין לשמאל עם "))
+    rtlSpans.push(richCodeSpan("richCodeSpan", cornerRadius = 4.0f32, paddingX = 4.0f32))
+    rtlSpans.push(richSpan(" והדגשה "))
+    rtlSpans.push(richSpan(
+      "צבעונית",
+      bold = true,
+      backgroundColor = highlightBackground,
+      cornerRadius = 3.0f32,
+      paddingX = 2.0f32
+    ))
+    rtlSpans.push(richSpan("."))
+    box(
+      "ic.hi.rtl.box",
+      Style(
+        width = innerWidth,
+        bg = colors.layerFillDefault,
+        border = colors.cardStrokeDefault,
+        borderWidth = 1.0f32,
+        radius = FLUENT_RADIUS_CONTROL,
+        pad = 10.0f32
+      )
+    ) {
+      val _ = richText(
+        "ic.hi.rtl",
+        rtlSpans,
+        maxWidth = f32Max(120.0f32, innerWidth - 20.0f32),
+        fontSize = 14.0f32,
+        textColor = colors.textPrimary,
+        linkColor = colors.accentTextPrimary
+      )
+    }
+  }
+}
+
+private fun inlineHighlightButtons(ui: &mut Ui, textState: &mut GalleryTextAdvState) {
+  val _ = ui.fluentButton("ic.hi.toggle", "Change the colour") {
+    val previousLinkClicks = textState.inlineLinkClicks
+    val previousLastLink = textState.inlineLastLink.share()
+    val nextWarmHighlight = !textState.inlineWarmHighlight
+    val previousWrapWidth = textState.inlineWrapWidth
+    textState = taWithInline(
+      textState,
+      previousLinkClicks,
+      previousLastLink,
+      nextWarmHighlight,
+      previousWrapWidth
+    )
+  }
+}
+
+// Example 3: An icon, a button and a badge placed in running text
+private fun inlineObjectsCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  val codeObjects =
+    "column(Style(id = \"ic.obj.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  var undone = rememberI32(\"ic.obj.undone\", 0i32)\n  var spans = Buf<RichTextSpan>()\n  spans.push(richSpan(\"Press \"))\n  spans.push(richInlineObjectSpan(16.0f32, 16.0f32, alternativeText = \"Save\", align = Some(InlineObjectAlign.Center)))\n  spans.push(richSpan(\" to keep your changes, or \"))\n  spans.push(\n    richInlineObjectSpan(\n      52.0f32, 28.0f32, alternativeText = \"Undo\", align = Some(InlineObjectAlign.Baseline),\n      label = \"Undo\", backgroundColor = colors.controlFillDefault, borderColor = colors.controlStrokeDefault, cornerRadius = 4.0f32\n    )\n  )\n  spans.push(richSpan(\" them. This build is \"))\n  spans.push(\n    richInlineObjectSpan(\n      60.0f32, 18.0f32, alternativeText = \"preview\", align = Some(InlineObjectAlign.Baseline),\n      label = \"PREVIEW\", backgroundColor = colors.accentFillDefault, cornerRadius = 4.0f32, textColor = colors.textOnAccentPrimary\n    )\n  )\n  spans.push(richSpan(\".\"))\n  val result = richText(\"ic.obj.rt\", spans, maxWidth = innerWidth, selectable = true)\n  val saveBounds = result.inlineObjectRectangles.get(0u64)\n  if (saveBounds != null) { fluentSystemIconDrawAt(fluentIconSave20Regular(), saveBounds, colors.textPrimary) }\n  val undoBounds = result.inlineObjectRectangles.get(1u64)\n  if (undoBounds != null && headlessClickable(\"ic.obj.undo\", undoBounds, a11yLabel = \"Undo\").clicked) {\n    undone = undone +% 1i32\n    saveI32(\"ic.obj.undone\", undone)\n  }\n  fluentTextBlock(\"ic.obj.undone.t\", \"Undone \${undone} times\")\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "inline-objects",
+    "Inline objects",
+    "An icon centred on the text, a button on the baseline, and a badge whose own text sits on the line's baseline. Select across them and copy: each gives its alternative text.",
+    codeObjects,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    val undoneSlot = childId("ic.obj.undone")
+    var undone = rememberI32ById(undoneSlot, 0i32)
+    val objectSpans = taBuildInlineObjectsSpans(colors)
+    val objectResult = richText(
+      "ic.obj.rt",
+      objectSpans,
+      maxWidth = innerWidth,
+      fontSize = 14.0f32,
+      textColor = colors.textPrimary,
+      linkColor = colors.accentTextPrimary,
+      selectable = true
+    )
+    val saveBounds = objectResult.inlineObjectRectangles.get(0u64)
+    if (saveBounds != null) {
+      fluentSystemIconDrawAt(fluentIconSave20Regular(), saveBounds, colors.textPrimary)
+    }
+    val undoBounds = objectResult.inlineObjectRectangles.get(1u64)
+    if (undoBounds != null) {
+      val clickable = headlessClickable("ic.obj.undo", undoBounds, false, A11yRole.Button, "Undo")
+      if (clickable.clicked) {
+        undone = undone +% 1i32
+        saveI32ById(undoneSlot, undone)
+      }
+    }
+    fluentTextBlock(
+      "ic.obj.undone.t",
+      "Undone ${undone} times",
+      FluentTypeRamp.Body,
+      true,
+      width = innerWidth
+    )
+  }
+}
+
+// Example 4: Baseline, raised, centre, top and bottom alignments
+private fun inlineAlignmentsCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  val codeAlignments =
+    "column(Style(id = \"ic.align.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val accent = readFluentColors().accentFillDefault\n  var spans = Buf<RichTextSpan>()\n  spans.push(richSpan(\"Tall \"))\n  spans.push(richInlineObjectSpan(40.0f32, 40.0f32, alternativeText = \"tall\", align = Some(InlineObjectAlign.Baseline), backgroundColor = accent, cornerRadius = 2.0f32))\n  spans.push(richSpan(\" baseline \"))\n  spans.push(richInlineObjectSpan(10.0f32, 10.0f32, alternativeText = \"baseline\", align = Some(InlineObjectAlign.Baseline), backgroundColor = accent, cornerRadius = 2.0f32))\n  spans.push(richSpan(\" raised \"))\n  spans.push(richInlineObjectSpan(10.0f32, 10.0f32, alternativeText = \"raised\", align = Some(InlineObjectAlign.Baseline), baselineOffset = 6.0f32, backgroundColor = accent, cornerRadius = 2.0f32))\n  spans.push(richSpan(\" centre \"))\n  spans.push(richInlineObjectSpan(10.0f32, 10.0f32, alternativeText = \"centre\", align = Some(InlineObjectAlign.Center), backgroundColor = accent, cornerRadius = 2.0f32))\n  spans.push(richSpan(\" top \"))\n  spans.push(richInlineObjectSpan(10.0f32, 10.0f32, alternativeText = \"top\", align = Some(InlineObjectAlign.Top), backgroundColor = accent, cornerRadius = 2.0f32))\n  spans.push(richSpan(\" bottom \"))\n  spans.push(richInlineObjectSpan(10.0f32, 10.0f32, alternativeText = \"bottom\", align = Some(InlineObjectAlign.Bottom), backgroundColor = accent, cornerRadius = 2.0f32))\n  val _ = richText(\"ic.align.rt\", spans, maxWidth = innerWidth)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "inline-alignments",
+    "Alignments",
+    "A tall box sets the line's height; the small boxes are placed on the baseline, raised from it, centred, at the top and at the bottom.",
+    codeAlignments,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    val alignmentSpans = taBuildInlineAlignmentsSpans(colors)
+    val _ = richText(
+      "ic.align.rt",
+      alignmentSpans,
+      maxWidth = innerWidth,
+      fontSize = 14.0f32,
+      textColor = colors.textPrimary,
+      linkColor = colors.accentTextPrimary
+    )
+  }
+}
+
+// Cuju-only: links among inline code, with a click readout
+private fun inlineLinksCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  galleryExampleCardWithCode(
+    ui,
+    "inline-links",
+    "Links in running text",
+    "Hyperlink spans stay clickable and focusable beside inline code; the result names the link that was opened.",
+    "column(Style(id = \"ic.links.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var clicks = rememberI32(\"ic.links.clicks\", 0i32)\n  var spans = Buf<RichTextSpan>()\n  spans.push(richSpan(\"Call \"))\n  spans.push(richCodeSpan(\"ui.richText(id, spans)\"))\n  spans.push(richSpan(\". See the \"))\n  spans.push(richHyperlinkSpan(\"API reference\", \"api-docs\"))\n  spans.push(richSpan(\" or \"))\n  spans.push(richHyperlinkSpan(\"Quickstart guide\", \"quickstart\"))\n  spans.push(richSpan(\".\"))\n  val result = richText(\"ic.links.rt\", spans, maxWidth = innerWidth)\n  if (result.clickedLinkId.len > 0u64) {\n    clicks = clicks +% 1i32\n    saveI32(\"ic.links.clicks\", clicks)\n  }\n  fluentTextBlock(\"ic.links.cnt\", \"Link clicks: \${clicks}\", FluentTypeRamp.Caption, true)\n}",
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    var spans = Buf<RichTextSpan>()
+    spans.push(richSpan("Call "))
+    spans.push(richCodeSpan("ui.richText(id, spans)", cornerRadius = 4.0f32, paddingX = 5.0f32))
+    spans.push(richSpan(". See the "))
+    spans.push(richHyperlinkSpan("API reference", "api-docs", color = colors.accentTextPrimary))
+    spans.push(richSpan(" or "))
+    spans.push(
+      richHyperlinkSpan("Quickstart guide", "quickstart", color = colors.accentTextPrimary)
+    )
+    spans.push(richSpan("."))
+    val result = richText(
+      "ic.links.rt",
+      spans,
+      maxWidth = innerWidth,
+      fontSize = 14.0f32,
+      textColor = colors.textPrimary,
+      linkColor = colors.accentTextPrimary
+    )
+    if (result.clickedLinkId.len > 0u64) {
+      val clicks = textState.inlineLinkClicks +% 1u32
+      val previousWarmHighlight = textState.inlineWarmHighlight
+      val previousWrapWidth = textState.inlineWrapWidth
+      textState = taWithInline(
+        textState,
+        clicks,
+        result.clickedLinkId.share(),
+        previousWarmHighlight,
+        previousWrapWidth
+      )
+    }
+    wrap(Style(id = "ic.links.stat", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      galleryStatusPill(this, "Link clicks: ${textState.inlineLinkClicks}")
+      if (textState.inlineLastLink.len > 0u64) {
+        galleryStatusPill(this, "Last link: ${textState.inlineLastLink}")
+      }
+    }
+  }
+}

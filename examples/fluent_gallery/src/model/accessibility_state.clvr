@@ -1,0 +1,144 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+// Accessibility group state and defaults.
+
+internal const A11Y_MAX_SNAP_NODES: U64 = 2048u64
+
+data GalleryA11ySnapNode(
+  val nodeId: U64,
+  val parentId: U64,
+  val role: A11yRole,
+  val flags: U32,
+  val x: F32,
+  val y: F32,
+  val width: F32,
+  val height: F32,
+  val label: String,
+  val value: String,
+  val childCount: U32
+)
+
+data GalleryA11yState(
+  // Page 1: accessibility (Names, roles and live regions)
+  val deleteCount: U32,
+  val email: String,
+  val liveResults: U32,
+  val liveOffline: Bool,
+  val rating: I32,
+  // Page 2: semantic-tree (Live semantic tree inspector)
+  val treeCaptured: Bool,
+  val treeSnapshotNodes: Buf<GalleryA11ySnapNode>,
+  val treeFilter: String,
+  val treeSelectedId: U64,
+  val treeScrollY: F32,
+  // Page 3: keyboard (Keyboard and focus)
+  val keyboardFocusChecked: Bool,
+  val keyboardFocusVolume: F32,
+  val keyboardFocusCustomClicks: U32,
+  val keyboardOrderClicks: U32,
+  val keyboardScopeOpen: Bool,
+  val keyboardScopeTrap: Bool,
+  val keyboardScopeName: String,
+  val keyboardScopeWraps: U32,
+  val shortcutBold: U32,
+  val shortcutRefresh: U32,
+  val shortcutAlt1: U32,
+  val shortcutLast: String,
+  val keyLastKind: String,
+  val keyLastCode: U32,
+  val keyLastModifiers: U32,
+  val keyRepeatCount: U32,
+  val keyEventCount: U32,
+  val keyLog: Buf<String>,
+  // Page 4: pointer (Pointer, touch and cursors)
+  val pointerHoveredCursor: String,
+  val dragActive: Bool,
+  val dragX: F32,
+  val dragY: F32,
+  val dragGrabOffsetX: F32,
+  val dragGrabOffsetY: F32,
+  val dragStartX: F32,
+  val dragStartY: F32,
+  val dragDeltaX: F32,
+  val dragDeltaY: F32,
+  val dragDrops: U32,
+  val dragStatus: String,
+  val pointerLastX: F32,
+  val pointerLastY: F32,
+  val pointerLastButton: PointerButton,
+  val pointerLastEvent: String,
+  val scrollEventCount: U32,
+  val scrollLastDeltaX: F32,
+  val scrollLastDeltaY: F32,
+  val scrollTotalDeltaX: F32,
+  val scrollTotalDeltaY: F32,
+  val pointerClickCount: U32,
+  val pointerDoubleClicks: U32,
+  val pointerLastClickCount: U32,
+  val pointerContextCount: U32,
+  val pointerContextLast: String
+)
+
+fun galleryA11yStateDefault(): GalleryA11yState = GalleryA11yState(
+  // Page 1
+  deleteCount = 0u32,
+  email = "",
+  liveResults = 0u32,
+  liveOffline = false,
+  rating = 3i32,
+  // Page 2
+  treeCaptured = false,
+  treeSnapshotNodes = Buf<GalleryA11ySnapNode>(),
+  treeFilter = "",
+  treeSelectedId = 0u64,
+  treeScrollY = 0.0f32,
+  // Page 3
+  keyboardFocusChecked = false,
+  keyboardFocusVolume = 40.0f32,
+  keyboardFocusCustomClicks = 0u32,
+  keyboardOrderClicks = 0u32,
+  keyboardScopeOpen = false,
+  keyboardScopeTrap = true,
+  keyboardScopeName = "",
+  keyboardScopeWraps = 0u32,
+  shortcutBold = 0u32,
+  shortcutRefresh = 0u32,
+  shortcutAlt1 = 0u32,
+  shortcutLast = "None yet",
+  keyLastKind = "None",
+  keyLastCode = 0u32,
+  keyLastModifiers = 0u32,
+  keyRepeatCount = 0u32,
+  keyEventCount = 0u32,
+  keyLog = Buf<String>(),
+  // Page 4
+  pointerHoveredCursor = "None (hover a box)",
+  dragActive = false,
+  dragX = 24.0f32,
+  dragY = 24.0f32,
+  dragGrabOffsetX = 0.0f32,
+  dragGrabOffsetY = 0.0f32,
+  dragStartX = 24.0f32,
+  dragStartY = 24.0f32,
+  dragDeltaX = 0.0f32,
+  dragDeltaY = 0.0f32,
+  dragDrops = 0u32,
+  dragStatus = "Not dragged",
+  pointerLastX = 0.0f32,
+  pointerLastY = 0.0f32,
+  pointerLastButton = PointerButton.None,
+  pointerLastEvent = "Nothing yet",
+  scrollEventCount = 0u32,
+  scrollLastDeltaX = 0.0f32,
+  scrollLastDeltaY = 0.0f32,
+  scrollTotalDeltaX = 0.0f32,
+  scrollTotalDeltaY = 0.0f32,
+  pointerClickCount = 0u32,
+  pointerDoubleClicks = 0u32,
+  pointerLastClickCount = 0u32,
+  pointerContextCount = 0u32,
+  pointerContextLast = "No request yet"
+)

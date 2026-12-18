@@ -1,0 +1,180 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// WinUI 3 `HyperlinkButton`.
+
+private fun flLinkFill(colors: &FluentColors, state: InteractionState): U32 = when (state) {
+  InteractionState.Disabled -> colors.subtleFillDisabled
+  InteractionState.Pressed -> colors.subtleFillTertiary
+  InteractionState.Hovered -> colors.subtleFillSecondary
+  InteractionState.Focused -> colors.subtleFillTransparent
+  InteractionState.Idle -> colors.subtleFillTransparent
+}
+
+private fun flLinkTextColor(colors: &FluentColors, state: InteractionState): U32 = when (state) {
+  InteractionState.Disabled -> colors.textDisabled
+  InteractionState.Pressed -> colors.accentTextTertiary
+  InteractionState.Hovered -> colors.accentTextSecondary
+  InteractionState.Focused -> colors.accentTextPrimary
+  InteractionState.Idle -> colors.accentTextPrimary
+}
+
+/// Borderless counterpart of `flBtnResolveFace`: subtle fill with accent text.
+private fun flLinkResolveFace(
+  ui: &mut Ui,
+  target: FlBtnTarget,
+  animationKey: &String,
+  properties: &FlBtnProps,
+  theme: &FluentTheme
+): FlBtnFace {
+  val typography =
+    fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity || properties.compact)
+  val visualState = flBtnResolveVisualState(target.state, properties.enabled, properties.loading)
+  val background = flLinkFill(theme.colors, visualState)
+  val animatedBackground =
+    ui.useAnimatedColor("${animationKey}.bg", background, 83u32, EaseCurve.Linear)
+  val foreground = flLinkTextColor(theme.colors, visualState)
+  val focusVisible = flBtnInteractive(properties) && ui.isFocusVisible(target.nodeId)
+  val spinnerPhase = flBtnSpinPhase(ui, "${animationKey}.spin", properties.loading)
+  flBtnMaybeLoadingCursor(ui, target.bounds, properties.loading)
+  FlBtnFace(
+    kind = FluentButtonKind.Subtle,
+    visual = FlBtnVisual(
+      animatedBackground,
+      0u32,
+      0u32,
+      FluentStrokeEdge.None,
+      foreground,
+      0.0f32,
+      false
+    ),
+    fontSize = typography.fontSize,
+    focusVisible = focusVisible,
+    highContrast = theme.highContrast,
+    loading = properties.loading,
+    spinnerSize = flBtnSpinnerSize(properties, theme.compactDensity),
+    spinnerPhase = spinnerPhase
+  )
+}
+
+private fun flLinkLeaf(
+  ui: &Ui,
+  target: FlBtnTarget,
+  label: &String,
+  testIdBytes: &Bytes,
+  face: &FlBtnFace,
+  underline: Bool
+): FluentLeaf {
+  val flags = (if (face.focusVisible) { 1u64 } else { 0u64 }) |
+    (if (underline) { 2u64 } else { 0u64 }) |
+    (if (face.loading) { 4u64 } else { 0u64 }) |
+    (if (ui.isRtl()) { 8u64 } else { 0u64 }) |
+    (if (face.highContrast) { 16u64 } else { 0u64 }) |
+    (if (face.loading && ui.reducedMotion()) { 32u64 } else { 0u64 })
+  var propertiesHash = flInpHash2(flInpHash2(target.nodeId, flags), face.visual.background.toU64())
+  if (face.loading) {
+    propertiesHash = flInpHash2(propertiesHash, f32ToBits(face.spinnerSize).toU64())
+  }
+  propertiesHash = widgetIdMixBytes(flInpHashStr(propertiesHash, label), testIdBytes)
+  val baseAppearanceHash =
+    flInpHashU32x4(FNV1A_OFFSET_64, face.visual.background, face.visual.foreground, 0u32, 0u32)
+  val appearanceHash = if (face.loading) {
+    flInpHash2(baseAppearanceHash, f32ToBits(face.spinnerPhase).toU64())
+  } else {
+    baseAppearanceHash
+  }
+  FluentLeaf(target.nodeId, propertiesHash, appearanceHash, target.bounds)
+}
+
+private fun flLinkPaint(
+  ui: &mut Ui,
+  target: FlBtnTarget,
+  label: &String,
+  testIdBytes: &Bytes,
+  face: &FlBtnFace,
+  underline: Bool,
+  colors: &FluentColors
+) {
+  val bounds = target.bounds
+  val leaf = flLinkLeaf(ui, target, label, testIdBytes, face, underline)
+  val span = fluentPaintLeaf(ui, leaf, testIdBytes) {
+    if (rgbaA(face.visual.background) != 0u8) {
+      val _ = paintQuad(bounds, face.visual.background, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+    }
+    if (face.focusVisible) {
+      fluentPaintFocusRing(this, colors, bounds, FLUENT_RADIUS_CONTROL)
+    }
+    if (face.loading) {
+      flBtnPaintLoadingContent(this, target, label, face)
+    } else {
+      flLinkPaintLabel(this, bounds, label, face, underline)
+    }
+  }
+  ui.recordChildMeta(target.arenaIndex, span)
+}
+
+private fun flLinkPaintLabel(
+  ui: &mut Ui,
+  bounds: Rect,
+  label: &String,
+  face: &FlBtnFace,
+  underline: Bool
+) {
+  val foreground = face.visual.foreground
+  val textSize = ui.measureText(label, face.fontSize)
+  val textY = flBtnTextY(bounds, face.fontSize)
+  val textX = bounds.x + f32Max(4.0f32, (bounds.width - textSize.width) * 0.5f32)
+  ui.paintText(textX, textY, label, face.fontSize, foreground, false)
+  if (underline && textSize.width > 0.0f32) {
+    val underlineBounds = Rect(textX, textY + face.fontSize + 1.0f32, textSize.width, 1.0f32)
+    ui.paintUnderline(underlineBounds, foreground, 1.0f32, 0u32)
+  }
+}
+
+impl Ui {
+  /// Fluent 2 HyperlinkButton: accent text with subtle hover/pressed fill & underline affordance.
+  /// `accessibleName` is what assistive technologies hear instead of `label`.
+  fun fluentHyperlinkButton(
+    &mut this,
+    id: String,
+    label: String,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    loading: Bool = false,
+    showUnderline: Bool = true,
+    accessibleName: String = "",
+    onClick: once() -> Unit
+  ): Bool {
+    val properties = FlBtnProps(null, enabled, width, minWidth, height, compact, testId, loading)
+    val theme = readFluentTheme()
+    val metrics = flBtnMeasure(this, label, properties, theme)
+    val bounds =
+      allocRect(
+        flBtnResolveWidth(properties, f32Max(32.0f32, metrics.contentWidth)),
+        metrics.height
+      )
+
+    val interactive = flBtnInteractive(properties)
+    val testIdBytes = flInpTestIdBytes(id, properties.testId)
+    val name = if (accessibleName.len > 0u64) { accessibleName } else { label.share() }
+    val click = headlessClickable(id.share(), bounds, !interactive, A11yRole.Link, name)
+    val target = flBtnClickTarget(this, click, bounds)
+    val face = flLinkResolveFace(this, target, id, properties, theme)
+    val underline = showUnderline && interactive &&
+      (click.hovered || click.pressed || click.focused || theme.highContrast)
+    flLinkPaint(this, target, label, testIdBytes, face, underline, theme.colors)
+
+    if (click.clicked) {
+      onClick()
+    }
+    click.clicked
+  }
+}

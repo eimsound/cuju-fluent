@@ -1,0 +1,89 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.navigation.shared.*
+import cuju.icons.fluent.*
+
+// NavigationView item behavior shared by the top strip and the side pane.
+
+/// Text sizes and density of one NavigationView.
+internal data NavViewStyle(val bodySize: F32, val captionSize: F32, val compact: Bool)
+
+/// Roving step of an arrow key along the item axis, or 0 for other keys.
+private fun navArrowStep(ui: &Ui, horizontal: Bool): I32 {
+  val keyCode = ui.input.keyDownCode
+  if (horizontal) {
+    if (keyCode == KEY_ARROW_RIGHT) { return if (ui.isRtl()) { -1i32 } else { 1i32 } }
+    if (keyCode == KEY_ARROW_LEFT) { return if (ui.isRtl()) { 1i32 } else { -1i32 } }
+    return 0i32
+  }
+  if (keyCode == KEY_ARROW_DOWN) { return 1i32 }
+  if (keyCode == KEY_ARROW_UP) { return -1i32 }
+  0i32
+}
+
+/// Selection a key press on item `index` moves to, or null when the key is not for the list.
+private fun navKeyTarget(
+  ui: &Ui,
+  items: &Buf<FluentNavItem>,
+  index: U32,
+  horizontal: Bool
+): U32? {
+  val step = navArrowStep(ui, horizontal)
+  if (step != 0i32) { return Some(navStepSelectable(items, index, step)) }
+  if (ui.input.keyDownCode == KEY_HOME) { return Some(navFirstSelectable(items)) }
+  if (ui.input.keyDownCode == KEY_END) { return Some(navLastSelectable(items)) }
+  null
+}
+
+/// Result of interacting with one NavigationView item.
+internal data NavItemInteractOut(val click: HeadlessClickableOut, val activatedIndex: U32?)
+
+/// Click / keyboard selection of item `index`, then its tab semantics. Hits are limited to `hitBounds`.
+internal fun navItemInteract(
+  ui: &mut Ui,
+  id: &String,
+  items: &Buf<FluentNavItem>,
+  item: &FluentNavItem,
+  index: U32,
+  itemBounds: Rect,
+  hitBounds: Rect,
+  horizontal: Bool,
+  selectedIndex: &mut U32
+): NavItemInteractOut {
+  val itemKey = navIndexedId(id, ".item.", index)
+  val click = ui.headlessClickable(itemKey, hitBounds, false, A11yRole.Tab, item.label.share())
+  var activatedIndex: U32? = null
+  if (click.clicked) {
+    selectedIndex = index
+    activatedIndex = Some(index)
+  } else if (click.focused && ui.input.keyDown && !ui.keyConsumed()) {
+    val target = navKeyTarget(ui, items, index, horizontal)
+    if (target != null) {
+      selectedIndex = target
+      activatedIndex = Some(target)
+      ui.requestFocus(ui.childId(navIndexedId(id, ".item.", target)))
+      ui.markKeyConsumed()
+    }
+  }
+  var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (selectedIndex == index) { flags = flags | A11Y_FLAG_SELECTED }
+  ui.pushA11yNode(click.nodeId, A11yRole.Tab, flags, itemBounds, item.label.share(), "")
+  NavItemInteractOut(click = click, activatedIndex = activatedIndex)
+}
+
+internal fun navItemFill(
+  ui: &mut Ui,
+  id: &String,
+  index: U32,
+  state: InteractionState,
+  isSelected: Bool,
+  colors: &FluentColors
+): U32 {
+  val target = navSubtleFill(colors, state, isSelected)
+  ui.useAnimatedColor(navIndexedId(id, ".bg.", index), target, 83u32, EaseCurve.Linear)
+}
+
+internal fun navItemTextColor(state: InteractionState, colors: &FluentColors): U32 =
+  if (state == InteractionState.Pressed) { colors.textSecondary } else { colors.textPrimary }

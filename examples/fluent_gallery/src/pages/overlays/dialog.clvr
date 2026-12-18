@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: shorthand delete dialog and conditional update-install dialog card titles,
+// descriptions, and dialog copy are adapted from `DialogPage` in
+// `samples/Gallery/Gallery/Pages/Overlays/DialogPage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Dialog page.
+
+private fun soShorthandAnswer(result: FluentDialogResult): String = when (result) {
+  FluentDialogResult.Primary -> "Deleted"
+  FluentDialogResult.None -> "No answer yet"
+  else -> "Kept"
+}
+
+/// 0 = no answer yet, 1 = Installing, 2 = Reminding you later, 3 = Cancelled.
+private fun soFullAnswer(code: I32): String =
+  if (code == 1i32) {
+    "Installing"
+  } else if (code == 2i32) {
+    "Reminding you later"
+  } else if (code == 3i32) {
+    "Cancelled"
+  } else {
+    "No answer yet"
+  }
+
+internal fun renderDialogPage(ui: &mut Ui, state: &mut GalleryState) {
+  dialogShorthandCard(ui, state)
+  dialogFullCard(ui, state)
+}
+
+// 1. A title, a text and buttons
+private fun dialogShorthandCard(ui: &mut Ui, state: &mut GalleryState) {
+  val code =
+    "column(Style(id = \"dlg.short.col\", gap = 8.0f32)) {\n  var dialogOpen = rememberBool(\"dlg.short.open.st\", false)\n  var answer = rememberI32(\"dlg.short.ans.st\", 0i32)\n  wrap(Style(id = \"dlg.short.row\", gap = 12.0f32, rowGap = 8.0f32, width = availableWidth(), align = Align.Center)) {\n    fluentButton(\"dlg.short.open\", \"Delete file…\") { dialogOpen = true }\n    val label = if (answer == 1i32) { \"Deleted\" } else if (answer == 2i32) { \"Kept\" } else { \"No answer yet\" }\n    fluentTextBlock(\"dlg.short.answer\", label)\n  }\n  // Call every frame; Escape presses Close, Enter the default button\n  var result = FluentDialogResult.None\n  fluentContentDialog(\n    \"dlg.short\", \"Delete file?\", dialogOpen, result,\n    primaryText = \"Delete\", closeText = \"Cancel\"\n  ) {\n    fluentTextBlock(\"dlg.short.body\", \"The file will be moved to the bin.\", wrap = true)\n  }\n  if (result != FluentDialogResult.None) {\n    answer = if (result == FluentDialogResult.Primary) { 1i32 } else { 2i32 }\n  }\n  saveBool(\"dlg.short.open.st\", dialogOpen)\n  saveI32(\"dlg.short.ans.st\", answer)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "dialog-shorthand",
+    "A title, a text and buttons",
+    "The shortest form. Enter deletes, Escape cancels; the keyboard focus goes back to the button.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var dialogOpen = state.dialogOpen
+
+    wrap(
+      Style(
+        id = "dlg.short.row",
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        width = soInnerWidth(this),
+        align = Align.Center
+      )
+    ) {
+      val _ = fluentButton("dlg.short.open", "Delete file…", testId = "dialog-shorthand-open") {
+        dialogOpen = true
+      }
+      fluentTextBlock(
+        "dlg.short.answer",
+        soShorthandAnswer(state.dialogResult),
+        testId = "dialog-shorthand-answer"
+      )
+    }
+
+    // UNCONDITIONAL modal dialog call every frame
+    var dialogResult = FluentDialogResult.None
+    fluentContentDialog(
+      "dlg.short",
+      "Delete file?",
+      dialogOpen,
+      dialogResult,
+      primaryText = "Delete",
+      closeText = "Cancel",
+      width = 400.0f32,
+      testId = "dialog-shorthand-surface"
+    ) {
+      fluentTextBlock("dlg.short.body", "The file will be moved to the bin.", wrap = true)
+    }
+
+    if (dialogResult != FluentDialogResult.None) {
+      state = state.copy(dialogOpen = dialogOpen, dialogResult = dialogResult)
+    } else if (dialogOpen != state.dialogOpen) {
+      state = state.copy(dialogOpen = dialogOpen)
+    }
+  }
+}
+
+// 2. Your own content, a default button and a condition
+private fun dialogFullCard(ui: &mut Ui, state: &mut GalleryState) {
+  val code =
+    "column(Style(id = \"dlg.full.col\", gap = 8.0f32)) {\n  var dialogOpen = rememberBool(\"dlg.full.open.st\", false)\n  var agreed = rememberBool(\"dlg.full.agreed.st\", false)\n  var answer = rememberI32(\"dlg.full.ans.st\", 0i32)\n  wrap(Style(id = \"dlg.full.row\", gap = 12.0f32, rowGap = 8.0f32, width = availableWidth(), align = Align.Center)) {\n    fluentButton(\"dlg.full.open\", \"Install update…\") {\n      agreed = false\n      dialogOpen = true\n    }\n    val answerLabel = if (answer == 1i32) { \"Installing\" }\n      else if (answer == 2i32) { \"Reminding you later\" }\n      else if (answer == 3i32) { \"Cancelled\" }\n      else { \"No answer yet\" }\n    fluentTextBlock(\"dlg.full.answer\", answerLabel, muted = true)\n  }\n  var result = FluentDialogResult.None\n  fluentContentDialog(\n    \"dlg.full\", \"Install the update?\", dialogOpen, result,\n    primaryText = \"Install\", secondaryText = \"Remind me later\", closeText = \"Cancel\",\n    primaryEnabled = agreed, defaultButton = Some(FluentDialogResult.Primary)\n  ) {\n    column(Style(id = \"dlg.full.body\", gap = 12.0f32)) {\n      fluentTextBlock(\"dlg.full.text\", \"Photo Viewer 1.1 is ready. The app restarts after installing it.\", wrap = true)\n      fluentCheckBox(\"dlg.full.agree\", \"I have saved my work\", agreed)\n    }\n  }\n  when (result) {\n    FluentDialogResult.Primary -> answer = 1i32\n    FluentDialogResult.Secondary -> answer = 2i32\n    FluentDialogResult.Close -> answer = 3i32\n    FluentDialogResult.None -> {}\n  }\n  saveBool(\"dlg.full.open.st\", dialogOpen)\n  saveBool(\"dlg.full.agreed.st\", agreed)\n  saveI32(\"dlg.full.ans.st\", answer)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "dialog-full",
+    "Your own content, a default button and a condition",
+    "Install is enabled once the box is ticked; Enter then presses it, unless a control in the dialog uses the key. This example installs nothing.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val openSlot = "dlg.full.open.state"
+    val agreedSlot = "dlg.full.agreed.state"
+    val answerSlot = "dlg.full.answer.state"
+    var dialogOpen = rememberBool(openSlot, false)
+    var agreed = rememberBool(agreedSlot, false)
+    var answer = rememberI32(answerSlot, 0i32)
+
+    wrap(
+      Style(
+        id = "dlg.full.row",
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        width = soInnerWidth(this),
+        align = Align.Center
+      )
+    ) {
+      val _ = fluentButton("dlg.full.open", "Install update…", testId = "dialog-full-open") {
+        agreed = false
+        dialogOpen = true
+      }
+      fluentTextBlock(
+        "dlg.full.answer",
+        soFullAnswer(answer),
+        FluentTypeRamp.Body,
+        true,
+        testId = "dialog-full-answer"
+      )
+    }
+
+    var dialogResult = FluentDialogResult.None
+    fluentContentDialog(
+      "dlg.full",
+      "Install the update?",
+      dialogOpen,
+      dialogResult,
+      primaryText = "Install",
+      secondaryText = "Remind me later",
+      closeText = "Cancel",
+      width = 460.0f32,
+      testId = "dialog-full-surface",
+      primaryEnabled = agreed,
+      defaultButton = Some(FluentDialogResult.Primary)
+    ) {
+      column(Style(id = "dlg.full.body", gap = 12.0f32)) {
+        fluentTextBlock(
+          "dlg.full.text",
+          "Photo Viewer 1.1 is ready. The app restarts after installing it.",
+          wrap = true
+        )
+        val _ = fluentCheckBox(
+          "dlg.full.agree",
+          "I have saved my work",
+          agreed,
+          testId = "dialog-full-agree"
+        )
+      }
+    }
+
+    if (dialogResult == FluentDialogResult.Primary) {
+      answer = 1i32
+    } else if (dialogResult == FluentDialogResult.Secondary) {
+      answer = 2i32
+    } else if (dialogResult == FluentDialogResult.Close) {
+      answer = 3i32
+    }
+    saveBool(openSlot, dialogOpen)
+    saveBool(agreedSlot, agreed)
+    saveI32(answerSlot, answer)
+  }
+}

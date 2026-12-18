@@ -1,0 +1,159 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.buttons.*
+import self.inputs.shared.*
+import self.inputs.text.*
+import self.overlays.*
+
+// Overlays smoke: a click on a row of a list or menu does not also press the button under it.
+
+private data OvCovered(
+  val runtime: UiRuntime,
+  val inDialog: Bool,
+  // The row or menu item chosen last, and how many clicks the buttons took.
+  val choice: I32 = -1i32,
+  val clicks: U32 = 0u32
+)
+
+private fun ovCoveredButtons(ui: &mut Ui, prefix: String, clicks: &mut U32) {
+  for (i in 0u32 until 8u32) {
+    val id = "${prefix}${i}"
+    val label = id.share()
+    if (ui.fluentButton(id, label, width = 260.0f32) {}) { clicks = clicks +% 1u32 }
+  }
+}
+
+private fun ovCoveredItems(): Buf<String> {
+  var output = Buf<String>()
+  for (i in 0u32 until 6u32) {
+    output.push("Item $i")
+  }
+  output
+}
+
+private fun ovCoveredStep(run: &mut OvCovered, input: &Bytes) {
+  val inDialog = run.inDialog
+  var runtime = run.runtime.share()
+  var choice = run.choice
+  var clicks = run.clicks
+  var open = true
+  var result = FluentDialogResult.None
+  val items = ovCoveredItems()
+  val menu = ovMakeSampleMenu()
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, input, RenderMode.GpuScene.discriminant, scene, paintSink, commands, a11y) {
+      if (inDialog) {
+        fluentContentDialog("dlg", "Dialog", open, result, "Save", height = 560.0f32) {
+          ovCoveredButtons(this, "early", clicks)
+          val _ = fluentComboBox("combo", items, choice, "Pick")
+        }
+      } else {
+        val areaId = childId("area")
+        column(Style(id = "area", width = 300.0f32, height = 80.0f32)) {
+          ovCoveredButtons(this, "early", clicks)
+        }
+        var clicked = -1i32
+        fluentContextMenuFor("ctx", areaId, menu, clicked)
+        if (clicked >= 0i32) { choice = clicked }
+        ovCoveredButtons(this, "late", clicks)
+      }
+    }
+  run = OvCovered(runtime, inDialog, choice, clicks)
+}
+
+private fun ovCoveredSettle(run: &mut OvCovered) {
+  for (k in 0u32 until 20u32) {
+    ovCoveredStep(run, flInpSmokeEvent(InputEvent.Tick(run.runtime.prevTimestampMs + 50u64)))
+  }
+}
+
+private fun ovCoveredRect(run: &OvCovered, label: &Bytes): Rect? {
+  for (i in 0u64 until run.runtime.prevA11y.nodes.len) {
+    val node = run.runtime.prevA11y.nodes[i].share()
+    if (node.label.utf8 == label) { return Some(rectFromBits(node.boundsBits)) }
+  }
+  null
+}
+
+// Clicks what is called `label`; whether a button whose name starts with `prefix` is under that.
+private fun ovCoveredClick(run: &mut OvCovered, label: &Bytes, prefix: &String): Bool {
+  val bounds = ovCoveredRect(run, label) ?: return false
+  val point = Point(bounds.x + 30.0f32, bounds.y + bounds.height * 0.5f32)
+  var over = false
+  for (i in 0u64 until run.runtime.prevA11y.nodes.len) {
+    val node = run.runtime.prevA11y.nodes[i].share()
+    if (
+      node.label.startsWith(prefix) && rectContains(rectFromBits(node.boundsBits), point.x, point.y)
+    ) {
+      over = true
+    }
+  }
+  ovCoveredStep(run, flInpSmokePress(point.x, point.y))
+  ovCoveredStep(run, flInpSmokeRelease(point.x, point.y))
+  ovCoveredSettle(run)
+  over
+}
+
+private fun ovCheckCoveredDialog(): I32 {
+  var run = OvCovered(uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light), true)
+  ovCoveredSettle(run)
+  var covered = 0u32
+  for (k in 0u32 until 6u32) {
+    val i = k.truncI32()
+    val _ = ovCoveredClick(run, b"Pick", "early")
+    val row = "Item $i"
+    if (ovCoveredClick(run, row.utf8, "early")) { covered = covered +% 1u32 }
+    if (run.choice != i) { return 1i32 }
+    if (run.clicks != 0u32) { return 2i32 }
+  }
+  if (covered < 3u32) { return 3i32 }
+  // The buttons themselves work.
+  val _ = ovCoveredClick(run, b"early2", "early")
+  if (run.clicks != 1u32) { return 4i32 }
+  0i32
+}
+
+private fun ovCheckCoveredPage(): I32 {
+  val names = [b"New File", b"Copy"]
+  var earlyCovered = false
+  var lateCovered = false
+  for (i in 0u64 until 2u64) {
+    for (low in 0u32 until 2u32) {
+      val y = if (low == 0u32) { 4.0f32 } else { 50.0f32 }
+      var run = OvCovered(uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light), false)
+      ovCoveredSettle(run)
+      ovCoveredStep(
+        run,
+        flInpSmokeEvent(InputEvent.PointerDown(20.0f32, y, PointerButton.Secondary, 1u32, 0u32))
+      )
+      ovCoveredStep(
+        run,
+        flInpSmokeEvent(InputEvent.PointerUp(20.0f32, y, PointerButton.Secondary, 0u32))
+      )
+      ovCoveredSettle(run)
+      var probe = run.share()
+      earlyCovered = ovCoveredClick(probe, names[i], "early") || earlyCovered
+      lateCovered = ovCoveredClick(run, names[i], "late") || lateCovered
+      if (run.choice != i.truncI32()) { return 1i32 }
+      if (run.clicks != 0u32) { return 2i32 }
+    }
+  }
+  if (!earlyCovered || !lateCovered) { return 3i32 }
+  0i32
+}
+
+export fun overlaysCoveredSmoke(): I32 {
+  val dialog = ovCheckCoveredDialog()
+  if (dialog != 0i32) { return 1200i32 +% dialog }
+  val page = ovCheckCoveredPage()
+  if (page != 0i32) { return 1210i32 +% page }
+  1i32
+}
+
+export fun main(): I32 = overlaysCoveredSmoke()

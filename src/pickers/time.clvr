@@ -1,0 +1,57 @@
+package cuju.fluent
+
+import cuju.*
+
+// Time-of-day value type: normalization, 12h/24h conversion and formatting.
+
+@derive(Eq)
+data FluentTime(
+  val hour: I32,
+  val minute: I32
+)
+
+/// Normalizes a `FluentTime` to `hour 0..23`, `minute 0..59`.
+@noabort
+fun fluentTimeNormalize(time: FluentTime): FluentTime =
+  FluentTime(clampI32(time.hour, 0i32, 23i32), clampI32(time.minute, 0i32, 59i32))
+
+/// Returns the 12-hour clock hour (`1..12`) for a 24-hour value (`0..23`).
+@noabort
+fun fluentTimeHour12(hour24: I32): I32 {
+  val hour12 = clampI32(hour24, 0i32, 23i32) % 12i32
+  if (hour12 == 0i32) { 12i32 } else { hour12 }
+}
+
+/// Returns `true` when `hour24` is in PM (`12..23`).
+@noabort
+fun fluentTimeIsPm(hour24: I32): Bool = clampI32(hour24, 0i32, 23i32) >= 12i32
+
+/// Converts a 12-hour clock `(hour12 1..12, minute 0..59, isPm)` to a 24-hour `FluentTime`.
+@noabort
+fun fluentTimeFrom12h(hour12: I32, minute: I32, isPm: Bool): FluentTime {
+  val clampedHour12 = clampI32(hour12, 1i32, 12i32)
+  val hour24 = (clampedHour12 % 12i32) +% (if (isPm) { 12i32 } else { 0i32 })
+  FluentTime(hour24, clampI32(minute, 0i32, 59i32))
+}
+
+/// Formats a `FluentTime` as 12h `"9:05 AM"` / `"2:30 PM"` or 24h `"09:05"` / `"14:30"`.
+fun fluentTimeFormat(time: FluentTime, use24Hour: Bool = false): String {
+  val normalized = fluentTimeNormalize(time)
+  var output = Bytes()
+  if (use24Hour) {
+    pkAppendPadded2(output, normalized.hour)
+    output.push(58u8) // ':'
+    pkAppendPadded2(output, normalized.minute)
+  } else {
+    appendI32(output, fluentTimeHour12(normalized.hour))
+    output.push(58u8)
+    pkAppendPadded2(output, normalized.minute)
+    output.push(32u8)
+    if (fluentTimeIsPm(normalized.hour)) {
+      output.append(b"PM")
+    } else {
+      output.append(b"AM")
+    }
+  }
+  String.fromUtf8(output) ?: ""
+}

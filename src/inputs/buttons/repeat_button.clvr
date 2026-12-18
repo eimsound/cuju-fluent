@@ -1,0 +1,93 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// WinUI 3 `RepeatButton`: fires repeatedly while held, driven by frame timestamps.
+
+// RepeatButton deterministic frame-timestamp delta slot codec
+private fun flRepeatReadElapsedMs(ui: &mut Ui, nodeId: U64): U32 {
+  val slotId = widgetIdMixU64(nodeId, FL_SALT_REPEAT_BTN)
+  val raw = ui.rememberBytesById(slotId, Bytes())
+  val nowTimestamp = ui.input.timestampMilliseconds
+  if (nowTimestamp == 0u64 || raw.len < 9u64) { return 0u32 }
+  val hasPrevious = readU8(raw, 0u64) ?: 0u8
+  val previousTimestamp = readU64Le(raw, 1u64) ?: 0u64
+  if (hasPrevious != 0u8 && nowTimestamp >= previousTimestamp) {
+    val difference = nowTimestamp -% previousTimestamp
+    if (difference > 0xffff_ffffu64) { 0xffff_ffffu32 } else { difference.truncU32() }
+  } else {
+    0u32
+  }
+}
+
+private fun flRepeatSyncTimestamp(ui: &mut Ui, nodeId: U64, isDown: Bool) {
+  val slotId = widgetIdMixU64(nodeId, FL_SALT_REPEAT_BTN)
+  if (!isDown) {
+    var cleared = Bytes.withCapacity(1u64)
+    writeU8(cleared, 0u8)
+    ui.saveBytesById(slotId, cleared)
+    return
+  }
+  val nowTimestamp = ui.input.timestampMilliseconds
+  if (nowTimestamp != 0u64) {
+    var next = Bytes.withCapacity(9u64)
+    writeU8(next, 1u8)
+    writeU64Le(next, nowTimestamp)
+    ui.saveBytesById(slotId, next)
+  }
+}
+
+impl Ui {
+  /// Fluent 2 RepeatButton: fires on press and repeats deterministically across frame timestamps.
+  fun fluentRepeatButton(
+    &mut this,
+    id: String,
+    label: String,
+    delayMilliseconds: U32 = 400u32,
+    intervalMilliseconds: U32 = 80u32,
+    kind: FluentButtonKind? = null,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    loading: Bool = false,
+    onFire: () -> Unit
+  ): U32 {
+    val properties = FlBtnProps(kind, enabled, width, minWidth, height, compact, testId, loading)
+    val theme = readFluentTheme()
+    val metrics = flBtnMeasure(this, label, properties, theme)
+    val bounds =
+      allocRect(
+        flBtnResolveWidth(properties, f32Max(48.0f32, metrics.contentWidth)),
+        metrics.height
+      )
+
+    val interactive = flBtnInteractive(properties)
+    val elapsedMilliseconds = flRepeatReadElapsedMs(this, childId(id))
+    val testIdBytes = flInpTestIdBytes(id, properties.testId)
+    val repeat = headlessRepeatButton(
+      id.share(),
+      bounds,
+      elapsedMilliseconds,
+      delayMilliseconds,
+      intervalMilliseconds,
+      !interactive,
+      label.share()
+    )
+    flRepeatSyncTimestamp(this, repeat.nodeId, repeat.isDown)
+    val target = FlBtnTarget(repeat.nodeId, flInpLastArenaIdx(this), bounds, repeat.state)
+    val effectiveKind = properties.kind ?: FluentButtonKind.Standard
+    val face = flBtnResolveFace(this, target, id, effectiveKind, properties, theme)
+    val shape = flBtnUniformShape(face, false, 0u64)
+    flBtnPaintStandardSurface(this, target, label, testIdBytes, face, shape, theme.colors)
+    for (i in 0u32 until repeat.ticks) {
+      onFire()
+    }
+    repeat.ticks
+  }
+}

@@ -1,0 +1,286 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.navigation.shared.*
+
+// PagerControl center selectors: numbered button panel and NumberBox with inline spin buttons.
+
+/// Width of a panel entry: a page number, or `0` for the ellipsis.
+internal fun navPagerEntryWidth(ui: &Ui, entry: I32, buttonSize: F32, fontSize: F32): F32 {
+  if (entry == 0i32) { return buttonSize * 0.5f32 }
+  val label = navExFormatU32(entry.truncU32())
+  f32Max(buttonSize, ui.measureText(label, fontSize, bold = true).width + 16.0f32)
+}
+
+private fun navPagerPaintEllipsis(
+  ui: &mut Ui,
+  pager: NavPager,
+  currentX: &mut F32,
+  colors: &FluentColors
+) {
+  val entryWidth = navPagerEntryWidth(ui, 0i32, pager.buttonSize, pager.fontSize)
+  val x = navPagerTake(ui, currentX, entryWidth)
+  val textWidth = ui.measureText("…", pager.fontSize).width
+  ui.paintText(
+    x + (entryWidth - textWidth) * 0.5f32,
+    pager.bounds.y + (pager.bounds.height - pager.fontSize) * 0.5f32,
+    "…",
+    pager.fontSize,
+    colors.textSecondary,
+    false
+  )
+}
+
+private fun navPagerPaintPageButton(
+  ui: &mut Ui,
+  pager: NavPager,
+  key: &String,
+  bounds: Rect,
+  label: &String,
+  click: HeadlessClickableOut,
+  isSelected: Bool,
+  colors: &FluentColors
+) {
+  val targetBackground = if (isSelected) {
+    if (pager.enabled) { colors.accentFillDefault } else { colors.accentFillDisabled }
+  } else {
+    navSubtleFill(colors, click.state, false)
+  }
+  val background =
+    ui.useAnimatedColor("${key}.bg", targetBackground, FLUENT_DURATION_FASTER_MS, EaseCurve.Linear)
+  if (background != 0u32) {
+    val _ = ui.paintQuad(bounds, background, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  val foreground = if (isSelected) {
+    if (pager.enabled) { colors.textOnAccentPrimary } else { colors.textOnAccentDisabled }
+  } else if (!pager.enabled) {
+    colors.textDisabled
+  } else if (click.pressed) {
+    colors.textSecondary
+  } else {
+    colors.textPrimary
+  }
+  val textWidth = ui.measureText(label, pager.fontSize, bold = isSelected).width
+  ui.paintText(
+    bounds.x + (bounds.width - textWidth) * 0.5f32,
+    bounds.y + (bounds.height - pager.fontSize) * 0.5f32,
+    label,
+    pager.fontSize,
+    foreground,
+    isSelected
+  )
+  if (pager.enabled && ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+/// Button of page `pageNumber` (1-based). A key press on it is reported in `keyTarget`.
+private fun navPagerPageButton(
+  ui: &mut Ui,
+  id: &String,
+  pager: NavPager,
+  pageNumber: U32,
+  currentX: &mut F32,
+  selected: &mut U32,
+  keyTarget: &mut U32?,
+  colors: &FluentColors
+) {
+  val pageIndex = pageNumber -% 1u32
+  val label = navExFormatU32(pageNumber)
+  val entryWidth = navPagerEntryWidth(ui, pageNumber.truncI32(), pager.buttonSize, pager.fontSize)
+  val x = navPagerTake(ui, currentX, entryWidth)
+  val bounds = fluentSnapRect(ui, Rect(x, navPagerItemY(pager), entryWidth, pager.buttonSize))
+  val key = navIndexedId(id, ".page.", pageNumber)
+  val click = ui.headlessClickable(
+    key.share(),
+    bounds,
+    !pager.enabled,
+    A11yRole.RadioButton,
+    label.share()
+  )
+  if (click.clicked && pager.enabled) {
+    selected = pageIndex
+    ui.markChanged()
+  } else if (click.focused && pager.enabled && ui.input.keyDown && !ui.keyConsumed()) {
+    val back = if (ui.isRtl()) { KEY_ARROW_RIGHT } else { KEY_ARROW_LEFT }
+    val forward = if (ui.isRtl()) { KEY_ARROW_LEFT } else { KEY_ARROW_RIGHT }
+    val target = navPagerKeyTarget(pager, selected, ui.input.keyDownCode, back, forward)
+    if (target != null) {
+      keyTarget = Some(target)
+      ui.markKeyConsumed()
+    }
+  }
+  val isSelected = pageIndex == selected
+  var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (!pager.enabled) { flags = flags | A11Y_FLAG_DISABLED }
+  if (isSelected) { flags = flags | A11Y_FLAG_CHECKED }
+  ui.pushA11yNode(click.nodeId, A11yRole.RadioButton, flags, bounds, label.share(), "")
+  navPagerPaintPageButton(ui, pager, key, bounds, label, click, isSelected, colors)
+}
+
+/// Numbered page buttons with ellipses. Keyboard selection applies after the whole row.
+internal fun navPagerButtonPanel(
+  ui: &mut Ui,
+  id: &String,
+  pager: NavPager,
+  entries: &Buf<I32>,
+  currentX: &mut F32,
+  selected: &mut U32,
+  colors: &FluentColors
+) {
+  var keyTarget: U32? = null
+  for (i in 0u64 until entries.len) {
+    val entry = entries[i]
+    if (entry == 0i32) {
+      navPagerPaintEllipsis(ui, pager, currentX, colors)
+    } else {
+      navPagerPageButton(ui, id, pager, entry.truncU32(), currentX, selected, keyTarget, colors)
+    }
+  }
+  val target = keyTarget
+  if (target != null) {
+    selected = target
+    ui.requestFocus(ui.childId(navIndexedId(id, ".page.", target +% 1u32)))
+    ui.markChanged()
+  }
+}
+
+/// Inline spin button of the NumberBox. Returns `true` on click.
+private fun navPagerSpinButton(
+  ui: &mut Ui,
+  key: String,
+  label: String,
+  bounds: Rect,
+  icon: &FluentSystemIcon,
+  enabled: Bool,
+  colors: &FluentColors
+): Bool {
+  val click = ui.headlessClickable(key, bounds, !enabled, A11yRole.Button, label)
+  val background = navSubtleFill(colors, click.state, false)
+  if (background != 0u32) {
+    val _ = ui.paintQuad(bounds, background, 0u32, 0.0f32, 3.0f32)
+  }
+  val iconBounds = Rect(
+    bounds.x + (bounds.width - 10.0f32) * 0.5f32,
+    bounds.y + (bounds.height - 10.0f32) * 0.5f32,
+    10.0f32,
+    10.0f32
+  )
+  val foreground = if (enabled) { colors.textPrimary } else { colors.textDisabled }
+  fluentSystemIconPaintAt(ui, icon, iconBounds, foreground)
+  if (enabled && ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, 3.0f32)
+  }
+  click.clicked && enabled
+}
+
+/// Focusable page number; Up / Down and the page keys step it, accessibility actions focus it or set the
+/// page. Returns its node id.
+private fun navPagerNumberField(
+  ui: &mut Ui,
+  id: &String,
+  pager: NavPager,
+  bounds: Rect,
+  selected: &mut U32,
+  colors: &FluentColors
+): U64 {
+  val active = pager.enabled && pager.pageCount > 0u32
+  val label = if (pager.pageCount > 0u32) { navExFormatU32(selected +% 1u32) } else { "0" }
+  val click =
+    ui.headlessClickable("${id}.num", bounds, !active, A11yRole.TextInput, label.share())
+  if (click.focused && active && ui.input.keyDown && !ui.keyConsumed()) {
+    val target =
+      navPagerKeyTarget(pager, selected, ui.input.keyDownCode, KEY_ARROW_DOWN, KEY_ARROW_UP)
+    if (target != null) {
+      selected = target
+      ui.markKeyConsumed()
+      ui.markChanged()
+    }
+  }
+  if (active && fluentHasA11yAction(ui, click.nodeId, A11yAction.Click)) {
+    ui.requestFocus(click.nodeId)
+  }
+  val page = if (active) { fluentA11yNumber(ui, click.nodeId) } else { null }
+  if (page != null) {
+    selected = f32Round(clampF32(page, 1.0f32, pager.pageCount.toF32())).truncU32() -% 1u32
+    ui.markChanged()
+  }
+  val textWidth = ui.measureText(label, pager.fontSize).width
+  ui.paintText(
+    bounds.x + (bounds.width - textWidth) * 0.5f32,
+    bounds.y + (bounds.height - pager.fontSize) * 0.5f32,
+    label,
+    pager.fontSize,
+    if (active) { colors.textPrimary } else { colors.textDisabled },
+    false
+  )
+  click.nodeId
+}
+
+/// Decrease button, page number and increase button in one bordered box (mirrored in RTL).
+internal fun navPagerNumberBox(
+  ui: &mut Ui,
+  id: &String,
+  pager: NavPager,
+  currentX: &mut F32,
+  selected: &mut U32,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val rtl = ui.isRtl()
+  val x = navPagerTake(ui, currentX, pager.centerWidth)
+  val box = fluentSnapRect(ui, Rect(x, navPagerItemY(pager), pager.centerWidth, pager.buttonSize))
+  val _ = ui.paintQuad(
+    box,
+    if (pager.enabled) { colors.controlFillDefault } else { colors.controlFillDisabled },
+    colors.controlStrokeDefault,
+    fluentStrokeWidth(theme.highContrast),
+    FLUENT_RADIUS_CONTROL
+  )
+  val spinWidth = 22.0f32
+  val fieldWidth = f32Max(28.0f32, pager.centerWidth - spinWidth * 2.0f32)
+  val fieldBounds = Rect(box.x + spinWidth, box.y, fieldWidth, box.height)
+  val fieldId = navPagerNumberField(ui, id, pager, fieldBounds, selected, colors)
+
+  val leftBounds = fluentSnapRect(
+    ui,
+    Rect(box.x + 1.0f32, box.y + 1.0f32, spinWidth - 1.0f32, box.height - 2.0f32)
+  )
+  val rightBounds = fluentSnapRect(
+    ui,
+    Rect(box.x + spinWidth + fieldWidth, box.y + 1.0f32, spinWidth - 1.0f32, box.height - 2.0f32)
+  )
+  if (
+    navPagerSpinButton(
+      ui,
+      "${id}.num.dec",
+      "Decrease page",
+      if (rtl) { rightBounds } else { leftBounds },
+      fluentIconSubtract12Regular(),
+      pager.canBack,
+      colors
+    ) && selected > 0u32
+  ) {
+    selected = selected -% 1u32
+    ui.markChanged()
+  }
+  if (
+    navPagerSpinButton(
+      ui,
+      "${id}.num.inc",
+      "Increase page",
+      if (rtl) { leftBounds } else { rightBounds },
+      fluentIconAdd12Regular(),
+      pager.canForward,
+      colors
+    ) && selected +% 1u32 < pager.pageCount
+  ) {
+    selected = selected +% 1u32
+    ui.markChanged()
+  }
+  if (pager.enabled && ui.isFocusVisible(fieldId)) {
+    fluentPaintFocusRing(ui, colors, box, FLUENT_RADIUS_CONTROL)
+  }
+}

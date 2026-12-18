@@ -1,0 +1,701 @@
+import cuju.*
+import cuju.fluent.*
+
+// SemanticZoom interactions, and fast == naive parity of SemanticZoom together with AnnotatedScrollBar.
+
+private fun scClickRectEvents(output: &mut Buf<U8>, bounds: Rect) {
+  val centerX = bounds.x + bounds.width * 0.5f32
+  val centerY = bounds.y + bounds.height * 0.5f32
+  encodeInputEvent(output, InputEvent.PointerMove(centerX, centerY, 0u32))
+  encodeInputEvent(
+    output,
+    InputEvent.PointerDown(centerX, centerY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(output, InputEvent.PointerUp(centerX, centerY, PointerButton.Primary, 0u32))
+}
+
+private fun scVerifyPaintSinkBalance(bytes: &Bytes, requirePath: Bool): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var sawDrawPath = false
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.BeginNode -> nodeDepth = nodeDepth +% 1i32
+      is PaintOp.EndNode -> {
+        nodeDepth = nodeDepth -% 1i32
+        if (nodeDepth < 0i32) { return false }
+      }
+      is PaintOp.PushClip -> clipDepth = clipDepth +% 1i32
+      is PaintOp.PopClip -> {
+        clipDepth = clipDepth -% 1i32
+        if (clipDepth < 0i32) { return false }
+      }
+      is PaintOp.DrawPath -> sawDrawPath = true
+      else -> {}
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32 && (!requirePath || sawDrawPath)
+}
+
+private fun scFindNode(arena: &UiArena, nodeId: U64): UiNode? {
+  val index = arenaFindByNodeId(arena, nodeId)
+  if (index == NODE_NONE) { return null }
+  val node = arena.nodes.get(index.toU64()) ?: return null
+  Some(node.share())
+}
+
+private fun scSampleLabels(): Buf<FluentAnnotatedScrollBarLabel> {
+  var labels = Buf<FluentAnnotatedScrollBarLabel>()
+  labels.push(FluentAnnotatedScrollBarLabel("Jan", 0.0f32))
+  labels.push(FluentAnnotatedScrollBarLabel("Mar", 250.0f32))
+  labels.push(FluentAnnotatedScrollBarLabel("Jun", 500.0f32))
+  labels.push(FluentAnnotatedScrollBarLabel("Sep", 750.0f32))
+  labels.push(FluentAnnotatedScrollBarLabel("Dec", 1000.0f32))
+  labels
+}
+
+private fun scSampleGroups(): Buf<FluentSemanticZoomGroup> {
+  var groups = Buf<FluentSemanticZoomGroup>()
+  groups.push(FluentSemanticZoomGroup("grp.a", "Alpha", "Core items", 12u32, true))
+  groups.push(FluentSemanticZoomGroup("grp.b", "Beta", "Secondary", 8u32, true))
+  groups.push(FluentSemanticZoomGroup("grp.c", "Gamma", "Locked", 0u32, false))
+  groups.push(FluentSemanticZoomGroup("grp.d", "Delta", "Archive", 24u32, true))
+  groups
+}
+
+private fun scZoomWithGroups(
+  ui: &mut Ui,
+  id: String,
+  groups: &Buf<FluentSemanticZoomGroup>,
+  isZoomedIn: Bool,
+  activeGroupIndex: I32,
+  zoomedInBody: once(&mut Ui).() -> Unit
+): FluentSemanticZoomResult = ui.fluentSemanticZoomWithGroups(
+  id,
+  groups,
+  isZoomedIn,
+  activeGroupIndex,
+  width = 480.0f32,
+  height = 320.0f32,
+  showToggleButton = true,
+  tileColumns = 2u32,
+  tileHeight = 72.0f32,
+  zoomedInBody = zoomedInBody
+)
+
+private data ZoomModel(
+  val isZoomedIn: Bool = true,
+  val activeGroup: I32 = 0i32,
+  val headerClicked: Bool = false,
+  val zoomId: U64 = 0u64,
+  val toggleId: U64 = 0u64,
+  val headerId: U64 = 0u64
+)
+
+/// Steps one SemanticZoom whose zoomed-in view is a single group header.
+private fun stepZoom(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  groups: &Buf<FluentSemanticZoomGroup>,
+  model: &mut ZoomModel,
+  header: String,
+  subtitle: String,
+  focusToggle: Bool = false
+): FluentSemanticZoomResult {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val isZoomedIn = model.isZoomedIn
+  val activeGroup = model.activeGroup
+  var zoomId = 0u64
+  var toggleId = 0u64
+  var headerId = model.headerId
+  var headerClicked = model.headerClicked
+  var result = FluentSemanticZoomResult(true, false, -1i32, "")
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      column(Style(id = "sz.root", pad = 16.0f32)) {
+        if (focusToggle) { requestFocus(childId("sz.toggle")) }
+        zoomId = childId("sz")
+        toggleId = childId("sz.toggle")
+        result = scZoomWithGroups(this, "sz", groups, isZoomedIn, activeGroup) {
+          headerId = childId("sz.hdr.0")
+          if (fluentSemanticZoomGroupHeader("sz.hdr.0", header, subtitle)) {
+            headerClicked = true
+          }
+        }
+      }
+    }
+  model =
+    model.copy(
+      headerClicked = headerClicked,
+      zoomId = zoomId,
+      toggleId = toggleId,
+      headerId = headerId
+    )
+  result
+}
+
+/// Zoomed-in view with a group header and the floating 32x32 toggle, which zooms out.
+private fun testZoomToggle(
+  runtime: &mut UiRuntime,
+  groups: &Buf<FluentSemanticZoomGroup>,
+  model: &mut ZoomModel
+): U32 {
+  // Frame 0: zoomed-in view with group header + floating 32x32 toggle button
+  val mounted = stepZoom(runtime, Bytes(), groups, model, "Alpha", "Core items")
+  if (!mounted.isZoomedIn || mounted.toggled) { return 300u32 }
+
+  // Verify floating toggle button is exact 32x32 inset 12px from bottom-right in LTR
+  val zoomNode = scFindNode(runtime.prevArena, model.zoomId) ?: return 301u32
+  val toggleNode = scFindNode(runtime.prevArena, model.toggleId) ?: return 302u32
+  val zoomBounds = rectFromBits(zoomNode.boundsBits)
+  val toggleBounds = rectFromBits(toggleNode.boundsBits)
+  if ((toggleBounds.width - 32.0f32).abs() > 0.5f32 || (toggleBounds.height - 32.0f32).abs() > 0.5f32) {
+    return 303u32
+  }
+  val expectedLtrX = zoomBounds.x + zoomBounds.width - 32.0f32 - 12.0f32
+  val expectedY = zoomBounds.y + zoomBounds.height - 32.0f32 - 12.0f32
+  if ((toggleBounds.x - expectedLtrX).abs() > 1.0f32 || (toggleBounds.y - expectedY).abs() > 1.0f32) {
+    return 304u32
+  }
+
+  // Click floating 32x32 toggle button -> zooms out!
+  var toggleClickEvents = Bytes()
+  scClickRectEvents(toggleClickEvents, toggleBounds)
+  val zoomedOut = stepZoom(runtime, toggleClickEvents, groups, model, "Alpha", "Core items")
+  if (!zoomedOut.toggled || zoomedOut.isZoomedIn) { return 305u32 }
+  model = model.copy(isZoomedIn = zoomedOut.isZoomedIn)
+  0u32
+}
+
+private fun testZoomTiles(
+  runtime: &mut UiRuntime,
+  groups: &Buf<FluentSemanticZoomGroup>,
+  model: &mut ZoomModel
+): U32 {
+  // Render zoomed-out frame to locate tiles (tile 2 is disabled, tile 3 is enabled "Delta")
+  var tile2Id = 0u64
+  var tile3Id = 0u64
+  val _ = stepZoom(runtime, Bytes(), groups, model, "Alpha", "Core items")
+  // Find tile IDs inside `sz.root` -> `sz.out` -> `sz.tiles` -> `sz.tiles.tile.*`
+  // Note: `box` pushes idStack ("sz.out"), so locate tile nodes by matching A11y label or direct childId
+  var tile2Bounds = Rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
+  var tile3Bounds = Rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val a11yNode = runtime.prevA11y.nodes[i].share()
+    if (a11yNode.label == "Gamma") {
+      tile2Id = a11yNode.nodeId
+      tile2Bounds = rectFromBits(a11yNode.boundsBits)
+    } else if (a11yNode.label == "Delta") {
+      tile3Id = a11yNode.nodeId
+      tile3Bounds = rectFromBits(a11yNode.boundsBits)
+    }
+  }
+  if (tile2Id == 0u64 || tile3Id == 0u64) { return 306u32 }
+
+  // Clicking disabled tile ("Gamma", idx 2) MUST be ignored
+  var disabledTileEvents = Bytes()
+  scClickRectEvents(disabledTileEvents, tile2Bounds)
+  val disabled = stepZoom(runtime, disabledTileEvents, groups, model, "Alpha", "Core items")
+  if (
+    disabled.toggled || disabled.isZoomedIn || disabled.selectedGroupIndex != -1i32 ||
+      disabled.selectedGroupId != ""
+  ) {
+    return 307u32
+  }
+
+  // Clicking enabled tile ("Delta", idx 3) zooms back in and reports (3, "grp.d")
+  var enabledTileEvents = Bytes()
+  scClickRectEvents(enabledTileEvents, tile3Bounds)
+  val picked = stepZoom(runtime, enabledTileEvents, groups, model, "Alpha", "Core items")
+  if (
+    !picked.toggled || !picked.isZoomedIn || picked.selectedGroupIndex != 3i32 ||
+      picked.selectedGroupId != "grp.d"
+  ) {
+    return 308u32
+  }
+  model = model.copy(isZoomedIn = picked.isZoomedIn, activeGroup = picked.selectedGroupIndex)
+  0u32
+}
+
+private fun testZoomHeader(
+  runtime: &mut UiRuntime,
+  groups: &Buf<FluentSemanticZoomGroup>,
+  model: &mut ZoomModel
+): U32 {
+  // Render zoomed-in frame and click group header -> returns true so caller zooms out
+  { val _ = stepZoom(runtime, Bytes(), groups, model, "Delta", "Archive") }
+  val headerNode = scFindNode(runtime.prevArena, model.headerId) ?: return 309u32
+  model = model.copy(headerClicked = false)
+  var headerClickEvents = Bytes()
+  scClickRectEvents(headerClickEvents, rectFromBits(headerNode.boundsBits))
+  { val _ = stepZoom(runtime, headerClickEvents, groups, model, "Delta", "Archive") }
+  if (!model.headerClicked) { return 310u32 }
+  0u32
+}
+
+private fun testZoomShortcuts(
+  runtime: &mut UiRuntime,
+  groups: &Buf<FluentSemanticZoomGroup>,
+  model: &mut ZoomModel
+): U32 {
+  // Keyboard shortcuts: Ctrl+- zooms out, Escape zooms back in, Ctrl+- zooms out, Ctrl+= zooms back in
+  var controlMinusEvents = Bytes()
+  encodeInputEvent(controlMinusEvents, InputEvent.KeyDown(45u32, MOD_CONTROL, 0u32))
+  val minus = stepZoom(runtime, controlMinusEvents, groups, model, "Delta", "Archive", true)
+  if (!minus.toggled || minus.isZoomedIn) { return 311u32 }
+  model = model.copy(isZoomedIn = false)
+
+  var escapeEvents = Bytes()
+  encodeInputEvent(escapeEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  val escape = stepZoom(runtime, escapeEvents, groups, model, "Delta", "Archive")
+  if (!escape.toggled || !escape.isZoomedIn) { return 312u32 }
+  model = model.copy(isZoomedIn = true)
+
+  var keyboardMinusEvents = Bytes()
+  encodeInputEvent(keyboardMinusEvents, InputEvent.KeyDown(189u32, MOD_CONTROL, 0u32))
+  val keyboardMinus =
+    stepZoom(runtime, keyboardMinusEvents, groups, model, "Delta", "Archive")
+  if (!keyboardMinus.toggled || keyboardMinus.isZoomedIn) { return 313u32 }
+  model = model.copy(isZoomedIn = false)
+
+  var controlEqualsEvents = Bytes()
+  encodeInputEvent(controlEqualsEvents, InputEvent.KeyDown(61u32, MOD_CONTROL, 0u32))
+  val equals = stepZoom(runtime, controlEqualsEvents, groups, model, "Delta", "Archive")
+  if (!equals.toggled || !equals.isZoomedIn) { return 314u32 }
+  model = model.copy(isZoomedIn = true)
+  0u32
+}
+
+private fun testZoomRtl(groups: &Buf<FluentSemanticZoomGroup>): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // RTL floating toggle placement (bottom-left inset 12px) + RTL tile ordering
+  var rtlRuntime = uiRuntimeNew(720u32, 480u32, 1.0f32, ThemeMode.Dark)
+  var rtlZoomId = 0u64
+  var rtlToggleId = 0u64
+  val _ = uiStepFast(
+    rtlRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    setRtl(true)
+    column(Style(id = "sz.rtl.root", pad = 20.0f32)) {
+      rtlZoomId = childId("sz.rtl")
+      rtlToggleId = childId("sz.rtl.toggle")
+      val _ = scZoomWithGroups(this, "sz.rtl", groups, false, 1i32) {
+        val _ = fluentSemanticZoomGroupHeader("sz.rtl.hdr", "Alpha")
+      }
+    }
+  }
+  val rtlZoomNode = scFindNode(rtlRuntime.prevArena, rtlZoomId) ?: return 315u32
+  val rtlToggleNode = scFindNode(rtlRuntime.prevArena, rtlToggleId) ?: return 316u32
+  val rtlZoomBounds = rectFromBits(rtlZoomNode.boundsBits)
+  val rtlToggleBounds = rectFromBits(rtlToggleNode.boundsBits)
+  if ((rtlToggleBounds.x - (rtlZoomBounds.x + 12.0f32)).abs() > 1.0f32) { return 317u32 }
+  // In RTL zoomed-out grid, Alpha (col 0) sits to the RIGHT of Beta (col 1)
+  var alphaX = -1.0f32
+  var betaX = -1.0f32
+  for (i in 0u64 until rtlRuntime.prevA11y.nodes.len) {
+    val a11yNode = rtlRuntime.prevA11y.nodes[i].share()
+    if (a11yNode.label == "Alpha") { alphaX = rectFromBits(a11yNode.boundsBits).x }
+    if (a11yNode.label == "Beta") { betaX = rectFromBits(a11yNode.boundsBits).x }
+  }
+  if (!(alphaX > betaX)) { return 318u32 }
+  0u32
+}
+
+private fun testZoomPaintSink(
+  runtime: &mut UiRuntime,
+  groups: &Buf<FluentSemanticZoomGroup>
+): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // PaintSink balance + DrawPath emitted by magnifying-glass vector glyph
+  {
+    val _ =
+      uiStepFast(
+        runtime,
+        Bytes(),
+        RenderMode.PaintSink.discriminant,
+        scene,
+        paint,
+        commands,
+        a11y
+      ) {
+        column(Style(id = "sz.root", pad = 16.0f32)) {
+          val _ = scZoomWithGroups(this, "sz", groups, true, 0i32) {
+            val _ = fluentSemanticZoomGroupHeader("sz.hdr.0", "Alpha", "Core items")
+          }
+        }
+      }
+  }
+  if (!scVerifyPaintSinkBalance(paint, true)) { return 319u32 }
+
+  {
+    val _ =
+      uiStepFast(
+        runtime,
+        Bytes(),
+        RenderMode.PaintSink.discriminant,
+        scene,
+        paint,
+        commands,
+        a11y
+      ) {
+        column(Style(id = "sz.root", pad = 16.0f32)) {
+          val _ = scZoomWithGroups(this, "sz", groups, false, 1i32) {
+            val _ = fluentSemanticZoomGroupHeader("sz.hdr.0", "Alpha", "Core items")
+          }
+        }
+      }
+  }
+  if (!scVerifyPaintSinkBalance(paint, true)) { return 320u32 }
+  0u32
+}
+
+private fun testZoomCustomViews(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // Custom Views API (`fluentSemanticZoom`) direct test
+  var customZoomedIn = true
+  var sawIn = false
+  var sawOut = false
+  var customRuntime = uiRuntimeNew(640u32, 420u32, 1.0f32, ThemeMode.HighContrast)
+  val _ = uiStepFast(
+    customRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    column(Style(id = "sz.cust.root", pad = 12.0f32)) {
+      val zoomResult = fluentSemanticZoom(
+        "sz.cust",
+        customZoomedIn,
+        width = 400.0f32,
+        height = 240.0f32,
+        zoomedInBody = { sawIn = true },
+        zoomedOutBody = { sawOut = true }
+      )
+      customZoomedIn = zoomResult.isZoomedIn
+    }
+  }
+  if (!sawIn || sawOut) { return 321u32 }
+  0u32
+}
+
+private fun testZoomFocusHandoff(groups: &Buf<FluentSemanticZoomGroup>): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // External widget holds focus -> clicking floating toggle moves focus into SemanticZoom -> Escape zooms back in
+  var externalRuntime = uiRuntimeNew(720u32, 480u32, 1.0f32, ThemeMode.Light)
+  var externalZoomedIn = true
+  var externalButtonId = 0u64
+  var externalToggleId = 0u64
+  var externalResult = FluentSemanticZoomResult(true, false, -1i32, "")
+  {
+    val _ = uiStepFast(
+      externalRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "sz.ext.root", pad = 16.0f32, gap = 8.0f32)) {
+        val externalBounds = allocRect(80.0f32, 28.0f32)
+        val externalClick =
+          headlessClickable("sz.ext.other", externalBounds, false, A11yRole.Button, "Other")
+        externalButtonId = externalClick.nodeId
+        requestFocus(externalButtonId)
+        externalToggleId = childId("sz.ext.toggle")
+        externalResult = scZoomWithGroups(this, "sz.ext", groups, externalZoomedIn, 0i32) {
+          val _ = fluentSemanticZoomGroupHeader("sz.ext.hdr", "Alpha", "Core items")
+        }
+      }
+    }
+  }
+  if (externalRuntime.focusedId != externalButtonId) { return 322u32 }
+  val externalToggleNode = scFindNode(externalRuntime.prevArena, externalToggleId) ?: return 323u32
+  val externalToggleBounds = rectFromBits(externalToggleNode.boundsBits)
+
+  var externalToggleEvents = Bytes()
+  scClickRectEvents(externalToggleEvents, externalToggleBounds)
+  {
+    val _ = uiStepFast(
+      externalRuntime,
+      externalToggleEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "sz.ext.root", pad = 16.0f32, gap = 8.0f32)) {
+        val externalBounds = allocRect(80.0f32, 28.0f32)
+        val _ = headlessClickable("sz.ext.other", externalBounds, false, A11yRole.Button, "Other")
+        externalResult = scZoomWithGroups(this, "sz.ext", groups, externalZoomedIn, 0i32) {
+          val _ = fluentSemanticZoomGroupHeader("sz.ext.hdr", "Alpha", "Core items")
+        }
+      }
+    }
+  }
+  if (
+    !externalResult.toggled || externalResult.isZoomedIn ||
+      externalRuntime.focusedId != externalToggleId
+  ) {
+    return 324u32
+  }
+  externalZoomedIn = externalResult.isZoomedIn
+
+  var externalEscapeEvents = Bytes()
+  encodeInputEvent(externalEscapeEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      externalRuntime,
+      externalEscapeEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "sz.ext.root", pad = 16.0f32, gap = 8.0f32)) {
+        val externalBounds = allocRect(80.0f32, 28.0f32)
+        val _ = headlessClickable("sz.ext.other", externalBounds, false, A11yRole.Button, "Other")
+        externalResult = scZoomWithGroups(this, "sz.ext", groups, externalZoomedIn, 0i32) {
+          val _ = fluentSemanticZoomGroupHeader("sz.ext.hdr", "Alpha", "Core items")
+        }
+      }
+    }
+  }
+  if (!externalResult.toggled || !externalResult.isZoomedIn) { return 325u32 }
+  0u32
+}
+
+private fun testSemanticZoomInteractions(): U32 {
+  val groups = scSampleGroups()
+  var runtime = uiRuntimeNew(720u32, 480u32, 1.0f32, ThemeMode.Light)
+  var model = ZoomModel()
+  val toggleResult = testZoomToggle(runtime, groups, model)
+  if (toggleResult != 0u32) { return toggleResult }
+  val tilesResult = testZoomTiles(runtime, groups, model)
+  if (tilesResult != 0u32) { return tilesResult }
+  val headerResult = testZoomHeader(runtime, groups, model)
+  if (headerResult != 0u32) { return headerResult }
+  val shortcutsResult = testZoomShortcuts(runtime, groups, model)
+  if (shortcutsResult != 0u32) { return shortcutsResult }
+  val rtlResult = testZoomRtl(groups)
+  if (rtlResult != 0u32) { return rtlResult }
+  val paintResult = testZoomPaintSink(runtime, groups)
+  if (paintResult != 0u32) { return paintResult }
+  val customResult = testZoomCustomViews()
+  if (customResult != 0u32) { return customResult }
+  testZoomFocusHandoff(groups)
+}
+
+/// Offsets, results and ids of the fast and the naive scroll bar.
+private data ParityModel(
+  val fastOffset: F32 = 250.0f32,
+  val naiveOffset: F32 = 250.0f32,
+  val fastResult: FluentAnnotatedScrollBarResult,
+  val naiveResult: FluentAnnotatedScrollBarResult,
+  val trackId: U64 = 0u64,
+  val calloutId: U64 = 0u64
+)
+
+private fun parityPage(
+  ui: &mut Ui,
+  labels: &Buf<FluentAnnotatedScrollBarLabel>,
+  groups: &Buf<FluentSemanticZoomGroup>,
+  isZoomedIn: Bool,
+  offset: F32,
+  trackId: &mut U64,
+  calloutId: &mut U64
+): FluentAnnotatedScrollBarResult {
+  var result = FluentAnnotatedScrollBarResult(0.0f32, false, -1i32, "", false)
+  ui.row(Style(id = "par.root", pad = 20.0f32, gap = 16.0f32)) {
+    val _ = fluentSemanticZoomWithGroups(
+      "par.sz",
+      groups,
+      isZoomedIn,
+      1i32,
+      width = 460.0f32,
+      height = 280.0f32
+    ) {
+      val _ = fluentSemanticZoomGroupHeader("par.hdr", "Alpha", "Items")
+    }
+    trackId = childId("par.asb.track")
+    calloutId = childId("par.asb.callout")
+    result = fluentAnnotatedScrollBar(
+      "par.asb",
+      labels,
+      offset,
+      1000.0f32,
+      200.0f32,
+      width = 64.0f32,
+      height = 280.0f32,
+      labelAreaWidth = 52.0f32
+    )
+  }
+  result
+}
+
+/// Steps the fast and the naive runtime with the same events.
+private fun stepParity(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  events: &Bytes,
+  labels: &Buf<FluentAnnotatedScrollBarLabel>,
+  groups: &Buf<FluentSemanticZoomGroup>,
+  parity: &mut ParityModel,
+  isZoomedIn: Bool
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val fastOffset = parity.fastOffset
+  val naiveOffset = parity.naiveOffset
+  var trackId = 0u64
+  var calloutId = 0u64
+  var fastResult = FluentAnnotatedScrollBarResult(0.0f32, false, -1i32, "", false)
+  var naiveResult = FluentAnnotatedScrollBarResult(0.0f32, false, -1i32, "", false)
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      fastResult = parityPage(this, labels, groups, isZoomedIn, fastOffset, trackId, calloutId)
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveRuntime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      naiveResult = parityPage(this, labels, groups, isZoomedIn, naiveOffset, trackId, calloutId)
+    }
+  }
+  parity = ParityModel(fastOffset, naiveOffset, fastResult, naiveResult, trackId, calloutId)
+}
+
+private fun testFastNaiveParity(): U32 {
+  val labels = scSampleLabels()
+  val groups = scSampleGroups()
+  var fastRuntime = uiRuntimeNew(800u32, 500u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 500u32, 1.0f32, ThemeMode.Light)
+  var parity = ParityModel(
+    fastResult = FluentAnnotatedScrollBarResult(0.0f32, false, -1i32, "", false),
+    naiveResult = FluentAnnotatedScrollBarResult(0.0f32, false, -1i32, "", false)
+  )
+
+  // Frame 0 + Frame 1 idle
+  for (step in 0u32 until 2u32) {
+    stepParity(fastRuntime, naiveRuntime, Bytes(), labels, groups, parity, step == 0u32)
+    if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) {
+      return 400u32 +% step
+    }
+  }
+
+  // Frame 2 + Frame 3: active scrubbing (PointerDown + PointerMove) with floating detail callout overlay
+  val parityTrackNode = scFindNode(fastRuntime.prevArena, parity.trackId) ?: return 402u32
+  val parityTrackBounds = rectFromBits(parityTrackNode.boundsBits)
+  val scrubX = parityTrackBounds.x + parityTrackBounds.width * 0.5f32
+  val scrubStartY = parityTrackBounds.y + parityTrackBounds.height * 0.75f32
+  val scrubEndY = parityTrackBounds.y + parityTrackBounds.height * 0.30f32
+
+  var scrubDownEvents = Bytes()
+  encodeInputEvent(scrubDownEvents, InputEvent.PointerMove(scrubX, scrubStartY, 0u32))
+  encodeInputEvent(
+    scrubDownEvents,
+    InputEvent.PointerDown(scrubX, scrubStartY, PointerButton.Primary, 1u32, 0u32)
+  )
+  stepParity(fastRuntime, naiveRuntime, scrubDownEvents, labels, groups, parity, false)
+  if (!parity.fastResult.isScrubbing || !parity.naiveResult.isScrubbing) { return 403u32 }
+  if ((parity.fastResult.scrollOffset - parity.naiveResult.scrollOffset).abs() > 1.0e-5f32) {
+    return 404u32
+  }
+  if (
+    scFindNode(fastRuntime.prevArena, parity.calloutId) == null ||
+      scFindNode(naiveRuntime.prevArena, parity.calloutId) == null
+  ) {
+    return 405u32
+  }
+  if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) { return 406u32 }
+  val fastOffset = parity.fastResult.scrollOffset
+  val naiveOffset = parity.naiveResult.scrollOffset
+  val fastResult = parity.fastResult.share()
+  val naiveResult = parity.naiveResult.share()
+  parity = parity.copy(
+    fastOffset = fastOffset,
+    naiveOffset = naiveOffset,
+    fastResult = fastResult,
+    naiveResult = naiveResult
+  )
+
+  var scrubMoveEvents = Bytes()
+  encodeInputEvent(scrubMoveEvents, InputEvent.PointerMove(scrubX, scrubEndY, 0u32))
+  stepParity(fastRuntime, naiveRuntime, scrubMoveEvents, labels, groups, parity, false)
+  if (!parity.fastResult.isScrubbing || !parity.naiveResult.isScrubbing) { return 407u32 }
+  if ((parity.fastResult.scrollOffset - parity.naiveResult.scrollOffset).abs() > 1.0e-5f32) {
+    return 408u32
+  }
+  if (
+    scFindNode(fastRuntime.prevArena, parity.calloutId) == null ||
+      scFindNode(naiveRuntime.prevArena, parity.calloutId) == null
+  ) {
+    return 409u32
+  }
+  if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) { return 410u32 }
+
+  0u32
+}
+
+export fun runSemanticCollectionsSmoke(): U32 {
+  val semanticZoomResult = testSemanticZoomInteractions()
+  if (semanticZoomResult != 0u32) { return semanticZoomResult }
+  val parityResult = testFastNaiveParity()
+  if (parityResult != 0u32) { return parityResult }
+  1u32
+}
+
+export fun main(): U32 = runSemanticCollectionsSmoke()
+
+test "fluent annotated scrollbar and semantic zoom smoke" {
+  checkEq(runSemanticCollectionsSmoke(), 1u32)
+}

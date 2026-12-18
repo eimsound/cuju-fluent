@@ -1,0 +1,592 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// WinUI 3 `TreeView`: node model, expansion set and hierarchical keyboard navigation.
+
+@derive(Eq)
+data TreeNode(
+  val id: U64,
+  val parentIndex: U32?,
+  val depth: U32,
+  val hasChildren: Bool,
+  val label: String
+)
+
+fun treeNode(
+  id: U64,
+  label: String,
+  parentIndex: U32? = null,
+  depth: U32 = 0u32,
+  hasChildren: Bool = false
+): TreeNode = TreeNode(id, parentIndex, depth, hasChildren, label)
+
+private fun colU64Id(prefix: &String, suffix: &String, key: U64): String {
+  var buffer = Bytes()
+  buffer.append(prefix.utf8)
+  buffer.append(suffix.utf8)
+  flAppendU64(buffer, key)
+  String.fromUtf8(buffer) ?: ""
+}
+
+internal fun colBufContainsU64(buffer: &Buf<U64>, target: U64): Bool {
+  for (i in 0u64 until buffer.len) {
+    val valueOption = buffer.get(i)
+    if (valueOption != null && valueOption == target) { return true }
+  }
+  false
+}
+
+private fun colSetExpandedId(expandedIds: &mut Buf<U64>, id: U64, expanded: Bool) {
+  val has = colBufContainsU64(expandedIds, id)
+  if (expanded && !has) {
+    expandedIds.push(id)
+  } else if (!expanded && has) {
+    var next = Buf<U64>.withCapacity(expandedIds.len)
+    for (i in 0u64 until expandedIds.len) {
+      val valueOption = expandedIds.get(i)
+      if (valueOption != null && valueOption != id) {
+        next.push(valueOption)
+      }
+    }
+    expandedIds = next
+  }
+}
+
+private fun colSyncExpandedIds(expandedIds: &mut Buf<U64>, specifications: &Buf<TreeNodeSpec>) {
+  for (i in 0u64 until specifications.len) {
+    val specificationOption = specifications.get(i)
+    if (specificationOption != null) {
+      val specification = specificationOption
+      if (specification.hasChildren) {
+        colSetExpandedId(expandedIds, specification.id, specification.expanded)
+      }
+    }
+  }
+}
+
+/// Projects `nodes` to the headless tree model with the current expansion.
+private fun colTreeSpecs(nodes: &Buf<TreeNode>, expandedIds: &Buf<U64>): Buf<TreeNodeSpec> {
+  var specifications = Buf<TreeNodeSpec>.withCapacity(nodes.len)
+  for (i in 0u64 until nodes.len) {
+    val nodeOption = nodes.get(i)
+    if (nodeOption != null) {
+      val node = nodeOption
+      val expanded = node.hasChildren && colBufContainsU64(expandedIds, node.id)
+      specifications.push(
+        TreeNodeSpec(
+          node.id,
+          node.parentIndex ?: INDEX_NONE,
+          node.depth,
+          node.hasChildren,
+          expanded
+        )
+      )
+    }
+  }
+  specifications
+}
+
+private fun colTreeIsExpanded(specifications: &Buf<TreeNodeSpec>, nodeIndex: U32): Bool =
+  nodeIndex.toU64() < specifications.len && specifications[nodeIndex.toU64()].expanded
+
+/// Node id of the widget on visible row `row`.
+private fun colTreeRowNodeId(
+  ui: &Ui,
+  id: &String,
+  nodes: &Buf<TreeNode>,
+  visibleRows: &Buf<U32>,
+  row: U32
+): U64 {
+  val nodeIndex = visibleRows.get(row.toU64()) ?: return 0u64
+  val node = nodes.get(nodeIndex.toU64()) ?: return 0u64
+  ui.childId(colU64Id(id, ".node.", node.id))
+}
+
+/// Row of the node `nodeKey`, or of the collapsed node it is in. `INDEX_NONE` if there is no such node.
+private fun colTreeRowOf(nodes: &Buf<TreeNode>, visibleRows: &Buf<U32>, nodeKey: U64): U32 {
+  var nodeIndex = INDEX_NONE
+  for (i in 0u64 until nodes.len) {
+    if (nodes[i].id == nodeKey) { nodeIndex = i.truncU32() }
+  }
+  if (nodeIndex == INDEX_NONE) { return INDEX_NONE }
+  var row = 0u32
+  for (visibleRow in 0u32 until visibleRows.len.truncU32()) {
+    if (visibleRows[visibleRow.toU64()] <= nodeIndex) { row = visibleRow }
+  }
+  row
+}
+
+/// Row that Tab reaches while the focus is elsewhere: that of the selected node, else the first.
+private fun colTreeRestingRow(
+  nodes: &Buf<TreeNode>,
+  visibleRows: &Buf<U32>,
+  selectedId: U64
+): U32 {
+  val row = colTreeRowOf(nodes, visibleRows, selectedId)
+  if (row == INDEX_NONE) { 0u32 } else { row }
+}
+
+/// The focused row, or `INDEX_NONE`. Where its node was removed, `restingRow` takes its place.
+private fun colTreeFocusedRow(
+  ui: &Ui,
+  id: &String,
+  nodeId: U64,
+  nodes: &Buf<TreeNode>,
+  visibleRows: &Buf<U32>,
+  restingRow: U32,
+  rows: ColRows,
+  last: ColRowFocus
+): U32 {
+  if (colKeptFocus(ui, nodeId, last)) {
+    val kept =
+      if (last.widgetId == 0u64) { INDEX_NONE } else { colTreeRowOf(nodes, visibleRows, last.key) }
+    return if (kept < rows.count) { kept } else { restingRow }
+  }
+  if (ui.isFocused(colTreeRowNodeId(ui, id, nodes, visibleRows, restingRow))) { return restingRow }
+  val range = colVisibleRows(rows)
+  for (visibleRow in range.startIndex until range.endIndex) {
+    if (ui.isFocused(colTreeRowNodeId(ui, id, nodes, visibleRows, visibleRow))) {
+      return visibleRow
+    }
+  }
+  INDEX_NONE
+}
+
+private fun colTreeFocusNow(
+  ui: &Ui,
+  id: &String,
+  nodes: &Buf<TreeNode>,
+  visibleRows: &Buf<U32>,
+  built: &Buf<U32>
+): ColRowFocus {
+  for (row in built) {
+    val rowId = colTreeRowNodeId(ui, id, nodes, visibleRows, row)
+    if (ui.isFocused(rowId)) {
+      val nodeIndex = visibleRows[row.toU64()]
+      return ColRowFocus(rowId, nodes[nodeIndex.toU64()].id)
+    }
+  }
+  ColRowFocus(0u64, 0u64)
+}
+
+/// Selects the node on visible row `row`, focuses it and scrolls to it.
+private fun colTreeGoTo(
+  ui: &mut Ui,
+  id: &String,
+  nodes: &Buf<TreeNode>,
+  visibleRows: &Buf<U32>,
+  row: U32,
+  selectedId: &mut U64,
+  rows: &mut ColRows,
+  focused: &mut U32
+) {
+  val nodeIndex = visibleRows.get(row.toU64()) ?: return
+  val target = nodes.get(nodeIndex.toU64()) ?: return
+  selectedId = target.id
+  ui.requestFocus(ui.childId(colU64Id(id, ".node.", target.id)))
+  colScrollToRow(rows, row)
+  focused = row
+}
+
+/// Typing selects the next visible node whose label starts with the typed text.
+private fun colTreeTyping(
+  ui: &mut Ui,
+  id: &String,
+  nodeId: U64,
+  nodes: &Buf<TreeNode>,
+  visibleRows: &Buf<U32>,
+  selectedId: &mut U64,
+  rows: &mut ColRows,
+  focused: &mut U32
+): Bool {
+  if (focused >= rows.count || ui.keyConsumed()) {
+    ui.headlessTypeAheadReset(nodeId)
+    return false
+  }
+  if (!ui.input.hasTextInput) { return false }
+  var labels = Buf<String>.withCapacity(visibleRows.len)
+  for (nodeIndex in visibleRows) {
+    val node = nodes.get(nodeIndex.toU64())
+    labels.push(if (node != null) { node.label.share() } else { "" })
+  }
+  val hit = ui.headlessTypeAheadFind(nodeId, labels, focused)
+  if (hit >= rows.count) { return false }
+  colTreeGoTo(ui, id, nodes, visibleRows, hit, selectedId, rows, focused)
+  true
+}
+
+/// Arrow / Home / End navigation from visible row `focused`; Left and Right also collapse and expand.
+private fun colTreeNavigate(
+  ui: &mut Ui,
+  id: &String,
+  nodes: &Buf<TreeNode>,
+  specifications: &mut Buf<TreeNodeSpec>,
+  visibleRows: &mut Buf<U32>,
+  expandedIds: &mut Buf<U64>,
+  selectedId: &mut U64,
+  rows: &mut ColRows,
+  focused: &mut U32
+): Bool {
+  val from = focused
+  val rtl = ui.isRtl()
+  val nodeIndex = visibleRows[focused.toU64()]
+  val wasExpanded = colTreeIsExpanded(specifications, nodeIndex)
+  val next = treeHandleKey(specifications, visibleRows, focused, ui.input.keyDownCode, rtl)
+  colSyncExpandedIds(expandedIds, specifications)
+  visibleRows = treeProjectVisible(specifications)
+  colSetRowCount(rows, visibleRows.len.truncU32())
+  if (next < rows.count) {
+    colTreeGoTo(ui, id, nodes, visibleRows, next, selectedId, rows, focused)
+  }
+  ui.markKeyConsumed()
+  next != from || colTreeIsExpanded(specifications, nodeIndex) != wasExpanded
+}
+
+private fun colTreeKeys(
+  ui: &mut Ui,
+  id: &String,
+  nodes: &Buf<TreeNode>,
+  specifications: &mut Buf<TreeNodeSpec>,
+  visibleRows: &mut Buf<U32>,
+  expandedIds: &mut Buf<U64>,
+  selectedId: &mut U64,
+  rows: &mut ColRows,
+  focused: &mut U32
+): Bool {
+  if (focused >= rows.count || !ui.input.keyDown || ui.keyConsumed()) { return false }
+  val keyCode = ui.input.keyDownCode
+  if (
+    keyCode == KEY_ARROW_UP || keyCode == KEY_ARROW_DOWN || keyCode == KEY_ARROW_LEFT ||
+      keyCode == KEY_ARROW_RIGHT || keyCode == KEY_HOME || keyCode == KEY_END
+  ) {
+    return colTreeNavigate(
+      ui,
+      id,
+      nodes,
+      specifications,
+      visibleRows,
+      expandedIds,
+      selectedId,
+      rows,
+      focused
+    )
+  }
+  if (!ui.activationKeyPressed()) { return false }
+  val node = nodes.get(visibleRows[focused.toU64()].toU64())
+  if (node == null) { return false }
+  selectedId = node.id
+  ui.markKeyConsumed()
+  true
+}
+
+private const COL_TREE_CHEVRON_W: F32 = 24.0f32
+
+/// Row geometry. `hitBounds` excludes the chevron of nodes with children.
+private data ColTreeRow(
+  val bounds: Rect,
+  val chevronBounds: Rect,
+  val hitBounds: Rect,
+  val indent: F32
+)
+
+private fun colTreeRowLayout(
+  ui: &Ui,
+  rows: ColRows,
+  visibleRow: U32,
+  depth: U32,
+  hasChildren: Bool
+): ColTreeRow {
+  val rtl = ui.isRtl()
+  val view = rows.viewBounds
+  val rowY = view.y + visibleRow.toF32() * rows.rowHeight - rows.scrollY
+  val bounds = fluentSnapRect(
+    ui,
+    Rect(
+      view.x + 4.0f32,
+      rowY + 1.0f32,
+      f32Max(16.0f32, view.width - 12.0f32),
+      f32Max(16.0f32, rows.rowHeight - 2.0f32)
+    )
+  )
+  val indent = treeClampDepth(depth).toF32() * 16.0f32
+  val chevronWidth = COL_TREE_CHEVRON_W
+  val chevronHeight = f32Min(24.0f32, bounds.height)
+  val chevronX = if (rtl) {
+    bounds.x + bounds.width - 6.0f32 - indent - chevronWidth
+  } else {
+    bounds.x + 6.0f32 + indent
+  }
+  val chevronBounds = fluentSnapRect(
+    ui,
+    Rect(chevronX, bounds.y + (bounds.height - chevronHeight) * 0.5f32, chevronWidth, chevronHeight)
+  )
+  if (!hasChildren) { return ColTreeRow(bounds, chevronBounds, bounds, indent) }
+  val hitX = if (rtl) { bounds.x } else { chevronBounds.x + chevronBounds.width }
+  val hitEnd = if (rtl) { chevronBounds.x } else { bounds.x + bounds.width }
+  val hitBounds = fluentSnapRect(
+    ui,
+    Rect(hitX, bounds.y, f32Max(16.0f32, hitEnd - hitX), bounds.height)
+  )
+  ColTreeRow(bounds, chevronBounds, hitBounds, indent)
+}
+
+/// Expands or collapses the node on a chevron click or an accessibility request to its row. The rows follow in
+/// the next frame. Returns the chevron and whether the node was toggled.
+private fun colTreeStepChevron(
+  ui: &mut Ui,
+  id: &String,
+  node: &TreeNode,
+  nodeIndex: U32,
+  rowNodeId: U64,
+  bounds: Rect,
+  specifications: &mut Buf<TreeNodeSpec>,
+  expandedIds: &mut Buf<U64>
+): (HeadlessClickableOut, Bool) {
+  val wasExpanded = colTreeIsExpanded(specifications, nodeIndex)
+  val click = ui.headlessClickable(
+    colU64Id(id, ".chev.", node.id),
+    bounds,
+    false,
+    A11yRole.Button,
+    if (wasExpanded) { "Collapse" } else { "Expand" },
+    tabStop = false
+  )
+  if (ui.isFocused(click.nodeId)) { ui.requestFocus(rowNodeId) }
+  val toggled = click.clicked || fluentA11yToggles(ui, rowNodeId, wasExpanded)
+  if (toggled) {
+    val _ = treeToggleExpanded(specifications, nodeIndex)
+    colSyncExpandedIds(expandedIds, specifications)
+    ui.requestAnimationFrame()
+  }
+  (click, toggled)
+}
+
+private fun colTreePaintRow(
+  ui: &mut Ui,
+  node: &TreeNode,
+  row: ColTreeRow,
+  state: InteractionState,
+  chevronHovered: Bool,
+  expanded: Bool,
+  selected: Bool,
+  fontSize: F32,
+  theme: &FluentTheme
+) {
+  val rtl = ui.isRtl()
+  val bounds = row.bounds
+  colPaintRowBackground(ui, bounds, state, selected, false, FLUENT_RADIUS_CONTROL, theme)
+  val foreground = colRowFg(theme.colors, state, selected, theme.highContrast)
+  if (node.hasChildren) {
+    val chevron = row.chevronBounds
+    fluentSystemIconPaintAt(
+      ui,
+      if (expanded) {
+      fluentIconChevronDown12Regular()
+    } else if (rtl) {
+      fluentIconChevronLeft12Regular()
+    } else {
+      fluentIconChevronRight12Regular()
+    },
+      Rect(
+        chevron.x + (chevron.width - 12.0f32) * 0.5f32,
+        chevron.y + (chevron.height - 12.0f32) * 0.5f32,
+        12.0f32,
+        12.0f32
+      ),
+      if (chevronHovered && !theme.highContrast) { theme.colors.textPrimary } else { foreground }
+    )
+  }
+  val textX = if (rtl) {
+    bounds.x + 8.0f32
+  } else {
+    bounds.x + 8.0f32 + row.indent + COL_TREE_CHEVRON_W
+  }
+  val textWidth = f32Max(1.0f32, bounds.width - 16.0f32 - row.indent - COL_TREE_CHEVRON_W)
+  colPaintRowText(ui, bounds, textX, textWidth, node.label, fontSize, foreground, selected)
+}
+
+/// Returns `true` when the row was selected, expanded or collapsed.
+private fun colTreeRow(
+  ui: &mut Ui,
+  id: &String,
+  node: &TreeNode,
+  nodeIndex: U32,
+  visibleRow: U32,
+  specifications: &mut Buf<TreeNodeSpec>,
+  expandedIds: &mut Buf<U64>,
+  selectedId: &mut U64,
+  rows: ColRows,
+  tabStop: Bool,
+  theme: &FluentTheme
+): Bool {
+  val row = colTreeRowLayout(ui, rows, visibleRow, node.depth, node.hasChildren)
+  val click = ui.headlessClickable(
+    colU64Id(id, ".node.", node.id),
+    colVisiblePart(row.hitBounds, rows.viewBounds),
+    false,
+    A11yRole.ListItem,
+    node.label.share(),
+    tabStop
+  )
+  var changed = click.clicked
+  if (click.clicked) {
+    selectedId = node.id
+    ui.requestFocus(click.nodeId)
+  }
+  var chevronHovered = false
+  if (node.hasChildren) {
+    val (chevron, toggled) = colTreeStepChevron(
+      ui,
+      id,
+      node,
+      nodeIndex,
+      click.nodeId,
+      colVisiblePart(row.chevronBounds, rows.viewBounds),
+      specifications,
+      expandedIds
+    )
+    chevronHovered = chevron.hovered
+    changed = changed || toggled
+  }
+  val expanded = colTreeIsExpanded(specifications, nodeIndex)
+  val selected = selectedId == node.id
+  colTreePaintRow(
+    ui,
+    node,
+    row,
+    click.state,
+    chevronHovered,
+    expanded,
+    selected,
+    rows.fontSize,
+    theme
+  )
+  if (ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, row.bounds, FLUENT_RADIUS_CONTROL)
+  }
+  colPushRowA11y(
+    ui,
+    click.nodeId,
+    colVisiblePart(row.bounds, rows.viewBounds),
+    node.label.share(),
+    selected,
+    node.hasChildren && expanded
+  )
+  changed
+}
+
+impl Ui {
+  /// WinUI 3 `TreeView`: hierarchical depth indentation, RTL-aware expand/collapse chevron
+  /// (`ChevronRight`/`ChevronLeft` collapsed, `ChevronDown` expanded) via `fluentSystemIconDrawAt`,
+  /// 3px Accent selection pill, virtualization + scroll, RTL-mirrored keyboard navigation via
+  /// `treeHandleKey`, type-ahead over the visible labels, one Tab stop, and `A11yRole.List` /
+  /// `A11yRole.ListItem` semantics.
+  fun fluentTreeView(
+    &mut this,
+    id: String,
+    nodes: &Buf<TreeNode>,
+    expandedIds: &mut Buf<U64>,
+    selectedId: &mut U64,
+    rowHeight: F32 = 0.0f32,
+    viewportHeight: F32 = 220.0f32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): Bool {
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || compact
+    var specifications = colTreeSpecs(nodes, expandedIds)
+    var visibleRows = treeProjectVisible(specifications)
+
+    val resolvedRowHeight =
+      fluentResolveHeight(rowHeight, 32.0f32, 28.0f32, effectiveCompact, 20.0f32)
+    val clampedRowHeight = colFiniteClamp(resolvedRowHeight, 32.0f32, 20.0f32, COL_MAX_DIM)
+    val rawViewHeight = if (fluentSanitizeDim(height) > 0.0f32) { height } else { viewportHeight }
+    val viewHeight = colFiniteClamp(rawViewHeight, 220.0f32, 40.0f32, COL_MAX_DIM)
+    val autoWidth = colFiniteClamp(availableWidth(), 180.0f32, 180.0f32, COL_MAX_DIM)
+    val treeWidth =
+      colFiniteClamp(fluentResolveWidth(width, minWidth, autoWidth), 180.0f32, 64.0f32, COL_MAX_DIM)
+    val bounds = allocRect(treeWidth, viewHeight)
+    val nodeId = childId(id)
+    val scrollSlot = widgetIdMixU64(nodeId, FL_SALT_TREE_SCROLL)
+    val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact).fontSize
+    val visibleCount = visibleRows.len.truncU32()
+    var rows =
+      colReadRows(this, bounds, viewHeight, clampedRowHeight, fontSize, visibleCount, scrollSlot)
+    colStepWheel(this, nodeId, bounds, rows)
+
+    val spanStart = beginSpan()
+    val testIdBytes = fluentTestIdBytes(id, testId)
+    val scope = colOpenView(this, id, nodeId, bounds, visibleCount, "tree", testIdBytes, theme)
+    val scrollBar = colStepScrollBar(this, id, rows, theme)
+    val last = colLastFocus(this, nodeId)
+    val resting = colTreeRestingRow(nodes, visibleRows, selectedId)
+    var focused = colTreeFocusedRow(this, id, nodeId, nodes, visibleRows, resting, rows, last)
+    val focusedId = colTreeRowNodeId(this, id, nodes, visibleRows, focused)
+    colSettleFocus(this, nodeId, last, focused, focusedId, rows)
+    var changed =
+      colTreeTyping(this, id, nodeId, nodes, visibleRows, selectedId, rows, focused)
+    val typing = keyConsumed()
+    if (
+      colTreeKeys(
+        this,
+        id,
+        nodes,
+        specifications,
+        visibleRows,
+        expandedIds,
+        selectedId,
+        rows,
+        focused
+      )
+    ) {
+      changed = true
+    }
+    if (!typing && keyConsumed()) { headlessTypeAheadReset(nodeId) }
+    rows = rows.copy(scrollY = colFiniteClamp(rows.scrollY, 0.0f32, 0.0f32, rows.maxScroll))
+
+    val clip = fluentPushClip(this, bounds, FLUENT_RADIUS_CONTROL)
+    val stop = if (focused < rows.count) {
+      focused
+    } else {
+      colTreeRestingRow(nodes, visibleRows, selectedId)
+    }
+    val built = colBuiltRows(rows, stop)
+    for (visibleRow in built) {
+      val nodeIndex = visibleRows[visibleRow.toU64()]
+      val nodeOption = nodes.get(nodeIndex.toU64())
+      if (nodeOption != null) {
+        val node = nodeOption
+        val isStop = visibleRow == stop
+        if (
+          colTreeRow(
+            this,
+            id,
+            node,
+            nodeIndex,
+            visibleRow,
+            specifications,
+            expandedIds,
+            selectedId,
+            rows,
+            isStop,
+            theme
+          )
+        ) {
+          changed = true
+          headlessTypeAheadReset(nodeId)
+        }
+      }
+    }
+    fluentPopClip(this, clip)
+    colSaveFocus(this, nodeId, last, colTreeFocusNow(this, id, nodes, visibleRows, built))
+    colCloseView(this, scrollBar, rows, scrollSlot, scope, spanStart)
+    if (changed) { markChanged() }
+    changed
+  }
+}

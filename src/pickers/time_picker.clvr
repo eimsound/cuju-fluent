@@ -1,0 +1,359 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// WinUI 3 `TimePicker`: trigger field plus Hour / Minute / AM-PM column flyout.
+
+private fun pkPadded2ToString(value: I32): String {
+  var buffer = Bytes()
+  pkAppendPadded2(buffer, value)
+  String.fromUtf8(buffer) ?: "00"
+}
+
+private data PkTimePickerState(
+  val isOpen: Bool,
+  val draftHourIndex: I32,
+  val draftMinuteIndex: I32,
+  val draftPeriodIndex: I32
+)
+
+private fun pkDecodeTimePickerState(raw: &Bytes): PkTimePickerState {
+  if (raw.len < 13u64) {
+    return PkTimePickerState(false, 0i32, 0i32, 0i32)
+  }
+  val open = (readU8(raw, 0u64) ?: 0u8) != 0u8
+  val hourIndex = (readU32Le(raw, 1u64) ?: 0u32).truncI32()
+  val minuteIndex = (readU32Le(raw, 5u64) ?: 0u32).truncI32()
+  val periodIndex = (readU32Le(raw, 9u64) ?: 0u32).truncI32()
+  PkTimePickerState(open, hourIndex, minuteIndex, periodIndex)
+}
+
+private fun pkEncodeTimePickerState(state: &PkTimePickerState): Bytes {
+  var buffer = Bytes.withCapacity(13u64)
+  writeU8(buffer, if (state.isOpen) { 1u8 } else { 0u8 })
+  writeU32Le(buffer, state.draftHourIndex.truncU32())
+  writeU32Le(buffer, state.draftMinuteIndex.truncU32())
+  writeU32Le(buffer, state.draftPeriodIndex.truncU32())
+  buffer
+}
+
+/// Number of selectable minutes `0, step, 2 * step, …` below 60.
+private fun pkMinuteCount(step: I32): I32 = 59i32 / step +% 1i32
+
+private fun pkNearestMinuteIdx(minute: I32, step: I32): I32 {
+  val effectiveStep = clampI32(step, 1i32, 59i32)
+  val count = pkMinuteCount(effectiveStep)
+  var bestIndex = 0i32
+  var bestDifference = 100i32
+  for (i in 0u32 until count.truncU32()) {
+    val stepIndex = i.truncI32()
+    val candidateMinute = stepIndex *% effectiveStep
+    val difference =
+      if (minute >= candidateMinute) { minute -% candidateMinute } else { candidateMinute -% minute }
+    if (difference < bestDifference) {
+      bestDifference = difference
+      bestIndex = stepIndex
+    }
+  }
+  bestIndex
+}
+
+/// Draft shown when the flyout opens on `time`.
+private fun pkOpenTimeDraft(
+  time: FluentTime,
+  use24HourClock: Bool,
+  minuteStep: I32
+): PkTimePickerState =
+  PkTimePickerState(
+    isOpen = true,
+    draftHourIndex = if (use24HourClock) { time.hour } else { fluentTimeHour12(time.hour) -% 1i32 },
+    draftMinuteIndex = pkNearestMinuteIdx(time.minute, minuteStep),
+    draftPeriodIndex = if (fluentTimeIsPm(time.hour)) { 1i32 } else { 0i32 }
+  )
+
+private fun pkAcceptTimeDraft(
+  state: PkTimePickerState,
+  use24HourClock: Bool,
+  minuteStep: I32
+): FluentTime {
+  val minute =
+    clampI32(state.draftMinuteIndex, 0i32, pkMinuteCount(minuteStep) -% 1i32) *% minuteStep
+  if (use24HourClock) {
+    return FluentTime(clampI32(state.draftHourIndex, 0i32, 23i32), minute)
+  }
+  fluentTimeFrom12h(
+    clampI32(state.draftHourIndex, 0i32, 11i32) +% 1i32,
+    minute,
+    state.draftPeriodIndex == 1i32
+  )
+}
+
+/// Two centered texts (24-hour clock) starting at `startX`, with a divider between them.
+private fun pkPaintTimeSegments24(
+  ui: &mut Ui,
+  trigger: PkTrigger,
+  startX: F32,
+  areaWidth: F32,
+  time: FluentTime,
+  colors: &FluentColors
+) {
+  val box = trigger.box
+  val foreground = pkTriggerTextColor(trigger, colors)
+  val hour = pkPadded2ToString(time.hour)
+  val minute = pkPadded2ToString(time.minute)
+  val segmentWidth = areaWidth * 0.5f32
+  val firstBounds = Rect(startX, box.button.y, segmentWidth, box.height)
+  val secondBounds = Rect(startX + segmentWidth, box.button.y, areaWidth - segmentWidth, box.height)
+  if (ui.isRtl()) {
+    pkPaintCenteredText(ui, firstBounds, minute, trigger.fontSize, foreground)
+    pkPaintCenteredText(ui, secondBounds, hour, trigger.fontSize, foreground)
+  } else {
+    pkPaintCenteredText(ui, firstBounds, hour, trigger.fontSize, foreground)
+    pkPaintCenteredText(ui, secondBounds, minute, trigger.fontSize, foreground)
+  }
+  pkPaintSegmentDivider(ui, box, startX + segmentWidth, colors)
+}
+
+/// Three centered texts (hour, minute, AM / PM) starting at `startX`, with dividers between them.
+private fun pkPaintTimeSegments12(
+  ui: &mut Ui,
+  trigger: PkTrigger,
+  startX: F32,
+  areaWidth: F32,
+  time: FluentTime,
+  colors: &FluentColors
+) {
+  val box = trigger.box
+  val foreground = pkTriggerTextColor(trigger, colors)
+  val hour = pkI32ToString(fluentTimeHour12(time.hour))
+  val minute = pkPadded2ToString(time.minute)
+  val period = if (fluentTimeIsPm(time.hour)) { "PM" } else { "AM" }
+  val segmentWidth = areaWidth / 3.0f32
+  val firstBounds = Rect(startX, box.button.y, segmentWidth, box.height)
+  val secondBounds = Rect(startX + segmentWidth, box.button.y, segmentWidth, box.height)
+  val thirdBounds = Rect(
+    startX + segmentWidth * 2.0f32,
+    box.button.y,
+    areaWidth - segmentWidth * 2.0f32,
+    box.height
+  )
+  if (ui.isRtl()) {
+    pkPaintCenteredText(ui, firstBounds, period, trigger.fontSize, foreground)
+    pkPaintCenteredText(ui, secondBounds, minute, trigger.fontSize, foreground)
+    pkPaintCenteredText(ui, thirdBounds, hour, trigger.fontSize, foreground)
+  } else {
+    pkPaintCenteredText(ui, firstBounds, hour, trigger.fontSize, foreground)
+    pkPaintCenteredText(ui, secondBounds, minute, trigger.fontSize, foreground)
+    pkPaintCenteredText(ui, thirdBounds, period, trigger.fontSize, foreground)
+  }
+  pkPaintSegmentDivider(ui, box, startX + segmentWidth, colors)
+  pkPaintSegmentDivider(ui, box, startX + segmentWidth * 2.0f32, colors)
+}
+
+/// Trailing clock icon and the time segments beside it.
+private fun pkPaintTimeFace(
+  ui: &mut Ui,
+  trigger: PkTrigger,
+  time: FluentTime,
+  use24HourClock: Bool,
+  colors: &FluentColors
+) {
+  val box = trigger.box
+  val button = box.button
+  val rtl = ui.isRtl()
+  val iconZoneWidth = 30.0f32
+  val iconSize = 16.0f32
+  val iconX = if (rtl) { button.x + 8.0f32 } else { button.x + box.width - iconSize - 10.0f32 }
+  val iconBounds = Rect(iconX, button.y + (box.height - iconSize) * 0.5f32, iconSize, iconSize)
+  pkDrawClockIcon(ui, iconBounds, pkTriggerIconColor(trigger, colors))
+  val areaWidth = f32Max(60.0f32, box.width - iconZoneWidth)
+  val startX = if (rtl) { button.x + iconZoneWidth } else { button.x }
+  if (use24HourClock) {
+    pkPaintTimeSegments24(ui, trigger, startX, areaWidth, time, colors)
+  } else {
+    pkPaintTimeSegments12(ui, trigger, startX, areaWidth, time, colors)
+  }
+}
+
+private fun pkMinuteColumn(
+  ui: &mut Ui,
+  grid: PkColumnGrid,
+  column: Rect,
+  currentIndex: I32,
+  minuteStep: I32,
+  theme: &FluentTheme
+): I32 = pkFlyoutColumn(
+  ui,
+  "m",
+  column,
+  currentIndex,
+  pkMinuteCount(minuteStep),
+  grid.rowHeight,
+  { index -> pkPadded2ToString(index *% minuteStep) },
+  theme
+)
+
+/// Hour (0-23) and minute columns editing the draft in `state`.
+private fun pkTimeColumns24(
+  ui: &mut Ui,
+  grid: PkColumnGrid,
+  state: &mut PkTimePickerState,
+  width: F32,
+  minuteStep: I32,
+  theme: &FluentTheme
+) {
+  val rtl = ui.isRtl()
+  val columnWidth = width * 0.5f32
+  val hourColumn = pkColumnSpan(grid, if (rtl) { columnWidth } else { 0.0f32 }, columnWidth)
+  val hourIndex = pkFlyoutColumn(
+    ui,
+    "h",
+    hourColumn,
+    state.draftHourIndex,
+    24i32,
+    grid.rowHeight,
+    { index -> pkPadded2ToString(index) },
+    theme
+  )
+  val minuteColumn =
+    pkColumnSpan(grid, if (rtl) { 0.0f32 } else { columnWidth }, width - columnWidth)
+  val minuteIndex =
+    pkMinuteColumn(ui, grid, minuteColumn, state.draftMinuteIndex, minuteStep, theme)
+  state = state.copy(draftHourIndex = hourIndex, draftMinuteIndex = minuteIndex)
+  pkPaintColumnDivider(ui, grid, grid.frame.x + columnWidth, theme.colors)
+}
+
+/// Hour (1-12), minute and AM / PM columns editing the draft in `state`.
+private fun pkTimeColumns12(
+  ui: &mut Ui,
+  grid: PkColumnGrid,
+  state: &mut PkTimePickerState,
+  width: F32,
+  minuteStep: I32,
+  theme: &FluentTheme
+) {
+  val rtl = ui.isRtl()
+  val columnWidth = width / 3.0f32
+  val hourColumn =
+    pkColumnSpan(grid, if (rtl) { columnWidth * 2.0f32 } else { 0.0f32 }, columnWidth)
+  val hourIndex = pkFlyoutColumn(
+    ui,
+    "h",
+    hourColumn,
+    state.draftHourIndex,
+    12i32,
+    grid.rowHeight,
+    { index -> pkI32ToString(index +% 1i32) },
+    theme
+  )
+  val minuteColumn = pkColumnSpan(grid, columnWidth, columnWidth)
+  val minuteIndex =
+    pkMinuteColumn(ui, grid, minuteColumn, state.draftMinuteIndex, minuteStep, theme)
+  val periodX = if (rtl) { 0.0f32 } else { columnWidth * 2.0f32 }
+  val periodIndex = pkFlyoutColumn(
+    ui,
+    "p",
+    pkColumnSpan(grid, periodX, width - columnWidth * 2.0f32),
+    state.draftPeriodIndex,
+    2i32,
+    grid.rowHeight,
+    { index -> if (index == 0i32) { "AM" } else { "PM" } },
+    theme
+  )
+  state = state.copy(
+    draftHourIndex = hourIndex,
+    draftMinuteIndex = minuteIndex,
+    draftPeriodIndex = periodIndex
+  )
+  pkPaintColumnDivider(ui, grid, grid.frame.x + columnWidth, theme.colors)
+  pkPaintColumnDivider(ui, grid, grid.frame.x + columnWidth * 2.0f32, theme.colors)
+}
+
+impl Ui {
+  /// WinUI 3 `TimePicker`: segmented `Hour | Minute | AM/PM` (or 24h `Hour | Minute`)
+  /// button with trailing Clock icon, opening a light-dismiss overlay flyout with
+  /// configurable `minuteIncrement` and Accept/Dismiss bar.
+  fun fluentTimePicker(
+    &mut this,
+    id: String,
+    value: FluentTime,
+    header: String = "",
+    use24HourClock: Bool = false,
+    minuteIncrement: I32 = 1i32,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): FluentTime {
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || compact
+    val minuteStep = clampI32(minuteIncrement, 1i32, 59i32)
+    val time = fluentTimeNormalize(value)
+
+    val defaultWidth = if (use24HourClock) { 160.0f32 } else { 210.0f32 }
+    val effectiveMinimumWidth = if (minWidth > 0.0f32) { minWidth } else { defaultWidth }
+    val resolvedWidth = fluentResolveWidth(width, effectiveMinimumWidth, defaultWidth)
+    val buttonHeight = fluentResolveHeight(height, 32.0f32, 28.0f32, effectiveCompact, 24.0f32)
+    val box = pkAllocTrigger(this, header, resolvedWidth, buttonHeight, effectiveCompact)
+    val slotId = widgetIdMixU64(childId(pkTriggerKey(id)), FL_SALT_PK_TIME_STATE)
+    var state = pkDecodeTimePickerState(rememberBytesById(slotId, Bytes()))
+    val hasHeader = header.len > 0u64
+    val label = if (hasHeader) { header.share() } else { fluentTimeFormat(time, use24HourClock) }
+    val trigger = pkPushTrigger(this, id, box, label, enabled, effectiveCompact)
+    if (pkTriggerToggled(this, trigger, state.isOpen)) {
+      state = if (state.isOpen) {
+        state.copy(isOpen = false)
+      } else {
+        pkOpenTimeDraft(time, use24HourClock, minuteStep)
+      }
+      markChanged()
+    }
+    if (!enabled && state.isOpen) {
+      state = state.copy(isOpen = false)
+    }
+
+    pkPaintTrigger(this, trigger, header, fluentTestIdBytes(id, testId), theme) {
+      pkPaintTimeFace(this, trigger, time, use24HourClock, theme.colors)
+    }
+    val a11yLabel = if (hasHeader) { header.share() } else { "Time" }
+    pkPushTriggerA11y(
+      this,
+      trigger,
+      state.isOpen,
+      a11yLabel,
+      fluentTimeFormat(time, use24HourClock)
+    )
+
+    val flyoutWidth = f32Max(defaultWidth, resolvedWidth)
+    val isOpen = state.isOpen
+    val result = pkColumnFlyout(
+      this,
+      id,
+      isOpen,
+      trigger,
+      flyoutWidth,
+      effectiveCompact,
+      "Choose time",
+      theme
+    ) { grid ->
+        if (use24HourClock) {
+          pkTimeColumns24(this, grid, state, flyoutWidth, minuteStep, theme)
+        } else {
+          pkTimeColumns12(this, grid, state, flyoutWidth, minuteStep, theme)
+        }
+    }
+    var outputTime = time
+    if (result == PkFlyoutResult.Accepted) {
+      outputTime = pkAcceptTimeDraft(state, use24HourClock, minuteStep)
+    }
+    if (result != PkFlyoutResult.None) {
+      state = state.copy(isOpen = false)
+      markChanged()
+    }
+    saveBytesById(slotId, pkEncodeTimePickerState(state))
+    outputTime
+  }
+}

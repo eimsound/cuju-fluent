@@ -1,0 +1,625 @@
+package cuju.fluent
+
+import cuju.*
+import self.navigation.*
+
+// PipsPager and PagerControl interactions: buttons, NumberBox, ComboBox overlay and reachability.
+
+private fun clickRectEvents(output: &mut Buf<U8>, bounds: Rect) {
+  val centerX = bounds.x + bounds.width * 0.5f32
+  val centerY = bounds.y + bounds.height * 0.5f32
+  encodeInputEvent(output, InputEvent.PointerMove(centerX, centerY, 0u32))
+  encodeInputEvent(
+    output,
+    InputEvent.PointerDown(centerX, centerY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(output, InputEvent.PointerUp(centerX, centerY, PointerButton.Primary, 0u32))
+}
+
+private fun paintOpTag(operation: &PaintOp): I32 = when (operation) {
+  is PaintOp.BeginNode -> 1i32
+  is PaintOp.EndNode -> 2i32
+  is PaintOp.PushClip -> 3i32
+  is PaintOp.PopClip -> 4i32
+  is PaintOp.DrawPath -> 5i32
+  else -> 0i32
+}
+
+private fun verifyPaintSinkBalance(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var sawDrawPath = false
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val tag = paintOpTag(decoded.operation)
+    if (tag == 1i32) {
+      nodeDepth = nodeDepth +% 1i32
+    } else if (tag == 2i32) {
+      nodeDepth = nodeDepth -% 1i32
+      if (nodeDepth < 0i32) { return false }
+    } else if (tag == 3i32) {
+      clipDepth = clipDepth +% 1i32
+    } else if (tag == 4i32) {
+      clipDepth = clipDepth -% 1i32
+      if (clipDepth < 0i32) { return false }
+    } else if (tag == 5i32) {
+      sawDrawPath = true
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32 && sawDrawPath
+}
+
+private fun testPipsPager(ui: &mut Ui, page: U32): U32 = ui.fluentPipsPager(
+  "pp",
+  8u32,
+  page,
+  maxVisiblePips = 5u32,
+  previousButtonVisibility = FluentPipsPagerButtonVisibility.Visible,
+  nextButtonVisibility = FluentPipsPagerButtonVisibility.Visible
+)
+
+private fun testPipsPagerInteractions(): U32 {
+  var runtime = uiRuntimeNew(640u32, 320u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var page = 0u32
+  var pip3Id = 0u64
+  var nextButtonId = 0u64
+  var previousButtonId = 0u64
+
+  // Frame 0: initial layout
+  {
+    val _ =
+      uiStepFast(runtime, Bytes(), RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+        column(Style(id = "pp.root", pad = 12.0f32)) {
+          pip3Id = childId("pp.pip.3")
+          nextButtonId = childId("pp.next")
+          previousButtonId = childId("pp.prev")
+          page = testPipsPager(this, page)
+        }
+      }
+  }
+  if (page != 0u32) { return 200u32 }
+
+  // Click pip 3
+  val pip3Index = arenaFindByNodeId(runtime.prevArena, pip3Id)
+  if (pip3Index == NODE_NONE) { return 201u32 }
+  val pip3Node = runtime.prevArena.nodes.get(pip3Index.toU64()) ?: return 202u32
+  var pip3ClickEvents = Bytes()
+  clickRectEvents(pip3ClickEvents, rectFromBits(pip3Node.boundsBits))
+  {
+    val _ = uiStepFast(
+      runtime,
+      pip3ClickEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "pp.root", pad = 12.0f32)) {
+        page = testPipsPager(this, page)
+      }
+    }
+  }
+  if (page != 3u32) { return 203u32 }
+  if (runtime.focusVisible) { return 212u32 }
+
+  // Click Next chevron -> page 4
+  val nextIndex = arenaFindByNodeId(runtime.prevArena, nextButtonId)
+  if (nextIndex == NODE_NONE) { return 204u32 }
+  val nextNode = runtime.prevArena.nodes.get(nextIndex.toU64()) ?: return 205u32
+  var nextClickEvents = Bytes()
+  clickRectEvents(nextClickEvents, rectFromBits(nextNode.boundsBits))
+  {
+    val _ = uiStepFast(
+      runtime,
+      nextClickEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "pp.root", pad = 12.0f32)) {
+        page = testPipsPager(this, page)
+      }
+    }
+  }
+  if (page != 4u32) { return 206u32 }
+
+  // Click Prev chevron -> page 3
+  val previousIndex = arenaFindByNodeId(runtime.prevArena, previousButtonId)
+  if (previousIndex == NODE_NONE) { return 207u32 }
+  val previousNode = runtime.prevArena.nodes.get(previousIndex.toU64()) ?: return 208u32
+  var previousClickEvents = Bytes()
+  clickRectEvents(previousClickEvents, rectFromBits(previousNode.boundsBits))
+  {
+    val _ = uiStepFast(
+      runtime,
+      previousClickEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "pp.root", pad = 12.0f32)) {
+        page = testPipsPager(this, page)
+      }
+    }
+  }
+  if (page != 3u32) { return 209u32 }
+
+  // Keyboard ArrowRight while pip 3 is focused -> page 4
+  var rightKeyEvents = Bytes()
+  encodeInputEvent(rightKeyEvents, InputEvent.KeyDown(KEY_ARROW_RIGHT, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      runtime,
+      rightKeyEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "pp.root", pad = 12.0f32)) {
+        requestFocusVisible(childId("pp.pip.3"))
+        page = testPipsPager(this, page)
+      }
+    }
+  }
+  if (page != 4u32) { return 210u32 }
+  if (!runtime.focusVisible) { return 213u32 }
+
+  // Keyboard ArrowLeft while pip 4 is focused -> page 3
+  var leftKeyEvents = Bytes()
+  encodeInputEvent(leftKeyEvents, InputEvent.KeyDown(KEY_ARROW_LEFT, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      runtime,
+      leftKeyEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "pp.root", pad = 12.0f32)) {
+        page = testPipsPager(this, page)
+      }
+    }
+  }
+  if (page != 3u32) { return 211u32 }
+  if (!runtime.focusVisible) { return 214u32 }
+
+  0u32
+}
+
+/// Page indices and node ids of the three pager display modes on one page.
+private data PagerModes(
+  val buttonPanelPage: U32 = 0u32,
+  val numberBoxPage: U32 = 2u32,
+  val comboBoxPage: U32 = 0u32,
+  val firstButtonId: U64 = 0u64,
+  val previousButtonId: U64 = 0u64,
+  val nextButtonId: U64 = 0u64,
+  val lastButtonId: U64 = 0u64,
+  val page4ButtonId: U64 = 0u64,
+  val numberFieldId: U64 = 0u64,
+  val numberIncrementId: U64 = 0u64,
+  val numberDecrementId: U64 = 0u64,
+  val comboBoxId: U64 = 0u64
+)
+
+private fun pagerIn(
+  ui: &mut Ui,
+  id: String,
+  pageCount: U32,
+  page: U32,
+  mode: FluentPagerControlDisplayMode
+): U32 = ui.fluentPagerControl(id, pageCount, page, displayMode = mode)
+
+/// Steps the three pagers. A non-zero `focusId` requests focus before they build.
+private fun stepModes(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  model: &mut PagerModes,
+  focusId: U64 = 0u64
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      column(Style(id = "pg.root", pad = 12.0f32, gap = 10.0f32)) {
+        if (focusId != 0u64) { requestFocus(focusId) }
+        model = model.copy(
+          firstButtonId = childId("bp.first"),
+          previousButtonId = childId("bp.prev"),
+          nextButtonId = childId("bp.next"),
+          lastButtonId = childId("bp.last"),
+          page4ButtonId = childId("bp.page.4"),
+          numberFieldId = childId("nb.num"),
+          numberIncrementId = childId("nb.num.inc"),
+          numberDecrementId = childId("nb.num.dec"),
+          comboBoxId = childId("cb.combo")
+        )
+        val buttonPanelPage = pagerIn(
+          this,
+          "bp",
+          10u32,
+          model.buttonPanelPage,
+          FluentPagerControlDisplayMode.ButtonPanel
+        )
+        val numberBoxPage = pagerIn(
+          this,
+          "nb",
+          20u32,
+          model.numberBoxPage,
+          FluentPagerControlDisplayMode.NumberBox
+        )
+        val comboBoxPage = pagerIn(
+          this,
+          "cb",
+          5u32,
+          model.comboBoxPage,
+          FluentPagerControlDisplayMode.ComboBox
+        )
+        model = model.copy(
+          buttonPanelPage = buttonPanelPage,
+          numberBoxPage = numberBoxPage,
+          comboBoxPage = comboBoxPage
+        )
+      }
+    }
+}
+
+private fun testButtonPanelClicks(runtime: &mut UiRuntime, model: &mut PagerModes): U32 {
+  // Clicking Prev at page 0 is disabled (remains 0)
+  val previousIndex = arenaFindByNodeId(runtime.prevArena, model.previousButtonId)
+  if (previousIndex == NODE_NONE) { return 300u32 }
+  val previousNode = runtime.prevArena.nodes.get(previousIndex.toU64()) ?: return 301u32
+  var previousAtZeroEvents = Bytes()
+  clickRectEvents(previousAtZeroEvents, rectFromBits(previousNode.boundsBits))
+  stepModes(runtime, previousAtZeroEvents, model)
+  if (model.buttonPanelPage != 0u32) { return 302u32 }
+
+  // Click page button "4" -> index 3
+  val page4Index = arenaFindByNodeId(runtime.prevArena, model.page4ButtonId)
+  if (page4Index == NODE_NONE) { return 303u32 }
+  val page4Node = runtime.prevArena.nodes.get(page4Index.toU64()) ?: return 304u32
+  var page4ClickEvents = Bytes()
+  clickRectEvents(page4ClickEvents, rectFromBits(page4Node.boundsBits))
+  stepModes(runtime, page4ClickEvents, model)
+  if (model.buttonPanelPage != 3u32) { return 305u32 }
+
+  // Click Next -> index 4, then Last -> index 9, then First -> index 0
+  val nextIndex = arenaFindByNodeId(runtime.prevArena, model.nextButtonId)
+  if (nextIndex == NODE_NONE) { return 306u32 }
+  val nextNode = runtime.prevArena.nodes.get(nextIndex.toU64()) ?: return 307u32
+  var nextClickEvents = Bytes()
+  clickRectEvents(nextClickEvents, rectFromBits(nextNode.boundsBits))
+  stepModes(runtime, nextClickEvents, model)
+  if (model.buttonPanelPage != 4u32) { return 308u32 }
+
+  val lastIndex = arenaFindByNodeId(runtime.prevArena, model.lastButtonId)
+  if (lastIndex == NODE_NONE) { return 309u32 }
+  val lastNode = runtime.prevArena.nodes.get(lastIndex.toU64()) ?: return 310u32
+  var lastClickEvents = Bytes()
+  clickRectEvents(lastClickEvents, rectFromBits(lastNode.boundsBits))
+  stepModes(runtime, lastClickEvents, model)
+  if (model.buttonPanelPage != 9u32) { return 311u32 }
+
+  val firstIndex = arenaFindByNodeId(runtime.prevArena, model.firstButtonId)
+  if (firstIndex == NODE_NONE) { return 312u32 }
+  val firstNode = runtime.prevArena.nodes.get(firstIndex.toU64()) ?: return 313u32
+  var firstClickEvents = Bytes()
+  clickRectEvents(firstClickEvents, rectFromBits(firstNode.boundsBits))
+  stepModes(runtime, firstClickEvents, model)
+  if (model.buttonPanelPage != 0u32) { return 314u32 }
+  0u32
+}
+
+private fun testNumberBoxSpin(runtime: &mut UiRuntime, model: &mut PagerModes): U32 {
+  // NumberBox inline `+` spin -> page 3, then `-` spin -> page 2
+  val incrementIndex = arenaFindByNodeId(runtime.prevArena, model.numberIncrementId)
+  if (incrementIndex == NODE_NONE) { return 315u32 }
+  val incrementNode = runtime.prevArena.nodes.get(incrementIndex.toU64()) ?: return 316u32
+  var incrementClickEvents = Bytes()
+  clickRectEvents(incrementClickEvents, rectFromBits(incrementNode.boundsBits))
+  stepModes(runtime, incrementClickEvents, model)
+  if (model.numberBoxPage != 3u32) { return 317u32 }
+
+  val decrementIndex = arenaFindByNodeId(runtime.prevArena, model.numberDecrementId)
+  if (decrementIndex == NODE_NONE) { return 318u32 }
+  val decrementNode = runtime.prevArena.nodes.get(decrementIndex.toU64()) ?: return 319u32
+  var decrementClickEvents = Bytes()
+  clickRectEvents(decrementClickEvents, rectFromBits(decrementNode.boundsBits))
+  stepModes(runtime, decrementClickEvents, model)
+  if (model.numberBoxPage != 2u32) { return 320u32 }
+  if (runtime.focusVisible) { return 324u32 }
+  0u32
+}
+
+private fun testNumberBoxKeys(runtime: &mut UiRuntime, model: &mut PagerModes): U32 {
+  // NumberBox keyboard ArrowUp increments (2 -> 3) and ArrowDown decrements (3 -> 2)
+  var arrowUpEvents = Bytes()
+  encodeInputEvent(arrowUpEvents, InputEvent.KeyDown(KEY_ARROW_UP, 0u32, 0u32))
+  stepModes(runtime, arrowUpEvents, model, model.numberFieldId)
+  if (model.numberBoxPage != 3u32 || !runtime.focusVisible) { return 325u32 }
+
+  var arrowDownEvents = Bytes()
+  encodeInputEvent(arrowDownEvents, InputEvent.KeyDown(KEY_ARROW_DOWN, 0u32, 0u32))
+  stepModes(runtime, arrowDownEvents, model)
+  if (model.numberBoxPage != 2u32 || !runtime.focusVisible) { return 326u32 }
+
+  // NumberBox PageDown increments (2 -> 3) and PageUp decrements (3 -> 2)
+  var pageDownEvents = Bytes()
+  encodeInputEvent(pageDownEvents, InputEvent.KeyDown(KEY_PAGE_DOWN, 0u32, 0u32))
+  stepModes(runtime, pageDownEvents, model)
+  if (model.numberBoxPage != 3u32) { return 327u32 }
+
+  var pageUpEvents = Bytes()
+  encodeInputEvent(pageUpEvents, InputEvent.KeyDown(KEY_PAGE_UP, 0u32, 0u32))
+  stepModes(runtime, pageUpEvents, model)
+  if (model.numberBoxPage != 2u32) { return 328u32 }
+  0u32
+}
+
+private fun testModesComboClick(runtime: &mut UiRuntime, model: &mut PagerModes): U32 {
+  // ComboBox click opens popup; verify combo box responds cleanly and clears focusVisible
+  val comboBoxIndex = arenaFindByNodeId(runtime.prevArena, model.comboBoxId)
+  if (comboBoxIndex == NODE_NONE) { return 321u32 }
+  val comboBoxNode = runtime.prevArena.nodes.get(comboBoxIndex.toU64()) ?: return 322u32
+  var comboBoxClickEvents = Bytes()
+  clickRectEvents(comboBoxClickEvents, rectFromBits(comboBoxNode.boundsBits))
+  stepModes(runtime, comboBoxClickEvents, model)
+  if (model.comboBoxPage != 0u32 || runtime.focusVisible) { return 323u32 }
+  0u32
+}
+
+private fun testPagerControlInteractions(): U32 {
+  var runtime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  var model = PagerModes()
+  stepModes(runtime, Bytes(), model)
+  val panelResult = testButtonPanelClicks(runtime, model)
+  if (panelResult != 0u32) { return panelResult }
+  val spinResult = testNumberBoxSpin(runtime, model)
+  if (spinResult != 0u32) { return spinResult }
+  val keysResult = testNumberBoxKeys(runtime, model)
+  if (keysResult != 0u32) { return keysResult }
+  testModesComboClick(runtime, model)
+}
+
+/// An Auto pager (10 pages) and an explicit ComboBox pager (15 pages) on one page.
+private data PagerCombos(
+  val autoPage: U32 = 0u32,
+  val bigPage: U32 = 0u32,
+  val autoComboBoxId: U64 = 0u64,
+  val autoComboBoxPopupId: U64 = 0u64,
+  val bigComboBoxId: U64 = 0u64,
+  val bigComboBoxPopupId: U64 = 0u64
+)
+
+private fun stepCombos(runtime: &mut UiRuntime, events: &Bytes, model: &mut PagerCombos) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      column(Style(id = "cbo.root", pad = 12.0f32, gap = 12.0f32)) {
+        model = model.copy(
+          autoComboBoxId = childId("cbAuto.combo"),
+          autoComboBoxPopupId = childId("cbAuto.combo.popup"),
+          bigComboBoxId = childId("cbBig.combo"),
+          bigComboBoxPopupId = childId("cbBig.combo.popup")
+        )
+        val autoPage = fluentPagerControl("cbAuto", 10u32, model.autoPage)
+        val bigPage =
+          pagerIn(this, "cbBig", 15u32, model.bigPage, FluentPagerControlDisplayMode.ComboBox)
+        model = model.copy(autoPage = autoPage, bigPage = bigPage)
+      }
+    }
+}
+
+private fun testAutoComboOpens(
+  runtime: &mut UiRuntime,
+  model: &mut PagerCombos,
+  comboBoxBounds: Rect
+): U32 {
+  // Frame 1: Click cbAuto.combo to open dropdown; verify NODE_FLAG_OVERLAY, overlay quads, and page 10 item
+  var openEvents = Bytes()
+  clickRectEvents(openEvents, comboBoxBounds)
+  stepCombos(runtime, openEvents, model)
+  if (runtime.focusVisible) { return 353u32 }
+  val popupIndex = arenaFindByNodeId(runtime.prevArena, model.autoComboBoxPopupId)
+  if (popupIndex == NODE_NONE) { return 354u32 }
+  val popupNode = runtime.prevArena.nodes.get(popupIndex.toU64()) ?: return 355u32
+  if ((popupNode.flags & NODE_FLAG_OVERLAY) == 0u32) { return 356u32 }
+
+  var sawOverlayQuad = false
+  for (i in 0u64 until runtime.prevScene.quads.len) {
+    if ((runtime.prevScene.quads[i].order >> 30u32) > 0u32) {
+      sawOverlayQuad = true
+      break
+    }
+  }
+  if (!sawOverlayQuad) { return 357u32 }
+  0u32
+}
+
+/// Picks page 10 from the open popup, which closes it.
+private fun testAutoComboPick(runtime: &mut UiRuntime, model: &mut PagerCombos): U32 {
+  // Page 10 (index 9) must be present and selectable directly in Auto mode (pageCount = 10)
+  val item9Id = widgetIdMixTag(model.autoComboBoxPopupId, "cbAuto.combo.item.9")
+  val item9Index = arenaFindByNodeId(runtime.prevArena, item9Id)
+  if (item9Index == NODE_NONE) { return 358u32 }
+  val item9Node = runtime.prevArena.nodes.get(item9Index.toU64()) ?: return 359u32
+  if ((item9Node.flags & NODE_FLAG_OVERLAY) == 0u32) { return 360u32 }
+
+  // Frame 2: Click page 10 item -> selects index 9 and closes popup
+  var pick9Events = Bytes()
+  clickRectEvents(pick9Events, rectFromBits(item9Node.boundsBits))
+  stepCombos(runtime, pick9Events, model)
+  if (model.autoPage != 9u32 || runtime.focusVisible) { return 361u32 }
+
+  // Frame 3: Idle frame verifies popup is closed and openPopupId cleared
+  stepCombos(runtime, Bytes(), model)
+  if (
+    arenaFindByNodeId(runtime.prevArena, model.autoComboBoxPopupId) != NODE_NONE ||
+      runtime.openPopupId != 0u64
+  ) {
+    return 362u32
+  }
+  0u32
+}
+
+/// Reopens the popup and dismisses it by an outside click.
+private fun testAutoComboDismiss(
+  runtime: &mut UiRuntime,
+  model: &mut PagerCombos,
+  comboBoxBounds: Rect
+): U32 {
+  // Frame 4: Reopen popup, then Frame 5: light-dismiss via outside click
+  var reopenEvents = Bytes()
+  clickRectEvents(reopenEvents, comboBoxBounds)
+  stepCombos(runtime, reopenEvents, model)
+  if (arenaFindByNodeId(
+    runtime.prevArena,
+    model.autoComboBoxPopupId
+  ) == NODE_NONE) { return 363u32 }
+
+  var outsideClickEvents = Bytes()
+  clickRectEvents(outsideClickEvents, Rect(720.0f32, 520.0f32, 10.0f32, 10.0f32))
+  stepCombos(runtime, outsideClickEvents, model)
+  if (
+    arenaFindByNodeId(runtime.prevArena, model.autoComboBoxPopupId) != NODE_NONE ||
+      runtime.openPopupId != 0u64 || model.autoPage != 9u32
+  ) {
+    return 364u32
+  }
+  0u32
+}
+
+private fun testBigComboReachability(runtime: &mut UiRuntime, model: &mut PagerCombos): U32 {
+  // Explicit ComboBox with pageCount = 15: open, step down, and select page 15 (index 14)
+  val bigIndex = arenaFindByNodeId(runtime.prevArena, model.bigComboBoxId)
+  if (bigIndex == NODE_NONE) { return 365u32 }
+  val bigNode = runtime.prevArena.nodes.get(bigIndex.toU64()) ?: return 366u32
+  var openBigEvents = Bytes()
+  clickRectEvents(openBigEvents, rectFromBits(bigNode.boundsBits))
+  stepCombos(runtime, openBigEvents, model)
+  val scrollDownId = widgetIdMixTag(model.bigComboBoxPopupId, "scroll.down")
+  val scrollDownIndex = arenaFindByNodeId(runtime.prevArena, scrollDownId)
+  if (scrollDownIndex == NODE_NONE) { return 367u32 }
+  val scrollDownNode = runtime.prevArena.nodes.get(scrollDownIndex.toU64()) ?: return 368u32
+  var scrollDownEvents = Bytes()
+  clickRectEvents(scrollDownEvents, rectFromBits(scrollDownNode.boundsBits))
+  stepCombos(runtime, scrollDownEvents, model)
+  val item14Id = widgetIdMixTag(model.bigComboBoxPopupId, "cbBig.combo.item.14")
+  val item14Index = arenaFindByNodeId(runtime.prevArena, item14Id)
+  if (item14Index == NODE_NONE) { return 369u32 }
+  val item14Node = runtime.prevArena.nodes.get(item14Index.toU64()) ?: return 370u32
+  var pick14Events = Bytes()
+  clickRectEvents(pick14Events, rectFromBits(item14Node.boundsBits))
+  stepCombos(runtime, pick14Events, model)
+  if (model.bigPage != 14u32) { return 371u32 }
+  0u32
+}
+
+/// PaintSink balance while the ComboBox popup overlay is open.
+private fun testComboPaintSink(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var paintSinkRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var paintSinkPage = 0u32
+  var paintSinkComboBoxId = 0u64
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "cbo.ps", pad = 12.0f32, gap = 8.0f32)) {
+        paintSinkComboBoxId = childId("psCb.combo")
+        paintSinkPage = fluentPagerControl("psCb", 10u32, paintSinkPage)
+        val _ = fluentPersonPicture("psAv")
+      }
+    }
+  }
+  val paintSinkComboBoxIndex = arenaFindByNodeId(paintSinkRuntime.prevArena, paintSinkComboBoxId)
+  if (paintSinkComboBoxIndex == NODE_NONE) { return 372u32 }
+  val paintSinkComboBoxNode =
+    paintSinkRuntime.prevArena.nodes.get(paintSinkComboBoxIndex.toU64()) ?: return 373u32
+  var paintSinkOpenEvents = Bytes()
+  clickRectEvents(paintSinkOpenEvents, rectFromBits(paintSinkComboBoxNode.boundsBits))
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      paintSinkOpenEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "cbo.ps", pad = 12.0f32, gap = 8.0f32)) {
+        paintSinkPage = fluentPagerControl("psCb", 10u32, paintSinkPage)
+        val _ = fluentPersonPicture("psAv")
+      }
+    }
+  }
+  if (!verifyPaintSinkBalance(paint)) { return 374u32 }
+  0u32
+}
+
+private fun testPagerComboOverlayAndReachability(): U32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var model = PagerCombos()
+  stepCombos(runtime, Bytes(), model)
+  if (arenaFindByNodeId(
+    runtime.prevArena,
+    model.autoComboBoxPopupId
+  ) != NODE_NONE) { return 350u32 }
+
+  val comboBoxIndex = arenaFindByNodeId(runtime.prevArena, model.autoComboBoxId)
+  if (comboBoxIndex == NODE_NONE) { return 351u32 }
+  val comboBoxNode = runtime.prevArena.nodes.get(comboBoxIndex.toU64()) ?: return 352u32
+  val comboBoxBounds = rectFromBits(comboBoxNode.boundsBits)
+  val openResult = testAutoComboOpens(runtime, model, comboBoxBounds)
+  if (openResult != 0u32) { return openResult }
+  val pickResult = testAutoComboPick(runtime, model)
+  if (pickResult != 0u32) { return pickResult }
+  val dismissResult = testAutoComboDismiss(runtime, model, comboBoxBounds)
+  if (dismissResult != 0u32) { return dismissResult }
+  val bigResult = testBigComboReachability(runtime, model)
+  if (bigResult != 0u32) { return bigResult }
+  testComboPaintSink()
+}
+
+export fun pagerSmoke(): U32 {
+  val pipsResult = testPipsPagerInteractions()
+  if (pipsResult != 0u32) { return pipsResult }
+  val controlResult = testPagerControlInteractions()
+  if (controlResult != 0u32) { return controlResult }
+  val comboBoxOverlayResult = testPagerComboOverlayAndReachability()
+  if (comboBoxOverlayResult != 0u32) { return comboBoxOverlayResult }
+  1u32
+}

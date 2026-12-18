@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: default task cards (`daDefaultTasks`), initial drop/source status strings, and
+// initial sample notes are adapted from `DragDropPage.cs` and `FilePickersPage.cs` in
+// `samples/Gallery/Gallery/Pages/Desktop/` of Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE
+// reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the cuju-fluent
+// contributors) and remaining under the Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`).
+// Other code in this file is offered under the MIT License. See `NOTICE` and section 1.1 of
+// `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+// Desktop integration page state, with its defaults.
+
+internal const DA_MAX_TASKS: U64 = 16u64
+
+internal const DA_MAX_DROPPED_TASKS: U64 = 8u64
+
+/// Each `...Request` is the dialog asked for last, or 0; each `...Task` is the effect in progress, or
+/// `TASK_ID_INVALID`.
+data DaFilePickersState(
+  val nextRequestId: U32,
+  val openRequest: U32,
+  val openName: String,
+  val openTask: U64,
+  val openStatus: String,
+  val openFailed: Bool,
+  val notes: String,
+  val saveRequest: U32,
+  val savePath: String,
+  val saveTask: U64,
+  val saveStatus: String,
+  val saveFailed: Bool,
+  val folderRequest: U32,
+  val folderStatus: String
+)
+
+internal fun daFilePickersDefault(): DaFilePickersState = DaFilePickersState(
+  nextRequestId = 1u32,
+  openRequest = 0u32,
+  openName = "",
+  openTask = TASK_ID_INVALID,
+  openStatus = "No file opened yet",
+  openFailed = false,
+  notes = "Notes written in the gallery.",
+  saveRequest = 0u32,
+  savePath = "",
+  saveTask = TASK_ID_INVALID,
+  saveStatus = "Not saved yet",
+  saveFailed = false,
+  folderRequest = 0u32,
+  folderStatus = "No folder chosen yet"
+)
+
+/// The last notification of one card. `withdrawTask` is the withdrawal in progress, and `answered`
+/// tells that the user clicked it, which its closing does not hide.
+data DaNotification(
+  val id: U64 = 0u64,
+  val withdrawTask: U64 = 0u64,
+  val onScreen: Bool = false,
+  val answered: Bool = false,
+  val failed: Bool = false,
+  val status: String = "Nothing shown yet"
+)
+
+data DaNotificationsPageState(
+  val title: String,
+  val body: String,
+  val urgency: NotificationUrgency,
+  val simple: DaNotification,
+  val buttons: DaNotification,
+  val counter: DaNotification,
+  val count: U32
+)
+
+internal fun daNotificationsPageDefault(): DaNotificationsPageState = DaNotificationsPageState(
+  title = "Cuju Gallery",
+  body = "The build has finished.",
+  urgency = NotificationUrgency.Normal,
+  simple = DaNotification(),
+  buttons = DaNotification(),
+  counter = DaNotification(),
+  count = 0u32
+)
+
+@derive(Eq, Show)
+enum DaDragEffectMode: U8 {
+  Copy = 0,
+  Move = 1
+}
+
+data DaDragDropPageState(
+  val dragDropState: DragDropState,
+  val dropStatus: String,
+  val enterCount: U32,
+  val overCount: U32,
+  val leaveCount: U32,
+  val dropCount: U32,
+  val sourceStatus: String,
+  val effectMode: DaDragEffectMode,
+  val tasks: Buf<String>,
+  val droppedTasks: Buf<String>,
+  val outerStatus: String,
+  val innerStatus: String,
+  val thereTasks: Buf<String> = Buf<String>()
+)
+
+data GalleryDesktopAsyncState(
+  val filePickers: DaFilePickersState,
+  val dragDrop: DaDragDropPageState,
+  val notifications: DaNotificationsPageState
+)
+
+internal fun daDefaultTasks(): Buf<String> {
+  var tasks = Buf<String>()
+  tasks.push("Draft the report")
+  tasks.push("Review the gallery")
+  tasks.push("Book the room")
+  tasks
+}
+
+internal fun daPushBoundedLog(log: &Buf<String>, entry: String, capacity: U64): Buf<String> {
+  var output = Buf<String>.withCapacity(capacity)
+  val start = if (log.len >= capacity) { log.len -% capacity +% 1u64 } else { 0u64 }
+  for (i in start until log.len) {
+    val item = log.get(i)
+    if (item != null) { output.push(item) }
+  }
+  output.push(entry)
+  output
+}
+
+internal fun daCopyStrBuf(source: &Buf<String>): Buf<String> {
+  var output = Buf<String>.withCapacity(source.len)
+  for (i in 0u64 until source.len) {
+    val item = source.get(i)
+    if (item != null) { output.push(item) }
+  }
+  output
+}
+
+fun galleryDesktopAsyncStateDefault(): GalleryDesktopAsyncState = GalleryDesktopAsyncState(
+  filePickers = daFilePickersDefault(),
+  dragDrop = DaDragDropPageState(
+    dragDropState = dragDropStateNew(),
+    dropStatus = "Nothing dropped yet",
+    enterCount = 0u32,
+    overCount = 0u32,
+    leaveCount = 0u32,
+    dropCount = 0u32,
+    sourceStatus = "Drag one of these",
+    effectMode = DaDragEffectMode.Move,
+    tasks = daDefaultTasks(),
+    droppedTasks = Buf<String>(),
+    outerStatus = "Outer target: drop text, a link or a card here",
+    innerStatus = "Inner target: drop a card here"
+  ),
+  notifications = daNotificationsPageDefault()
+)

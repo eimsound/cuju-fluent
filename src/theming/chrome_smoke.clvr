@@ -1,0 +1,498 @@
+package cuju.fluent
+
+import cuju.*
+
+// Chrome and surface smoke, plus PaintSink balance / test-id scanners used by other smokes.
+
+private fun chrPaintOpTag(operation: &PaintOp): I32 = when (operation) {
+  is PaintOp.BeginNode -> 1i32
+  is PaintOp.EndNode -> -1i32
+  is PaintOp.PushClip -> 2i32
+  is PaintOp.PopClip -> -2i32
+  is PaintOp.PushLayer -> 3i32
+  is PaintOp.PopLayer -> -3i32
+  is PaintOp.PushTransform -> 4i32
+  is PaintOp.PopTransform -> -4i32
+  else -> 0i32
+}
+
+private fun chrBeginNodeHasTestId(operation: &PaintOp, target: &Bytes): Bool = when (operation) {
+  is PaintOp.BeginNode -> operation.testId == target
+  else -> false
+}
+
+internal fun fluentPaintSinkBalanced(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var layerDepth = 0i32
+  var transformDepth = 0i32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val tag = chrPaintOpTag(decoded.operation)
+    if (tag == 1i32) {
+      nodeDepth = nodeDepth +% 1i32
+    } else if (tag == -1i32) {
+      nodeDepth = nodeDepth -% 1i32
+      if (nodeDepth < 0i32) { return false }
+    } else if (tag == 2i32) {
+      clipDepth = clipDepth +% 1i32
+    } else if (tag == -2i32) {
+      clipDepth = clipDepth -% 1i32
+      if (clipDepth < 0i32) { return false }
+    } else if (tag == 3i32) {
+      layerDepth = layerDepth +% 1i32
+    } else if (tag == -3i32) {
+      layerDepth = layerDepth -% 1i32
+      if (layerDepth < 0i32) { return false }
+    } else if (tag == 4i32) {
+      transformDepth = transformDepth +% 1i32
+    } else if (tag == -4i32) {
+      transformDepth = transformDepth -% 1i32
+      if (transformDepth < 0i32) { return false }
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32 && layerDepth == 0i32 && transformDepth == 0i32
+}
+
+internal fun fluentPaintSinkHasTestId(bytes: &Bytes, target: &String): Bool {
+  var targetBytes = Bytes.withCapacity(target.utf8.len)
+  targetBytes.append(target.utf8)
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    if (chrBeginNodeHasTestId(decoded.operation, targetBytes)) { return true }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  false
+}
+
+private fun chrCheckPaintSinkBalanced(bytes: &Bytes): Bool = fluentPaintSinkBalanced(bytes)
+
+private fun chromeBuildSample(ui: &mut Ui) {
+  ui.fluentSurface(
+    "chr.root",
+    variant = FluentSurfaceKind.Base,
+    padding = 12.0f32,
+    gap = 10.0f32,
+    width = 640.0f32,
+    height = 420.0f32
+  ) {
+    fluentCard(
+      "chr.card.primary",
+      elevation = FluentElevation.Card,
+      padding = 12.0f32,
+      gap = 6.0f32,
+      width = 600.0f32,
+      minHeight = 64.0f32,
+      testId = "test.primary.card"
+    ) {
+      text("Primary elevated Fluent card")
+    }
+    fluentCard(
+      "chr.card.secondary",
+      secondary = true,
+      padding = 10.0f32,
+      gap = 4.0f32,
+      width = 600.0f32,
+      clip = true
+    ) {
+      text("Secondary clipped Fluent card")
+    }
+    fluentCard("chr.card.default") {
+      text("Default Fluent card")
+    }
+    fluentSurface(
+      "chr.acrylic",
+      variant = FluentSurfaceKind.Acrylic,
+      elevation = FluentElevation.Flyout,
+      padding = 10.0f32,
+      width = 320.0f32,
+      minHeight = 48.0f32
+    ) {
+      text("Acrylic overlay surface")
+    }
+    fluentFocusRing(Rect(24.0f32, 24.0f32, 120.0f32, 32.0f32), FLUENT_RADIUS_CONTROL)
+  }
+}
+
+private fun chrCheckSurfaceColors(): I32 {
+  val lightEnvironment =
+    SystemEnv(ThemeMode.Light, FLUENT_DEFAULT_ACCENT_RGBA8, false, false, 1.0f32, false, 0u32, "")
+  val lightTheme = resolveFluentTheme(lightEnvironment, fluentThemeConfigDefault())
+  val baseColors = fluentSurfaceColors(lightTheme, FluentSurfaceKind.Base)
+  val cardColors = fluentSurfaceColors(lightTheme, FluentSurfaceKind.Card)
+  val secondaryCardColors = fluentSurfaceColors(lightTheme, FluentSurfaceKind.CardSecondary)
+  val layerColors = fluentSurfaceColors(lightTheme, FluentSurfaceKind.Layer)
+  val alternativeLayerColors = fluentSurfaceColors(lightTheme, FluentSurfaceKind.LayerAlt)
+  val acrylicColors = fluentSurfaceColors(lightTheme, FluentSurfaceKind.Acrylic)
+  val smokeColors = fluentSurfaceColors(lightTheme, FluentSurfaceKind.Smoke)
+  if (
+    baseColors.backgroundRgba8 != lightTheme.colors.solidBackgroundBase ||
+      baseColors.borderRgba8 != 0u32 ||
+      cardColors.backgroundRgba8 != lightTheme.colors.cardBackgroundDefault ||
+      cardColors.defaultRadius != FLUENT_RADIUS_CARD ||
+      secondaryCardColors.backgroundRgba8 != lightTheme.colors.cardBackgroundSecondary ||
+      layerColors.backgroundRgba8 != lightTheme.colors.layerFillDefault ||
+      alternativeLayerColors.backgroundRgba8 != lightTheme.colors.layerFillAlternative ||
+      acrylicColors.borderRgba8 != lightTheme.colors.surfaceStrokeFlyout ||
+      smokeColors.backgroundRgba8 != lightTheme.colors.smokeFillDefault
+  ) {
+    return 10i32
+  }
+  // Optional overrides: `null` uses variant defaults; `Some(0u32)` forces transparent override.
+  val defaultCardLook = fluentResolveSurfaceLook(
+    lightTheme,
+    FluentSurfaceKind.Card,
+    FluentElevation.Rest,
+    null,
+    null,
+    null
+  )
+  val transparentCardLook = fluentResolveSurfaceLook(
+    lightTheme,
+    FluentSurfaceKind.Card,
+    FluentElevation.Rest,
+    Some(0.0f32),
+    Some(0u32),
+    Some(0u32)
+  )
+  if (
+    defaultCardLook.background != lightTheme.colors.cardBackgroundDefault ||
+      defaultCardLook.border != lightTheme.colors.cardStrokeDefault ||
+      defaultCardLook.radius != FLUENT_RADIUS_CARD ||
+      transparentCardLook.background != 0u32 || transparentCardLook.border != 0u32 ||
+      transparentCardLook.borderWidth != 0.0f32 || transparentCardLook.radius != 0.0f32 ||
+      transparentCardLook.hasBackground
+  ) {
+    return 11i32
+  }
+
+  1i32
+}
+
+// Dual-layer focus ring emits exactly 2 distinct quads (inner 1px + outer 2px)
+private fun chrCheckFocusRing(): I32 {
+  var emptyRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  val emptyResult = uiStepFast(
+    emptyRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    val _ = readFluentColors()
+  }
+  var focusRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  fastScene.clear()
+  fastPaint.clear()
+  fastCommands.clear()
+  fastA11y.clear()
+  val focusResult = uiStepFast(
+    focusRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    fluentFocusRing(Rect(40.0f32, 40.0f32, 100.0f32, 32.0f32), FLUENT_RADIUS_CONTROL)
+  }
+  if (focusResult.header.quadCount != emptyResult.header.quadCount +% 2u32) { return 20i32 }
+  val quadLength = focusRuntime.prevScene.quads.len
+  if (quadLength < 2u64) { return 21i32 }
+  val innerQuad = focusRuntime.prevScene.quads[quadLength -% 2u64]
+  val outerQuad = focusRuntime.prevScene.quads[quadLength -% 1u64]
+  if (
+    bitsToF32(innerQuad.borderWidthTop) != FLUENT_FOCUS_INNER_PX ||
+      bitsToF32(outerQuad.borderWidthTop) != FLUENT_FOCUS_OUTER_PX ||
+      bitsToF32(outerQuad.boundsWidth) <= bitsToF32(innerQuad.boundsWidth)
+  ) {
+    return 22i32
+  }
+
+  1i32
+}
+
+// `fluentSurface` + `fluentCard` + `fluentFocusRing` parity across modes & RTL
+private fun chrCheckParity(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var fastRuntime = uiRuntimeNew(720u32, 480u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(720u32, 480u32, 1.0f32, ThemeMode.Light)
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+
+  for (step in 0u32 until 4u32) {
+    val mode = if (step == 0u32) {
+      FluentThemeMode.Light
+    } else if (step == 1u32) {
+      FluentThemeMode.Dark
+    } else if (step == 2u32) {
+      FluentThemeMode.HighContrast
+    } else {
+      FluentThemeMode.Light
+    }
+    val rtl = step == 3u32
+    val fastResult = uiStepFast(
+      fastRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      setRtl(rtl)
+      withFluentMode(mode) {
+        chromeBuildSample(this)
+      }
+    }
+    val naiveResult = uiStepNaive(
+      naiveRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      setRtl(rtl)
+      withFluentMode(mode) {
+        chromeBuildSample(this)
+      }
+    }
+    if (
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene) ||
+        !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena)
+    ) {
+      return 30i32 +% step.truncI32()
+    }
+    if (mode != FluentThemeMode.HighContrast && fastResult.header.shadowCount < 2u32) {
+      return 40i32 +% step.truncI32()
+    }
+    if (mode == FluentThemeMode.HighContrast && fastResult.header.shadowCount != 0u32) {
+      return 45i32
+    }
+    if (
+      fastResult.header.quadCount != naiveResult.header.quadCount ||
+        fastResult.header.quadCount < 7u32
+    ) {
+      return 50i32 +% step.truncI32()
+    }
+  }
+
+  1i32
+}
+
+// `minHeight` / `minWidth` enforcement on `fluentCard`
+private fun chrCheckMinSize(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var minSizeRuntime = uiRuntimeNew(720u32, 480u32, 1.0f32, ThemeMode.Light)
+  var cardId = 0u64
+  val _ = uiStepFast(
+    minSizeRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    cardId = childId("min.card")
+    fluentCard("min.card", minWidth = 220.0f32, minHeight = 72.0f32) {
+      text("Short")
+    }
+  }
+  val minCardIndex = arenaFindByNodeId(minSizeRuntime.prevArena, cardId)
+  if (minCardIndex == NODE_NONE) { return 55i32 }
+  val minCardNode = minSizeRuntime.prevArena.nodes.get(minCardIndex.toU64()) ?: return 56i32
+  val minCardBounds = rectFromBits(minCardNode.boundsBits)
+  if (minCardBounds.width < 220.0f32 || minCardBounds.height < 72.0f32) { return 57i32 }
+
+  1i32
+}
+
+private fun chrCheckPaintSinkSample(): I32 {
+  var paintSinkRuntime = uiRuntimeNew(720u32, 480u32, 1.0f32, ThemeMode.Dark)
+  var paintSinkScene = Bytes()
+  var paintSinkBytes = Bytes()
+  var paintSinkCommands = Bytes()
+  var paintSinkA11y = Bytes()
+  val _ = uiStepFast(
+    paintSinkRuntime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    paintSinkScene,
+    paintSinkBytes,
+    paintSinkCommands,
+    paintSinkA11y
+  ) {
+    withFluentMode(FluentThemeMode.Dark) {
+      chromeBuildSample(this)
+    }
+  }
+  if (!chrCheckPaintSinkBalanced(paintSinkBytes)) { return 60i32 }
+
+  1i32
+}
+
+private fun chrCovers(bounds: Rect, measured: Rect): Bool =
+  !(bounds.width < measured.width - 0.5f32) && !(bounds.height < measured.height - 0.5f32)
+
+/// The card's node, shadow, fill and clip all use its measured size rather than the unresolved one.
+private fun chrCheckAutoCardOps(bytes: &Bytes, cardId: U64, measured: Rect): I32 {
+  var sawBegin = false
+  var sawShadow = false
+  var sawQuad = false
+  var sawClip = false
+  var inAutoCard = false
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return 65i32
+    val operation = decoded.operation.share()
+    val _ = when (operation) {
+      is PaintOp.BeginNode -> {
+        if (operation.nodeId == cardId) {
+          inAutoCard = true
+          if (
+            operation.width < measured.width - 0.5f32 || operation.height < measured.height - 0.5f32
+          ) {
+            return 66i32
+          }
+          sawBegin = true
+        }
+        true
+      }
+      is PaintOp.DrawShadow -> {
+        if (inAutoCard && !sawShadow) {
+          if (!chrCovers(operation.bounds, measured)) {
+            return 67i32
+          }
+          sawShadow = true
+        }
+        true
+      }
+      is PaintOp.FillQuad -> {
+        if (inAutoCard && !sawQuad) {
+          if (!chrCovers(operation.bounds, measured)) {
+            return 68i32
+          }
+          sawQuad = true
+        }
+        true
+      }
+      is PaintOp.PushClip -> {
+        if (inAutoCard && !sawClip) {
+          if (
+            operation.bounds.width < measured.width - 0.5f32 ||
+              operation.bounds.height < measured.height - 0.5f32 ||
+              operation.bounds.height > measured.height + 0.5f32
+          ) {
+            return 69i32
+          }
+          sawClip = true
+        }
+        true
+      }
+      else -> true
+    }
+    if (decoded.nextOffset <= offset) { return 70i32 }
+    offset = decoded.nextOffset
+  }
+  if (!sawBegin || !sawShadow || !sawQuad || !sawClip) { return 71i32 }
+
+  1i32
+}
+
+// PaintSink bounds of an auto-sized card (BeginNode, DrawShadow, FillQuad, PushClip)
+private fun chrCheckAutoSizedCard(): I32 {
+  var paintSinkScene = Bytes()
+  var paintSinkCommands = Bytes()
+  var paintSinkA11y = Bytes()
+  var autoPaintSinkRuntime = uiRuntimeNew(720u32, 480u32, 1.0f32, ThemeMode.Light)
+  var autoCardId = 0u64
+  var autoPaintSinkBytes = Bytes()
+  val _ = uiStepFast(
+    autoPaintSinkRuntime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    paintSinkScene,
+    autoPaintSinkBytes,
+    paintSinkCommands,
+    paintSinkA11y
+  ) {
+    autoCardId = childId("auto.elev.card")
+    fluentCard(
+      "auto.elev.card",
+      elevation = FluentElevation.Card,
+      padding = 12.0f32,
+      gap = 8.0f32,
+      clip = true
+    ) {
+      text("Line 1 of auto-sized elevated clipped card")
+      text("Line 2 of auto-sized elevated clipped card")
+    }
+  }
+  if (!chrCheckPaintSinkBalanced(autoPaintSinkBytes)) { return 61i32 }
+  val autoIndex = arenaFindByNodeId(autoPaintSinkRuntime.prevArena, autoCardId)
+  if (autoIndex == NODE_NONE) { return 62i32 }
+  val autoNode = autoPaintSinkRuntime.prevArena.nodes.get(autoIndex.toU64()) ?: return 63i32
+  val autoMeasured = rectFromBits(autoNode.boundsBits)
+  if (autoMeasured.width < 40.0f32 || autoMeasured.height < 40.0f32) { return 64i32 }
+  chrCheckAutoCardOps(autoPaintSinkBytes, autoCardId, autoMeasured)
+}
+
+// Guarded dimension helpers against NaN / +/-Inf / negative inputs
+private fun chrCheckDimensionGuards(): I32 {
+  val notANumber = bitsToF32(0x7fc0_0000u32)
+  val positiveInfinity = bitsToF32(0x7f80_0000u32)
+  val negativeInfinity = bitsToF32(0xff80_0000u32)
+  if (
+    fluentSanitizeDim(notANumber) != 0.0f32 || fluentSanitizeDim(positiveInfinity) != 0.0f32 ||
+      fluentSanitizeDim(negativeInfinity) != 0.0f32 || fluentSanitizeDim(-12.0f32) != 0.0f32 ||
+      fluentResolveWidth(notANumber, negativeInfinity, 120.0f32) != 120.0f32 ||
+      fluentResolveWidth(positiveInfinity, -5.0f32, notANumber) != 0.0f32 ||
+      fluentResolveHeight(notANumber, positiveInfinity, negativeInfinity, false, notANumber) !=
+      0.0f32 ||
+      fluentResolveHeight(-8.0f32, 32.0f32, 28.0f32, true, 16.0f32) != 28.0f32
+  ) {
+    return 72i32
+  }
+
+  1i32
+}
+
+export fun chromeSmoke(): I32 {
+  val colors = chrCheckSurfaceColors()
+  if (colors != 1i32) { return colors }
+  val focusRing = chrCheckFocusRing()
+  if (focusRing != 1i32) { return focusRing }
+  val parity = chrCheckParity()
+  if (parity != 1i32) { return parity }
+  val minSize = chrCheckMinSize()
+  if (minSize != 1i32) { return minSize }
+  val sample = chrCheckPaintSinkSample()
+  if (sample != 1i32) { return sample }
+  val autoSized = chrCheckAutoSizedCard()
+  if (autoSized != 1i32) { return autoSized }
+  chrCheckDimensionGuards()
+}

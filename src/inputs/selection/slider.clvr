@@ -1,0 +1,242 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// WinUI 3 `Slider`: value range, ticks of the integer scale it works in, and the control itself.
+
+private fun flSelScaleFactor(span: F32, step: F32): F32 {
+  if (!f32IsFinite(span) || !(span > 0.0f32)) { return 1.0f32 }
+  if (span <= 2_000_000.0f32 && f32IsFinite(step) && step > 0.0f32 && step < 1.0f32) {
+    1000.0f32
+  } else if (span <= 20_000_000.0f32) {
+    100.0f32
+  } else if (span <= 2_000_000_000.0f32) {
+    1.0f32
+  } else {
+    2_000_000_000.0f32 / span
+  }
+}
+
+private fun flSelClampToI32(value: F32): I32 {
+  val safe = if (!f32IsFinite(value)) {
+    0.0f32
+  } else {
+    clampF32(value, -2_000_000_000.0f32, 2_000_000_000.0f32)
+  }
+  f32Round(safe).truncI32()
+}
+
+private fun flSliderAllocRect(
+  ui: &mut Ui,
+  theme: &FluentTheme,
+  size: &FlInpLayout,
+  vertical: Bool
+): Rect {
+  val effectiveCompact = theme.compactDensity || size.compact
+  if (vertical) {
+    val thickness = if (effectiveCompact) { 28.0f32 } else { 32.0f32 }
+    val width = fluentResolveWidth(size.width, size.minWidth, thickness)
+    return ui.allocRect(
+      width,
+      fluentResolveHeight(size.height, 200.0f32, 200.0f32, effectiveCompact, 20.0f32)
+    )
+  }
+  val available = ui.availableWidth()
+  val autoWidth = if (available > 1.0f32) {
+    clampF32(available, 120.0f32, 240.0f32)
+  } else {
+    200.0f32
+  }
+  val width = fluentResolveWidth(size.width, size.minWidth, autoWidth)
+  val height = fluentResolveHeight(size.height, 32.0f32, 28.0f32, effectiveCompact, 20.0f32)
+  ui.allocRect(width, height)
+}
+
+/// Sanitized bounds plus the inclusive `0` to `maxTick` integer scale that `headlessAdjustable` works in.
+internal data FlSliderRange(
+  val valid: Bool,
+  val minimum: F32,
+  val maximum: F32,
+  val scale: F32,
+  val maxTick: I32,
+  val validStep: Bool,
+  val stepTicks: I32,
+  val pageTicks: I32
+)
+
+private fun flSliderResolveRange(minValue: F32, maxValue: F32, step: F32): FlSliderRange {
+  val rawSpan = maxValue - minValue
+  val validRange = f32IsFinite(minValue) && f32IsFinite(maxValue) && minValue < maxValue &&
+    f32IsFinite(rawSpan) && rawSpan > 0.0f32
+  val safeMinimum = if (f32IsFinite(minValue)) { minValue } else { 0.0f32 }
+  val safeMaximum = if (validRange) { maxValue } else { safeMinimum }
+  val span = if (validRange) { safeMaximum - safeMinimum } else { 0.0f32 }
+  val scale = flSelScaleFactor(span, step)
+  val maxTick = if (validRange) {
+    val clampedTicks = flSelClampToI32(span * scale)
+    if (clampedTicks > 0i32) { clampedTicks } else { 1i32 }
+  } else {
+    0i32
+  }
+  val validStep = f32IsFinite(step) && step > 0.0f32
+  val rawStep = if (validRange && validStep) { flSelClampToI32(step * scale) } else { 1i32 }
+  val stepTicks = if (rawStep > 0i32) { rawStep } else { 1i32 }
+  FlSliderRange(
+    valid = validRange,
+    minimum = safeMinimum,
+    maximum = safeMaximum,
+    scale = scale,
+    maxTick = maxTick,
+    validStep = validStep,
+    stepTicks = stepTicks,
+    pageTicks = flSliderPageTicks(maxTick, stepTicks, validStep)
+  )
+}
+
+/// Ten steps, or a tenth of the range when the step is invalid or ten steps overshoot it.
+private fun flSliderPageTicks(maxTick: I32, stepTicks: I32, validStep: Bool): I32 {
+  val spanUnsigned = if (maxTick > 0i32) { maxTick.toI64().truncU64() } else { 0u64 }
+  val tenthUnsigned = spanUnsigned / 10u64
+  val defaultPage = if (tenthUnsigned > 0u64) { tenthUnsigned.truncI32() } else { 1i32 }
+  val page = if (validStep) {
+    val tenSteps = stepTicks.toI64() *% 10i64
+    if (tenSteps > spanUnsigned.truncI64() || tenSteps > 2_000_000_000i64) {
+      defaultPage
+    } else {
+      tenSteps.truncI32()
+    }
+  } else {
+    defaultPage
+  }
+  if (page > 0i32) { page } else { 1i32 }
+}
+
+private fun flSliderToTicks(range: FlSliderRange, value: F32): I32 =
+  if (range.valid) {
+    adjustableClampI32(flSelClampToI32((value - range.minimum) * range.scale), 0i32, range.maxTick)
+  } else {
+    0i32
+  }
+
+/// Distance between two tick marks as a fraction of the range; `0` when there are none to draw.
+private fun flSliderTickSpacing(range: FlSliderRange, frequency: F32): F32 =
+  if (range.valid && f32IsFinite(frequency) && frequency > 0.0f32) {
+    frequency / (range.maximum - range.minimum)
+  } else {
+    0.0f32
+  }
+
+impl Ui {
+  /// Fluent 2 Slider (WinUI 3 4px track + Accent active track + 20px thumb with Accent dot),
+  /// wired directly to `headlessAdjustable` for pointer drag, keyboard, RTL, and A11y.
+  /// - `vertical`: `height` is the length of the track, with the minimum at the bottom.
+  /// - `reversed`: the minimum and the maximum trade ends.
+  /// - `tickFrequency`: the distance between tick marks, in values; `0` draws none.
+  /// - `label`: the accessible name, `id` when empty.
+  fun fluentSlider(
+    &mut this,
+    id: String,
+    value: &mut F32,
+    minValue: F32 = 0.0f32,
+    maxValue: F32 = 100.0f32,
+    step: F32 = 1.0f32,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    vertical: Bool = false,
+    reversed: Bool = false,
+    tickFrequency: F32 = 0.0f32,
+    tickPlacement: FluentTickPlacement? = null,
+    label: String = ""
+  ): Bool {
+    val theme = readFluentTheme()
+    val size = FlInpLayout(width, minWidth, height, compact)
+    val bounds = flSliderAllocRect(this, theme, size, vertical)
+    val range = flSliderResolveRange(minValue, maxValue, step)
+    val effectiveEnabled = enabled && range.valid
+    val inputOutOfRange = !f32IsFinite(value) || value < range.minimum || value > range.maximum
+    val safeCurrent = if (!f32IsFinite(value)) {
+      range.minimum
+    } else {
+      clampF32(value, range.minimum, range.maximum)
+    }
+
+    val idBytes = fluentTestIdBytes(id, testId)
+    val name = if (label.len > 0u64) { label } else { id.share() }
+    val adjustable = headlessAdjustable(
+      id.share(),
+      bounds,
+      flSliderToTicks(range, safeCurrent),
+      0i32,
+      range.maxTick,
+      range.stepTicks,
+      range.pageTicks,
+      !effectiveEnabled,
+      name.share(),
+      vertical,
+      reversed
+    )
+    val arenaIndex = flInpLastArenaIdx(this)
+    // `headlessAdjustable` reads a SetValue as ticks, but this node publishes the value itself.
+    val target = if (effectiveEnabled) { fluentA11yNumber(this, adjustable.nodeId) } else { null }
+    val tick = if (target != null) {
+      val raw = flSliderToTicks(range, target)
+      if (range.validStep) {
+        adjustableSnapStep(raw, 0i32, range.maxTick, range.stepTicks)
+      } else {
+        raw
+      }
+    } else if (range.valid && adjustable.dragging && range.validStep) {
+      adjustableSnapStep(adjustable.value, 0i32, range.maxTick, range.stepTicks)
+    } else {
+      adjustable.value
+    }
+    val nextValue = if (!range.valid) {
+      range.minimum
+    } else if (adjustable.changed || target != null) {
+      clampF32(range.minimum + tick.toF32() / range.scale, range.minimum, range.maximum)
+    } else {
+      safeCurrent
+    }
+    val moved = if (target != null) { nextValue != safeCurrent } else { adjustable.changed }
+    val changed = moved || inputOutOfRange
+    if (changed) {
+      value = nextValue
+    }
+
+    val normalized = if (range.valid) {
+      adjustableToNormPermille(tick, 0i32, range.maxTick).toF32() * 0.0001f32
+    } else {
+      0.0f32
+    }
+    val track = flSliderTrack(this, bounds, vertical, reversed)
+    val ticks = FlSliderTicks(
+      flSliderTickSpacing(range, tickFrequency),
+      tickPlacement ?: FluentTickPlacement.Inline
+    )
+    val face = flSliderFace(this, adjustable, id, effectiveEnabled, theme)
+    val leaf = flSliderLeaf(this, adjustable, face, track, ticks, range, tick, normalized, idBytes)
+    val span = fluentPaintLeaf(this, leaf, idBytes) {
+      flSliderPaint(this, track, ticks, normalized, face, theme)
+    }
+    recordChildMeta(arenaIndex, span)
+
+    var a11yFlags = A11Y_FLAG_FOCUSABLE
+    if (!effectiveEnabled) { a11yFlags = a11yFlags | A11Y_FLAG_DISABLED }
+    pushA11yNode(
+      adjustable.nodeId,
+      A11yRole.Slider,
+      a11yFlags,
+      bounds,
+      name,
+      flInpFormatF32(nextValue)
+    )
+    changed
+  }
+}

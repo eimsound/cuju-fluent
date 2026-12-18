@@ -1,0 +1,17 @@
+package cuju.fluent
+
+import cuju.*
+import self.primitives.*
+
+// Forwarding aliases for chevron, checkmark, and last-arena-index primitives used by input controls.
+
+@noabort
+internal fun flInpLastArenaIdx(ui: &Ui): U32 = flLastArenaIdx(ui)
+
+internal fun flInpPaintChevronDown(ui: &mut Ui, bounds: Rect, colorRgba8: U32) {
+  fluentPaintChevronDown(ui, bounds, colorRgba8)
+}
+
+internal fun flInpPaintCheckmark(ui: &mut Ui, bounds: Rect, colorRgba8: U32) {
+  fluentPaintCheckmark(ui, bounds, colorRgba8)
+}

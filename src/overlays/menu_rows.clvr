@@ -1,0 +1,266 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Rows of one popup of an open menu: items, headers and separators.
+
+/// Paints the rows of `panel` clipped to it. `covered` tells that a submenu lies over the pointer.
+/// Returns the clicked item, or `-1`.
+internal fun ovMenuRows(
+  ui: &mut Ui,
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>,
+  panel: &OvMenuPanel,
+  state: OvMenuState,
+  covered: Bool,
+  theme: &FluentTheme
+): I32 {
+  var clicked = -1i32
+  ui.withPointerMasked(covered) {
+    val clipGuard = fluentPushClip(this, panel.bounds, FLUENT_RADIUS_OVERLAY)
+    var offsetY = 4.0f32
+    for (k in 0u64 until panel.rows.len) {
+      val row = panel.rows[k]
+      val item = items[row.toU64()].share()
+      if (item.kind == FluentMenuItemKind.Separator) {
+        ovMenuSeparatorRow(this, panel, offsetY, theme.colors)
+      } else if (item.kind == FluentMenuItemKind.Header) {
+        ovMenuHeaderRow(this, item, row, panel, offsetY, theme)
+      } else if (
+        ovMenuItemRow(
+          this,
+          item,
+          row,
+          panel,
+          offsetY,
+          row.truncI32() == state.active,
+          ovMenuShows(parents, state.open, row.truncI32()),
+          theme
+        )
+      ) {
+        clicked = row.truncI32()
+      }
+      offsetY = offsetY + ovMenuEntryHeight(panel.metrics, item)
+    }
+    fluentPopClip(this, clipGuard)
+  }
+  clicked
+}
+
+private fun ovMenuSeparatorRow(
+  ui: &mut Ui,
+  panel: &OvMenuPanel,
+  offsetY: F32,
+  colors: &FluentColors
+) {
+  val separatorBounds = fluentSnapRect(
+    ui,
+    Rect(
+      panel.bounds.x + 8.0f32,
+      panel.bounds.y + offsetY + panel.metrics.separatorHeight * 0.5f32,
+      panel.bounds.width - 16.0f32,
+      1.0f32
+    )
+  )
+  val _ = ui.paintQuad(separatorBounds, colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32)
+}
+
+private fun ovMenuHeaderRow(
+  ui: &mut Ui,
+  item: &FluentMenuItem,
+  index: U32,
+  panel: &OvMenuPanel,
+  offsetY: F32,
+  theme: &FluentTheme
+) {
+  val bounds = ovMenuRowRect(ui, panel.bounds, offsetY, panel.metrics.rowHeight)
+  val fontSize = fluentTypographyStyle(FluentTypeRamp.Caption, panel.compact).fontSize
+  val x = if (ui.isRtl()) {
+    bounds.x + bounds.width - 10.0f32 - ui.measureText(item.label, fontSize).width
+  } else {
+    bounds.x + 10.0f32
+  }
+  val y = bounds.y + (bounds.height - fontSize) * 0.5f32
+  ui.paintText(x, y, item.label, fontSize, theme.colors.textSecondary, false)
+  ui.pushA11yNode(
+    ui.childId(ovIndexedId("header", ".", index)),
+    A11yRole.Label,
+    0u32,
+    bounds,
+    item.label.share(),
+    ""
+  )
+}
+
+private fun ovMenuRowRect(ui: &Ui, menuBounds: Rect, offsetY: F32, rowHeight: F32): Rect =
+  fluentSnapRect(
+    ui,
+    Rect(
+      menuBounds.x + 4.0f32,
+      menuBounds.y + offsetY,
+      f32Max(16.0f32, menuBounds.width - 8.0f32),
+      rowHeight
+    )
+  )
+
+@noabort
+private fun ovMenuRole(kind: FluentMenuItemKind): A11yRole = when (kind) {
+  FluentMenuItemKind.Check -> A11yRole.CheckBox
+  FluentMenuItemKind.Radio -> A11yRole.RadioButton
+  else -> A11yRole.MenuItem
+}
+
+/// `active` marks the row the pointer or the arrow keys are on, `expanded` the one whose submenu is open.
+/// Returns `true` on click.
+private fun ovMenuItemRow(
+  ui: &mut Ui,
+  item: &FluentMenuItem,
+  index: U32,
+  panel: &OvMenuPanel,
+  offsetY: F32,
+  active: Bool,
+  expanded: Bool,
+  theme: &FluentTheme
+): Bool {
+  val bounds = ovMenuRowRect(ui, panel.bounds, offsetY, panel.metrics.rowHeight)
+  val role = ovMenuRole(item.kind)
+  val clickable = ui.headlessClickable(
+    ovMenuRowKey(index),
+    bounds,
+    !item.enabled,
+    role,
+    item.label.share()
+  )
+  val hovered = clickable.hovered && active
+  val state = if (!item.enabled) {
+    InteractionState.Disabled
+  } else if (clickable.pressed) {
+    InteractionState.Pressed
+  } else if (hovered || expanded) {
+    InteractionState.Hovered
+  } else if (ui.isFocusVisible(clickable.nodeId)) {
+    InteractionState.Focused
+  } else {
+    InteractionState.Idle
+  }
+  ovPaintSubtleFill(ui, bounds, state, false, theme)
+  ovMenuPaintItemContent(ui, item, bounds, state, panel, theme)
+  if (item.enabled && !hovered && ui.isFocusVisible(clickable.nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+
+  var a11yFlags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (!item.enabled) { a11yFlags = a11yFlags | A11Y_FLAG_DISABLED }
+  if (item.checked) { a11yFlags = a11yFlags | A11Y_FLAG_CHECKED }
+  if (expanded) { a11yFlags = a11yFlags | A11Y_FLAG_EXPANDED }
+  ui.pushA11yNode(
+    clickable.nodeId,
+    role,
+    a11yFlags,
+    bounds,
+    item.label.share(),
+    item.shortcutText.share()
+  )
+  item.enabled && (clickable.clicked || fluentA11yToggles(ui, clickable.nodeId, expanded))
+}
+
+private fun ovMenuPaintItemContent(
+  ui: &mut Ui,
+  item: &FluentMenuItem,
+  bounds: Rect,
+  state: InteractionState,
+  panel: &OvMenuPanel,
+  theme: &FluentTheme
+) {
+  val rtl = ui.isRtl()
+  val bodyFontSize = fluentTypographyStyle(FluentTypeRamp.Body, panel.compact).fontSize
+  val foreground = ovSubtleFg(theme.colors, state, false, theme.highContrast)
+  if (panel.metrics.hasGutter) {
+    ovMenuPaintGutter(ui, item, bounds, foreground)
+  }
+
+  val gutterWidth = if (panel.metrics.hasGutter) { 24.0f32 } else { 0.0f32 }
+  val labelSize = ui.measureText(item.label, bodyFontSize)
+  val labelX = if (rtl) {
+    bounds.x + bounds.width - 10.0f32 - gutterWidth - labelSize.width
+  } else {
+    bounds.x + 10.0f32 + gutterWidth
+  }
+  ui.paintText(
+    labelX,
+    bounds.y + (bounds.height - bodyFontSize) * 0.5f32,
+    item.label,
+    bodyFontSize,
+    foreground,
+    false
+  )
+
+  if (item.kind == FluentMenuItemKind.Submenu) {
+    ovMenuPaintChevron(ui, bounds, foreground)
+  } else if (item.shortcutText.len > 0u64) {
+    val captionFontSize = fluentTypographyStyle(FluentTypeRamp.Caption, panel.compact).fontSize
+    val shortcutSize = ui.measureText(item.shortcutText, captionFontSize)
+    val shortcutX = if (rtl) {
+      bounds.x + 10.0f32
+    } else {
+      bounds.x + bounds.width - 10.0f32 - shortcutSize.width
+    }
+    val shortcutY = bounds.y + (bounds.height - captionFontSize) * 0.5f32
+    ui.paintText(
+      shortcutX,
+      shortcutY,
+      item.shortcutText,
+      captionFontSize,
+      ovMenuShortcutColor(state, theme),
+      false
+    )
+  }
+}
+
+private fun ovMenuPaintChevron(ui: &mut Ui, bounds: Rect, foreground: U32) {
+  val size = 12.0f32
+  val y = bounds.y + (bounds.height - size) * 0.5f32
+  if (ui.isRtl()) {
+    val iconBounds = Rect(bounds.x + 10.0f32, y, size, size)
+    fluentSystemIconPaintAt(ui, fluentIconChevronLeft12Regular(), iconBounds, foreground)
+  } else {
+    val iconBounds = Rect(bounds.x + bounds.width - 10.0f32 - size, y, size, size)
+    fluentSystemIconPaintAt(ui, fluentIconChevronRight12Regular(), iconBounds, foreground)
+  }
+}
+
+private fun ovMenuGutterRect(ui: &Ui, bounds: Rect, size: F32): Rect {
+  val inset = 10.0f32 + (14.0f32 - size) * 0.5f32
+  val x = if (ui.isRtl()) { bounds.x + bounds.width - inset - size } else { bounds.x + inset }
+  Rect(x, bounds.y + (bounds.height - size) * 0.5f32, size, size)
+}
+
+/// Leading radio bullet, checkmark or icon.
+private fun ovMenuPaintGutter(ui: &mut Ui, item: &FluentMenuItem, bounds: Rect, foreground: U32) {
+  if (item.kind == FluentMenuItemKind.Radio) {
+    if (item.checked) {
+      val _ = ui.paintQuad(ovMenuGutterRect(ui, bounds, 6.0f32), foreground, 0u32, 0.0f32, 3.0f32)
+    }
+    return
+  }
+  if (item.checked) {
+    val checkmarkBounds = ovMenuGutterRect(ui, bounds, 12.0f32)
+    fluentSystemIconPaintAt(ui, fluentIconCheckmark12Regular(), checkmarkBounds, foreground)
+    return
+  }
+  val iconOption = item.icon.share()
+  if (iconOption != null) {
+    fluentSystemIconPaintAt(ui, iconOption, ovMenuGutterRect(ui, bounds, 14.0f32), foreground)
+  }
+}
+
+private fun ovMenuShortcutColor(state: InteractionState, theme: &FluentTheme): U32 =
+  if (state == InteractionState.Disabled) {
+    theme.colors.textDisabled
+  } else if (theme.highContrast && state != InteractionState.Idle) {
+    theme.colors.textOnAccentPrimary
+  } else {
+    theme.colors.textSecondary
+  }

@@ -1,0 +1,114 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Smoke: the popups of the Popups and Flyout pages open next to what opened them.
+
+private fun gOverlayFrame(
+  runtime: &mut UiRuntime,
+  state: &mut GalleryState,
+  events: &Bytes
+): Bytes {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ = uiStepFast(
+    runtime,
+    events,
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    gRenderPageOnly(this, state)
+  }
+  paint
+}
+
+private fun gOverlayClick(x: F32, y: F32, button: PointerButton): Bytes {
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(events, InputEvent.PointerDown(x, y, button, 1u32, 0u32))
+  encodeInputEvent(events, InputEvent.PointerUp(x, y, button, 0u32))
+  events
+}
+
+private fun gNear(first: F32, second: F32): Bool = (first - second).abs() <= 1.5f32
+
+/// A right click opens the pointer popup 8 px right and down of it, and only on its area.
+private fun gSmokePointerPopup(): U32 {
+  val surface = b"popups-pointer-surface"
+  var runtime = uiRuntimeNew(1280u32, 2000u32, 1.0f32, ThemeMode.Light)
+  var state = galleryStateInit().copy(currentPage = "popups", showExampleCodeByDefault = false)
+  val first = gOverlayFrame(runtime, state, Bytes())
+  val area = gFindPaintNodeRect(first, b"popups-pointer-area") ?: return 320u32
+  val x = area.x + 20.0f32
+  val y = area.y + 10.0f32
+  val outside = gOverlayClick(x, y - 120.0f32, PointerButton.Secondary)
+  if (gFindPaintNodeRect(gOverlayFrame(runtime, state, outside), surface) != null) { return 321u32 }
+  val inside = gOverlayClick(x, y, PointerButton.Secondary)
+  val placement = gFindPaintNodeRect(gOverlayFrame(runtime, state, inside), surface) ?:
+    return 322u32
+  if (!gNear(placement.x, x + 8.0f32) || !gNear(placement.y, y + 8.0f32)) { return 323u32 }
+  0u32
+}
+
+private data GPlacement(val button: Rect, val flyout: Rect)
+
+/// Clicks placement button `index` of a fresh Flyout page.
+private fun gPlacement(index: U32): GPlacement? {
+  var runtime = uiRuntimeNew(1280u32, 2000u32, 1.0f32, ThemeMode.Light)
+  var state = galleryStateInit().copy(currentPage = "flyout", showExampleCodeByDefault = false)
+  val first = gOverlayFrame(runtime, state, Bytes())
+  val buttonId = "flyout-placement-${index}"
+  val button = gFindPaintNodeRect(first, buttonId.utf8) ?: return null
+  val x = button.x + button.width * 0.5f32
+  val y = button.y + button.height * 0.5f32
+  val opened = gOverlayFrame(runtime, state, gOverlayClick(x, y, PointerButton.Primary))
+  val surfaceId = "flyout-placement-surface-${index}"
+  val surface = gFindPaintNodeRect(opened, surfaceId.utf8) ?: return null
+  Some(GPlacement(button, surface))
+}
+
+/// Top, Bottom, Start and End flyouts touch their own button on that side.
+private fun gSmokeFlyoutPlacements(): U32 {
+  val top = gPlacement(0u32) ?: return 324u32
+  if (
+    !gNear(top.flyout.x, top.button.x) ||
+      !gNear(top.flyout.y + top.flyout.height, top.button.y)
+  ) {
+    return 325u32
+  }
+  val bottom = gPlacement(1u32) ?: return 326u32
+  if (
+    !gNear(bottom.flyout.x, bottom.button.x) ||
+      !gNear(bottom.flyout.y, bottom.button.y + bottom.button.height)
+  ) {
+    return 327u32
+  }
+  val start = gPlacement(2u32) ?: return 328u32
+  if (
+    !gNear(start.flyout.y, start.button.y) ||
+      !gNear(start.flyout.x + start.flyout.width, start.button.x)
+  ) {
+    return 329u32
+  }
+  val end = gPlacement(3u32) ?: return 330u32
+  if (
+    !gNear(end.flyout.y, end.button.y) ||
+      !gNear(end.flyout.x, end.button.x + end.button.width)
+  ) {
+    return 331u32
+  }
+  0u32
+}
+
+internal fun gSmokeOverlayAnchors(): U32 {
+  val pointer = gSmokePointerPopup()
+  if (pointer != 0u32) { return pointer }
+  gSmokeFlyoutPlacements()
+}

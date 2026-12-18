@@ -1,0 +1,97 @@
+package fluent_gallery
+
+import cuju.*
+import self.model.*
+
+// How picked files and their effects update `DaFilePickersState`.
+
+internal fun daSaveNotes(filePickers: &mut DaFilePickersState, effects: &mut EffectQueue) {
+  val task = queueWriteFile(effects, filePickers.savePath.share(), filePickers.notes.utf8)
+  filePickers = filePickers.copy(saveTask = task, saveStatus = "Saving…", saveFailed = false)
+}
+
+/// Applies the answers of dialogs that this frame brings.
+internal fun filePickersTakeDialogs(
+  ui: &Ui,
+  desktopState: &mut GalleryDesktopAsyncState,
+  effects: &mut EffectQueue
+) {
+  val picked = ui.input.fileDialogResults.share()
+  var filePickers = desktopState.filePickers.share()
+  for (i in 0u64 until picked.len) { filePickersOnDialog(filePickers, picked[i], effects) }
+  desktopState = GalleryDesktopAsyncState(
+    filePickers,
+    desktopState.dragDrop.share(),
+    desktopState.notifications.share()
+  )
+}
+
+/// Applies the answer of a dialog, and starts reading or writing the file that was picked.
+private fun filePickersOnDialog(
+  filePickers: &mut DaFilePickersState,
+  picked: &FileDialogOutcome,
+  effects: &mut EffectQueue
+) {
+  if (picked.requestId == 0u32) { return }
+  val path = if (picked.accepted) { String.fromUtf8(picked.path.share()) ?: "" } else { "" }
+  val chosen = path.len > 0u64
+  if (picked.requestId == filePickers.openRequest) {
+    filePickers = filePickers.copy(openRequest = 0u32, openFailed = false)
+    filePickers = if (chosen) {
+      filePickers.copy(
+        openName = daPathName(path),
+        openTask = queueReadFile(effects, path.share()),
+        openStatus = "Reading…"
+      )
+    } else {
+      filePickers.copy(openTask = TASK_ID_INVALID, openStatus = "No file chosen")
+    }
+  } else if (picked.requestId == filePickers.saveRequest) {
+    filePickers = filePickers.copy(saveRequest = 0u32)
+    if (chosen) {
+      filePickers = filePickers.copy(savePath = path)
+      daSaveNotes(filePickers, effects)
+    } else {
+      filePickers = filePickers.copy(saveStatus = "No file chosen", saveFailed = false)
+    }
+  } else if (picked.requestId == filePickers.folderRequest) {
+    filePickers = filePickers.copy(
+      folderRequest = 0u32,
+      folderStatus = if (chosen) { path } else { "No folder chosen" }
+    )
+  }
+}
+
+internal fun filePickersPageOnEffect(filePickers: &mut DaFilePickersState, event: &EffectEvent) {
+  if (event.taskId == TASK_ID_INVALID) { return }
+  val failed = event.kind == EffectEventKind.TaskError
+  if (event.taskId == filePickers.openTask) {
+    val size = event.payload.len
+    val unit = if (size == 1u64) { "byte" } else { "bytes" }
+    filePickers = filePickers.copy(
+      openTask = TASK_ID_INVALID,
+      openStatus = if (failed) {
+      "Failed: ${event.text}"
+    } else {
+      "${filePickers.openName}: ${size} ${unit}"
+    },
+      openFailed = failed
+    )
+  } else if (event.taskId == filePickers.saveTask) {
+    filePickers = filePickers.copy(
+      saveTask = TASK_ID_INVALID,
+      saveStatus =
+        if (failed) { "Failed: ${event.text}" } else { "Saved to ${filePickers.savePath}" },
+      saveFailed = failed
+    )
+  }
+}
+
+private fun daPathName(path: &String): String {
+  val bytes = path.utf8
+  var start = 0u64
+  for (i in 0u64 until bytes.len) {
+    if ((bytes.get(i) ?: 0u8) == 47u8) { start = i +% 1u64 }
+  }
+  String.fromUtf8(sliceBytes(bytes, ByteSpan(start, bytes.len -% start))) ?: path.share()
+}

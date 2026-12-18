@@ -1,0 +1,41 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+// The `cuju` CLI's generated shims reach the app contract through `import fluent_gallery.*`.
+public import self.shell.{AppModel, appInit, appOnEffect, appEncodeState, appDecodeState}
+
+// Gallery executable entry point. The `gallerySmoke` verification entry is
+// `smoke/gallery_smoke.clvr`, which this file never imports, so app builds do not compile it.
+//
+// Cuju Fluent Design 2 interactive gallery (pure Clever, no Rust boilerplate), mirroring the
+// Fuju Gallery (`GalleryShell.cs` + `NavigationPane.cs` + `Pages.cs`). Layout of `src/`:
+//   model/       page registry, gallery state (including group sub-states) and its codec
+//   components/  widgets shared by pages (headers, example and code cards)
+//   pages/       one file per page, one directory per navigation group
+//   shell/       app contract, window frame, page host, toast overlay
+//   smoke/       cross-group end-to-end smokes and their `gallery_smoke.clvr` entry
+
+/// Real Clever program entry point for `cuju dev` (hot-reload + split-units cache)
+/// and `cuju build` (standalone native executable).
+fun main(io: Io, host: &mut CujuHost): U8 {
+  val (_, _, _, _, _, _, _, _) = io
+  val configuration = cujuAppConfig(
+    title = "Cuju Gallery",
+    appId = "dev.cuju.fluent_gallery",
+    width = 1280u32,
+    height = 840u32,
+    minWidth = 640u32,
+    minHeight = 480u32,
+    titleBar = CujuTitleBarStyle.Custom
+  )
+  cujuHostRunWithEffects(
+    host,
+    configuration,
+    appInit(),
+    onRestore = { raw -> appDecodeState(raw) },
+    onSave = { model, output -> appEncodeState(model, output) },
+    onEffect = { model, event, effects -> appOnEffect(model, event, effects) },
+    view = { model, effects -> appViewWithEffects(model, effects) }
+  )
+}

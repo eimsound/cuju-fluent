@@ -1,0 +1,40 @@
+cuju-fluent
+Copyright (c) 2026 cuju-fluent contributors
+
+cuju-fluent's own code is licensed under the MIT License (LICENSE). The material listed in
+THIRD-PARTY-NOTICES.md keeps its own license.
+
+This product includes material derived from Fuju (https://github.com/eimsound/Fuju),
+licensed under the Apache License, Version 2.0 (LICENSES/Apache-2.0.txt). The cuju-fluent
+contributors modified this material (translated from C# to Clever and adapted to Cuju's UI
+architecture), and it remains under the Apache License 2.0:
+
+  - Clever ports of Fuju C# functions (each file's header and section 1.1 of
+    THIRD-PARTY-NOTICES.md name the ported functions):
+      * inside-border background deflation, circular/pill border guard and curved
+        split-stroke border planning in src/theming/chrome.clvr (from Fuju's
+        src/Fuju/Styling/StylePainter.cs);
+      * stretch-then-shrink navigation selection pill motion, scroll-offset tracking and
+        crossing-separator clamping in src/navigation/nav_pill.clvr (from Fuju's
+        src/Fuju.Fluent/Controls/NavigationView.cs);
+      * display-name initials extraction in src/navigation/person_picture.clvr (from Fuju's
+        src/Fuju.Fluent/Controls/PersonPicture.cs);
+
+  - Gallery example material, metadata, datasets, and sample generators adapted from Fuju's
+    samples/Gallery/Gallery/ (78 files across examples/fluent_gallery/src/model/ and
+    examples/fluent_gallery/src/pages/; 81 files total including the 3 src/ library modules; every
+    file carries an SPDX-License-Identifier and SOURCE NOTICE header and is listed individually in
+    section 1.1 of THIRD-PARTY-NOTICES.md):
+      * 15-group navigation taxonomy, page descriptions/keywords, default state copy, 15-node
+        list outline hierarchy, and advanced text / desktop sample fixtures in
+        examples/fluent_gallery/src/model/ (from Infrastructure/Pages.cs and
+        Pages/**/[GalleryPage] metadata & sample state);
+      * interactive showcase page prose, card descriptions, datasets, SVG path samples,
+        17-point chart drawing, deterministic order generator (table_view.clvr), 500-message
+        conversation generator (selection_list.clvr), emoji/script samples, and text smoke
+        fixtures across examples/fluent_gallery/src/pages/ (from Pages/**/*.cs).
+
+Fuju's NOTICE file reads:
+
+  Fuju
+  Copyright 2026 Tryanks

@@ -1,0 +1,1686 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.shared.*
+
+// Text controls smoke: per-control typing / clicking and AutoSuggestBox / ComboBox popup selection.
+
+private data TxtSmokeModel(
+  val name: String,
+  val password: String,
+  val number: F32,
+  val query: String,
+  val suggestIndex: I32,
+  val comboIndex: I32
+)
+
+internal fun txtSmokeSuggestions(): Buf<String> {
+  var suggestions = Buf<String>()
+  suggestions.push("Apple")
+  suggestions.push("Apricot")
+  suggestions.push("Banana")
+  suggestions.push("Cherry")
+  suggestions
+}
+
+private fun txtSmokeItems(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Small")
+  items.push("Medium")
+  items.push("Large")
+  items
+}
+
+private fun txtSmokeBuild(
+  ui: &mut Ui,
+  model: &mut TxtSmokeModel,
+  suggestions: &Buf<String>,
+  items: &Buf<String>,
+  themeMode: FluentThemeMode,
+  rtl: Bool
+) {
+  ui.withFluentMode(themeMode) {
+    withDirection(rtl) {
+      column(Style(id = "txt_root", gap = 8.0f32, pad = 12.0f32)) {
+        fluentTextBlock("hdr", "Profile", FluentTypeRamp.Subtitle, false)
+        fluentTextBlock("sub", "Enter details", FluentTypeRamp.Caption, true)
+
+        var name = model.name.share()
+        { val _ = fluentTextBox("name", name, "Your name", true, false) }
+
+        var password = model.password.share()
+        { val _ = fluentPasswordBox("pwd", password, "Password", true, true) }
+
+        var number = model.number
+        { val _ = fluentNumberBox("qty", number, 0.0f32, 10.0f32, 2.0f32, true) }
+
+        var query = model.query.share()
+        var suggestIndex = model.suggestIndex
+        { val _ = fluentAutoSuggestBox("fruit", query, suggestions, suggestIndex, "Search fruit") }
+
+        var comboIndex = model.comboIndex
+        val _ = fluentComboBox("size", items, comboIndex, "Pick size", true)
+
+        model = TxtSmokeModel(name, password, number, query, suggestIndex, comboIndex)
+      }
+    }
+  }
+}
+
+/// One frame in both runtimes.
+private fun txtStep(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut TxtSmokeModel,
+  naiveModel: &mut TxtSmokeModel,
+  events: &Bytes,
+  themeMode: FluentThemeMode,
+  rtl: Bool
+) {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  val suggestions = txtSmokeSuggestions()
+  val items = txtSmokeItems()
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      txtSmokeBuild(this, fastModel, suggestions, items, themeMode, rtl)
+    }
+  }
+  val _ = uiStepNaive(
+    naiveRuntime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    naiveScene,
+    naivePaint,
+    naiveCommands,
+    naiveA11y
+  ) {
+    txtSmokeBuild(this, naiveModel, suggestions, items, themeMode, rtl)
+  }
+}
+
+/// Press and release frames at `(x, y)`.
+private fun txtClickAt(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut TxtSmokeModel,
+  naiveModel: &mut TxtSmokeModel,
+  x: F32,
+  y: F32
+) {
+  txtStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    flInpSmokePress(x, y),
+    FluentThemeMode.Light,
+    false
+  )
+  txtStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    flInpSmokeRelease(x, y),
+    FluentThemeMode.Light,
+    false
+  )
+}
+
+private data TxtSmokeRects(
+  val textBox: Rect,
+  val passwordBox: Rect,
+  val spinUp: Rect,
+  val suggestBox: Rect,
+  val comboBox: Rect
+)
+
+/// Control bounds from the accessibility tree; `null` if one is missing or the password leaks its value.
+private fun txtSmokeRects(runtime: &UiRuntime): TxtSmokeRects? {
+  var textBoxBounds = rectZero()
+  var passwordBoxBounds = rectZero()
+  var spinUpBounds = rectZero()
+  var suggestBoxBounds = rectZero()
+  var comboBoxBounds = rectZero()
+  var passwordA11yEmpty = false
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == A11yRole.TextInput && node.label.utf8 == b"Your name") {
+      textBoxBounds = rectFromBits(node.boundsBits)
+    } else if (node.role == A11yRole.PasswordInput) {
+      passwordBoxBounds = rectFromBits(node.boundsBits)
+      passwordA11yEmpty = node.value.len == 0u64
+    } else if (node.role == A11yRole.Button && node.label.utf8 == b"+") {
+      spinUpBounds = rectFromBits(node.boundsBits)
+    } else if (node.role == A11yRole.TextInput && node.label.utf8 == b"Search fruit") {
+      suggestBoxBounds = rectFromBits(node.boundsBits)
+    } else if (node.role == A11yRole.Button && node.label.utf8 == b"Pick size") {
+      comboBoxBounds = rectFromBits(node.boundsBits)
+    }
+  }
+  if (
+    !passwordA11yEmpty || textBoxBounds.width <= 0.0f32 || passwordBoxBounds.width <= 0.0f32 ||
+      spinUpBounds.width <= 0.0f32 || suggestBoxBounds.width <= 0.0f32 ||
+      comboBoxBounds.width <= 0.0f32
+  ) {
+    return null
+  }
+  TxtSmokeRects(textBoxBounds, passwordBoxBounds, spinUpBounds, suggestBoxBounds, comboBoxBounds)
+}
+
+private fun txtCheckFields(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut TxtSmokeModel,
+  naiveModel: &mut TxtSmokeModel,
+  bounds: TxtSmokeRects
+): I32 {
+  // Focus TextBox past the end of "Hi" & type "!" -> "Hi!"
+  val textBoxX = bounds.textBox.x + 80.0f32
+  val textBoxY = bounds.textBox.y + 12.0f32
+  var textBoxEvents = flInpSmokePress(textBoxX, textBoxY)
+  encodeInputEvent(textBoxEvents, InputEvent.TextInput(b"!"))
+  txtStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    textBoxEvents,
+    FluentThemeMode.Light,
+    false
+  )
+  txtStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    flInpSmokeRelease(textBoxX, textBoxY),
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    fastModel.name.utf8 != b"Hi!" || naiveModel.name.utf8 != b"Hi!" ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 22i32
+  }
+
+  // Click PasswordBox reveal button -> password bytes remain "sec"
+  val passwordBounds = bounds.passwordBox
+  txtClickAt(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    passwordBounds.x + passwordBounds.width - 14.0f32,
+    passwordBounds.y + passwordBounds.height * 0.5f32
+  )
+  if (fastModel.password.utf8 != b"sec" || naiveModel.password.utf8 != b"sec") { return 23i32 }
+
+  // Click NumberBox '+' 4 times (4 -> 6 -> 8 -> 10 -> clamped at 10)
+  val spinUpBounds = bounds.spinUp
+  for (k in 0u32 until 4u32) {
+    txtClickAt(
+      fastRuntime,
+      naiveRuntime,
+      fastModel,
+      naiveModel,
+      spinUpBounds.x + spinUpBounds.width * 0.5f32,
+      spinUpBounds.y + spinUpBounds.height * 0.5f32
+    )
+  }
+  if ((fastModel.number - 10.0f32).abs() > 0.01f32 || (naiveModel.number - 10.0f32).abs() > 0.01f32) {
+    return 24i32
+  }
+  1i32
+}
+
+private fun txtCheckKeyboardSelection(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut TxtSmokeModel,
+  naiveModel: &mut TxtSmokeModel,
+  bounds: TxtSmokeRects
+): I32 {
+  // Focus AutoSuggestBox, type "ap" (matches Apple, Apricot), ArrowDown -> Apricot (index 1), Enter!
+  val suggestX = bounds.suggestBox.x + 12.0f32
+  val suggestY = bounds.suggestBox.y + 12.0f32
+  var suggestTypeEvents = flInpSmokePress(suggestX, suggestY)
+  encodeInputEvent(suggestTypeEvents, InputEvent.TextInput(b"ap"))
+  txtStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    suggestTypeEvents,
+    FluentThemeMode.Light,
+    false
+  )
+  var suggestDownEvents = flInpSmokeRelease(suggestX, suggestY)
+  encodeInputEvent(suggestDownEvents, InputEvent.KeyDown(KEY_ARROW_DOWN, 0u32, 0u32))
+  txtStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    suggestDownEvents,
+    FluentThemeMode.Light,
+    false
+  )
+  txtStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    flInpSmokeKey(KEY_ENTER),
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    fastModel.suggestIndex != 1i32 || naiveModel.suggestIndex != 1i32 ||
+      fastModel.query.utf8 != b"Apricot" || naiveModel.query.utf8 != b"Apricot"
+  ) {
+    return 25i32
+  }
+
+  // Click ComboBox to open popup, ArrowDown to "Medium" (index 1), Enter to commit!
+  txtClickAt(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    bounds.comboBox.x + 12.0f32,
+    bounds.comboBox.y + 12.0f32
+  )
+  txtStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    flInpSmokeKey(KEY_ARROW_DOWN),
+    FluentThemeMode.Light,
+    false
+  )
+  txtStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    flInpSmokeKey(KEY_ENTER),
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    fastModel.comboIndex != 1i32 || naiveModel.comboIndex != 1i32 ||
+      !flInpSmokeSame(fastRuntime, naiveRuntime)
+  ) {
+    return 26i32
+  }
+  1i32
+}
+
+internal fun txtCheckInteractions(): I32 {
+  var fastRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var fastModel = TxtSmokeModel("Hi", "sec", 4.0f32, "", -1i32, -1i32)
+  var naiveModel = TxtSmokeModel("Hi", "sec", 4.0f32, "", -1i32, -1i32)
+
+  txtStep(fastRuntime, naiveRuntime, fastModel, naiveModel, Bytes(), FluentThemeMode.Light, false)
+  if (!flInpSmokeSame(fastRuntime, naiveRuntime)) { return 20i32 }
+  val bounds = txtSmokeRects(fastRuntime) ?: return 21i32
+  val fields = txtCheckFields(fastRuntime, naiveRuntime, fastModel, naiveModel, bounds)
+  if (fields != 1i32) { return fields }
+  val keyboard = txtCheckKeyboardSelection(fastRuntime, naiveRuntime, fastModel, naiveModel, bounds)
+  if (keyboard != 1i32) { return keyboard }
+
+  // Dark, HighContrast, and RTL parity check (fast == naive)
+  txtStep(fastRuntime, naiveRuntime, fastModel, naiveModel, Bytes(), FluentThemeMode.Dark, false)
+  if (!flInpSmokeSame(fastRuntime, naiveRuntime)) { return 27i32 }
+  txtStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    Bytes(),
+    FluentThemeMode.HighContrast,
+    true
+  )
+  if (!flInpSmokeSame(fastRuntime, naiveRuntime)) { return 28i32 }
+
+  1i32
+}
+
+private data TxtPopupModel(
+  val query: String,
+  val suggestIndex: I32,
+  val underClicks: U32,
+  val comboIndex: I32,
+  val emptyQuery: String,
+  val emptySuggestIndex: I32,
+  val emptyComboIndex: I32
+)
+
+/// AutoSuggestBox above a button its popup covers, two controls without items and a ComboBox.
+private fun txtPopupPage(ui: &mut Ui, model: &mut TxtPopupModel) {
+  val suggestions = txtSmokeSuggestions()
+  val items = txtSmokeItems()
+  val none = Buf<String>()
+  var query = model.query.share()
+  var suggestIndex = model.suggestIndex
+  var underClicks = model.underClicks
+  var comboIndex = model.comboIndex
+  var emptyQuery = model.emptyQuery.share()
+  var emptySuggestIndex = model.emptySuggestIndex
+  var emptyComboIndex = model.emptyComboIndex
+  ui.withFluentMode(FluentThemeMode.Light) {
+    column(Style(id = "pop_reg", gap = 4.0f32, pad = 12.0f32)) {
+      { val _ = fluentAutoSuggestBox("as_m", query, suggestions, suggestIndex, "Find") }
+      {
+        if (flInpSmokeButton(this, "under", "Underneath", 200.0f32)) {
+          underClicks = underClicks +% 1u32
+        }
+      }
+      { val _ = fluentAutoSuggestBox("as_e", emptyQuery, none, emptySuggestIndex, "EmptyA") }
+      { val _ = fluentComboBox("cb_e", none, emptyComboIndex, "EmptyC", true) }
+      val _ = fluentComboBox("cb_m", items, comboIndex, "Choose", true)
+    }
+  }
+  model = TxtPopupModel(
+    query,
+    suggestIndex,
+    underClicks,
+    comboIndex,
+    emptyQuery,
+    emptySuggestIndex,
+    emptyComboIndex
+  )
+}
+
+private fun txtPopupStep(runtime: &mut UiRuntime, model: &mut TxtPopupModel, events: &Bytes) {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  val _ = uiStepFast(
+    runtime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    txtPopupPage(this, model)
+  }
+}
+
+/// Press and release frames at `(x, y)`.
+private fun txtPopupClickAt(
+  runtime: &mut UiRuntime,
+  model: &mut TxtPopupModel,
+  x: F32,
+  y: F32
+) {
+  txtPopupStep(runtime, model, flInpSmokePress(x, y))
+  txtPopupStep(runtime, model, flInpSmokeRelease(x, y))
+}
+
+// Mouse selection in the suggestion popup and pointer consumption by its padding.
+private fun txtCheckSuggestPopup(
+  runtime: &mut UiRuntime,
+  model: &mut TxtPopupModel,
+  box: Rect
+): I32 {
+  // Focus AutoSuggestBox & type "ap" -> popup opens over the "Underneath" button
+  var openEvents = flInpSmokePress(box.x + 10.0f32, box.y + 10.0f32)
+  encodeInputEvent(openEvents, InputEvent.TextInput(b"ap"))
+  txtPopupStep(runtime, model, openEvents)
+  txtPopupStep(runtime, model, flInpSmokeRelease(box.x + 10.0f32, box.y + 10.0f32))
+  val listBounds = flInpSmokeA11yRect(runtime, A11yRole.List, b"Suggestions")
+  val apricotBounds = flInpSmokeA11yRect(runtime, A11yRole.ListItem, b"Apricot")
+  if (listBounds.width <= 0.0f32 || apricotBounds.width <= 0.0f32) { return 41i32 }
+
+  // Click popup top padding (inside the list, outside any option) -> must NOT leak click to Underneath button!
+  txtPopupClickAt(runtime, model, listBounds.x + 2.0f32, listBounds.y + 2.0f32)
+  if (model.underClicks != 0u32) { return 42i32 }
+
+  // Mouse-click "Apricot" option (PointerDown -> PointerUp) -> selects index 1 & query "Apricot"
+  txtPopupClickAt(
+    runtime,
+    model,
+    apricotBounds.x + apricotBounds.width * 0.5f32,
+    apricotBounds.y + apricotBounds.height * 0.5f32
+  )
+  if (model.suggestIndex != 1i32 || model.query.utf8 != b"Apricot") { return 43i32 }
+  // Let one settle frame pass so the closed suggestion popup leaves previousArena before clicking ComboBox.
+  txtPopupStep(runtime, model, Bytes())
+  1i32
+}
+
+private fun txtComboListOpen(runtime: &UiRuntime): Bool {
+  var open = false
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == A11yRole.List && node.label.utf8 == b"Choose") { open = true }
+  }
+  open
+}
+
+private fun txtCheckComboDismiss(
+  runtime: &mut UiRuntime,
+  model: &mut TxtPopupModel,
+  box: Rect
+): I32 {
+  // Open ComboBox, press Escape -> light-dismisses cleanly
+  txtPopupClickAt(runtime, model, box.x + 10.0f32, box.y + 10.0f32)
+  if (!txtComboListOpen(runtime)) { return 44i32 }
+  txtPopupStep(runtime, model, flInpSmokeKey(KEY_ESCAPE))
+  if (txtComboListOpen(runtime)) { return 45i32 }
+
+  // Open ComboBox again and light-dismiss by clicking outside anchor & popup
+  txtPopupClickAt(runtime, model, box.x + 10.0f32, box.y + 10.0f32)
+  txtPopupStep(runtime, model, flInpSmokePress(600.0f32, 400.0f32))
+  if (txtComboListOpen(runtime)) { return 47i32 }
+  1i32
+}
+
+// Regression MUST_FIX-1 & NIT-6: AutoSuggestBox mouse-click popup selection, popup padding
+// pointer consumption, ComboBox light-dismiss (Esc & outside click), and empty-list edges.
+internal fun txtCheckPopups(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var model = TxtPopupModel("", -1i32, 0u32, -1i32, "", -1i32, -1i32)
+  txtPopupStep(runtime, model, Bytes())
+  val suggestBounds = flInpSmokeA11yRect(runtime, A11yRole.TextInput, b"Find")
+  val comboBounds = flInpSmokeA11yRect(runtime, A11yRole.Button, b"Choose")
+  val emptyBounds = flInpSmokeA11yRect(runtime, A11yRole.Button, b"EmptyC")
+  if (suggestBounds.width <= 0.0f32 || comboBounds.width <= 0.0f32 || emptyBounds.width <= 0.0f32) {
+    return 40i32
+  }
+  val suggest = txtCheckSuggestPopup(runtime, model, suggestBounds)
+  if (suggest != 1i32) { return suggest }
+  val dismiss = txtCheckComboDismiss(runtime, model, comboBounds)
+  if (dismiss != 1i32) { return dismiss }
+
+  // Click empty ComboBox -> must stay closed without crashing
+  txtPopupClickAt(runtime, model, emptyBounds.x + 10.0f32, emptyBounds.y + 10.0f32)
+  if (model.emptyComboIndex != -1i32 || model.emptySuggestIndex != -1i32) { return 46i32 }
+
+  1i32
+}
+
+private data TxtMouseModel(val text: String, val password: String)
+
+private fun txtMouseStep(
+  runtime: &mut UiRuntime,
+  model: &mut TxtMouseModel,
+  events: &Bytes
+): Bytes {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var text = model.text.share()
+  var password = model.password.share()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "mouse_root", gap = 8.0f32, pad = 12.0f32)) {
+          { val _ = fluentTextBox("tb", text, "Input", width = 240.0f32) }
+          val _ = fluentPasswordBox("pb", password, "Secret", revealToggle = true, width = 240.0f32)
+        }
+      }
+    }
+  model = TxtMouseModel(text, password)
+  commands
+}
+
+private fun txtMouseClickEv(x: F32, y: F32, clicks: U32 = 1u32, modifiers: U32 = 0u32): Bytes {
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.PointerMove(x, y, modifiers))
+  encodeInputEvent(events, InputEvent.PointerDown(x, y, PointerButton.Primary, clicks, modifiers))
+  encodeInputEvent(events, InputEvent.PointerUp(x, y, PointerButton.Primary, modifiers))
+  events
+}
+
+private fun txtMouseClipPayload(commands: &Bytes): Bytes? {
+  var offset = 0u64
+  while (offset < commands.len) decreases (commands.len -% offset) {
+    val decoded = decodePlatformCmd(commands, offset) ?: break
+    val command = decoded.command.share()
+    when (command) {
+      is PlatformCmd.SetClipboard -> { return Some(command.utf8.share()) }
+      else -> {}
+    }
+    offset = decoded.nextOffset
+  }
+  null
+}
+
+private fun txtCheckTextBoxMouse(
+  runtime: &mut UiRuntime,
+  model: &mut TxtMouseModel,
+  textBoxBounds: Rect,
+  fontSize: F32
+): I32 {
+  val originX = textBoxBounds.x + 10.0f32
+  val centerY = textBoxBounds.y + textBoxBounds.height * 0.5f32
+
+  // Click at byte 2 of "hello world" and insert "!" -> "he!llo world"
+  val secondByteX = originX + uiMeasureBytesPrefixWidth(b"hello world", 2u64, fontSize)
+  { val _ = txtMouseStep(runtime, model, txtMouseClickEv(secondByteX, centerY)) }
+  { val _ = txtMouseStep(runtime, model, flInpSmokeEvent(InputEvent.TextInput(b"!"))) }
+  if (model.text.utf8 != b"he!llo world") { return 61i32 }
+
+  // Drag-select "!llo" (bytes 2..6), Ctrl+C copies it, typing "X" replaces it -> "heX world"
+  val sixthByteX = originX + uiMeasureBytesPrefixWidth(b"he!llo world", 6u64, fontSize)
+  {
+    val _ = txtMouseStep(
+      runtime,
+      model,
+      flInpSmokeEvent(InputEvent.PointerDown(
+        secondByteX,
+        centerY,
+        PointerButton.Primary,
+        1u32,
+        0u32
+      ))
+    )
+  }
+  {
+    val _ = txtMouseStep(
+      runtime,
+      model,
+      flInpSmokeEvent(InputEvent.PointerMove(sixthByteX, centerY, 0u32))
+    )
+  }
+  {
+    val _ = txtMouseStep(
+      runtime,
+      model,
+      flInpSmokeEvent(InputEvent.PointerUp(sixthByteX, centerY, PointerButton.Primary, 0u32))
+    )
+  }
+  val copyCommands = txtMouseStep(
+    runtime,
+    model,
+    flInpSmokeEvent(InputEvent.KeyDown(KEY_C, MOD_CONTROL, 0u32))
+  )
+  val clipboard = txtMouseClipPayload(copyCommands)
+  if (clipboard == null || clipboard != b"!llo" || runtime.clipboardText.utf8 != b"!llo") {
+    return 62i32
+  }
+  { val _ = txtMouseStep(runtime, model, flInpSmokeEvent(InputEvent.TextInput(b"X"))) }
+  if (model.text.utf8 != b"heX world") { return 63i32 }
+
+  // Double-click "world" -> type "cuju" -> "heX cuju"
+  val worldX = originX + uiMeasureBytesPrefixWidth(b"heX world", 6u64, fontSize)
+  { val _ = txtMouseStep(runtime, model, txtMouseClickEv(worldX, centerY, 2u32)) }
+  { val _ = txtMouseStep(runtime, model, flInpSmokeEvent(InputEvent.TextInput(b"cuju"))) }
+  if (model.text.utf8 != b"heX cuju") { return 64i32 }
+
+  // Triple-click selects whole line -> type "done" -> "done"
+  { val _ = txtMouseStep(runtime, model, txtMouseClickEv(originX + 4.0f32, centerY, 3u32)) }
+  { val _ = txtMouseStep(runtime, model, flInpSmokeEvent(InputEvent.TextInput(b"done"))) }
+  if (model.text.utf8 != b"done") { return 65i32 }
+
+  // Click trailing clear button -> clears to ""
+  val clearX = textBoxBounds.x + textBoxBounds.width - 14.0f32
+  { val _ = txtMouseStep(runtime, model, txtMouseClickEv(clearX, centerY)) }
+  if (model.text.len != 0u64) { return 66i32 }
+  1i32
+}
+
+private fun txtCheckPasswordBoxMouse(
+  runtime: &mut UiRuntime,
+  model: &mut TxtMouseModel,
+  passwordBounds: Rect,
+  fontSize: F32
+): I32 {
+  val originX = passwordBounds.x + 10.0f32
+  val centerY = passwordBounds.y + passwordBounds.height * 0.5f32
+  val bulletWidth = uiCodepointAdvancePx(0x2022u32, fontSize)
+
+  // Masked click past 2.75 bullets in "a 中!" (bytes: 61 20 e4 b8 ad 21) -> after '中' (byte 5)
+  { val _ = txtMouseStep(
+    runtime,
+    model,
+    txtMouseClickEv(originX + bulletWidth * 2.75f32, centerY)
+  ) }
+  { val _ = txtMouseStep(runtime, model, flInpSmokeEvent(InputEvent.TextInput(b"X"))) }
+  if (model.password.utf8 != x"6120e4b8ad5821") { return 67i32 }
+
+  // Click trailing reveal button -> does NOT move caret (typing "Y" still inserts right after "X")
+  val revealX = passwordBounds.x + passwordBounds.width - 14.0f32
+  { val _ = txtMouseStep(runtime, model, txtMouseClickEv(revealX, centerY)) }
+  { val _ = txtMouseStep(runtime, model, flInpSmokeEvent(InputEvent.TextInput(b"Y"))) }
+  if (model.password.utf8 != x"6120e4b8ad585921") { return 68i32 }
+
+  // Even while revealed, Ctrl+A + Ctrl+C MUST NOT copy password to clipboard!
+  val previousClipboard = runtime.clipboardText.share()
+  {
+    val _ = txtMouseStep(
+      runtime,
+      model,
+      flInpSmokeEvent(InputEvent.KeyDown(KEY_A, MOD_CONTROL, 0u32))
+    )
+  }
+  val revealedCopyCommands = txtMouseStep(
+    runtime,
+    model,
+    flInpSmokeEvent(InputEvent.KeyDown(KEY_C, MOD_CONTROL, 0u32))
+  )
+  if (
+    txtMouseClipPayload(revealedCopyCommands) != null ||
+      runtime.clipboardText.utf8 != previousClipboard.utf8
+  ) {
+    return 69i32
+  }
+
+  // Re-mask via reveal button, then double-click selects whole line & Ctrl+C stays blocked
+  { val _ = txtMouseStep(runtime, model, txtMouseClickEv(revealX, centerY)) }
+  {
+    val _ = txtMouseStep(
+      runtime,
+      model,
+      txtMouseClickEv(originX + bulletWidth * 0.5f32, centerY, 2u32)
+    )
+  }
+  val maskedCopyCommands = txtMouseStep(
+    runtime,
+    model,
+    flInpSmokeEvent(InputEvent.KeyDown(KEY_C, MOD_CONTROL, 0u32))
+  )
+  if (
+    txtMouseClipPayload(maskedCopyCommands) != null ||
+      runtime.clipboardText.utf8 != previousClipboard.utf8
+  ) {
+    return 70i32
+  }
+  { val _ = txtMouseStep(runtime, model, flInpSmokeEvent(InputEvent.TextInput(b"pw"))) }
+  if (model.password.utf8 != b"pw") { return 71i32 }
+  1i32
+}
+
+internal fun txtCheckMouseSelection(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val initialPassword = String.fromUtf8(x"6120e4b8ad21") ?: return 60i32
+  var model = TxtMouseModel("hello world", initialPassword)
+  val _ = txtMouseStep(runtime, model, Bytes())
+  val textBoxBounds = flInpSmokeA11yRect(runtime, A11yRole.TextInput, b"Input")
+  val passwordBounds = flInpSmokeA11yRect(runtime, A11yRole.PasswordInput, b"Secret")
+  if (textBoxBounds.width <= 0.0f32 || passwordBounds.width <= 0.0f32) { return 60i32 }
+  val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, false).fontSize
+  val textBoxResult = txtCheckTextBoxMouse(runtime, model, textBoxBounds, fontSize)
+  if (textBoxResult != 1i32) { return textBoxResult }
+  txtCheckPasswordBoxMouse(runtime, model, passwordBounds, fontSize)
+}
+
+private fun txtNotoSansRegularAdvances(): Buf<U32> {
+  val raw: Array<U32, 101> = [
+    260u32, 269u32, 408u32, 646u32, 572u32, 831u32, 732u32, 225u32, 300u32, 300u32,
+    551u32, 572u32, 268u32, 322u32, 268u32, 372u32, 572u32, 572u32, 572u32, 572u32,
+    572u32, 572u32, 572u32, 572u32, 572u32, 572u32, 268u32, 268u32, 572u32, 572u32,
+    572u32, 434u32, 899u32, 639u32, 650u32, 632u32, 730u32, 556u32, 519u32, 728u32,
+    741u32, 339u32, 273u32, 619u32, 524u32, 907u32, 760u32, 781u32, 605u32, 781u32,
+    622u32, 549u32, 556u32, 731u32, 600u32, 930u32, 586u32, 566u32, 572u32, 329u32,
+    372u32, 329u32, 572u32, 444u32, 281u32, 561u32, 615u32, 480u32, 615u32, 564u32,
+    344u32, 615u32, 618u32, 258u32, 258u32, 534u32, 258u32, 935u32, 618u32, 605u32,
+    615u32, 615u32, 413u32, 479u32, 361u32, 618u32, 508u32, 786u32, 529u32, 510u32,
+    470u32, 380u32, 551u32, 380u32, 572u32, 500u32, 1000u32, 376u32, 791u32, 600u32,
+    564u32
+  ]
+  var table = Buf<U32>.withCapacity(101u64)
+  for (i in 0u64 until 101u64) {
+    table.push(raw[i])
+  }
+  table
+}
+
+private fun txtStepSingleBox(
+  runtime: &mut UiRuntime,
+  useFast: Bool,
+  renderMode: U32,
+  events: &Bytes,
+  text: &mut String,
+  placeholder: String,
+  width: F32,
+  pad: F32,
+  rtl: Bool,
+  fieldNodeId: &mut U64
+): Bytes {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var value = text.share()
+  if (useFast) {
+    val _ = uiStepFast(runtime, events, renderMode, scene, paint, commands, a11y) {
+      withFluentMode(FluentThemeMode.Light) {
+        withDirection(rtl) {
+          column(Style(id = "txt_ov_root", pad = pad)) {
+            fieldNodeId = childId("ov_box")
+            val _ = fluentTextBox("ov_box", value, placeholder.share(), width = width)
+          }
+        }
+      }
+    }
+  } else {
+    val _ = uiStepNaive(runtime, events, renderMode, scene, paint, commands, a11y) {
+      withFluentMode(FluentThemeMode.Light) {
+        withDirection(rtl) {
+          column(Style(id = "txt_ov_root", pad = pad)) {
+            fieldNodeId = childId("ov_box")
+            val _ = fluentTextBox("ov_box", value, placeholder.share(), width = width)
+          }
+        }
+      }
+    }
+  }
+  text = value
+  paint
+}
+
+private fun txtFindClippedCaretX(scene: &GpuScene): F32 {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    if ((bitsToF32(quad.boundsWidth) - 1.5f32).abs() < 0.25f32 && quad.clip != SCENE_CLIP_ROOT) {
+      return bitsToF32(quad.boundsX)
+    }
+  }
+  -1.0f32
+}
+
+private fun txtFirstSpriteClipRect(scene: &GpuScene): Rect? {
+  if (scene.monoSprites.len == 0u64) { return null }
+  val clipIndex = scene.monoSprites[0u64].clip
+  if (clipIndex == SCENE_CLIP_ROOT || clipIndex.toU64() >= scene.clips.len) { return null }
+  val clip = scene.clips[clipIndex.toU64()]
+  Some(
+    Rect(
+      bitsToF32(clip.boundsX),
+      bitsToF32(clip.boundsY),
+      bitsToF32(clip.boundsWidth),
+      bitsToF32(clip.boundsHeight)
+    )
+  )
+}
+
+/// 1. Long text overflow clipping (clip rect excludes right padding + Clear button)
+/// 2. `scrollX` tracking on typing, End, Home, ArrowLeft/ArrowRight, and reset when shortened
+private fun txtCheckOverflowAndScrollTracking(): I32 {
+  val gpuMode = RenderMode.GpuScene.discriminant
+  val longText = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  var fastRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var fastText = longText.share()
+  var naiveText = longText.share()
+  var fieldId = 0u64
+  var naiveFieldId = 0u64
+
+  // Frame 1: unfocused long text in narrow 160px TextBox
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      Bytes(),
+      fastText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      fieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      Bytes(),
+      naiveText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      naiveFieldId
+    )
+  }
+  if (!flInpSmokeSame(fastRuntime, naiveRuntime)) { return 101i32 }
+  val fieldBounds = flInpSmokeA11yRect(fastRuntime, A11yRole.TextInput, b"Overflow")
+  if (fieldBounds.width <= 0.0f32 || fastRuntime.prevScene.monoSprites.len == 0u64) {
+    return 102i32
+  }
+  val unfocusedClip = txtFirstSpriteClipRect(fastRuntime.prevScene) ?: return 103i32
+  // Unfocused clip excludes 10px left and 10px right padding
+  if (
+    (unfocusedClip.x - (fieldBounds.x + 10.0f32)).abs() > 0.5f32 ||
+      (unfocusedClip.x + unfocusedClip.width - (fieldBounds.x + fieldBounds.width - 10.0f32))
+      .abs() > 0.5f32
+  ) {
+    return 104i32
+  }
+  val initialFirstCodepoint = bitsToF32(fastRuntime.prevScene.monoSprites[0u64].sourceX)
+  val initialLastCodepoint = bitsToF32(
+    fastRuntime.prevScene.monoSprites[fastRuntime.prevScene.monoSprites.len -% 1u64].sourceX
+  )
+  if (
+    (initialFirstCodepoint - 48.0f32).abs() > 0.5f32 ||
+      (initialLastCodepoint - 90.0f32).abs() < 0.5f32
+  ) {
+    return 105i32
+  }
+
+  // Frame 2: Focus + End -> Clear button appears; clip rect excludes 28px Clear button + 6px margin
+  var focusEndEvents = Bytes()
+  encodeInputEvent(focusEndEvents, InputEvent.A11yAction(fieldId, A11yAction.Focus, Bytes()))
+  encodeInputEvent(focusEndEvents, InputEvent.KeyDown(KEY_END, 0u32, 0u32))
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      focusEndEvents,
+      fastText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      fieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      focusEndEvents,
+      naiveText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      naiveFieldId
+    )
+  }
+  if (!flInpSmokeSame(fastRuntime, naiveRuntime)) { return 106i32 }
+  val focusedClip = txtFirstSpriteClipRect(fastRuntime.prevScene) ?: return 107i32
+  val clearButtonLeft = fieldBounds.x + fieldBounds.width - 30.0f32
+  if (
+    (focusedClip.x - (fieldBounds.x + 10.0f32)).abs() > 0.5f32 ||
+      focusedClip.x + focusedClip.width > clearButtonLeft - 3.5f32
+  ) {
+    return 108i32
+  }
+  val endFirstCodepoint = bitsToF32(fastRuntime.prevScene.monoSprites[0u64].sourceX)
+  val endLastCodepoint = bitsToF32(
+    fastRuntime.prevScene.monoSprites[fastRuntime.prevScene.monoSprites.len -% 1u64].sourceX
+  )
+  val endCaretX = txtFindClippedCaretX(fastRuntime.prevScene)
+  if (
+    (endFirstCodepoint - 48.0f32).abs() < 0.5f32 ||
+      (endLastCodepoint - 90.0f32).abs() > 0.5f32 ||
+      endCaretX < focusedClip.x ||
+      endCaretX + 1.5f32 > focusedClip.x + focusedClip.width
+  ) {
+    return 109i32
+  }
+
+  // Frame 3: Type "!" at the end -> scrollX advances so '!' (33) is visible and caret stays inside clip
+  val typeBangEvents = flInpSmokeEvent(InputEvent.TextInput(b"!"))
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      typeBangEvents,
+      fastText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      fieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      typeBangEvents,
+      naiveText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      naiveFieldId
+    )
+  }
+  if (!flInpSmokeSame(fastRuntime, naiveRuntime)) { return 110i32 }
+  val afterTypeLastCodepoint = bitsToF32(
+    fastRuntime.prevScene.monoSprites[fastRuntime.prevScene.monoSprites.len -% 1u64].sourceX
+  )
+  val afterTypeCaretX = txtFindClippedCaretX(fastRuntime.prevScene)
+  if (
+    (afterTypeLastCodepoint - 33.0f32).abs() > 0.5f32 ||
+      afterTypeCaretX < focusedClip.x ||
+      afterTypeCaretX + 1.5f32 > focusedClip.x + focusedClip.width
+  ) {
+    return 111i32
+  }
+
+  // Frame 4..28: ArrowLeft moves caret left and scrolls left once it reaches viewport start
+  val leftKeyEvents = flInpSmokeKey(KEY_ARROW_LEFT)
+  for (step in 0u32 until 24u32) {
+    {
+      val _ = txtStepSingleBox(
+        fastRuntime,
+        true,
+        gpuMode,
+        leftKeyEvents,
+        fastText,
+        "Overflow",
+        160.0f32,
+        12.0f32,
+        false,
+        fieldId
+      )
+    }
+    {
+      val _ = txtStepSingleBox(
+        naiveRuntime,
+        false,
+        gpuMode,
+        leftKeyEvents,
+        naiveText,
+        "Overflow",
+        160.0f32,
+        12.0f32,
+        false,
+        naiveFieldId
+      )
+    }
+  }
+  val afterLeftCaretX = txtFindClippedCaretX(fastRuntime.prevScene)
+  val afterLeftLastCodepoint = bitsToF32(
+    fastRuntime.prevScene.monoSprites[fastRuntime.prevScene.monoSprites.len -% 1u64].sourceX
+  )
+  if (
+    !flInpSmokeSame(fastRuntime, naiveRuntime) ||
+      afterLeftCaretX < focusedClip.x ||
+      afterLeftCaretX > focusedClip.x + 12.0f32 ||
+      (afterLeftLastCodepoint - 33.0f32).abs() < 0.5f32
+  ) {
+    return 112i32
+  }
+
+  // ArrowRight moves caret back right and scrolls right again
+  val rightKeyEvents = flInpSmokeKey(KEY_ARROW_RIGHT)
+  for (step in 0u32 until 24u32) {
+    {
+      val _ = txtStepSingleBox(
+        fastRuntime,
+        true,
+        gpuMode,
+        rightKeyEvents,
+        fastText,
+        "Overflow",
+        160.0f32,
+        12.0f32,
+        false,
+        fieldId
+      )
+    }
+    {
+      val _ = txtStepSingleBox(
+        naiveRuntime,
+        false,
+        gpuMode,
+        rightKeyEvents,
+        naiveText,
+        "Overflow",
+        160.0f32,
+        12.0f32,
+        false,
+        naiveFieldId
+      )
+    }
+  }
+  val afterRightLastCodepoint = bitsToF32(
+    fastRuntime.prevScene.monoSprites[fastRuntime.prevScene.monoSprites.len -% 1u64].sourceX
+  )
+  if (!flInpSmokeSame(
+    fastRuntime,
+    naiveRuntime
+  ) || (afterRightLastCodepoint - 33.0f32).abs() > 0.5f32) {
+    return 113i32
+  }
+
+  // Home resets scrollX to 0 so '0' (48) returns to the left
+  val homeKeyEvents = flInpSmokeKey(KEY_HOME)
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      homeKeyEvents,
+      fastText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      fieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      homeKeyEvents,
+      naiveText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      naiveFieldId
+    )
+  }
+  val homeFirstCodepoint = bitsToF32(fastRuntime.prevScene.monoSprites[0u64].sourceX)
+  if (!flInpSmokeSame(fastRuntime, naiveRuntime) || (homeFirstCodepoint - 48.0f32).abs() > 0.5f32) {
+    return 114i32
+  }
+
+  // Scroll back to End, then shorten via Ctrl+A + "hi" -> scrollX resets to 0 and 'h' (104) is at left
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      flInpSmokeKey(KEY_END),
+      fastText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      fieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      flInpSmokeKey(KEY_END),
+      naiveText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      naiveFieldId
+    )
+  }
+  val selectAllEvents = flInpSmokeEvent(InputEvent.KeyDown(KEY_A, MOD_CONTROL, 0u32))
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      selectAllEvents,
+      fastText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      fieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      selectAllEvents,
+      naiveText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      naiveFieldId
+    )
+  }
+  val shortenEvents = flInpSmokeEvent(InputEvent.TextInput(b"hi"))
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      shortenEvents,
+      fastText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      fieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      shortenEvents,
+      naiveText,
+      "Overflow",
+      160.0f32,
+      12.0f32,
+      false,
+      naiveFieldId
+    )
+  }
+  val shortenedFirstX = bitsToF32(fastRuntime.prevScene.monoSprites[0u64].boundsX)
+  if (
+    fastText.utf8 != b"hi" ||
+      !flInpSmokeSame(fastRuntime, naiveRuntime) ||
+      (shortenedFirstX - (fieldBounds.x + 10.0f32)).abs() > 1.0f32
+  ) {
+    return 115i32
+  }
+  1i32
+}
+
+private data TxtScrolledHitOutcome(val errorCode: I32, val insertedIndex: U64)
+
+private fun txtRunScrolledPointerHitTestCase(
+  pad: F32,
+  requireNegativeOrigin: Bool,
+  boundsError: I32,
+  originError: I32,
+  hitError: I32
+): TxtScrolledHitOutcome {
+  val gpuMode = RenderMode.GpuScene.discriminant
+  val longText = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  var fastRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var fastText = longText.share()
+  var naiveText = longText.share()
+  var fieldId = 0u64
+  var naiveFieldId = 0u64
+
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      Bytes(),
+      fastText,
+      "ScrolledHit",
+      160.0f32,
+      pad,
+      false,
+      fieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      Bytes(),
+      naiveText,
+      "ScrolledHit",
+      160.0f32,
+      pad,
+      false,
+      naiveFieldId
+    )
+  }
+  val fieldBounds = flInpSmokeA11yRect(fastRuntime, A11yRole.TextInput, b"ScrolledHit")
+  if (fieldBounds.width <= 0.0f32) { return TxtScrolledHitOutcome(boundsError, 0u64) }
+
+  var focusEndEvents = Bytes()
+  encodeInputEvent(focusEndEvents, InputEvent.A11yAction(fieldId, A11yAction.Focus, Bytes()))
+  encodeInputEvent(focusEndEvents, InputEvent.KeyDown(KEY_END, 0u32, 0u32))
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      focusEndEvents,
+      fastText,
+      "ScrolledHit",
+      160.0f32,
+      pad,
+      false,
+      fieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      focusEndEvents,
+      naiveText,
+      "ScrolledHit",
+      160.0f32,
+      pad,
+      false,
+      naiveFieldId
+    )
+  }
+
+  if (requireNegativeOrigin) {
+    val scrollRecord =
+      slotTableGet(fastRuntime.slotTable, widgetIdMixU64(fieldId, FL_SALT_TXT_SCROLL_X))
+    val scrolledOffset = if (scrollRecord != null) {
+      readF32Bits(scrollRecord.payload, 0u64) ?: 0.0f32
+    } else {
+      0.0f32
+    }
+    // Confirm the left-edge scrolled text origin (`fieldBounds.x + 10px - scrolledOffset`) is < 0.
+    if (fieldBounds.x + 10.0f32 - scrolledOffset >= 0.0f32) {
+      return TxtScrolledHitOutcome(originError, 0u64)
+    }
+  }
+
+  // Click near left of scrolled viewport (`bounds.x + 24px`) and insert '!'
+  var clickInsertEvents = txtMouseClickEv(
+    fieldBounds.x + 24.0f32,
+    fieldBounds.y + fieldBounds.height * 0.5f32
+  )
+  encodeInputEvent(clickInsertEvents, InputEvent.TextInput(b"!"))
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      clickInsertEvents,
+      fastText,
+      "ScrolledHit",
+      160.0f32,
+      pad,
+      false,
+      fieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      clickInsertEvents,
+      naiveText,
+      "ScrolledHit",
+      160.0f32,
+      pad,
+      false,
+      naiveFieldId
+    )
+  }
+  val insertedBytes = fastText.utf8
+  var bangIndex = 0u64
+  var foundBang = false
+  for (i in 0u64 until insertedBytes.len) {
+    if (insertedBytes[i] == 33u8) {
+      bangIndex = i
+      foundBang = true
+      break
+    }
+  }
+  // If scrollX had been ignored, clicking +24px would insert around byte 2; scrolled must be >= 25!
+  if (
+    !foundBang || bangIndex < 25u64 || fastText.utf8 != naiveText.utf8 ||
+      !flInpSmokeSame(fastRuntime, naiveRuntime)
+  ) {
+    return TxtScrolledHitOutcome(hitError, 0u64)
+  }
+  TxtScrolledHitOutcome(1i32, bangIndex)
+}
+
+/// 3. Scrolled pointer hit-testing (clicking in a scrolled field lands on the right byte offset
+///    for both positive and negative scrolled `textOriginX`).
+private fun txtCheckScrolledPointerHitTest(): I32 {
+  // Positive `textOriginX` (`pad = 420px`, `flTxtTextStartX(...) - previousScrollX >= 0`).
+  val shifted = txtRunScrolledPointerHitTestCase(420.0f32, false, 116i32, 116i32, 117i32)
+  if (shifted.errorCode != 1i32) { return shifted.errorCode }
+  // Left-edge negative `textOriginX` (`pad = 12px`, `flTxtTextStartX(...) - previousScrollX < 0`).
+  val leftEdge = txtRunScrolledPointerHitTestCase(12.0f32, true, 131i32, 132i32, 133i32)
+  if (leftEdge.errorCode != 1i32) { return leftEdge.errorCode }
+  if (leftEdge.insertedIndex != shifted.insertedIndex) { return 134i32 }
+  1i32
+}
+
+/// 4. Focused IME preedit horizontal scrolling (both normal CJK and over-wide preedit)
+private fun txtCheckImePreeditScrolling(): I32 {
+  val gpuMode = RenderMode.GpuScene.discriminant
+  val longText = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var text = longText.share()
+  var fieldId = 0u64
+
+  {
+    val _ = txtStepSingleBox(
+      runtime,
+      true,
+      gpuMode,
+      Bytes(),
+      text,
+      "ImeScroll",
+      160.0f32,
+      12.0f32,
+      false,
+      fieldId
+    )
+  }
+  var focusEndEvents = Bytes()
+  encodeInputEvent(focusEndEvents, InputEvent.A11yAction(fieldId, A11yAction.Focus, Bytes()))
+  encodeInputEvent(focusEndEvents, InputEvent.KeyDown(KEY_END, 0u32, 0u32))
+  {
+    val _ = txtStepSingleBox(
+      runtime,
+      true,
+      gpuMode,
+      focusEndEvents,
+      text,
+      "ImeScroll",
+      160.0f32,
+      12.0f32,
+      false,
+      fieldId
+    )
+  }
+  val clipRect = txtFirstSpriteClipRect(runtime.prevScene) ?: return 118i32
+  val clipLeft = clipRect.x
+  val clipRight = clipRect.x + clipRect.width
+  val caretXBeforePreedit = txtFindClippedCaretX(runtime.prevScene)
+  if (caretXBeforePreedit < clipLeft) { return 119i32 }
+
+  // Normal CJK preedit "中文" (U+4E2D = 20013, U+6587 = 25991) at end of overflowing text
+  var cjkPreeditEvents = Bytes()
+  encodeInputEvent(cjkPreeditEvents, InputEvent.ImePreedit(0u32, 6u32, x"e4b8ade69687"))
+  {
+    val _ = txtStepSingleBox(
+      runtime,
+      true,
+      gpuMode,
+      cjkPreeditEvents,
+      text,
+      "ImeScroll",
+      160.0f32,
+      12.0f32,
+      false,
+      fieldId
+    )
+  }
+  val caretXWithPreedit = txtFindClippedCaretX(runtime.prevScene)
+  if (
+    caretXWithPreedit < clipLeft || caretXWithPreedit >= caretXBeforePreedit - 10.0f32 ||
+      runtime.prevScene.underlines.len == 0u64
+  ) {
+    return 120i32
+  }
+  val underline = runtime.prevScene.underlines[0u64]
+  val underlineLeft = bitsToF32(underline.boundsX)
+  val underlineRight = underlineLeft + bitsToF32(underline.boundsWidth)
+  if (
+    underline.clip == SCENE_CLIP_ROOT || underlineLeft < clipLeft || underlineRight > clipRight
+  ) {
+    return 121i32
+  }
+  var sawFirstCjk = false
+  var sawSecondCjk = false
+  for (i in 0u64 until runtime.prevScene.monoSprites.len) {
+    val sprite = runtime.prevScene.monoSprites[i]
+    val codepoint = bitsToF32(sprite.sourceX)
+    val glyphLeft = bitsToF32(sprite.boundsX)
+    val glyphRight = glyphLeft + bitsToF32(sprite.boundsWidth)
+    if (
+      (codepoint - 20013.0f32).abs() < 0.5f32 && sprite.clip != SCENE_CLIP_ROOT &&
+        glyphLeft >= clipLeft && glyphRight <= clipRight
+    ) {
+      sawFirstCjk = true
+    }
+    if (
+      (codepoint - 25991.0f32).abs() < 0.5f32 && sprite.clip != SCENE_CLIP_ROOT &&
+        glyphLeft >= clipLeft && glyphRight <= clipRight
+    ) {
+      sawSecondCjk = true
+    }
+  }
+  if (!sawFirstCjk || !sawSecondCjk) { return 122i32 }
+
+  // Over-wide CJK/ASCII preedit (> viewport width) must never push caret off the left clip edge
+  var widePreeditEvents = Bytes()
+  encodeInputEvent(
+    widePreeditEvents,
+    InputEvent.ImePreedit(
+      0u32,
+      36u32,
+      x"e4b8ade69687e4b8ade69687e4b8ade69687e4b8ade69687e4b8ade69687e4b8ade69687"
+    )
+  )
+  {
+    val _ = txtStepSingleBox(
+      runtime,
+      true,
+      gpuMode,
+      widePreeditEvents,
+      text,
+      "ImeScroll",
+      160.0f32,
+      12.0f32,
+      false,
+      fieldId
+    )
+  }
+  val caretXWidePreedit = txtFindClippedCaretX(runtime.prevScene)
+  if (caretXWidePreedit < clipLeft || caretXWidePreedit > clipRight) { return 123i32 }
+  1i32
+}
+
+/// 5. RTL clip bounds excluding left-side Clear button & PaintSink native placeholder clipping
+private fun txtCheckRtlAndPaintSinkPlaceholderClip(): I32 {
+  val gpuMode = RenderMode.GpuScene.discriminant
+  val longText = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  var fastRtlRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveRtlRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var fastText = longText.share()
+  var naiveText = longText.share()
+  var fieldId = 0u64
+  var naiveFieldId = 0u64
+
+  {
+    val _ = txtStepSingleBox(
+      fastRtlRuntime,
+      true,
+      gpuMode,
+      Bytes(),
+      fastText,
+      "RtlOverflow",
+      160.0f32,
+      12.0f32,
+      true,
+      fieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRtlRuntime,
+      false,
+      gpuMode,
+      Bytes(),
+      naiveText,
+      "RtlOverflow",
+      160.0f32,
+      12.0f32,
+      true,
+      naiveFieldId
+    )
+  }
+  var focusEndEvents = Bytes()
+  encodeInputEvent(focusEndEvents, InputEvent.A11yAction(fieldId, A11yAction.Focus, Bytes()))
+  encodeInputEvent(focusEndEvents, InputEvent.KeyDown(KEY_END, 0u32, 0u32))
+  {
+    val _ = txtStepSingleBox(
+      fastRtlRuntime,
+      true,
+      gpuMode,
+      focusEndEvents,
+      fastText,
+      "RtlOverflow",
+      160.0f32,
+      12.0f32,
+      true,
+      fieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRtlRuntime,
+      false,
+      gpuMode,
+      focusEndEvents,
+      naiveText,
+      "RtlOverflow",
+      160.0f32,
+      12.0f32,
+      true,
+      naiveFieldId
+    )
+  }
+  if (!flInpSmokeSame(fastRtlRuntime, naiveRtlRuntime)) { return 124i32 }
+  val rtlBounds = flInpSmokeA11yRect(fastRtlRuntime, A11yRole.TextInput, b"RtlOverflow")
+  val rtlClip = txtFirstSpriteClipRect(fastRtlRuntime.prevScene) ?: return 125i32
+  // In RTL, Clear button occupies [bounds.x + 2, bounds.x + 30], so clip starts at >= bounds.x + 34
+  if (
+    rtlClip.x < rtlBounds.x + 33.5f32 ||
+      rtlClip.x + rtlClip.width > rtlBounds.x + rtlBounds.width - 9.5f32
+  ) {
+    return 126i32
+  }
+
+  // PaintSink mode: long placeholder on empty TextBox must emit balanced PushClip / PopClip
+  var paintSinkRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var emptyText = ""
+  var placeholderFieldId = 0u64
+  val paintBytes = txtStepSingleBox(
+    paintSinkRuntime,
+    true,
+    RenderMode.PaintSink.discriminant,
+    Bytes(),
+    emptyText,
+    "A very long placeholder string that must be clipped cleanly",
+    120.0f32,
+    12.0f32,
+    false,
+    placeholderFieldId
+  )
+  if (!fluentPaintSinkBalanced(paintBytes)) { return 127i32 }
+  var sawPushClip = false
+  var sawPopClip = false
+  var sawPlaceholderGlyph = false
+  var paintOffset = 0u64
+  while (paintOffset < paintBytes.len) decreases (paintBytes.len -% paintOffset) {
+    val decoded = decodePaintOp(paintBytes, paintOffset) ?: return 128i32
+    paintOffset = decoded.nextOffset
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.PushClip -> {
+        if (operation.bounds.width <= 120.0f32) { sawPushClip = true }
+      }
+      PaintOp.PopClip -> sawPopClip = true
+      is PaintOp.DrawGlyphSpan -> {
+        if (sawPushClip && !sawPopClip) { sawPlaceholderGlyph = true }
+      }
+      else -> {}
+    }
+  }
+  if (!sawPushClip || !sawPopClip || !sawPlaceholderGlyph) { return 129i32 }
+  1i32
+}
+
+/// 6. Exact proportional selection quad width test using Noto Sans Regular advances for
+///    `"Action RPG - Dodge-Cancel & Burst"` @ 14px (verifying exact `228.970 px` width).
+private fun txtCheckProportionalSelectionWidth(): I32 {
+  val gpuMode = RenderMode.GpuScene.discriminant
+  val sampleText = "Action RPG - Dodge-Cancel & Burst"
+  val regularAdvances = txtNotoSansRegularAdvances()
+  var regularEvent = Bytes()
+  encodeInputEvent(regularEvent, InputEvent.RegularAdvances(regularAdvances.share()))
+
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var text = sampleText.share()
+  var fieldId = 0u64
+  {
+    val _ = txtStepSingleBox(
+      runtime,
+      true,
+      gpuMode,
+      regularEvent,
+      text,
+      "Proportional",
+      360.0f32,
+      12.0f32,
+      false,
+      fieldId
+    )
+  }
+
+  var selectAllEvents = Bytes()
+  encodeInputEvent(selectAllEvents, InputEvent.A11yAction(fieldId, A11yAction.Focus, Bytes()))
+  encodeInputEvent(selectAllEvents, InputEvent.KeyDown(KEY_A, MOD_CONTROL, 0u32))
+  {
+    val _ = txtStepSingleBox(
+      runtime,
+      true,
+      gpuMode,
+      selectAllEvents,
+      text,
+      "Proportional",
+      360.0f32,
+      12.0f32,
+      false,
+      fieldId
+    )
+  }
+
+  var foundExactSelection = false
+  for (i in 0u64 until runtime.prevScene.quads.len) {
+    val quad = runtime.prevScene.quads[i]
+    val width = bitsToF32(quad.boundsWidth)
+    if ((width - 228.970f32).abs() < 0.05f32 && quad.clip != SCENE_CLIP_ROOT) {
+      foundExactSelection = true
+    }
+  }
+  if (!foundExactSelection) { return 130i32 }
+  1i32
+}
+
+internal fun txtCheckOverflowScrollAndMetrics(): I32 {
+  val overflowResult = txtCheckOverflowAndScrollTracking()
+  if (overflowResult != 1i32) { return overflowResult }
+  val hitTestResult = txtCheckScrolledPointerHitTest()
+  if (hitTestResult != 1i32) { return hitTestResult }
+  val imeResult = txtCheckImePreeditScrolling()
+  if (imeResult != 1i32) { return imeResult }
+  val rtlPlaceholderResult = txtCheckRtlAndPaintSinkPlaceholderClip()
+  if (rtlPlaceholderResult != 1i32) { return rtlPlaceholderResult }
+  txtCheckProportionalSelectionWidth()
+}

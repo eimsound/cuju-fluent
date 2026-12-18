@@ -1,0 +1,213 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Advanced text smoke: entry point and render harness.
+
+private fun taPaintOpTag(operation: &PaintOp): I32 = when (operation) {
+  is PaintOp.BeginNode -> 1i32
+  is PaintOp.EndNode -> -1i32
+  is PaintOp.PushClip -> 2i32
+  is PaintOp.PopClip -> -2i32
+  is PaintOp.PushLayer -> 3i32
+  is PaintOp.PopLayer -> -3i32
+  is PaintOp.PushTransform -> 4i32
+  is PaintOp.PopTransform -> -4i32
+  else -> 0i32
+}
+
+internal fun taCheckPaintSinkBalanced(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var layerDepth = 0i32
+  var transformDepth = 0i32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val tag = taPaintOpTag(decoded.operation)
+    if (tag == 1i32) {
+      nodeDepth = nodeDepth +% 1i32
+    } else if (tag == -1i32) {
+      nodeDepth = nodeDepth -% 1i32
+      if (nodeDepth < 0i32) { return false }
+    } else if (tag == 2i32) {
+      clipDepth = clipDepth +% 1i32
+    } else if (tag == -2i32) {
+      clipDepth = clipDepth -% 1i32
+      if (clipDepth < 0i32) { return false }
+    } else if (tag == 3i32) {
+      layerDepth = layerDepth +% 1i32
+    } else if (tag == -3i32) {
+      layerDepth = layerDepth -% 1i32
+      if (layerDepth < 0i32) { return false }
+    } else if (tag == 4i32) {
+      transformDepth = transformDepth +% 1i32
+    } else if (tag == -4i32) {
+      transformDepth = transformDepth -% 1i32
+      if (transformDepth < 0i32) { return false }
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32 && layerDepth == 0i32 && transformDepth == 0i32
+}
+
+internal fun taSmokePageMetas(): Buf<GalleryPageMeta> {
+  var pages = Buf<GalleryPageMeta>()
+  pages.push(
+    GalleryPageMeta(
+      id = "text-area",
+      title = "Text area and documents",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description =
+        "Multi-line text entry bound to a string or shared TextDocument with undo/redo and 100k lines.",
+      keywords = "text area document",
+      icon = fluentIconDocumentText20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "selection-area",
+      title = "Selection area",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description =
+        "Unified cross-paragraph selection with excluded blocks, atomic swatches, and nested areas.",
+      keywords = "selection area",
+      icon = fluentIconSelectAllOn20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "inline-content",
+      title = "Inline code and objects",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description =
+        "Inline code pills, clickable hyperlinks, RTL highlights, and aligned inline objects.",
+      keywords = "inline code objects",
+      icon = fluentIconCode20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "emoji",
+      title = "Emoji and colour fonts",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description =
+        "Single emoji, skin tones, ZWJ sequences, flags, keycaps, presentation selectors, sizes, and opacity.",
+      keywords = "emoji grapheme",
+      icon = fluentIconEmoji20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "streaming-text",
+      title = "Streaming text",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description = "Incremental rich-text streaming with cached lines and preserved selection.",
+      keywords = "streaming text",
+      icon = fluentIconChatSparkle20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "text-reveal",
+      title = "Revealing text",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description =
+        "Grapheme-, word-, and line-staggered reveal animations with reduced-motion snap.",
+      keywords = "text reveal",
+      icon = fluentIconTextEffects20Regular()
+    )
+  )
+  pages
+}
+
+internal fun taRenderSmokeFrame(
+  ui: &mut Ui,
+  themeMode: FluentThemeMode,
+  rtl: Bool,
+  reducedMotion: Bool,
+  showCode: Bool,
+  textState: &mut GalleryTextAdvState,
+  page: &GalleryPageMeta
+) {
+  ui.setReducedMotion(reducedMotion)
+  val configuration = FluentThemeConfig(
+    mode = themeMode,
+    useCustomAccent = true,
+    customAccentRgba8 = ACCENT_RGBA_BLUE,
+    material = FluentMaterialKind.Mica,
+    compactDensity = false
+  )
+  ui.withDirection(rtl) {
+    withFluentTheme(configuration) {
+      column(Style(id = "ta.smoke.root", width = 960.0f32, pad = 16.0f32, gap = 16.0f32)) {
+        renderTextAdvancedPage(this, false, showCode, textState, page)
+      }
+    }
+  }
+}
+
+internal fun taBytesHasPrefix(bytes: &Bytes, prefix: &Bytes): Bool {
+  if (prefix.len > bytes.len) { return false }
+  for (i in 0u64 until prefix.len) {
+    if ((bytes.get(i) ?: 0u8) != (prefix.get(i) ?: 0u8)) { return false }
+  }
+  true
+}
+
+internal fun taBytesHasSuffix(bytes: &Bytes, suffix: &Bytes): Bool {
+  if (suffix.len > bytes.len) { return false }
+  val start = bytes.len -% suffix.len
+  for (i in 0u64 until suffix.len) {
+    if ((bytes.get(start +% i) ?: 0u8) != (suffix.get(i) ?: 0u8)) { return false }
+  }
+  true
+}
+
+internal fun taIsValidGraphemeBoundary(bounds: &Buf<U64>, offset: U64): Bool {
+  for (i in 0u64 until bounds.len) {
+    if (bounds[i] == offset) { return true }
+  }
+  false
+}
+
+internal fun taBytesContains(haystack: &Bytes, needle: &Bytes): Bool {
+  if (needle.len == 0u64) { return true }
+  if (needle.len > haystack.len) { return false }
+  val limit = haystack.len -% needle.len +% 1u64
+  for (i in 0u64 until limit) {
+    var matched = true
+    for (j in 0u64 until needle.len) {
+      if ((haystack.get(i +% j) ?: 0u8) != (needle.get(j) ?: 0u8)) {
+        matched = false
+        break
+      }
+    }
+    if (matched) { return true }
+  }
+  false
+}
+
+fun textAdvancedPagesSmoke(): U32 {
+  val codecResult = taSmokeCodec()
+  if (codecResult != 0u32) { return codecResult }
+  val behaviorsResult = taSmokeCoreBehaviors()
+  if (behaviorsResult != 0u32) { return behaviorsResult }
+  val widgetsResult = taSmokeInteractiveWidgets()
+  if (widgetsResult != 0u32) { return widgetsResult }
+  val parityResult = taSmokeParityAndRtl()
+  if (parityResult != 0u32) { return parityResult }
+  val wrapResult = taSmokeStreamingWrap()
+  if (wrapResult != 0u32) { return wrapResult }
+  1u32
+}

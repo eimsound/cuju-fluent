@@ -1,0 +1,398 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Overlays smoke: submenus, menu item kinds, typing, context menus and command toggles.
+
+private fun ovCheckMenuModel(): I32 {
+  val items = ovCascadeItems()
+  val parents = ovMenuParents(items)
+  if (ovMenuParent(parents, 2i32) != 1i32 || ovMenuParent(parents, 5i32) != 3i32) { return 120i32 }
+  if (ovMenuParent(parents, 3i32) != 1i32 || ovMenuParent(parents, 7i32) != -1i32) { return 121i32 }
+  if (ovMenuSiblings(parents, 1i32).len != 2u64) { return 122i32 }
+  if (!ovMenuShows(parents, 3i32, 1i32) || ovMenuShows(parents, 1i32, 3i32)) { return 123i32 }
+  if (fluentMenuClickedId(items, 5i32) != "laptop" || fluentMenuClickedId(
+    items,
+    -1i32
+  ).len != 0u64) {
+    return 124i32
+  }
+  1i32
+}
+
+// The arrow towards the end enters a submenu, the one back and Escape leave it, Enter picks in it.
+private fun ovCheckSubmenuKeys(rtl: Bool): I32 {
+  val anchor = ovProbeAnchor(if (rtl) { 500.0f32 } else { OV_PROBE_ANCHOR_X })
+  val enter = ovKey(if (rtl) { KEY_ARROW_LEFT } else { KEY_ARROW_RIGHT })
+  val leave = ovKey(if (rtl) { KEY_ARROW_RIGHT } else { KEY_ARROW_LEFT })
+  var probe = ovProbeNew()
+  ovProbeStep(probe, Bytes(), anchor, rtl)
+  ovProbeStep(probe, enter, anchor, rtl)
+  if (!ovOnRow(probe, 0i32) || ovRowShows(probe, 2i32)) { return 130i32 }
+  ovProbeStep(probe, ovKey(KEY_ARROW_DOWN), anchor, rtl)
+  ovProbeStep(probe, enter, anchor, rtl)
+  if (!ovOnRow(probe, 2i32) || !ovRowShows(probe, 3i32)) { return 131i32 }
+  val root = ovNodeRect(probe.runtime, widgetIdMixTag(probe.overlayId, "menu")) ?: return 132i32
+  val submenu = ovPanelRect(probe, 1u32) ?: return 133i32
+  if ((submenu.x < root.x) != rtl) { return 134i32 }
+  ovProbeStep(probe, ovKey(KEY_ARROW_UP), anchor, rtl)
+  if (!ovOnRow(probe, 3i32)) { return 135i32 }
+  ovProbeStep(probe, enter, anchor, rtl)
+  if (!ovOnRow(probe, 4i32)) { return 136i32 }
+  ovProbeStep(probe, leave, anchor, rtl)
+  if (!ovOnRow(
+    probe,
+    3i32
+  ) || ovRowShows(probe, 4i32) || !ovRowShows(probe, 2i32)) { return 137i32 }
+  ovProbeStep(probe, ovKey(KEY_ESCAPE), anchor, rtl)
+  if (!probe.open || !ovOnRow(probe, 1i32) || ovRowShows(probe, 2i32)) { return 138i32 }
+  ovProbeStep(probe, ovKey(KEY_ENTER), anchor, rtl)
+  ovProbeStep(probe, ovKey(KEY_ARROW_DOWN), anchor, rtl)
+  ovProbeStep(probe, ovKey(KEY_ENTER), anchor, rtl)
+  ovProbeStep(probe, ovKey(KEY_ARROW_DOWN), anchor, rtl)
+  ovProbeStep(probe, ovKey(KEY_ENTER), anchor, rtl)
+  if (probe.open || probe.clicked != 5i32) { return 139i32 }
+
+  ovProbeReopen(probe)
+  ovProbeStep(probe, Bytes(), anchor, rtl)
+  if (!ovOnRow(probe, 0i32) || ovRowShows(probe, 2i32)) { return 140i32 }
+  ovProbeStep(probe, ovKey(KEY_ESCAPE), anchor, rtl)
+  if (probe.open) { return 141i32 }
+  1i32
+}
+
+// Enter and Space with Ctrl, Alt or Meta neither open a submenu nor pick an item.
+private fun ovCheckMenuModifiers(): I32 {
+  val anchor = ovProbeAnchor(OV_PROBE_ANCHOR_X)
+  var probe = ovProbeNew()
+  ovProbeStep(probe, Bytes(), anchor)
+  val held = [MOD_CONTROL, MOD_ALT, MOD_META]
+  for (i in 0u64 until 3u64) {
+    ovProbeStep(probe, ovKey(KEY_ENTER, held[i]), anchor)
+    ovProbeStep(probe, ovKey(KEY_SPACE, held[i]), anchor)
+    if (!probe.open || probe.clicked != -1i32) { return 146i32 }
+  }
+  ovProbeStep(probe, ovKey(KEY_ARROW_DOWN), anchor)
+  ovProbeStep(probe, ovKey(KEY_ENTER, MOD_CONTROL), anchor)
+  if (ovRowShows(probe, 2i32)) { return 147i32 }
+  ovProbeStep(probe, ovKey(KEY_ENTER, MOD_SHIFT | MOD_CAPS_LOCK), anchor)
+  if (!ovRowShows(probe, 2i32)) { return 148i32 }
+  1i32
+}
+
+// Near the window's edge the cascade runs the other way and stays inside.
+private fun ovCheckSubmenuFlip(): I32 {
+  val anchor = ovProbeAnchor(640.0f32)
+  var probe = ovProbeNew()
+  ovProbeStep(probe, Bytes(), anchor)
+  ovProbeStep(probe, ovKey(KEY_ARROW_DOWN), anchor)
+  ovProbeStep(probe, ovKey(KEY_ENTER), anchor)
+  ovProbeStep(probe, ovKey(KEY_END), anchor)
+  ovProbeStep(probe, ovKey(KEY_ENTER), anchor)
+  val root = ovNodeRect(probe.runtime, widgetIdMixTag(probe.overlayId, "menu")) ?: return 142i32
+  val submenu = ovPanelRect(probe, 1u32) ?: return 143i32
+  val nestedSubmenu = ovPanelRect(probe, 3u32) ?: return 144i32
+  if (submenu.x >= root.x || nestedSubmenu.x >= submenu.x || nestedSubmenu.x < 0.0f32) {
+    return 145i32
+  }
+  1i32
+}
+
+// Resting on an item opens or closes submenus after a delay; crossing others on the way does not.
+private fun ovCheckSubmenuHover(): I32 {
+  val anchor = ovProbeAnchor(OV_PROBE_ANCHOR_X)
+  var probe = ovProbeNew()
+  ovProbeStep(probe, Bytes(), anchor)
+  val share = ovRowCenter(probe, 1i32) ?: return 150i32
+  ovProbeStep(probe, ovMoveTo(share), anchor)
+  if (!ovOnRow(probe, 1i32)) { return 151i32 }
+  ovProbeStep(probe, Bytes(), anchor, milliseconds = 150u64)
+  if (ovRowShows(probe, 2i32)) { return 152i32 }
+  ovProbeStep(probe, Bytes(), anchor, milliseconds = 150u64)
+  if (!ovRowShows(probe, 2i32)) { return 153i32 }
+
+  val small = ovRowCenter(probe, 7i32) ?: return 154i32
+  val mail = ovRowCenter(probe, 2i32) ?: return 155i32
+  ovProbeStep(probe, ovMoveTo(small), anchor, milliseconds = 100u64)
+  ovProbeStep(probe, ovMoveTo(mail), anchor, milliseconds = 100u64)
+  ovProbeStep(probe, Bytes(), anchor, milliseconds = 400u64)
+  if (!ovRowShows(probe, 2i32) || !ovOnRow(probe, 2i32)) { return 156i32 }
+  ovProbeStep(probe, ovMoveTo(small), anchor)
+  ovProbeStep(probe, Bytes(), anchor, milliseconds = 300u64)
+  if (ovRowShows(probe, 2i32)) { return 157i32 }
+
+  var press = Bytes()
+  ovEncodeClick(press, share)
+  ovProbeStep(probe, press, anchor)
+  ovProbeStep(probe, Bytes(), anchor)
+  if (!probe.open || !ovRowShows(probe, 2i32)) { return 158i32 }
+  var pick = Bytes()
+  ovEncodeClick(pick, mail)
+  ovProbeStep(probe, pick, anchor)
+  if (probe.open || probe.clicked != 2i32) { return 159i32 }
+  1i32
+}
+
+private fun ovCheckMenuTyping(): I32 {
+  val anchor = ovProbeAnchor(OV_PROBE_ANCHOR_X)
+  var probe = ovProbeNew()
+  ovProbeStep(probe, Bytes(), anchor)
+  ovProbeStep(probe, ovTyped("s"), anchor)
+  if (!ovOnRow(probe, 1i32)) { return 160i32 }
+  ovProbeStep(probe, ovTyped("m"), anchor)
+  if (!ovOnRow(probe, 7i32)) { return 161i32 }
+  ovProbeStep(probe, ovTyped("o"), anchor, milliseconds = 1500u64)
+  if (!ovOnRow(probe, 0i32)) { return 162i32 }
+  1i32
+}
+
+// Arrows pass over headers; check and radio items tell assistive technology their state.
+private fun ovCheckMenuItemKinds(): I32 {
+  val anchor = ovProbeAnchor(OV_PROBE_ANCHOR_X)
+  var probe = ovProbeNew()
+  ovProbeStep(probe, Bytes(), anchor)
+  ovProbeStep(probe, ovKey(KEY_ARROW_DOWN), anchor)
+  ovProbeStep(probe, ovKey(KEY_ARROW_DOWN), anchor)
+  if (!ovOnRow(probe, 7i32)) { return 163i32 }
+  var radios = 0u32
+  for (i in 0u64 until probe.runtime.prevA11y.nodes.len) {
+    val node = probe.runtime.prevA11y.nodes[i].share()
+    if (node.role == A11yRole.RadioButton) {
+      val checked = (node.flags & A11Y_FLAG_CHECKED) != 0u32
+      if (checked != (node.label.utf8 == b"Small")) { return 164i32 }
+      radios = radios +% 1u32
+    }
+  }
+  if (radios != 2u32) { return 165i32 }
+  1i32
+}
+
+// Right on a submenu item of a menu bar enters the submenu instead of the next menu.
+private fun ovCheckMenuBarSubmenu(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var titles = Buf<String>()
+  titles.push("File")
+  titles.push("Edit")
+  var menus = Buf<Buf<FluentMenuItem>>()
+  menus.push(ovCascadeItems())
+  menus.push(ovMakeSampleMenu())
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var open = 0i32
+  var clickedMenu = -1i32
+  var clickedItem = -1i32
+  var keys = Buf<U32>()
+  keys.push(0u32)
+  keys.push(KEY_ARROW_DOWN)
+  keys.push(KEY_ARROW_RIGHT)
+  keys.push(KEY_ARROW_LEFT)
+  keys.push(KEY_ARROW_RIGHT)
+  keys.push(KEY_ARROW_RIGHT)
+  for (i in 0u64 until keys.len) {
+    val events = if (keys[i] == 0u32) { Bytes() } else { ovKey(keys[i]) }
+    var popupId = 0u64
+    val _ = uiStepFast(
+      runtime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      popupId = childId("mb.popup")
+      fluentMenuBar("mb", titles, menus, open, clickedMenu, clickedItem)
+    }
+    if (i == 2u64 && (open != 0i32 || runtime.focusedId != ovMenuRowId(popupId, 2i32))) {
+      return 166i32
+    }
+    if (i == 3u64 && (open != 0i32 || runtime.focusedId != ovMenuRowId(popupId, 1i32))) {
+      return 167i32
+    }
+  }
+  if (open != 1i32) { return 168i32 }
+  1i32
+}
+
+// An open cascade paints balanced nodes on the paint sink.
+private fun ovCheckCascadePaint(): I32 {
+  val anchor = ovProbeAnchor(OV_PROBE_ANCHOR_X)
+  var probe = ovProbeNew()
+  val sink = RenderMode.PaintSink
+  ovProbeStep(probe, Bytes(), anchor, mode = sink)
+  ovProbeStep(probe, ovKey(KEY_ARROW_DOWN), anchor, mode = sink)
+  ovProbeStep(probe, ovKey(KEY_ENTER), anchor, mode = sink)
+  if (!ovRowShows(probe, 2i32) || !ovCheckPaintSinkBalanced(probe.paintSink)) { return 169i32 }
+  1i32
+}
+
+// A right click in the target opens at the pointer; Shift+F10 and the Menu key at the focused element.
+private fun ovCheckContextMenu(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var picked = -1i32
+  val menuId = ovContextStep(runtime, Bytes(), picked)
+  val inside = ovButtonCenter(runtime, b"Inside") ?: return 170i32
+  val outside = ovButtonCenter(runtime, b"Outside") ?: return 171i32
+  var miss = Bytes()
+  encodeInputEvent(
+    miss,
+    InputEvent.PointerDown(outside.x, outside.y, PointerButton.Secondary, 1u32, 0u32)
+  )
+  { val _ = ovContextStep(runtime, miss, picked) }
+  if (ovContextMenuRect(runtime, menuId) != null) { return 172i32 }
+  var hit = Bytes()
+  encodeInputEvent(
+    hit,
+    InputEvent.PointerDown(inside.x, inside.y, PointerButton.Secondary, 1u32, 0u32)
+  )
+  { val _ = ovContextStep(runtime, hit, picked) }
+  val atPointer = ovContextMenuRect(runtime, menuId) ?: return 173i32
+  if ((atPointer.x - inside.x).abs() > 1.0f32 || atPointer.y < inside.y) { return 174i32 }
+  { val _ = ovContextStep(runtime, ovKey(KEY_ENTER), picked) }
+  if (picked != 0i32) { return 175i32 }
+  { val _ = ovContextStep(runtime, Bytes(), picked) }
+  if (picked != -1i32 || ovContextMenuRect(runtime, menuId) != null) { return 176i32 }
+
+  { val _ = ovContextStep(runtime, ovKey(KEY_TAB), picked) }
+  { val _ = ovContextStep(runtime, ovKey(KEY_F10), picked) }
+  if (ovContextMenuRect(runtime, menuId) != null) { return 177i32 }
+  { val _ = ovContextStep(runtime, ovKey(KEY_F10, MOD_SHIFT), picked) }
+  val atFocus = ovContextMenuRect(runtime, menuId) ?: return 178i32
+  if (atFocus.x > inside.x || atFocus.y < inside.y) { return 179i32 }
+  { val _ = ovContextStep(runtime, ovKey(KEY_ESCAPE), picked) }
+  if (ovContextMenuRect(runtime, menuId) != null) { return 180i32 }
+  { val _ = ovContextStep(runtime, ovKey(KEY_TAB), picked) }
+  { val _ = ovContextStep(runtime, ovKey(KEY_CONTEXT_MENU), picked) }
+  if (ovContextMenuRect(runtime, menuId) != null) { return 181i32 }
+  1i32
+}
+
+private fun ovCheckCommandModel(): I32 {
+  val items = ovToggleCommands()
+  val all = ovSplitCommands(items, 9u32)
+  if (all.primary.len != 3u64 || all.secondary.len != 2u64) { return 190i32 }
+  val one = ovSplitCommands(items, 1u32)
+  if (one.primary.len != 1u64 || one.secondary.len != 4u64) { return 191i32 }
+  val menu = ovSecondaryMenu(items, one.secondary)
+  if (
+    menu[0u64].kind != FluentMenuItemKind.Command ||
+      menu[1u64].kind != FluentMenuItemKind.Separator
+  ) {
+    return 192i32
+  }
+  if (menu[2u64].kind != FluentMenuItemKind.Check || !menu[2u64].checked) { return 193i32 }
+
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var clicked = -1i32
+  var boldId = 0u64
+  val _ = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    boldId = childId("cb.cmd.0")
+    fluentCommandBar("cb", items, clicked)
+  }
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.nodeId == boldId) {
+      val checked = (node.flags & A11Y_FLAG_CHECKED) != 0u32
+      return if (checked && node.role == A11yRole.CheckBox) { 1i32 } else { 194i32 }
+    }
+  }
+  195i32
+}
+
+// Arrows in a CommandBarFlyout: Right moves along the strip, Down shows the menu; toggles leave it open.
+private fun ovCheckCommandFlyoutKeys(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val items = ovToggleCommands()
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var open = true
+  var clicked = -1i32
+  var id = 0u64
+  var keys = Buf<U32>()
+  keys.push(0u32)
+  keys.push(KEY_ENTER)
+  keys.push(KEY_ARROW_RIGHT)
+  keys.push(KEY_ARROW_DOWN)
+  keys.push(0u32)
+  keys.push(KEY_ARROW_UP)
+  keys.push(KEY_ARROW_DOWN)
+  keys.push(KEY_ARROW_DOWN)
+  keys.push(KEY_ENTER)
+  for (i in 0u64 until keys.len) {
+    val events = if (keys[i] == 0u32) { Bytes() } else { ovKey(keys[i]) }
+    val _ = uiStepFast(
+      runtime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      id = childId("cbf")
+      val anchor = Rect(60.0f32, 60.0f32, 80.0f32, 30.0f32)
+      fluentCommandBarFlyout("cbf", anchor, items, open, clicked, expanded = false)
+    }
+    val strip = widgetIdMixTag(id, "prim.0")
+    val listed = ovNodeRect(runtime, ovMenuRowId(id, 0i32)) != null
+    if (i == 0u64 && (runtime.focusedId != strip || listed)) { return 196i32 }
+    if (i == 1u64 && (!open || clicked != 0i32)) { return 197i32 }
+    if (i == 2u64 && runtime.focusedId != widgetIdMixTag(id, "prim.2")) { return 198i32 }
+    if (i == 4u64 && (!listed || runtime.focusedId != ovMenuRowId(id, 0i32))) { return 199i32 }
+    if (i == 5u64 && runtime.focusedId != strip) { return 200i32 }
+    if (i == 8u64 && (open || clicked != 5i32)) { return 201i32 }
+  }
+  1i32
+}
+
+internal fun ovCheckMenus(): I32 {
+  val model = ovCheckMenuModel()
+  if (model != 1i32) { return model }
+  val ltr = ovCheckSubmenuKeys(false)
+  if (ltr != 1i32) { return ltr }
+  val rtl = ovCheckSubmenuKeys(true)
+  if (rtl != 1i32) { return rtl +% 60i32 }
+  val flip = ovCheckSubmenuFlip()
+  if (flip != 1i32) { return flip }
+  val modifiers = ovCheckMenuModifiers()
+  if (modifiers != 1i32) { return modifiers }
+  val hover = ovCheckSubmenuHover()
+  if (hover != 1i32) { return hover }
+  val typing = ovCheckMenuTyping()
+  if (typing != 1i32) { return typing }
+  val kinds = ovCheckMenuItemKinds()
+  if (kinds != 1i32) { return kinds }
+  val bar = ovCheckMenuBarSubmenu()
+  if (bar != 1i32) { return bar }
+  val paint = ovCheckCascadePaint()
+  if (paint != 1i32) { return paint }
+  val context = ovCheckContextMenu()
+  if (context != 1i32) { return context }
+  ovCheckMenuFlow()
+}
+
+internal fun ovCheckCommandKinds(): I32 {
+  val model = ovCheckCommandModel()
+  if (model != 1i32) { return model }
+  val keys = ovCheckCommandFlyoutKeys()
+  if (keys != 1i32) { return keys }
+  ovCheckCommandFlow()
+}

@@ -1,0 +1,159 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Keyed TabView drag: cancellation, reorder / tear-out tracking and the events emitted on release.
+
+private const KTV_DRAG_THRESHOLD: F32 = 8.0f32
+
+private fun ktvPrimaryUp(ui: &Ui): Bool =
+  ui.input.pointerUp && ui.input.pointerButton == PointerButton.Primary
+
+/// Follows the dragged tab when the caller reordered the items, or drops the drag when it is gone.
+internal fun ktvReconcileDrag(items: &Buf<FluentKeyedTabItem>, state: &mut KtvState) {
+  if (state.dragKey.len == 0u64) { return }
+  val liveIndex = ktvFindIndexByKey(items, state.dragKey)
+  if (liveIndex < 0i32) {
+    ktvClearDrag(state)
+  } else {
+    state = state.copy(dragFromIndex = liveIndex)
+  }
+}
+
+/// Ends click suppression on a new press, then cancels the drag on Escape or pointer cancel.
+internal fun ktvCancelDrag(ui: &mut Ui, state: &mut KtvState) {
+  if (
+    state.suppressClick && ui.input.pointerDown && ui.input.pointerButton == PointerButton.Primary
+  ) {
+    state = state.copy(suppressClick = false)
+  }
+  if (state.dragKey.len == 0u64) { return }
+  val escapeDown = ui.input.keyDown && !ui.keyConsumed() && ui.input.keyDownCode == KEY_ESCAPE
+  if (!ui.input.pointerCancel && !escapeDown) { return }
+  if (escapeDown) { ui.markKeyConsumed() }
+  ktvClearDrag(state)
+  state = state.copy(suppressClick = escapeDown && !ui.input.pointerCancel)
+  ui.markChanged()
+}
+
+/// Whether the pointer left the strip vertically by at least the tear-out threshold.
+private fun ktvPastTearThreshold(ui: &Ui, strip: &KtvStrip): Bool {
+  val bounds = strip.layout.stripBounds
+  val pointerY = ui.pointerY()
+  val outsideY = if (pointerY < bounds.y) {
+    bounds.y - pointerY
+  } else if (pointerY > bounds.y + bounds.height) {
+    pointerY - (bounds.y + bounds.height)
+  } else {
+    0.0f32
+  }
+  val threshold = if (f32IsFinite(strip.tearThreshold) && strip.tearThreshold >= 0.0f32) {
+    strip.tearThreshold
+  } else {
+    40.0f32
+  }
+  outsideY > 0.0f32 && outsideY >= threshold
+}
+
+private fun ktvTrackReorder(
+  ui: &mut Ui,
+  layout: KtvLayout,
+  dragIndex: I32,
+  canTear: Bool,
+  pastTear: Bool,
+  state: &mut KtvState
+) {
+  val pointerX = ui.pointerX()
+  if (!state.dragging) {
+    val dx = pointerX - state.pressX
+    val dy = ui.pointerY() - state.pressY
+    val tearTrigger = canTear && (dy.abs() >= KTV_DRAG_THRESHOLD || pastTear)
+    if (!(dx.abs() >= KTV_DRAG_THRESHOLD) && !tearTrigger) { return }
+    state = state.copy(dragging = true)
+    ui.markChanged()
+  }
+  val tearing = canTear && pastTear
+  if (tearing != state.tearingOut) { ui.markChanged() }
+  if (tearing) {
+    state = state.copy(tearingOut = true, dropIndex = dragIndex)
+    return
+  }
+  val viewport = layout.viewportBounds
+  val relativeX = if (ui.isRtl()) {
+    viewport.x + viewport.width - pointerX + state.scrollX
+  } else {
+    pointerX - viewport.x + state.scrollX
+  }
+  val dropIndex = ktvComputeDropIndex(relativeX, layout.tabWidth, layout.count)
+  state = state.copy(tearingOut = false, dropIndex = dropIndex)
+}
+
+/// With reordering disabled only a vertical excursion past the threshold drags; returning ends it
+/// and swallows the click.
+private fun ktvTrackTearOnly(ui: &mut Ui, dragIndex: I32, pastTear: Bool, state: &mut KtvState) {
+  if (pastTear) {
+    if (!state.dragging || !state.tearingOut) { ui.markChanged() }
+  } else if (state.dragging || state.tearingOut) {
+    state = state.copy(suppressClick = true)
+    ui.markChanged()
+  }
+  state = state.copy(dragging = pastTear, tearingOut = pastTear, dropIndex = dragIndex)
+}
+
+/// Emits the tear-out or move of a finished drag.
+private fun ktvReleaseDrag(
+  ui: &mut Ui,
+  strip: &KtvStrip,
+  dragIndex: I32,
+  state: &mut KtvState,
+  outcome: &mut KtvOutcome
+) {
+  if (state.dragging && state.tearingOut) {
+    outcome = outcome.copy(tornOutKey = state.dragKey.share())
+    ui.markChanged()
+  } else if (
+    state.dragging && strip.canReorder && state.dropIndex >= 0i32 && state.dropIndex != dragIndex
+  ) {
+    outcome = outcome.copy(
+      movedKey = state.dragKey.share(),
+      moveFromIndex = dragIndex,
+      moveToIndex = state.dropIndex
+    )
+    ui.markChanged()
+  }
+  ktvClearDrag(state)
+  state = state.copy(suppressClick = false)
+}
+
+/// Updates the armed or running drag from the pointer, then releases it on pointer up.
+internal fun ktvTrackDrag(
+  ui: &mut Ui,
+  strip: &KtvStrip,
+  items: &Buf<FluentKeyedTabItem>,
+  state: &mut KtvState,
+  outcome: &mut KtvOutcome
+) {
+  if (state.dragKey.len > 0u64) {
+    val dragIndex = ktvFindIndexByKey(items, state.dragKey)
+    if (dragIndex < 0i32) {
+      ktvClearDrag(state)
+    } else {
+      state = state.copy(dragFromIndex = dragIndex)
+      val canTear = strip.canTearOut && items[dragIndex.truncU32().toU64()].canTearOut
+      val pastTear = ktvPastTearThreshold(ui, strip)
+      if (strip.canReorder) {
+        ktvTrackReorder(ui, strip.layout, dragIndex, canTear, pastTear, state)
+      } else if (canTear) {
+        ktvTrackTearOnly(ui, dragIndex, pastTear, state)
+      }
+      if (ktvPrimaryUp(ui)) {
+        ktvReleaseDrag(ui, strip, dragIndex, state, outcome)
+      }
+    }
+  }
+  if (state.suppressClick && (ktvPrimaryUp(ui) || ui.input.pointerCancel)) {
+    state = state.copy(suppressClick = false)
+  }
+}

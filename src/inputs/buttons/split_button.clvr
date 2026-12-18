@@ -1,0 +1,86 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// WinUI 3 `SplitButton`: primary / drop-down pair.
+
+impl Ui {
+  /// Fluent 2 SplitButton: dual hit-target primary action + divider + dropdown chevron.
+  fun fluentSplitButton(
+    &mut this,
+    id: String,
+    label: String,
+    isOpen: &mut Bool,
+    kind: FluentButtonKind? = null,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    loading: Bool = false,
+    onPrimaryClick: once() -> Unit
+  ): Bool {
+    val properties = FlBtnProps(kind, enabled, width, minWidth, height, compact, testId, loading)
+    val theme = readFluentTheme()
+    val effectiveKind = properties.kind ?: FluentButtonKind.Standard
+    val metrics = flBtnMeasureSplit(this, label, properties, theme)
+    val interactive = flBtnInteractive(properties)
+    var primaryClicked = false
+
+    row(Style(id = id.share(), gap = 0.0f32, align = Align.Center)) {
+      val primaryBounds = allocRect(metrics.primaryWidth, metrics.height)
+      val dividerBounds = allocRect(metrics.dividerWidth, metrics.height)
+      val dropdownBounds = allocRect(metrics.dropdownWidth, metrics.height)
+
+      val primaryClick =
+        headlessClickable("primary", primaryBounds, !interactive, A11yRole.Button, label.share())
+      val primaryTarget = flBtnClickTarget(this, primaryClick, primaryBounds)
+      val primaryBackground = flBtnPaintSplitPrimary(
+        this,
+        primaryTarget,
+        label,
+        effectiveKind,
+        properties,
+        theme,
+        10u64
+      )
+      primaryClicked = primaryClick.clicked
+
+      val divider = flBtnReserveSplitDivider(this, dividerBounds, effectiveKind, properties.enabled)
+      val dropdown = flBtnPrepareSplitDropDown(
+        this,
+        dropdownBounds,
+        isOpen,
+        interactive,
+        effectiveKind,
+        properties,
+        theme
+      )
+      val dividerUnderBackground = flBtnSplitDividerUnderBg(
+        theme.colors,
+        effectiveKind,
+        properties.enabled,
+        primaryBackground,
+        dropdown.visual.background
+      )
+      flBtnPaintSplitDivider(
+        this,
+        divider,
+        effectiveKind,
+        properties.enabled,
+        dividerUnderBackground,
+        theme.colors
+      )
+      flBtnFinishSplitDropDown(this, dropdown, isOpen, effectiveKind, theme.colors)
+    }
+
+    if (primaryClicked) {
+      onPrimaryClick()
+    }
+    primaryClicked
+  }
+}

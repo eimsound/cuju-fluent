@@ -1,0 +1,302 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// TableView column widths: resizing by the header edges, horizontal scrolling and placement.
+
+/// Left edge and width of every column at the current scroll position.
+internal data ColTableColumns(val xPositions: Buf<F32>, val widths: Buf<F32>)
+
+/// Scrolling body of a table whose columns have these `widths`.
+internal data ColTableBody(val rows: ColRows, val widths: Buf<F32>, val contentWidth: F32)
+
+private const COL_TABLE_MIN_COLUMN_W: F32 = 48.0f32
+
+private const COL_TABLE_INSET: F32 = 8.0f32
+
+private const COL_TABLE_BAR_STRIP: F32 = 14.0f32
+
+private const COL_TABLE_HANDLE_W: F32 = 8.0f32
+
+private const COL_TABLE_KEY_SCROLL: F32 = 48.0f32
+
+/// Space around a cell's text.
+internal const COL_TABLE_CELL_PAD: F32 = 10.0f32
+
+private fun colTableHandleId(ui: &Ui, id: &String, columnIndex: U32): U64 =
+  ui.childId(colIndexedId(id, ".size.", columnIndex))
+
+// A width the user chose stays with its column's id; zero stands for the declared width.
+private fun colTableWidthSlot(nodeId: U64, column: &TableColumn): U64 =
+  widgetIdMixTag(widgetIdMixU64(nodeId, FL_SALT_TABLE_COL_WIDTH), column.id)
+
+private fun colTableWidth(ui: &mut Ui, nodeId: U64, column: &TableColumn): F32 {
+  val chosen = ui.rememberF32ById(colTableWidthSlot(nodeId, column), 0.0f32)
+  val width = if (chosen > 0.0f32) { chosen } else { column.widthPixels }
+  colFiniteClamp(width, 120.0f32, COL_TABLE_MIN_COLUMN_W, COL_MAX_DIM)
+}
+
+private fun colTableResizeCursor(ui: &mut Ui, nodeId: U64, wanted: Bool) {
+  val slot = widgetIdMixU64(nodeId, FL_SALT_TABLE_COL_USER)
+  val shown = ui.rememberBoolById(slot, false)
+  if (wanted) {
+    ui.emitPlatformCmd(PlatformCmd.SetCursor(CursorShape.ResizeEw))
+  } else if (shown) {
+    ui.emitPlatformCmd(PlatformCmd.SetCursor(CursorShape.Default))
+  }
+  ui.saveBoolById(slot, wanted)
+}
+
+/// Drags the header edge under the pointer. Runs before the header so that its cells do not see
+/// the press. Returns the column whose edge is dragged or under the pointer, or `INDEX_NONE`.
+internal fun colTableStepResize(
+  ui: &mut Ui,
+  id: &String,
+  nodeId: U64,
+  columns: &Buf<TableColumn>
+): U32 {
+  val dragSlot = widgetIdMixU64(nodeId, FL_SALT_TABLE_COL_DRAG)
+  val startXSlot = widgetIdMixU64(nodeId, FL_SALT_TABLE_COL_START_X)
+  val startWidthSlot = widgetIdMixU64(nodeId, FL_SALT_TABLE_COL_START_W)
+  val count = columns.len.truncU32()
+  var hovered = INDEX_NONE
+  for (columnIndex in 0u32 until count) {
+    if (ui.isHovered(colTableHandleId(ui, id, columnIndex))) { hovered = columnIndex }
+  }
+  val primary = ui.input.pointerButton == PointerButton.Primary
+  val pressed = ui.input.pointerDown && primary && !ui.pointerConsumed()
+  val saved = ui.rememberI32ById(dragSlot, -1i32)
+  var dragged = if (saved < 0i32) { INDEX_NONE } else { saved.truncU32() }
+  if (pressed && hovered < count) {
+    dragged = hovered
+    ui.saveF32ById(startXSlot, ui.input.pointerX)
+    val width = colTableWidth(ui, nodeId, columns[hovered.toU64()])
+    ui.saveF32ById(startWidthSlot, width)
+    ui.markPointerConsumed()
+  }
+  if (dragged < count) {
+    val startX = ui.rememberF32ById(startXSlot, 0.0f32)
+    val startWidth = ui.rememberF32ById(startWidthSlot, COL_TABLE_MIN_COLUMN_W)
+    val moved = ui.pointerX() - startX
+    val delta = if (ui.isRtl()) { -moved } else { moved }
+    val width = colFiniteClamp(startWidth + delta, startWidth, COL_TABLE_MIN_COLUMN_W, COL_MAX_DIM)
+    ui.saveF32ById(colTableWidthSlot(nodeId, columns[dragged.toU64()]), width)
+    ui.markChanged()
+    val released = ui.input.pointerUp && primary
+    if (ui.input.pointerMoved || released) { ui.markPointerConsumed() }
+    if (
+      released || ui.input.pointerCancel || !ui.windowFocused() ||
+        (ui.pointerButtons() & 1u32) == 0u32
+    ) {
+      dragged = INDEX_NONE
+    }
+  }
+  ui.saveI32ById(dragSlot, if (dragged < count) { dragged.truncI32() } else { -1i32 })
+  val grip = if (dragged < count) { dragged } else { hovered }
+  colTableResizeCursor(ui, nodeId, grip < count)
+  grip
+}
+
+/// Measures the columns and places the rows below the header. Columns wider than the table leave
+/// a strip for the horizontal scroll bar under the rows.
+internal fun colTableBody(
+  ui: &mut Ui,
+  nodeId: U64,
+  columns: &Buf<TableColumn>,
+  bodyBounds: Rect,
+  rowHeight: F32,
+  fontSize: F32,
+  count: U32,
+  scrollSlot: U64,
+  scrollXSlot: U64
+): ColTableBody {
+  var widths = Buf<F32>.withCapacity(columns.len)
+  var columnsWidth = 0.0f32
+  for (columnIndex in 0u64 until columns.len) {
+    val width = colTableWidth(ui, nodeId, columns[columnIndex])
+    widths.push(width)
+    columnsWidth = columnsWidth + width
+  }
+  val fits = columnsWidth + COL_TABLE_INSET * 2.0f32 <= bodyBounds.width
+  val strip = if (fits) { 0.0f32 } else { COL_TABLE_BAR_STRIP }
+  val view =
+    Rect(bodyBounds.x, bodyBounds.y, bodyBounds.width, f32Max(1.0f32, bodyBounds.height - strip))
+  val rows = colReadRows(ui, view, view.height, rowHeight, fontSize, count, scrollSlot)
+  // The last column scrolls clear of the vertical scroll bar.
+  val endInset =
+    if (!fits && rows.maxScroll > 0.0f32) { COL_TABLE_BAR_STRIP } else { COL_TABLE_INSET }
+  val contentWidth = colFiniteClamp(
+    columnsWidth + COL_TABLE_INSET + endInset,
+    bodyBounds.width,
+    0.0f32,
+    COL_MAX_SCROLL
+  )
+  val maxScrollX = if (fits) { 0.0f32 } else { f32Max(0.0f32, contentWidth - bodyBounds.width) }
+  val savedX = colReadScroll(ui, scrollXSlot)
+  val scrolled = rows.copy(
+    maxScrollX = maxScrollX,
+    scrollX = colFiniteClamp(savedX, 0.0f32, 0.0f32, maxScrollX)
+  )
+  ColTableBody(scrolled, widths, contentWidth)
+}
+
+/// Left and Right scroll sideways while the table has the focus; a header reached with Tab
+/// scrolls into view.
+internal fun colTableSidewaysKeys(
+  ui: &mut Ui,
+  id: &String,
+  body: &ColTableBody,
+  rows: &mut ColRows,
+  inTable: Bool
+) {
+  if (!ui.input.keyDown) { return }
+  val keyCode = ui.input.keyDownCode
+  var next = rows.scrollX
+  if (keyCode == KEY_TAB && !hasCommandModifier(ui.input.keyDownModifiers)) {
+    var start = COL_TABLE_INSET
+    for (columnIndex in 0u64 until body.widths.len) {
+      val width = body.widths[columnIndex]
+      if (ui.isFocused(ui.childId(colIndexedId(id, ".hdr.", columnIndex.truncU32())))) {
+        next = f32Min(
+          f32Max(next, start + width + COL_TABLE_INSET - rows.viewBounds.width),
+          start - COL_TABLE_INSET
+        )
+      }
+      start = start + width
+    }
+    rows = rows.copy(scrollX = colFiniteClamp(next, 0.0f32, 0.0f32, rows.maxScrollX))
+    return
+  }
+  if (!inTable || ui.keyConsumed() || colTableHeldMods(ui.input.keyDownModifiers) != 0u32) { return }
+  if (keyCode != KEY_ARROW_LEFT && keyCode != KEY_ARROW_RIGHT) { return }
+  val forward = (keyCode == KEY_ARROW_RIGHT) != ui.isRtl()
+  next = next + (if (forward) { COL_TABLE_KEY_SCROLL } else { -COL_TABLE_KEY_SCROLL })
+  next = colFiniteClamp(next, 0.0f32, 0.0f32, rows.maxScrollX)
+  if (next != rows.scrollX) {
+    rows = rows.copy(scrollX = next)
+    ui.markKeyConsumed()
+  }
+}
+
+/// Horizontal scroll bar input. Runs before the rows, like `colStepScrollBar`.
+internal fun colTableStepSideBar(
+  ui: &mut Ui,
+  id: &String,
+  bodyBounds: Rect,
+  contentWidth: F32,
+  rows: &mut ColRows,
+  theme: &FluentTheme
+): InteractiveScrollBarStep {
+  val step = ui.interactiveScrollBarStep(
+    "${id}.hbar",
+    bodyBounds,
+    rows.scrollX,
+    bodyBounds.width,
+    if (rows.maxScrollX > 0.0f32) { contentWidth } else { 0.0f32 },
+    ScrollBarAxis.Horizontal,
+    colScrollbarStyle(theme)
+  )
+  rows = rows.copy(
+    scrollX = colFiniteClamp(step.nextOffset, rows.scrollX, 0.0f32, rows.maxScrollX)
+  )
+  step
+}
+
+/// Places the columns from the start edge, scrolled by `rows.scrollX`.
+internal fun colTableLayoutColumns(
+  widths: &Buf<F32>,
+  rows: ColRows,
+  rtl: Bool
+): ColTableColumns {
+  val view = rows.viewBounds
+  var xPositions = Buf<F32>.withCapacity(widths.len)
+  var offset = COL_TABLE_INSET - rows.scrollX
+  for (columnIndex in 0u64 until widths.len) {
+    val width = widths[columnIndex]
+    xPositions.push(if (rtl) { view.x + view.width - offset - width } else { view.x + offset })
+    offset = offset + width
+  }
+  ColTableColumns(xPositions, widths.share())
+}
+
+/// Grips on the end edge of every header cell. Runs after the cells so that the grips are on top.
+internal fun colTableResizeHandles(
+  ui: &mut Ui,
+  id: &String,
+  layout: &ColTableColumns,
+  barBounds: Rect,
+  grip: U32,
+  colors: &FluentColors
+) {
+  for (columnIndex in 0u32 until layout.xPositions.len.truncU32()) {
+    val x = layout.xPositions[columnIndex.toU64()]
+    val edge = if (ui.isRtl()) { x } else { x + layout.widths[columnIndex.toU64()] }
+    val handle = Rect(
+      edge - COL_TABLE_HANDLE_W * 0.5f32,
+      barBounds.y,
+      COL_TABLE_HANDLE_W,
+      barBounds.height
+    )
+    val line = fluentSnapRect(
+      ui,
+      Rect(
+        edge - 0.5f32,
+        barBounds.y + barBounds.height * 0.25f32,
+        1.0f32,
+        barBounds.height * 0.5f32
+      )
+    )
+    val handleId = colTableHandleId(ui, id, columnIndex)
+    val color = if (columnIndex == grip) {
+      colors.accentFillDefault
+    } else {
+      colors.dividerStrokeDefault
+    }
+    { val _ = ui.paintQuad(line, color, 0u32, 0.0f32, 0.0f32) }
+    {
+      val _ = ui.pushArenaNode(
+        handleId,
+        NodeKind.Custom,
+        NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE,
+        handleId,
+        0u64,
+        colVisiblePart(handle, barBounds),
+        NODE_NONE
+      )
+    }
+  }
+}
+
+/// Text of one cell. Numbers end at the end edge of their column, other text begins at its start.
+internal fun colTablePaintText(
+  ui: &mut Ui,
+  bounds: Rect,
+  text: &String,
+  fontSize: F32,
+  color: U32,
+  bold: Bool,
+  numeric: Bool
+) {
+  val maxWidth = f32Max(1.0f32, bounds.width - COL_TABLE_CELL_PAD * 2.0f32)
+  val y = bounds.y + (bounds.height - fontSize) * 0.5f32
+  val maxHeight = f32Max(1.0f32, bounds.y + bounds.height - y)
+  val x = bounds.x + COL_TABLE_CELL_PAD
+  if (ui.isRtl() == numeric) {
+    ui.paintTextClipped(x, y, maxWidth, maxHeight, text, fontSize, color, bold)
+    return
+  }
+  // Glyphs can be wider than measured: the padding keeps the last one from being cut.
+  val shown = ui.truncateText(text, fontSize, maxWidth, bold = bold)
+  val shownWidth = ui.measureText(shown, fontSize, bold = bold).width
+  ui.paintTextClipped(
+    f32Max(x, x + maxWidth - shownWidth),
+    y,
+    shownWidth + COL_TABLE_CELL_PAD,
+    maxHeight,
+    shown,
+    fontSize,
+    color,
+    bold
+  )
+}

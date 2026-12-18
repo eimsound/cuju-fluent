@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: display-modes and button-visibility card titles, descriptions, and labels are
+// adapted from `PagerControlPage` in `samples/Gallery/Gallery/Pages/Navigation/PagerControlPage.cs`
+// of Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// PagerControl page.
+// Mirrors Fuju `PagerControlPage.cs`.
+
+private fun navPagerModes(): Buf<String> {
+  var modes = Buf<String>()
+  modes.push("Auto")
+  modes.push("ButtonPanel")
+  modes.push("ComboBox")
+  modes.push("NumberBox")
+  modes
+}
+
+private fun navPagerDisplayMode(code: U32): FluentPagerControlDisplayMode =
+  if (code == 1u32) {
+    FluentPagerControlDisplayMode.ButtonPanel
+  } else if (code == 2u32) {
+    FluentPagerControlDisplayMode.ComboBox
+  } else if (code == 3u32) {
+    FluentPagerControlDisplayMode.NumberBox
+  } else {
+    FluentPagerControlDisplayMode.Auto
+  }
+
+private fun navPipSlideTitle(index: U32): String =
+  if (index == 0u32) {
+    "Fluent Design 2 Surfaces"
+  } else if (index == 1u32) {
+    "Curved Split-Stroke Bevels"
+  } else if (index == 2u32) {
+    "7-Shade Accent Palette"
+  } else if (index == 3u32) {
+    "Adaptive Typography Ramp"
+  } else if (index == 4u32) {
+    "WinUI 3 Elevation Shadows"
+  } else if (index == 5u32) {
+    "Vector SVG Iconography"
+  } else if (index == 6u32) {
+    "RTL Layout Mirroring"
+  } else {
+    "Dual-Backend Rendering Parity"
+  }
+
+private fun navPipSlideDescLine1(index: U32): String =
+  if (index == 0u32) {
+    "Layered Mica base, secondary, and card"
+  } else if (index == 1u32) {
+    "Light-catching control bevels taper cleanly"
+  } else if (index == 2u32) {
+    "One accent seed derives Light3..Dark3 shades"
+  } else if (index == 3u32) {
+    "Caption (12 px) through Display (68 px) steps"
+  } else if (index == 4u32) {
+    "Card, Tooltip, Flyout, and Dialog depths use"
+  } else if (index == 5u32) {
+    "All 30 system icons render as crisp vectors"
+  } else if (index == 6u32) {
+    "Scoped direction flipping mirrors nav rails,"
+  } else {
+    "Incremental fast-path stepping matches full"
+  }
+
+private fun navPipSlideDescLine2(index: U32): String =
+  if (index == 0u32) {
+    "surfaces create hierarchy without clutter."
+  } else if (index == 1u32) {
+    "around 4 px corners with quarter-ellipse SDFs."
+  } else if (index == 2u32) {
+    "with readable foreground contrast."
+  } else if (index == 3u32) {
+    "with standard and compact line heights."
+  } else if (index == 4u32) {
+    "WinUI shadow recipes; off in High Contrast."
+  } else if (index == 5u32) {
+    "on both GPU and PaintSink backends."
+  } else if (index == 6u32) {
+    "sliders, tabs, breadcrumbs, and chevrons."
+  } else {
+    "naive rebuilds byte-for-byte every frame."
+  }
+
+internal fun renderPagerControlPage(ui: &mut Ui, state: &mut GalleryState) {
+  val innerWidth = navInnerWidth(ui)
+  pagerControlModesCard(ui, state, innerWidth)
+  pagerControlButtonsCard(ui, state)
+  // Cuju-only: PipsPager.
+  pagerControlPipsCard(ui, state, innerWidth)
+}
+
+private fun pagerControlModesCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val modeLabels = navPagerModes()
+
+  val codePagerModes =
+    "column(Style(id = \"pg.modes.demo\", gap = 8.0f32)) {\n  val width = availableWidth()\n  var modeLabels = Buf<String>()\n  modeLabels.push(\"Auto\")\n  modeLabels.push(\"ButtonPanel\")\n  modeLabels.push(\"ComboBox\")\n  modeLabels.push(\"NumberBox\")\n  var mode = rememberI32(\"pg.mode.v\", 0i32).truncU32()\n  var totalPages = rememberI32(\"pg.total\", 8i32).truncU32()\n  var pageIndex = rememberI32(\"pg.idx\", 0i32).truncU32()\n  wrap(Style(id = \"pg.bar\", gap = 12.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    fluentSegmented(\"pg.mode\", modeLabels, mode, width = f32Min(width, 440.0f32))\n    {\n      val _ = fluentButton(\"pg.p8\", \"8 pages\") {\n        totalPages = 8u32\n        if (pageIndex > 7u32) { pageIndex = 7u32 }\n      }\n    }\n    { val _ = fluentButton(\"pg.p25\", \"25 pages\") { totalPages = 25u32 } }\n  }\n  val displayMode = if (mode == 1u32) {\n    FluentPagerControlDisplayMode.ButtonPanel\n  } else if (mode == 2u32) {\n    FluentPagerControlDisplayMode.ComboBox\n  } else if (mode == 3u32) {\n    FluentPagerControlDisplayMode.NumberBox\n  } else {\n    FluentPagerControlDisplayMode.Auto\n  }\n  pageIndex = fluentPagerControl(\"pg.main\", totalPages, pageIndex, displayMode = Some(displayMode))\n  fluentTextBlock(\"pg.label\", \"Page \${pageIndex +% 1u32} of \${totalPages}\", FluentTypeRamp.Body)\n  saveI32(\"pg.mode.v\", mode.truncI32())\n  saveI32(\"pg.total\", totalPages.truncI32())\n  saveI32(\"pg.idx\", pageIndex.truncI32())\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "pager-control-modes",
+    "Display modes",
+    "Auto switches from a ComboBox up to 10 pages to a NumberBox beyond 10 pages, or pick ButtonPanel explicitly.",
+    codePagerModes,
+    state.showExampleCodeByDefault
+  ) {
+    val totalSlot = navSlot(this, "pg.total")
+    val storedTotal = rememberI32ById(totalSlot, 8i32)
+    var totalPages = if (storedTotal == 25i32) { 25u32 } else { 8u32 }
+    var mode = if (state.pagerMode < 4u32) { state.pagerMode } else { 0u32 }
+    var pageIndex = state.pagerIndex
+    wrap(Style(
+      id = "pg.bar",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )) {
+      fluentSegmented(
+        "pg.mode",
+        modeLabels,
+        mode,
+        width = f32Min(innerWidth, 440.0f32),
+        testId = "pager-mode-seg"
+      )
+      {
+        val _ = fluentButton("pg.p8", "8 pages", testId = "pager-8-pages") {
+          totalPages = 8u32
+          if (pageIndex > 7u32) {
+            pageIndex = 7u32
+          }
+        }
+      }
+      {
+        val _ = fluentButton("pg.p25", "25 pages", testId = "pager-25-pages") {
+          totalPages = 25u32
+        }
+      }
+    }
+    if (pageIndex >= totalPages) {
+      pageIndex = totalPages -% 1u32
+    }
+    val nextPage = fluentPagerControl(
+      "pg.main",
+      totalPages,
+      pageIndex,
+      displayMode = Some(navPagerDisplayMode(mode)),
+      testId = "pager-control-main"
+    )
+    saveI32ById(totalSlot, totalPages.truncI32())
+    if (nextPage != state.pagerIndex || mode != state.pagerMode) {
+      state = state.copy(pagerIndex = nextPage, pagerMode = mode)
+    }
+    fluentTextBlock(
+      "pg.label",
+      "Page ${state.pagerIndex +% 1u32} of ${totalPages}",
+      FluentTypeRamp.Body
+    )
+  }
+}
+
+private fun pagerControlButtonsCard(ui: &mut Ui, state: &GalleryState) {
+  val code =
+    "column(Style(id = \"pg.btn.demo\", gap = 8.0f32)) {\n  var hideOnEdge = rememberBool(\"pg.btn.hide.v\", true)\n  var pageIndex = rememberI32(\"pg.btn.page\", 0i32).truncU32()\n  val _ = fluentCheckBox(\"pg.btn.hide\", \"Hide buttons on edge\", hideOnEdge)\n  val visibility = if (hideOnEdge) {\n    FluentPagerControlButtonVisibility.HiddenOnEdge\n  } else {\n    FluentPagerControlButtonVisibility.Visible\n  }\n  pageIndex = fluentPagerControl(\n    \"pg.btn\", 10u32, pageIndex,\n    displayMode = Some(FluentPagerControlDisplayMode.ButtonPanel),\n    firstButtonVisibility = Some(visibility),\n    previousButtonVisibility = Some(visibility),\n    nextButtonVisibility = Some(visibility),\n    lastButtonVisibility = Some(visibility)\n  )\n  saveBool(\"pg.btn.hide.v\", hideOnEdge)\n  saveI32(\"pg.btn.page\", pageIndex.truncI32())\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "pager-control-buttons",
+    "First, previous, next, and last visibility",
+    "Hide edge buttons when they cannot advance, or hide First/Last permanently.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val hideSlot = navSlot(this, "pg.btn.hide")
+    val pageSlot = navSlot(this, "pg.btn.page")
+    var hideOnEdge = rememberBoolById(hideSlot, true)
+    val stored = rememberI32ById(pageSlot, 0i32)
+    val pageIndex = if (stored >= 0i32 && stored < 10i32) { stored.truncU32() } else { 0u32 }
+    val _ = fluentCheckBox(
+      "pg.btn.hide",
+      "Hide buttons on edge",
+      hideOnEdge,
+      testId = "pager-hide-on-edge"
+    )
+    val visibility = if (hideOnEdge) {
+      FluentPagerControlButtonVisibility.HiddenOnEdge
+    } else {
+      FluentPagerControlButtonVisibility.Visible
+    }
+    val nextPage = fluentPagerControl(
+      "pg.btn",
+      10u32,
+      pageIndex,
+      displayMode = Some(FluentPagerControlDisplayMode.ButtonPanel),
+      firstButtonVisibility = Some(visibility),
+      previousButtonVisibility = Some(visibility),
+      nextButtonVisibility = Some(visibility),
+      lastButtonVisibility = Some(visibility),
+      testId = "pager-control-buttons"
+    )
+    saveBoolById(hideSlot, hideOnEdge)
+    saveI32ById(pageSlot, nextPage.truncI32())
+  }
+}
+
+private fun pagerControlPipsCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val codePipsPager =
+    "column(Style(id = \"pg.pips.demo\", gap = 10.0f32)) {\n  val width = availableWidth()\n  var pipsIndex = rememberI32(\"pg.pips.idx\", 0i32).truncU32()\n  val previewWidth = f32Min(width, f32Max(140.0f32, width - 48.0f32))\n  val bodyWidth = f32Max(100.0f32, previewWidth - 32.0f32)\n  wrap(Style(id = \"pg.pips.layout\", gap = 16.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    fluentCard(\"pg.pips.slide\", secondary = true, radius = FLUENT_RADIUS_CARD, padding = 16.0f32, gap = 8.0f32, width = previewWidth) {\n      fluentTextBlock(\"pg.pips.slide.t\", \"Slide \${pipsIndex +% 1u32} of 8\", FluentTypeRamp.BodyStrong, width = bodyWidth, wrap = true)\n      fluentTextBlock(\"pg.pips.slide.d\", \"Live slide preview synchronized with both horizontal and vertical pip indicators.\", FluentTypeRamp.Body, true, width = bodyWidth, wrap = true)\n    }\n    pipsIndex = fluentPipsPager(\n      \"pg.pips.v\", 8u32, pipsIndex,\n      maxVisiblePips = 5u32,\n      orientation = Some(FluentOrientation.Vertical),\n      previousButtonVisibility = Some(FluentPipsPagerButtonVisibility.Visible),\n      nextButtonVisibility = Some(FluentPipsPagerButtonVisibility.Visible)\n    )\n  }\n  wrap(Style(id = \"pg.pips.row\", gap = 12.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    pipsIndex = fluentPipsPager(\n      \"pg.pips.h\", 8u32, pipsIndex,\n      maxVisiblePips = 5u32,\n      orientation = Some(FluentOrientation.Horizontal),\n      previousButtonVisibility = Some(FluentPipsPagerButtonVisibility.Visible),\n      nextButtonVisibility = Some(FluentPipsPagerButtonVisibility.Visible)\n    )\n    fluentTextBlock(\"pg.pips.lbl\", \"Slide \${pipsIndex +% 1u32} of 8\", FluentTypeRamp.Body)\n  }\n  saveI32(\"pg.pips.idx\", pipsIndex.truncI32())\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "pager-pips",
+    "PipsPager",
+    "Compact sliding-window pip indicators (horizontal and vertical) with previous/next buttons and live slide preview.",
+    codePipsPager,
+    state.showExampleCodeByDefault
+  ) {
+    val safePips = if (state.pipsIndex >= 8u32) { 7u32 } else { state.pipsIndex }
+    val previewWidth = f32Min(innerWidth, f32Max(140.0f32, innerWidth - 48.0f32))
+    val slideBodyWidth = f32Max(100.0f32, previewWidth - 32.0f32)
+
+    wrap(Style(
+      id = "pg.pips.layout",
+      gap = 16.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )) {
+      fluentCard(
+        "pg.pips.slide",
+        secondary = true,
+        radius = FLUENT_RADIUS_CARD,
+        padding = 16.0f32,
+        gap = 8.0f32,
+        width = previewWidth
+      ) {
+        wrap(
+          Style(
+            id = "pg.pips.slide.hdr",
+            gap = 8.0f32,
+            rowGap = 4.0f32,
+            width = slideBodyWidth,
+            align = Align.Center,
+            justify = Justify.SpaceBetween
+          )
+        ) {
+          fluentTextBlock(
+            "pg.pips.slide.t",
+            navPipSlideTitle(safePips),
+            FluentTypeRamp.BodyStrong,
+            width = f32Max(80.0f32, slideBodyWidth - 60.0f32),
+            wrap = true
+          )
+          galleryStatusPill(this, "${safePips +% 1u32} / 8")
+        }
+        fluentTextBlock(
+          "pg.pips.slide.d",
+          "${navPipSlideDescLine1(safePips)} ${navPipSlideDescLine2(safePips)}",
+          FluentTypeRamp.Body,
+          true,
+          width = slideBodyWidth,
+          wrap = true
+        )
+      }
+
+      val nextVertical = fluentPipsPager(
+        "pg.pips.v",
+        8u32,
+        safePips,
+        maxVisiblePips = 5u32,
+        orientation = Some(FluentOrientation.Vertical),
+        previousButtonVisibility = Some(FluentPipsPagerButtonVisibility.Visible),
+        nextButtonVisibility = Some(FluentPipsPagerButtonVisibility.Visible),
+        testId = "pips-pager-vertical"
+      )
+      if (nextVertical != state.pipsIndex) {
+        state = state.copy(pipsIndex = nextVertical)
+      }
+    }
+
+    wrap(Style(
+      id = "pg.pips.h.row",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )) {
+      val nextHorizontal = fluentPipsPager(
+        "pg.pips.h",
+        8u32,
+        state.pipsIndex,
+        maxVisiblePips = 5u32,
+        orientation = Some(FluentOrientation.Horizontal),
+        previousButtonVisibility = Some(FluentPipsPagerButtonVisibility.Visible),
+        nextButtonVisibility = Some(FluentPipsPagerButtonVisibility.Visible),
+        testId = "pips-pager-horizontal"
+      )
+      if (nextHorizontal != state.pipsIndex) {
+        state = state.copy(pipsIndex = nextHorizontal)
+      }
+      galleryStatusPill(this, "Slide ${state.pipsIndex +% 1u32} of 8")
+    }
+  }
+}

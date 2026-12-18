@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: release-checklist sample dataset, reorder card title, and labels are adapted from
+// `ListViewPage` (`ReorderableQueue`) in
+// `samples/Gallery/Gallery/Pages/Collections/ListViewPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+
+// ListView page: a queue to reorder by dragging or with Alt+Up and Alt+Down. Its order lives in a remembered
+// slot (4 bytes).
+
+private const LV_QUEUE_COUNT: U32 = 4u32
+
+private fun lvQueueTitle(index: U8): String =
+  if (index == 0u8) {
+    "Prepare release notes"
+  } else if (index == 1u8) {
+    "Verify documentation snippets"
+  } else if (index == 2u8) {
+    "Run native smoke tests"
+  } else {
+    "Publish packages"
+  }
+
+private fun lvQueueOwner(index: U8): String =
+  if (index == 0u8) {
+    "Pinned top"
+  } else if (index == 1u8) {
+    "Docs"
+  } else if (index == 2u8) {
+    "CI"
+  } else {
+    "Release"
+  }
+
+/// The first task is pinned: it cannot be moved, and no task can take its place.
+private fun lvQueuePinned(index: U8): Bool = index == 0u8
+
+private fun lvQueueDefault(): Bytes {
+  var bytes = Bytes()
+  for (i in 0u32 until LV_QUEUE_COUNT) {
+    bytes.push(i.truncU8())
+  }
+  bytes
+}
+
+private fun lvQueueAt(order: &Bytes, position: U32): U8 = order.get(position.toU64()) ?: 0u8
+
+private fun lvQueueCanDrop(order: &Bytes, position: U32): Bool =
+  position < LV_QUEUE_COUNT && !lvQueuePinned(lvQueueAt(order, position))
+
+/// Moves the task at `source` to position `destination`.
+private fun lvQueueMove(order: &Bytes, source: U32, destination: U32): Bytes {
+  var next = lvQueueDefault()
+  for (i in 0u32 until LV_QUEUE_COUNT) {
+    val target = reorderComputeNewIndex(i, source, destination, LV_QUEUE_COUNT)
+    next[target.toU64()] = lvQueueAt(order, i)
+  }
+  next
+}
+
+private const LV_QUEUE_ROW_H: F32 = 44.0f32
+
+internal fun listViewReorderCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  val codeReorder =
+    "column(Style(id = \"lv.q.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var titles = Buf<String>()\n  titles.push(\"Prepare release notes\")\n  titles.push(\"Verify documentation snippets\")\n  titles.push(\"Run native smoke tests\")\n  titles.push(\"Publish packages\")\n  var initialOrder = Bytes()\n  for (i in 0u32 until 4u32) { initialOrder.push(i.truncU8()) }\n  var order = rememberBytes(\"lv.q.order\", initialOrder)\n  var drag = rememberI32(\"lv.q.drag\", -1i32)\n  var active = rememberI32(\"lv.q.active\", 0i32).truncU32()\n  val rectangle = allocRect(width, 44.0f32 * 4.0f32)\n  val over = if (rectContains(rectangle, this.st.pointerX, this.st.pointerY)) {\n    clampF32((this.st.pointerY - rectangle.y) / 44.0f32, 0.0f32, 3.0f32).truncU32()\n  } else { 4u32 }\n  val canDrop = over > 0u32 && over < 4u32\n  if (drag >= 0i32 && (this.input.pointerUp || this.input.pointerCancel)) {\n    if (canDrop && !this.input.pointerCancel) {\n      var next = Bytes()\n      for (_ in 0u32 until 4u32) { next.push(0u8) }\n      for (i in 0u32 until 4u32) {\n        val destination = reorderComputeNewIndex(i, drag.truncU32(), over, 4u32)\n        next[destination.toU64()] = order.get(i.toU64()) ?: 0u8\n      }\n      order = next\n      saveBytes(\"lv.q.order\", order)\n    }\n    drag = -1i32\n  }\n  val keyCode = this.input.keyDownCode\n  if (drag < 0i32 && this.input.keyDown && !this.st.keyConsumed && (keyCode == KEY_ARROW_UP || keyCode == KEY_ARROW_DOWN)) {\n    val currentTask = order.get(active.toU64()) ?: 0u8\n    val held = this.input.keyDownModifiers & (MOD_ALT | MOD_CONTROL | MOD_META | MOD_SHIFT)\n    if (isFocused(childId(\"lv.q.\${currentTask}\")) && (held == 0u32 || held == MOD_ALT)) {\n      markKeyConsumed()\n      val step = if (keyCode == KEY_ARROW_DOWN) { 1i32 } else { -1i32 }\n      val nextPosition = rovingTabIndexStep(active, 4u32, step, false)\n      if (held == 0u32) {\n        active = nextPosition\n        requestFocus(childId(\"lv.q.\${order.get(nextPosition.toU64()) ?: 0u8}\"))\n      } else if (currentTask != 0u8 && nextPosition > 0u32) {\n        var next = Bytes()\n        for (_ in 0u32 until 4u32) { next.push(0u8) }\n        for (i in 0u32 until 4u32) {\n          val destination = reorderComputeNewIndex(i, active, nextPosition, 4u32)\n          next[destination.toU64()] = order.get(i.toU64()) ?: 0u8\n        }\n        order = next\n        active = nextPosition\n        saveBytes(\"lv.q.order\", order)\n      }\n    }\n  }\n  for (position in 0u32 until 4u32) {\n    val task = order.get(position.toU64()) ?: 0u8\n    val rowRectangle = Rect(rectangle.x, rectangle.y + position.toF32() * 44.0f32, width, 44.0f32)\n    val rowResult = headlessClickable(\"lv.q.\${task}\", rowRectangle, false, A11yRole.ListItem, titles[task.toU64()].share(), position == active)\n    val fill = if (drag == position.truncI32()) { colors.subtleFillTertiary } else if (rowResult.hovered) { colors.subtleFillSecondary } else { 0u32 }\n    if (fill != 0u32) {\n      val _ = paintQuad(Rect(rowRectangle.x + 4.0f32, rowRectangle.y + 2.0f32, width - 8.0f32, 40.0f32), fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)\n    }\n    paintTextClipped(rowRectangle.x + 12.0f32, rowRectangle.y + 14.0f32, f32Max(40.0f32, width - 24.0f32), 20.0f32, titles[task.toU64()], 14.0f32, colors.textPrimary)\n    if (isFocusVisible(rowResult.nodeId)) { fluentPaintFocusRing(this, colors, rowRectangle, FLUENT_RADIUS_CONTROL) }\n    if (isFocused(rowResult.nodeId)) { active = position }\n    if (rowResult.pressed && drag < 0i32 && task != 0u8) { drag = position.truncI32() }\n  }\n  if (drag >= 0i32 && canDrop && over != drag.truncU32()) {\n    val lineY = rectangle.y + (if (over > drag.truncU32()) { over +% 1u32 } else { over }).toF32() * 44.0f32 - 1.0f32\n    val _ = paintQuad(Rect(rectangle.x, lineY, width, 2.0f32), colors.accentFillDefault, 0u32, 0.0f32, 1.0f32)\n  }\n  saveI32(\"lv.q.drag\", drag)\n  saveI32(\"lv.q.active\", active.truncI32())\n  val firstTitle = titles[(order.get(0u64) ?: 0u8).toU64()].share()\n  val secondTitle = titles[(order.get(1u64) ?: 1u8).toU64()].share()\n  val thirdTitle = titles[(order.get(2u64) ?: 2u8).toU64()].share()\n  val fourthTitle = titles[(order.get(3u64) ?: 3u8).toU64()].share()\n  fluentTextBlock(\"lv.q.status\", \"Order: \${firstTitle} -> \${secondTitle} -> \${thirdTitle} -> \${fourthTitle}\",\n    FluentTypeRamp.Caption, width = width, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "list-view-reorder",
+    "Reordering",
+    "Drag a task, or press Alt+Up or Alt+Down on it, to move it. The first task is pinned.",
+    codeReorder,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    var order = rememberBytes("lv.q.order", lvQueueDefault())
+    if (order.len != LV_QUEUE_COUNT.toU64()) {
+      order = lvQueueDefault()
+    }
+    val rectangle = allocRect(innerWidth, LV_QUEUE_ROW_H * LV_QUEUE_COUNT.toF32())
+    var drag = rememberI32("lv.q.drag", -1i32)
+    val pointerX = pointerX()
+    val pointerY = pointerY()
+    var over = LV_QUEUE_COUNT
+    if (rectContains(rectangle, pointerX, pointerY)) {
+      for (position in 0u32 until LV_QUEUE_COUNT) {
+        if (pointerY >= rectangle.y + position.toF32() * LV_QUEUE_ROW_H) { over = position }
+      }
+    }
+    val canDrop = lvQueueCanDrop(order, over)
+    if (this.input.pointerUp || this.input.pointerCancel) {
+      if (drag >= 0i32 && canDrop && !this.input.pointerCancel) {
+        order = lvQueueMove(order, drag.truncU32(), over)
+        saveBytes("lv.q.order", order)
+        markChanged()
+      }
+      drag = -1i32
+    }
+
+    var active = listViewQueueActive(this, order)
+    if (drag < 0i32) { listViewQueueKeys(this, order, active) }
+    for (position in 0u32 until LV_QUEUE_COUNT) {
+      val rowRectangle =
+        Rect(
+          rectangle.x,
+          rectangle.y + position.toF32() * LV_QUEUE_ROW_H,
+          innerWidth,
+          LV_QUEUE_ROW_H
+        )
+      val task = lvQueueAt(order, position)
+      val dragged = drag == position.truncI32()
+      if (listViewQueueRow(this, rowRectangle, task, dragged, position == active) && drag < 0i32) {
+        drag = position.truncI32()
+      }
+    }
+    if (drag >= 0i32 && canDrop && over != drag.truncU32()) {
+      val below = over > drag.truncU32()
+      val lineY =
+        rectangle.y + (if (below) { over +% 1u32 } else { over }).toF32() * LV_QUEUE_ROW_H - 1.0f32
+      val accent = readFluentTheme().colors.accentFillDefault
+      val _ = paintQuad(
+        Rect(rectangle.x, lineY, innerWidth, 2.0f32),
+        accent,
+        0u32,
+        0.0f32,
+        1.0f32
+      )
+    }
+    saveI32("lv.q.drag", drag)
+
+    val firstTitle = lvQueueTitle(lvQueueAt(order, 0u32))
+    val secondTitle = lvQueueTitle(lvQueueAt(order, 1u32))
+    val thirdTitle = lvQueueTitle(lvQueueAt(order, 2u32))
+    val fourthTitle = lvQueueTitle(lvQueueAt(order, 3u32))
+    fluentTextBlock(
+      "lv.q.summary",
+      "Order: ${firstTitle} -> ${secondTitle} -> ${thirdTitle} -> ${fourthTitle}",
+      FluentTypeRamp.Caption,
+      false,
+      width = innerWidth,
+      testId = "list-view-order",
+      wrap = true
+    )
+  }
+}
+
+/// Position of the focused task, which is the Tab stop of the list, or of the task last focused.
+private fun listViewQueueActive(ui: &mut Ui, order: &Bytes): U32 {
+  val saved = ui.rememberI32("lv.q.active", 0i32)
+  var task = saved
+  for (position in 0u32 until LV_QUEUE_COUNT) {
+    val taskAtPosition = lvQueueAt(order, position)
+    if (ui.isFocused(ui.childId(lvQueueRowId(taskAtPosition)))) { task = taskAtPosition.toI32() }
+  }
+  if (task != saved) { ui.saveI32("lv.q.active", task) }
+  var activePosition = 0u32
+  for (position in 0u32 until LV_QUEUE_COUNT) {
+    if (lvQueueAt(order, position).toI32() == task) { activePosition = position }
+  }
+  activePosition
+}
+
+/// Up and Down move the focus from task to task, with Alt they move the task.
+private fun listViewQueueKeys(ui: &mut Ui, order: &mut Buf<U8>, active: &mut U32) {
+  val keyCode = ui.input.keyDownCode
+  if (
+    !ui.input.keyDown || ui.keyConsumed() ||
+      (keyCode != KEY_ARROW_UP && keyCode != KEY_ARROW_DOWN)
+  ) {
+    return
+  }
+  val task = lvQueueAt(order, active)
+  if (!ui.isFocused(ui.childId(lvQueueRowId(task)))) { return }
+  val held = ui.input.keyDownModifiers & (MOD_ALT | MOD_CONTROL | MOD_META | MOD_SHIFT)
+  if (held != 0u32 && held != MOD_ALT) { return }
+  ui.markKeyConsumed()
+  val next =
+    rovingTabIndexStep(
+      active,
+      LV_QUEUE_COUNT,
+      if (keyCode == KEY_ARROW_DOWN) { 1i32 } else { -1i32 },
+      false
+    )
+  if (held == 0u32) {
+    ui.requestFocus(ui.childId(lvQueueRowId(lvQueueAt(order, next))))
+    active = next
+  } else if (!lvQueuePinned(task) && lvQueueCanDrop(order, next)) {
+    order = lvQueueMove(order, active, next)
+    ui.saveBytes("lv.q.order", order)
+    ui.markChanged()
+    active = next
+  }
+}
+
+private fun lvQueueRowId(task: U8): String = "lv.q.row.${task}"
+
+/// One task: its title, and its owner at the end. Returns whether a drag may start from it.
+private fun listViewQueueRow(
+  ui: &mut Ui,
+  rectangle: Rect,
+  task: U8,
+  dragged: Bool,
+  tabStop: Bool
+): Bool {
+  val colors = ui.readFluentTheme().colors
+  val title = lvQueueTitle(task)
+  val owner = lvQueueOwner(task)
+  val pinned = lvQueuePinned(task)
+  val clickResult =
+    ui.headlessClickable(
+      lvQueueRowId(task),
+      rectangle,
+      false,
+      A11yRole.ListItem,
+      "${title}, ${owner}",
+      tabStop
+    )
+  val fill = if (dragged) {
+    colors.subtleFillTertiary
+  } else if (clickResult.hovered) {
+    colors.subtleFillSecondary
+  } else {
+    0u32
+  }
+  if (fill != 0u32) {
+    val inset = Rect(
+      rectangle.x + 4.0f32,
+      rectangle.y + 2.0f32,
+      rectangle.width - 8.0f32,
+      rectangle.height - 4.0f32
+    )
+    val _ = ui.paintQuad(inset, fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  val ownerWidth = ui.measureText(owner, 12.0f32).width
+  val maxTitleWidth = f32Max(1.0f32, rectangle.width - ownerWidth - 44.0f32)
+  val titleWidth = f32Min(maxTitleWidth, ui.measureText(title, 14.0f32).width)
+  val startX = rectangle.x + 16.0f32
+  val endX = rectangle.x + rectangle.width - 16.0f32
+  val rtl = ui.isRtl()
+  ui.paintTextClipped(
+    if (rtl) { endX - titleWidth } else { startX },
+    rectangle.y + 15.0f32,
+    maxTitleWidth,
+    20.0f32,
+    title,
+    14.0f32,
+    colors.textPrimary
+  )
+  ui.paintTextClipped(
+    if (rtl) { startX } else { endX - ownerWidth },
+    rectangle.y + 16.0f32,
+    ownerWidth + 2.0f32,
+    20.0f32,
+    owner,
+    12.0f32,
+    colors.textPrimary
+  )
+  if (ui.isFocusVisible(clickResult.nodeId)) {
+    fluentPaintFocusRing(ui, colors, rectangle, FLUENT_RADIUS_CONTROL)
+  }
+  clickResult.pressed && !pinned
+}

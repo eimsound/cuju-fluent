@@ -1,0 +1,79 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// InfoBar smoke: one row or wrapped below, and the action button.
+
+private fun ibSmokeLong(): String =
+  "The connection was lost while the file was being saved. Check the network, then try again; nothing you typed is gone."
+
+private data IbSmoke(val open: Bool, val retried: U32)
+
+private fun ibSmokePage(ui: &mut Ui, state: &mut IbSmoke, rtl: Bool) {
+  ui.withDirection(rtl) {
+    column(Style(id = "ibs", width = 600.0f32, gap = 8.0f32)) {
+      var open = state.open
+      var presses = state.retried
+      fluentInfoBar("short", "Saved", open, "All files are stored")
+      fluentInfoBar("long", "Not saved", open, ibSmokeLong(), FluentSeverity.Error)
+      fluentInfoBar(
+        "narrow",
+        "Not saved",
+        open,
+        ibSmokeLong(),
+        FluentSeverity.Error,
+        width = 260.0f32
+      )
+      fluentInfoBarWithAction("act", "Update ready", open, "Restart", "Takes a minute") {
+        presses = presses +% 1u32
+      }
+      state = IbSmoke(open, presses)
+    }
+  }
+}
+
+/// Whether the lines of a bold title fit, at the width they are painted with.
+private fun ibSmokeTitleFits(ui: &Ui): Bool {
+  for (i in 0u32 until 30u32) {
+    val maxWidth = 100.0f32 + i.toF32() * 7.0f32
+    val title = fbWrap(ui, ibSmokeLong(), maxWidth, FluentTypeRamp.BodyStrong, false)
+    if (!title.bold || fbLinesWidth(ui, title) > maxWidth) { return false }
+  }
+  true
+}
+
+internal fun infoBarSmoke(): I32 {
+  var runtime = uiRuntimeNew(700u32, 560u32, 1.0f32, ThemeMode.Light)
+  var state = IbSmoke(true, 0u32)
+  var root = 0u64
+  var titleFits = false
+  for (step in 0u32 until 2u32) {
+    val _ = fbSmokeFrame(runtime, Bytes(), RenderMode.GpuScene) {
+      root = childId("ibs")
+      titleFits = ibSmokeTitleFits(this)
+      ibSmokePage(this, state, step == 1u32)
+    }
+    if (!titleFits) { return 68i32 }
+    val short = fbNodeRect(runtime, widgetIdMixTag(root, "short")) ?: return 60i32
+    val long = fbNodeRect(runtime, widgetIdMixTag(root, "long")) ?: return 61i32
+    val narrow = fbNodeRect(runtime, widgetIdMixTag(root, "narrow")) ?: return 62i32
+    if ((short.height - 48.0f32).abs() > 1.0f32) { return 63i32 }
+    if (long.height <= short.height || narrow.height <= long.height) { return 64i32 }
+  }
+
+  val press = fbClickCenter(runtime, widgetIdMixTag(root, "act.action")) ?: return 65i32
+  var events = Bytes()
+  fbEncodeClick(events, press)
+  val _ = fbSmokeFrame(runtime, events, RenderMode.GpuScene) {
+    ibSmokePage(this, state, true)
+  }
+  if (state.retried != 1u32 || !state.open) { return 66i32 }
+
+  var paintSinkRuntime = uiRuntimeNew(700u32, 560u32, 1.0f32, ThemeMode.Light)
+  val paint = fbSmokeFrame(paintSinkRuntime, Bytes(), RenderMode.PaintSink) {
+    ibSmokePage(this, state, false)
+  }
+  if (!fluentPaintSinkBalanced(paint)) { return 67i32 }
+  1i32
+}

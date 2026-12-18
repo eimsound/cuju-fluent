@@ -1,0 +1,16 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+
+// Page width and rounding shared by the desktop and async pages.
+
+internal fun daSafeRoundToI32(value: F32, low: F32, high: F32): I32 {
+  if (!f32IsFinite(value)) { return 0i32 }
+  val rounded = f32Round(value)
+  if (!f32IsFinite(rounded)) { return 0i32 }
+  clampF32(rounded, low, high).truncI32()
+}
+
+internal fun daInnerWidth(ui: &Ui): F32 = f32Max(200.0f32, galleryContentWidth(ui) - 32.0f32)

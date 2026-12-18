@@ -1,0 +1,94 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+// Key codes, key/modifier names and the bounded key log.
+
+private const A11Y_KEY_LOG_MAX: U64 = 6u64
+
+internal const KEY_K: U32 = 75u32
+
+internal const KEY_B: U32 = 66u32
+
+internal const KEY_F5: U32 = 116u32
+
+internal const KEY_1: U32 = 49u32
+
+internal fun a11yDescribeKeyCode(code: U32): String =
+  if (code == 0u32) {
+    "None"
+  } else if (code == KEY_BACKSPACE) {
+    "Backspace"
+  } else if (code == KEY_TAB) {
+    "Tab"
+  } else if (code == KEY_ENTER) {
+    "Enter"
+  } else if (code == KEY_ESCAPE) {
+    "Esc"
+  } else if (code == KEY_SPACE) {
+    "Space"
+  } else if (code == KEY_PAGE_UP) {
+    "Page Up"
+  } else if (code == KEY_PAGE_DOWN) {
+    "Page Down"
+  } else if (code == KEY_END) {
+    "End"
+  } else if (code == KEY_HOME) {
+    "Home"
+  } else if (code == KEY_ARROW_LEFT) {
+    "Left"
+  } else if (code == KEY_ARROW_UP) {
+    "Up"
+  } else if (code == KEY_ARROW_RIGHT) {
+    "Right"
+  } else if (code == KEY_ARROW_DOWN) {
+    "Down"
+  } else if (code == KEY_DELETE) {
+    "Delete"
+  } else if (code >= 112u32 && code <= 123u32) {
+    val functionNumber = code -% 111u32
+    "F${functionNumber}"
+  } else if (code >= 65u32 && code <= 90u32) {
+    var raw = Bytes.withCapacity(1u64)
+    raw.push(code.truncU8())
+    String.fromUtf8(raw) ?: "Key(${code})"
+  } else if (code >= 48u32 && code <= 57u32) {
+    var raw = Bytes.withCapacity(1u64)
+    raw.push(code.truncU8())
+    String.fromUtf8(raw) ?: "Key(${code})"
+  } else {
+    "Key(${code})"
+  }
+
+internal fun a11yFormatMods(modifiers: U32): String {
+  var output = ""
+  if ((modifiers & MOD_CONTROL) != 0u32) { output = "${output}Ctrl+" }
+  if ((modifiers & MOD_SHIFT) != 0u32) { output = "${output}Shift+" }
+  if ((modifiers & MOD_ALT) != 0u32) { output = "${output}Alt+" }
+  if ((modifiers & MOD_META) != 0u32) { output = "${output}Meta+" }
+  if (output.len == 0u64) { "None" } else { output }
+}
+
+internal fun a11yFormatKeyWithMods(code: U32, modifiers: U32): String {
+  val keyName = a11yDescribeKeyCode(code)
+  var prefix = ""
+  if ((modifiers & MOD_CONTROL) != 0u32) { prefix = "${prefix}Ctrl+" }
+  if ((modifiers & MOD_ALT) != 0u32) { prefix = "${prefix}Alt+" }
+  if ((modifiers & MOD_META) != 0u32) { prefix = "${prefix}Win+" }
+  if ((modifiers & MOD_SHIFT) != 0u32) { prefix = "${prefix}Shift+" }
+  "${prefix}${keyName}"
+}
+
+internal fun a11yPushKeyLog(log: &Buf<String>, entry: String): Buf<String> {
+  var output = Buf<String>.withCapacity(A11Y_KEY_LOG_MAX)
+  output.push(entry)
+  val keep = if (log.len < A11Y_KEY_LOG_MAX -% 1u64) { log.len } else { A11Y_KEY_LOG_MAX -% 1u64 }
+  for (i in 0u64 until keep) {
+    val item = log.get(i)
+    if (item != null) {
+      output.push(item)
+    }
+  }
+  output
+}

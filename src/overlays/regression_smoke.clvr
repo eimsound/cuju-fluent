@@ -1,0 +1,1199 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Overlays smoke: anchoring, reopen, roving, layout-override and enter-animation regressions.
+
+private fun ovHasQuadAt(
+  runtime: &UiRuntime,
+  expectedX: F32,
+  expectedY: F32,
+  minWidth: F32
+): Bool {
+  for (i in 0u64 until runtime.prevScene.quads.len) {
+    val quad = runtime.prevScene.quads[i]
+    val quadX = bitsToF32(quad.boundsX)
+    val quadY = bitsToF32(quad.boundsY)
+    val quadWidth = bitsToF32(quad.boundsWidth)
+    if (
+      (quadX - expectedX).abs() <= 1.5f32 &&
+        (quadY - expectedY).abs() <= 1.5f32 &&
+        quadWidth >= minWidth
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun ovIsClosePopupCmd(command: &PlatformCmd): Bool = when (command) {
+  is PlatformCmd.ClosePopup -> true
+  else -> false
+}
+
+private fun ovHasClosePopupCmd(bytes: &Bytes): Bool {
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePlatformCmd(bytes, offset) ?: return false
+    if (ovIsClosePopupCmd(decoded.command)) { return true }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  false
+}
+
+private fun ovPaintOpDelta(operation: &PaintOp): I32 = when (operation) {
+  is PaintOp.BeginNode -> 1i32
+  is PaintOp.EndNode -> -1i32
+  is PaintOp.PushClip -> 2i32
+  is PaintOp.PopClip -> -2i32
+  else -> 0i32
+}
+
+internal fun ovCheckPaintSinkBalanced(bytes: &Bytes): Bool {
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var sawClip = false
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val delta = ovPaintOpDelta(decoded.operation)
+    if (delta == 1i32) {
+      nodeDepth = nodeDepth +% 1i32
+    } else if (delta == -1i32) {
+      nodeDepth = nodeDepth -% 1i32
+      if (nodeDepth < 0i32) { return false }
+    } else if (delta == 2i32) {
+      clipDepth = clipDepth +% 1i32
+      sawClip = true
+    } else if (delta == -2i32) {
+      clipDepth = clipDepth -% 1i32
+      if (clipDepth < 0i32) { return false }
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  sawClip && nodeDepth == 0i32 && clipDepth == 0i32
+}
+
+// MUST_FIX-3 regression: non-finite (+Inf / -Inf / NaN) anchorBounds never traps
+internal fun ovCheckNonFiniteAnchors(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  val menuItems = ovMakeSampleMenu()
+  val commands = ovMakeSampleCommands()
+
+  var nonFiniteRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val quietNotANumber = bitsToF32(0x7fc0_0000u32)
+  val infiniteAnchor = Rect(f32PosInf(), -f32PosInf(), f32PosInf(), quietNotANumber)
+  val notANumberAnchor = Rect(quietNotANumber, quietNotANumber, quietNotANumber, quietNotANumber)
+  var nonFiniteFlyoutOpen = true
+  var nonFiniteMenuFlyoutOpen = true
+  var nonFiniteMenuFlyoutClicked = -1i32
+  var nonFiniteCommandBarFlyoutOpen = true
+  var nonFiniteCommandBarFlyoutClicked = -1i32
+  var nonFiniteTeachingTipOpen = true
+  var nonFiniteTeachingTipAction = false
+  val _ = uiStepFast(
+    nonFiniteRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    fluentFlyout("inf.fly", infiniteAnchor, nonFiniteFlyoutOpen) {
+      label("inf.lbl", "Safe")
+    }
+    fluentMenuFlyout(
+      "inf.mf",
+      notANumberAnchor,
+      menuItems,
+      nonFiniteMenuFlyoutOpen,
+      nonFiniteMenuFlyoutClicked
+    )
+    fluentCommandBarFlyout(
+      "inf.cbf",
+      infiniteAnchor,
+      commands,
+      nonFiniteCommandBarFlyoutOpen,
+      nonFiniteCommandBarFlyoutClicked
+    )
+    fluentTeachingTip(
+      "inf.tt",
+      "Safe Tip",
+      notANumberAnchor,
+      nonFiniteTeachingTipOpen,
+      nonFiniteTeachingTipAction,
+      subtitle = "No trap",
+      actionLabel = "Ok"
+    )
+    var nonFiniteContextMenuOpen = true
+    var nonFiniteContextMenuIndex = -1i32
+    fluentContextMenu(
+      "inf.ctx",
+      f32PosInf(),
+      quietNotANumber,
+      menuItems,
+      nonFiniteContextMenuOpen,
+      nonFiniteContextMenuIndex
+    )
+  }
+
+  1i32
+}
+
+// MUST_FIX-4 regression: close/re-open resets active index even if prior active index would land on sep/disabled
+internal fun ovCheckReopenResetsActiveItem(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  val anchor = Rect(40.0f32, 40.0f32, 100.0f32, 32.0f32)
+  var downEvents = Bytes()
+  encodeInputEvent(downEvents, InputEvent.KeyDown(KEY_ARROW_DOWN, 0u32, 0u32))
+  var enterEvents = Bytes()
+  encodeInputEvent(enterEvents, InputEvent.KeyDown(KEY_ENTER, 0u32, 0u32))
+  var escapeEvents = Bytes()
+  encodeInputEvent(escapeEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  var titles = Buf<String>()
+  titles.push("File")
+  titles.push("Edit")
+
+  var reopenRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var firstReopenMenu = ovMakeSampleMenu()
+  var secondReopenMenu = Buf<FluentMenuItem>()
+  secondReopenMenu.push(fluentMenuSeparator("s0"))
+  secondReopenMenu.push(fluentMenuItem("d1", "Disabled 1", "", null, false, false))
+  secondReopenMenu.push(fluentMenuItem("e2", "First Enabled", "", null, true, false))
+  secondReopenMenu.push(fluentMenuItem("e3", "Second Enabled", "", null, true, false))
+  secondReopenMenu.push(fluentMenuSeparator("s4"))
+  var reopenOpen = true
+  var reopenClicked = -1i32
+  // Open menu A, move down twice to index 4, close via Escape
+  {
+    val _ = uiStepFast(
+      reopenRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuFlyout("ro.mf", anchor, firstReopenMenu, reopenOpen, reopenClicked)
+    }
+  }
+  {
+    val _ = uiStepFast(
+      reopenRuntime,
+      downEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuFlyout("ro.mf", anchor, firstReopenMenu, reopenOpen, reopenClicked)
+    }
+  }
+  {
+    val _ = uiStepFast(
+      reopenRuntime,
+      downEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuFlyout("ro.mf", anchor, firstReopenMenu, reopenOpen, reopenClicked)
+    }
+  }
+  {
+    val _ = uiStepFast(
+      reopenRuntime,
+      escapeEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuFlyout("ro.mf", anchor, firstReopenMenu, reopenOpen, reopenClicked)
+    }
+  }
+  if (reopenOpen) { return 70i32 }
+  // Re-open with menu B (where index 4 is a separator, index 0 is separator, index 1 is disabled, index 2 is first enabled!)
+  reopenOpen = true
+  {
+    val _ = uiStepFast(
+      reopenRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuFlyout("ro.mf", anchor, secondReopenMenu, reopenOpen, reopenClicked)
+    }
+  }
+  {
+    val _ = uiStepFast(
+      reopenRuntime,
+      enterEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuFlyout("ro.mf", anchor, secondReopenMenu, reopenOpen, reopenClicked)
+    }
+  }
+  if (reopenOpen || reopenClicked != 2i32) { return 71i32 }
+
+  // MenuBar menu switch resets active item to newly opened menu's first enabled item
+  var menuBarSwitchRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var switchMenus = Buf<Buf<FluentMenuItem>>()
+  switchMenus.push(ovMakeSampleMenu())
+  switchMenus.push(secondReopenMenu)
+  var switchOpenMenu = 0i32
+  var switchClickedMenu = -1i32
+  var switchClickedItem = -1i32
+  {
+    val _ = uiStepFast(
+      menuBarSwitchRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuBar(
+        "mbsw",
+        titles,
+        switchMenus,
+        switchOpenMenu,
+        switchClickedMenu,
+        switchClickedItem
+      )
+    }
+  }
+  {
+    val _ = uiStepFast(
+      menuBarSwitchRuntime,
+      downEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuBar(
+        "mbsw",
+        titles,
+        switchMenus,
+        switchOpenMenu,
+        switchClickedMenu,
+        switchClickedItem
+      )
+    }
+  }
+  // Switch to menu 1 via Right arrow, then press Enter -> must activate menu 1's first enabled item (index 2)!
+  var rightEvents = Bytes()
+  encodeInputEvent(rightEvents, InputEvent.KeyDown(KEY_ARROW_RIGHT, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      menuBarSwitchRuntime,
+      rightEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuBar(
+        "mbsw",
+        titles,
+        switchMenus,
+        switchOpenMenu,
+        switchClickedMenu,
+        switchClickedItem
+      )
+    }
+  }
+  if (switchOpenMenu != 1i32) { return 72i32 }
+  {
+    val _ = uiStepFast(
+      menuBarSwitchRuntime,
+      enterEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuBar(
+        "mbsw",
+        titles,
+        switchMenus,
+        switchOpenMenu,
+        switchClickedMenu,
+        switchClickedItem
+      )
+    }
+  }
+  if (switchClickedMenu != 1i32 || switchClickedItem != 2i32 || switchOpenMenu != -1i32) {
+    return 73i32
+  }
+
+  1i32
+}
+
+// MUST_FIX-5 regression: aligned/justified container popup anchoring & click hit-testing
+// 9a. Direct child of Justify.Center: column(height=400, justify=Justify.Center) { fluentMenuBar }
+/// Id of `tag` inside the scope `parent` of the current container.
+private fun ovNestedId(ui: &Ui, parent: String, tag: String): U64 {
+  var ids = ui.idStack.share()
+  val _ = idStackPushTag(ids, parent)
+  idStackPushTag(ids, tag)
+}
+
+private fun ovSampleTitles(): Buf<String> {
+  var titles = Buf<String>()
+  titles.push("File")
+  titles.push("Edit")
+  titles
+}
+
+private fun ovSampleMenus(): Buf<Buf<FluentMenuItem>> {
+  var menus = Buf<Buf<FluentMenuItem>>()
+  menus.push(ovMakeSampleMenu())
+  menus.push(ovMakeSampleMenu())
+  menus
+}
+
+/// Menu bar moved by `Justify.Center`.
+private fun ovCheckMenuBarJustified(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  val titles = ovSampleTitles()
+  val menus = ovSampleMenus()
+
+  var justifiedRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var justifiedOpen = -1i32
+  var justifiedClickedMenu = -1i32
+  var justifiedClickedItem = -1i32
+  var justifiedTrigger0Id = 0u64
+  var justifiedItem0Id = 0u64
+  {
+    val _ = uiStepFast(
+      justifiedRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "jc", width = 760.0f32, height = 400.0f32, justify = Justify.Center)) {
+        justifiedTrigger0Id = childId("mbJc.trigger.0")
+        justifiedItem0Id = ovNestedId(this, "mbJc.popup", "item.0")
+        fluentMenuBar(
+          "mbJc",
+          titles,
+          menus,
+          justifiedOpen,
+          justifiedClickedMenu,
+          justifiedClickedItem
+        )
+      }
+    }
+  }
+  val justifiedTrigger0Bounds = ovNodeRect(justifiedRuntime, justifiedTrigger0Id) ?: return 80i32
+  if (justifiedTrigger0Bounds.y < 150.0f32) { return 81i32 }
+  var justifiedTrigger0Events = Bytes()
+  ovEncodeClick(
+    justifiedTrigger0Events,
+    Point(
+      justifiedTrigger0Bounds.x + justifiedTrigger0Bounds.width * 0.5f32,
+      justifiedTrigger0Bounds.y + justifiedTrigger0Bounds.height * 0.5f32
+    )
+  )
+  {
+    val _ = uiStepFast(
+      justifiedRuntime,
+      justifiedTrigger0Events,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "jc", width = 760.0f32, height = 400.0f32, justify = Justify.Center)) {
+        fluentMenuBar(
+          "mbJc",
+          titles,
+          menus,
+          justifiedOpen,
+          justifiedClickedMenu,
+          justifiedClickedItem
+        )
+      }
+    }
+  }
+  if (justifiedOpen != 0i32) { return 82i32 }
+  // Assert rendered popup quad AND item.0 align right beneath shifted trigger!
+  if (
+    !ovHasQuadAt(
+      justifiedRuntime,
+      justifiedTrigger0Bounds.x,
+      justifiedTrigger0Bounds.y + justifiedTrigger0Bounds.height,
+      150.0f32
+    )
+  ) {
+    return 83i32
+  }
+  val justifiedItem0Point = ovClickCenter(justifiedRuntime, justifiedItem0Id) ?: return 84i32
+  if (justifiedItem0Point.y < justifiedTrigger0Bounds.y + justifiedTrigger0Bounds.height) {
+    return 85i32
+  }
+  var justifiedItem0Events = Bytes()
+  ovEncodeClick(justifiedItem0Events, justifiedItem0Point)
+  {
+    val _ = uiStepFast(
+      justifiedRuntime,
+      justifiedItem0Events,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "jc", width = 760.0f32, height = 400.0f32, justify = Justify.Center)) {
+        fluentMenuBar(
+          "mbJc",
+          titles,
+          menus,
+          justifiedOpen,
+          justifiedClickedMenu,
+          justifiedClickedItem
+        )
+      }
+    }
+  }
+  if (justifiedClickedMenu != 0i32 || justifiedClickedItem != 0i32 || justifiedOpen != -1i32) {
+    return 86i32
+  }
+
+  1i32
+}
+
+/// Menu bar in a column centered by `Align.Center`.
+private fun ovCheckMenuBarAligned(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  val titles = ovSampleTitles()
+  val menus = ovSampleMenus()
+
+  var alignedRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var alignedOpen = -1i32
+  var alignedClickedMenu = -1i32
+  var alignedClickedItem = -1i32
+  var alignedTrigger0Id = 0u64
+  var alignedItem0Id = 0u64
+  {
+    val _ = uiStepFast(
+      alignedRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "ac.out", width = 760.0f32, align = Align.Center)) {
+        column(Style(id = "ac.in", width = 300.0f32)) {
+          alignedTrigger0Id = childId("mbAc.trigger.0")
+          alignedItem0Id = ovNestedId(this, "mbAc.popup", "item.0")
+          fluentMenuBar("mbAc", titles, menus, alignedOpen, alignedClickedMenu, alignedClickedItem)
+        }
+      }
+    }
+  }
+  val alignedTrigger0Bounds = ovNodeRect(alignedRuntime, alignedTrigger0Id) ?: return 87i32
+  if (alignedTrigger0Bounds.x < 200.0f32) { return 88i32 }
+  var alignedTrigger0Events = Bytes()
+  ovEncodeClick(
+    alignedTrigger0Events,
+    Point(
+      alignedTrigger0Bounds.x + alignedTrigger0Bounds.width * 0.5f32,
+      alignedTrigger0Bounds.y + alignedTrigger0Bounds.height * 0.5f32
+    )
+  )
+  {
+    val _ = uiStepFast(
+      alignedRuntime,
+      alignedTrigger0Events,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "ac.out", width = 760.0f32, align = Align.Center)) {
+        column(Style(id = "ac.in", width = 300.0f32)) {
+          fluentMenuBar("mbAc", titles, menus, alignedOpen, alignedClickedMenu, alignedClickedItem)
+        }
+      }
+    }
+  }
+  if (alignedOpen != 0i32) { return 89i32 }
+  // Assert rendered popup quad aligns right beneath shifted trigger (NOT double-shifted!)
+  if (
+    !ovHasQuadAt(
+      alignedRuntime,
+      alignedTrigger0Bounds.x,
+      alignedTrigger0Bounds.y + alignedTrigger0Bounds.height,
+      150.0f32
+    )
+  ) {
+    return 90i32
+  }
+  val alignedItem0Point = ovClickCenter(alignedRuntime, alignedItem0Id) ?: return 91i32
+  if (
+    alignedItem0Point.x < alignedTrigger0Bounds.x ||
+      alignedItem0Point.x > alignedTrigger0Bounds.x + 260.0f32
+  ) {
+    return 92i32
+  }
+  var alignedItem0Events = Bytes()
+  ovEncodeClick(alignedItem0Events, alignedItem0Point)
+  {
+    val _ = uiStepFast(
+      alignedRuntime,
+      alignedItem0Events,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "ac.out", width = 760.0f32, align = Align.Center)) {
+        column(Style(id = "ac.in", width = 300.0f32)) {
+          fluentMenuBar("mbAc", titles, menus, alignedOpen, alignedClickedMenu, alignedClickedItem)
+        }
+      }
+    }
+  }
+  if (alignedClickedMenu != 0i32 || alignedClickedItem != 0i32 || alignedOpen != -1i32) {
+    return 93i32
+  }
+
+  1i32
+}
+
+/// Command bar overflow in a column centered by `Align.Center`.
+private fun ovCheckCommandBarAligned(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  val commands = ovMakeSampleCommands()
+
+  var commandBarAlignedRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var commandBarAlignedClicked = -1i32
+  var commandBarAlignedMoreId = 0u64
+  var commandBarAlignedItem0Id = 0u64
+  {
+    val _ = uiStepFast(
+      commandBarAlignedRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "cbac.out", width = 760.0f32, align = Align.Center)) {
+        column(Style(id = "cbac.in", width = 300.0f32)) {
+          commandBarAlignedMoreId = childId("cbAc.more")
+          commandBarAlignedItem0Id = ovNestedId(this, "cbAc.overflow", "item.0")
+          fluentCommandBar("cbAc", commands, commandBarAlignedClicked, maxPrimary = 2u32)
+        }
+      }
+    }
+  }
+  val commandBarAlignedMoreBounds =
+    ovNodeRect(commandBarAlignedRuntime, commandBarAlignedMoreId) ?: return 94i32
+  if (commandBarAlignedMoreBounds.x < 200.0f32) { return 95i32 }
+  var commandBarAlignedMoreEvents = Bytes()
+  ovEncodeClick(
+    commandBarAlignedMoreEvents,
+    Point(
+      commandBarAlignedMoreBounds.x + commandBarAlignedMoreBounds.width * 0.5f32,
+      commandBarAlignedMoreBounds.y + commandBarAlignedMoreBounds.height * 0.5f32
+    )
+  )
+  {
+    val _ = uiStepFast(
+      commandBarAlignedRuntime,
+      commandBarAlignedMoreEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "cbac.out", width = 760.0f32, align = Align.Center)) {
+        column(Style(id = "cbac.in", width = 300.0f32)) {
+          fluentCommandBar("cbAc", commands, commandBarAlignedClicked, maxPrimary = 2u32)
+        }
+      }
+    }
+  }
+  if (
+    !ovHasQuadAt(
+      commandBarAlignedRuntime,
+      commandBarAlignedMoreBounds.x,
+      commandBarAlignedMoreBounds.y + commandBarAlignedMoreBounds.height,
+      150.0f32
+    )
+  ) {
+    return 96i32
+  }
+  val commandBarAlignedItem0Point =
+    ovClickCenter(commandBarAlignedRuntime, commandBarAlignedItem0Id) ?: return 97i32
+  var commandBarAlignedItem0Events = Bytes()
+  ovEncodeClick(commandBarAlignedItem0Events, commandBarAlignedItem0Point)
+  {
+    val _ = uiStepFast(
+      commandBarAlignedRuntime,
+      commandBarAlignedItem0Events,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "cbac.out", width = 760.0f32, align = Align.Center)) {
+        column(Style(id = "cbac.in", width = 300.0f32)) {
+          fluentCommandBar("cbAc", commands, commandBarAlignedClicked, maxPrimary = 2u32)
+        }
+      }
+    }
+  }
+  if (commandBarAlignedClicked != 2i32) { return 98i32 }
+
+  1i32
+}
+
+internal fun ovCheckNestedPopupAnchoring(): I32 {
+  val justified = ovCheckMenuBarJustified()
+  if (justified != 1i32) { return justified }
+  val aligned = ovCheckMenuBarAligned()
+  if (aligned != 1i32) { return aligned }
+  ovCheckCommandBarAligned()
+}
+
+// NIT-1 & NIT-4 checks:
+// 10a. CommandBar Left/Right roving skips disabled primary item + hasOverflow true->false emits ClosePopup
+internal fun ovCheckRovingAndClipBalance(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var rightEvents = Bytes()
+  encodeInputEvent(rightEvents, InputEvent.KeyDown(KEY_ARROW_RIGHT, 0u32, 0u32))
+
+  var rovingRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var rovingCommands = Buf<FluentCommandItem>()
+  rovingCommands.push(fluentCommandItem("c0", "Zero", fluentIconAdd16Regular(), true, true))
+  rovingCommands.push(fluentCommandItem("c1", "Disabled", fluentIconEdit16Regular(), false, true))
+  rovingCommands.push(fluentCommandItem("c2", "Two", fluentIconCopy16Regular(), true, true))
+  rovingCommands.push(fluentCommandItem("c3", "Overflow", fluentIconDelete16Regular(), true, false))
+  var rovingCommandClicked = -1i32
+  var rovingCommand0Id = 0u64
+  var rovingCommand2Id = 0u64
+  var rovingMoreId = 0u64
+  {
+    val _ = uiStepFast(
+      rovingRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      rovingCommand0Id = childId("cbn.cmd.0")
+      rovingCommand2Id = childId("cbn.cmd.2")
+      rovingMoreId = childId("cbn.more")
+      fluentCommandBar("cbn", rovingCommands, rovingCommandClicked, maxPrimary = 3u32)
+      requestFocus(rovingCommand0Id)
+    }
+  }
+  {
+    val _ = uiStepFast(
+      rovingRuntime,
+      rightEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentCommandBar("cbn", rovingCommands, rovingCommandClicked, maxPrimary = 3u32)
+    }
+  }
+  if (rovingRuntime.focusedId != rovingCommand2Id) { return 99i32 }
+
+  // Open overflow, then flip hasOverflow true -> false by passing only primary items -> emits ClosePopup!
+  val rovingMorePoint = ovClickCenter(rovingRuntime, rovingMoreId) ?: return 100i32
+  var rovingMoreEvents = Bytes()
+  ovEncodeClick(rovingMoreEvents, rovingMorePoint)
+  {
+    val _ = uiStepFast(
+      rovingRuntime,
+      rovingMoreEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentCommandBar("cbn", rovingCommands, rovingCommandClicked, maxPrimary = 3u32)
+    }
+  }
+  var noOverflowCommands = Buf<FluentCommandItem>()
+  noOverflowCommands.push(fluentCommandItem("c0", "Zero", fluentIconAdd16Regular(), true, true))
+  {
+    val _ = uiStepFast(
+      rovingRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentCommandBar("cbn", noOverflowCommands, rovingCommandClicked, maxPrimary = 3u32)
+    }
+  }
+  if (!ovHasClosePopupCmd(fastCommands)) { return 101i32 }
+
+  // 10b. NIT-4: Tall MenuFlyout in PaintSink mode emits balanced PushClip/PopClip and BeginNode/EndNode
+  var paintSinkRuntime = uiRuntimeNew(400u32, 220u32, 1.0f32, ThemeMode.Light)
+  var tallItems = Buf<FluentMenuItem>()
+  for (i in 0u32 until 15u32) {
+    tallItems.push(fluentMenuItem(ovIndexedId("t", ".", i), ovIndexedId("Item ", "#", i)))
+  }
+  var tallOpen = true
+  var tallClicked = -1i32
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuFlyout(
+        "tall",
+        Rect(20.0f32, 20.0f32, 80.0f32, 28.0f32),
+        tallItems,
+        tallOpen,
+        tallClicked
+      )
+    }
+  }
+  if (fastPaint.len == 0u64 || !ovCheckPaintSinkBalanced(fastPaint)) { return 102i32 }
+
+  1i32
+}
+
+// Phase C: explicit width/minWidth/height/compact/testId overrides (>260px Flyout unblocked!)
+// + PaintSink balance + stepFast == stepNaive parity
+private data OvLayoutIds(
+  val menuBar: U64,
+  val commandBar: U64,
+  val flyout: U64,
+  val menu: U64,
+  val teachingTip: U64
+)
+
+private fun ovLayoutIds(ui: &Ui): OvLayoutIds =
+  OvLayoutIds(
+    menuBar = ui.childId("mbL"),
+    commandBar = ui.childId("cbL"),
+    flyout = ui.childId("flyL.surface"),
+    menu = ovNestedId(ui, "mfL", "menu"),
+    teachingTip = ovNestedId(ui, "ttL", "tip")
+  )
+
+/// Every overlay with explicit width, height or density overrides.
+private fun ovLayoutPage(ui: &mut Ui) {
+  val menuItems = ovMakeSampleMenu()
+  val titles = ovSampleTitles()
+  val menus = ovSampleMenus()
+  val commands = ovMakeSampleCommands()
+  var flyoutOpen = true
+  var menuOpen = true
+  var menuClicked = -1i32
+  var teachingTipOpen = true
+  var teachingTipAction = false
+  var dialogOpen = true
+  var dialogResult = FluentDialogResult.None
+  var barOpen = -1i32
+  var barMenu = -1i32
+  var barItem = -1i32
+  var commandClicked = -1i32
+  ui.fluentMenuBar(
+    "mbL",
+    titles,
+    menus,
+    barOpen,
+    barMenu,
+    barItem,
+    width = 480.0f32,
+    compact = true,
+    testId = "tid.ov.mb"
+  )
+  ui.fluentCommandBar(
+    "cbL",
+    commands,
+    commandClicked,
+    maxPrimary = 2u32,
+    width = 460.0f32,
+    height = 36.0f32,
+    testId = "tid.ov.cb"
+  )
+  ui.fluentFlyout(
+    "flyL",
+    Rect(20.0f32, 20.0f32, 80.0f32, 28.0f32),
+    flyoutOpen,
+    width = 360.0f32,
+    height = 190.0f32,
+    testId = "tid.ov.fly"
+  ) {
+    text("Custom wide flyout")
+  }
+  ui.fluentMenuFlyout(
+    "mfL",
+    Rect(20.0f32, 20.0f32, 80.0f32, 28.0f32),
+    menuItems,
+    menuOpen,
+    menuClicked,
+    width = 340.0f32,
+    compact = true,
+    testId = "tid.ov.mf"
+  )
+  ui.fluentTeachingTip(
+    "ttL",
+    "Tip",
+    Rect(20.0f32, 20.0f32, 80.0f32, 28.0f32),
+    teachingTipOpen,
+    teachingTipAction,
+    subtitle = "Sub",
+    actionLabel = "Go",
+    closeLabel = "No",
+    width = 390.0f32,
+    height = 148.0f32,
+    testId = "tid.ov.tt"
+  )
+  ui.fluentContentDialog(
+    "dlgL",
+    "Confirm",
+    dialogOpen,
+    dialogResult,
+    primaryText = "Yes",
+    closeText = "Cancel",
+    width = 520.0f32,
+    height = 260.0f32,
+    testId = "tid.ov.dlg"
+  ) {
+    text("Body")
+  }
+}
+
+/// Same overlays; the bars, menu and tip with width overrides only.
+private fun ovLayoutWidthPage(ui: &mut Ui) {
+  val menuItems = ovMakeSampleMenu()
+  val titles = ovSampleTitles()
+  val menus = ovSampleMenus()
+  val commands = ovMakeSampleCommands()
+  var flyoutOpen = true
+  var menuOpen = true
+  var menuClicked = -1i32
+  var teachingTipOpen = true
+  var teachingTipAction = false
+  var dialogOpen = true
+  var dialogResult = FluentDialogResult.None
+  var barOpen = -1i32
+  var barMenu = -1i32
+  var barItem = -1i32
+  var commandClicked = -1i32
+  ui.fluentMenuBar(
+    "mbL",
+    titles,
+    menus,
+    barOpen,
+    barMenu,
+    barItem,
+    width = 480.0f32,
+    testId = "tid.ov.mb"
+  )
+  ui.fluentCommandBar(
+    "cbL",
+    commands,
+    commandClicked,
+    maxPrimary = 2u32,
+    width = 460.0f32,
+    testId = "tid.ov.cb"
+  )
+  ui.fluentFlyout(
+    "flyL",
+    Rect(20.0f32, 20.0f32, 80.0f32, 28.0f32),
+    flyoutOpen,
+    width = 360.0f32,
+    height = 190.0f32,
+    testId = "tid.ov.fly"
+  ) {
+    text("Custom wide flyout")
+  }
+  ui.fluentMenuFlyout(
+    "mfL",
+    Rect(20.0f32, 20.0f32, 80.0f32, 28.0f32),
+    menuItems,
+    menuOpen,
+    menuClicked,
+    width = 340.0f32,
+    testId = "tid.ov.mf"
+  )
+  ui.fluentTeachingTip(
+    "ttL",
+    "Tip",
+    Rect(20.0f32, 20.0f32, 80.0f32, 28.0f32),
+    teachingTipOpen,
+    teachingTipAction,
+    subtitle = "Sub",
+    actionLabel = "Go",
+    closeLabel = "No",
+    width = 390.0f32,
+    testId = "tid.ov.tt"
+  )
+  ui.fluentContentDialog(
+    "dlgL",
+    "Confirm",
+    dialogOpen,
+    dialogResult,
+    primaryText = "Yes",
+    closeText = "Cancel",
+    width = 520.0f32,
+    height = 260.0f32,
+    testId = "tid.ov.dlg"
+  ) {
+    text("Body")
+  }
+}
+
+private fun ovCheckLayoutSizes(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+
+  var fastLayoutRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveLayoutRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var ids = OvLayoutIds(0u64, 0u64, 0u64, 0u64, 0u64)
+  {
+    val _ = uiStepFast(
+      fastLayoutRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "ov.lay", gap = 6.0f32, width = 760.0f32)) {
+        ids = ovLayoutIds(this)
+        ovLayoutPage(this)
+      }
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveLayoutRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      column(Style(id = "ov.lay", gap = 6.0f32, width = 760.0f32)) {
+        ovLayoutPage(this)
+      }
+    }
+  }
+  if (
+    !arenasLayoutEq(fastLayoutRuntime.prevArena, naiveLayoutRuntime.prevArena) ||
+      !scenesPrimitivesEq(fastLayoutRuntime.prevScene, naiveLayoutRuntime.prevScene)
+  ) {
+    return 103i32
+  }
+  val menuBarBounds = ovNodeRect(fastLayoutRuntime, ids.menuBar) ?: return 104i32
+  val commandBarBounds = ovNodeRect(fastLayoutRuntime, ids.commandBar) ?: return 105i32
+  val flyoutBounds = ovNodeRect(fastLayoutRuntime, ids.flyout) ?: return 106i32
+  val menuFlyoutBounds = ovNodeRect(fastLayoutRuntime, ids.menu) ?: return 107i32
+  val teachingTipBounds = ovNodeRect(fastLayoutRuntime, ids.teachingTip) ?: return 108i32
+  var dialogCardBounds = rectZero()
+  for (i in 0u64 until fastLayoutRuntime.prevA11y.nodes.len) {
+    val a11yNode = fastLayoutRuntime.prevA11y.nodes[i].share()
+    if (a11yNode.role == A11yRole.Dialog && (a11yNode.flags & A11Y_FLAG_MODAL) != 0u32) {
+      dialogCardBounds = rectFromBits(a11yNode.boundsBits)
+    }
+  }
+  if (
+    (menuBarBounds.width - 480.0f32).abs() > 1.0f32 ||
+      (menuBarBounds.height - 34.0f32).abs() > 1.0f32 ||
+      (commandBarBounds.width - 460.0f32).abs() > 1.0f32 ||
+      (commandBarBounds.height - 36.0f32).abs() > 1.0f32 ||
+      (flyoutBounds.width - 360.0f32).abs() > 1.0f32 ||
+      (flyoutBounds.height - 190.0f32).abs() > 1.0f32 ||
+      (menuFlyoutBounds.width - 340.0f32).abs() > 1.0f32 ||
+      (teachingTipBounds.width - 390.0f32).abs() > 1.0f32 ||
+      (teachingTipBounds.height - 148.0f32).abs() > 1.0f32 ||
+      (dialogCardBounds.width - 520.0f32).abs() > 1.0f32 ||
+      (dialogCardBounds.height - 260.0f32).abs() > 1.0f32
+  ) {
+    return 109i32
+  }
+
+  1i32
+}
+
+private fun ovCheckLayoutTestIds(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var layoutPaintSinkRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val _ = uiStepFast(
+    layoutPaintSinkRuntime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    column(Style(id = "ov.lay", gap = 6.0f32, width = 760.0f32)) {
+      ovLayoutWidthPage(this)
+    }
+  }
+  if (
+    !fluentPaintSinkBalanced(fastPaint) || !fluentPaintSinkHasTestId(fastPaint, "tid.ov.mb") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.ov.cb") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.ov.fly") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.ov.mf") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.ov.tt") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.ov.dlg")
+  ) {
+    return 110i32
+  }
+
+  1i32
+}
+
+internal fun ovCheckLayoutOverrides(): I32 {
+  val sizes = ovCheckLayoutSizes()
+  if (sizes != 1i32) { return sizes }
+  ovCheckLayoutTestIds()
+}
+
+// Enter animations for Flyout (167ms) & ContentDialog (250ms) settle cleanly to idle
+internal fun ovCheckEnterAnimations(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+
+  var animationRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var animatedFlyoutOpen = true
+  var animatedDialogOpen = true
+  var animatedDialogResult = FluentDialogResult.None
+  var initialTickEvents = Bytes()
+  encodeInputEvent(initialTickEvents, InputEvent.Tick(1000u64))
+  val initialAnimationFrame = uiStepFast(
+    animationRuntime,
+    initialTickEvents,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    fluentFlyout("afly", Rect(40.0f32, 40.0f32, 80.0f32, 28.0f32), animatedFlyoutOpen) {
+      text("Animated flyout")
+    }
+    fluentContentDialog(
+      "adlg",
+      "Animated Dialog",
+      animatedDialogOpen,
+      animatedDialogResult,
+      primaryText = "OK",
+      closeText = "Cancel"
+    ) {
+      text("Animated dialog body")
+    }
+  }
+  if (initialAnimationFrame.header.nextFrameDelayMs != 0u64) { return 111i32 }
+  var settledTickEvents = Bytes()
+  encodeInputEvent(settledTickEvents, InputEvent.Tick(1300u64))
+  val settledAnimationFrame = uiStepFast(
+    animationRuntime,
+    settledTickEvents,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    fluentFlyout("afly", Rect(40.0f32, 40.0f32, 80.0f32, 28.0f32), animatedFlyoutOpen) {
+      text("Animated flyout")
+    }
+    fluentContentDialog(
+      "adlg",
+      "Animated Dialog",
+      animatedDialogOpen,
+      animatedDialogResult,
+      primaryText = "OK",
+      closeText = "Cancel"
+    ) {
+      text("Animated dialog body")
+    }
+  }
+  if (settledAnimationFrame.header.nextFrameDelayMs != CUJU_NO_NEXT_FRAME) { return 112i32 }
+
+  1i32
+}

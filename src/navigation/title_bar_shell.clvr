@@ -1,0 +1,231 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.navigation.shared.*
+import cuju.icons.fluent.*
+
+// TitleBar shell variant: back and pane toggle buttons, app title and a centered content slot.
+
+private const NAV_SHELL_START_W: F32 = 96.0f32
+
+internal data NavShellClicks(val back: Bool, val toggle: Bool)
+
+/// Back and pane toggle buttons at the start edge.
+internal fun navShellStartButtons(
+  ui: &mut Ui,
+  id: &String,
+  bounds: Rect,
+  barHeight: F32,
+  canGoBack: Bool,
+  colors: &FluentColors
+): NavShellClicks {
+  val rtl = ui.isRtl()
+  val buttonWidth = 40.0f32
+  val buttonHeight = f32Min(36.0f32, f32Max(24.0f32, barHeight - 8.0f32))
+  val buttonY = bounds.y + (barHeight - buttonHeight) * 0.5f32
+
+  val backX = if (rtl) { bounds.x + bounds.width - 4.0f32 - buttonWidth } else { bounds.x + 4.0f32 }
+  val backBounds = fluentSnapRect(ui, Rect(backX, buttonY, buttonWidth, buttonHeight))
+  val backKey = "${id}.back"
+  val back =
+    ui.headlessClickable(backKey.share(), backBounds, !canGoBack, A11yRole.Button, "Back")
+  val backForeground = if (!canGoBack) {
+    colors.textDisabled
+  } else if (back.state == InteractionState.Pressed) {
+    colors.textSecondary
+  } else {
+    colors.textPrimary
+  }
+  navPaintTitleBarButton(
+    ui,
+    backKey,
+    backBounds,
+    back,
+    if (rtl) { fluentIconArrowRight16Regular() } else { fluentIconArrowLeft16Regular() },
+    navShellIconRect(backBounds, 14.0f32),
+    backForeground,
+    colors
+  )
+
+  val toggleX = if (rtl) { backX - 4.0f32 - buttonWidth } else { backX + buttonWidth + 4.0f32 }
+  val toggleBounds = fluentSnapRect(ui, Rect(toggleX, buttonY, buttonWidth, buttonHeight))
+  val toggleKey = "${id}.toggle"
+  val toggle = ui.headlessClickable(
+    toggleKey.share(),
+    toggleBounds,
+    false,
+    A11yRole.Button,
+    "Toggle Navigation"
+  )
+  navPaintTitleBarButton(
+    ui,
+    toggleKey,
+    toggleBounds,
+    toggle,
+    fluentIconNavigation16Regular(),
+    navShellIconRect(toggleBounds, 16.0f32),
+    colors.textPrimary,
+    colors
+  )
+  NavShellClicks(canGoBack && back.clicked, toggle.clicked)
+}
+
+private fun navShellIconRect(bounds: Rect, size: F32): Rect = Rect(
+  bounds.x + (bounds.width - size) * 0.5f32,
+  bounds.y + (bounds.height - size) * 0.5f32,
+  size,
+  size
+)
+
+/// Region between the start and caption buttons, and the content slot inside it.
+internal data NavShellMiddle(
+  val minX: F32,
+  val maxX: F32,
+  val iconWidth: F32,
+  val fontSize: F32,
+  val centerBounds: Rect
+)
+
+/// Places a slot of up to 360px as close to the bar center as the title allows.
+internal fun navShellLayoutMiddle(
+  ui: &Ui,
+  bounds: Rect,
+  barHeight: F32,
+  title: &String,
+  hasIcon: Bool,
+  compact: Bool
+): NavShellMiddle {
+  val rtl = ui.isRtl()
+  val endWidth = NAV_CAPTION_W * 3.0f32
+  val fontSize = fluentTypographyStyle(FluentTypeRamp.Caption, compact).fontSize
+  val iconWidth = if (hasIcon) { 24.0f32 } else { 0.0f32 }
+  val desiredTitleWidth = iconWidth + ui.measureText(title, fontSize, bold = true).width + 12.0f32
+  val titleWidth = f32Min(desiredTitleWidth, 180.0f32)
+
+  val minX = if (rtl) { bounds.x + endWidth } else { bounds.x + NAV_SHELL_START_W }
+  val maxX =
+    if (rtl) { bounds.x + bounds.width - NAV_SHELL_START_W } else { bounds.x + bounds.width - endWidth }
+  val availableWidth = f32Max(0.0f32, maxX - minX)
+
+  val slotWidth = clampF32(availableWidth - titleWidth - 24.0f32, 0.0f32, 360.0f32)
+  val idealX = bounds.x + (bounds.width - slotWidth) * 0.5f32
+  val slotMinimumX = if (rtl) { minX + 8.0f32 } else { minX + titleWidth + 8.0f32 }
+  val slotMaximumX =
+    if (rtl) { maxX - titleWidth - 8.0f32 - slotWidth } else { maxX - 8.0f32 - slotWidth }
+  val slotX =
+    if (slotMaximumX >= slotMinimumX) { clampF32(
+      idealX,
+      slotMinimumX,
+      slotMaximumX
+    ) } else { slotMinimumX }
+  val slotHeight = f32Max(28.0f32, barHeight - 8.0f32)
+  NavShellMiddle(
+    minX = minX,
+    maxX = maxX,
+    iconWidth = iconWidth,
+    fontSize = fontSize,
+    centerBounds = fluentSnapRect(
+      ui,
+      Rect(
+        slotX,
+        bounds.y + (barHeight - slotHeight) * 0.5f32,
+        f32Max(0.0f32, slotWidth),
+        slotHeight
+      )
+    )
+  )
+}
+
+/// App icon and title before the content slot; omitted when there is no room.
+internal fun navShellPaintTitle(
+  ui: &mut Ui,
+  title: &String,
+  appIcon: &FluentSystemIcon?,
+  bounds: Rect,
+  barHeight: F32,
+  middle: NavShellMiddle,
+  colors: &FluentColors
+) {
+  val rtl = ui.isRtl()
+  val center = middle.centerBounds
+  val regionWidth = if (rtl) {
+    f32Max(0.0f32, middle.maxX - (center.x + center.width + 8.0f32))
+  } else {
+    f32Max(0.0f32, center.x - 8.0f32 - middle.minX)
+  }
+  if (!(regionWidth > 16.0f32)) { return }
+  val startX = if (rtl) { middle.maxX - 4.0f32 } else { middle.minX + 4.0f32 }
+  val appIconOption = appIcon.share()
+  if (appIconOption != null) {
+    val iconX = if (rtl) { startX - 16.0f32 } else { startX }
+    fluentSystemIconPaintAt(
+      ui,
+      appIconOption,
+      Rect(iconX, bounds.y + (barHeight - 16.0f32) * 0.5f32, 16.0f32, 16.0f32),
+      colors.accentTextPrimary
+    )
+  }
+  val textX = if (rtl) { center.x + center.width + 8.0f32 } else { startX + middle.iconWidth }
+  val textY = bounds.y + (barHeight - middle.fontSize) * 0.5f32
+  navPaintClippedText(
+    ui,
+    textX,
+    textY,
+    f32Max(1.0f32, regionWidth - middle.iconWidth - 4.0f32),
+    f32Max(1.0f32, bounds.y + bounds.height - textY),
+    title,
+    middle.fontSize,
+    colors.textPrimary,
+    true,
+    rtl
+  )
+}
+
+/// Runs the content slot. Returns `true` when it contains any node.
+internal fun navShellRunCenter(
+  ui: &mut Ui,
+  id: &String,
+  arenaIndex: U32,
+  centerBounds: Rect,
+  centerContent: once(&mut Ui).() -> Unit
+): Bool {
+  val nodesBefore = ui.arenaNodeCount()
+  val slotBounds = if (centerBounds.width >= 24.0f32) {
+    centerBounds
+  } else {
+    Rect(centerBounds.x, centerBounds.y, 1.0f32, centerBounds.height)
+  }
+  val style = Style(
+    id = "${id}.center",
+    width = slotBounds.width,
+    height = slotBounds.height,
+    align = Align.Center,
+    justify = Justify.Center,
+    clip = true
+  )
+  fluentRunInRowSlot(ui, arenaIndex, slotBounds, style, centerContent)
+  ui.arenaNodeCount() > nodesBefore +% 1u64
+}
+
+/// Whether the pointer pressed an empty part of the middle region.
+internal fun navShellDragPressed(
+  ui: &Ui,
+  bounds: Rect,
+  barHeight: F32,
+  middle: NavShellMiddle,
+  hasCenterChildren: Bool
+): Bool {
+  if (
+    !ui.input.pointerDown || ui.pointerConsumed() ||
+      ui.input.pointerButton != PointerButton.Primary
+  ) {
+    return false
+  }
+  val pointerX = ui.input.pointerX
+  val pointerY = ui.input.pointerY
+  val inMiddle =
+    pointerY >= bounds.y && pointerY < bounds.y + barHeight &&
+    pointerX >= middle.minX && pointerX < middle.maxX
+  inMiddle && !(hasCenterChildren && rectContains(middle.centerBounds, pointerX, pointerY))
+}

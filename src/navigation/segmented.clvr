@@ -1,0 +1,230 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.navigation.shared.*
+
+// Fluent `Segmented` control.
+
+private const NAV_SEG_PAD: F32 = 2.0f32
+private const NAV_SEG_GAP: F32 = 2.0f32
+
+private data NavSegments(
+  val bounds: Rect,
+  val segmentWidth: F32,
+  val segmentHeight: F32,
+  val fontSize: F32,
+  val count: U32
+)
+
+/// Widest label sets the natural segment width; the track then shares its final width equally.
+private fun navSegmentsAlloc(
+  ui: &mut Ui,
+  labels: &Buf<String>,
+  width: F32,
+  minWidth: F32,
+  height: F32,
+  compact: Bool
+): NavSegments {
+  val count = labels.len.truncU32()
+  val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, compact).fontSize
+  var maxSegmentWidth = 64.0f32
+  for (i in 0u32 until count) {
+    val label = labels.get(i.toU64())
+    if (label != null) {
+      maxSegmentWidth =
+        f32Max(maxSegmentWidth, ui.measureText(label, fontSize, bold = true).width + 24.0f32)
+    }
+  }
+  val totalHeight = fluentResolveHeight(height, 32.0f32, 28.0f32, compact, 24.0f32)
+  val naturalWidth = if (count == 0u32) {
+    80.0f32
+  } else {
+    NAV_SEG_PAD * 2.0f32 + count.toF32() * maxSegmentWidth + (count -% 1u32).toF32() * NAV_SEG_GAP
+  }
+  val defaultWidth = f32Min(f32Max(80.0f32, ui.availableWidth()), naturalWidth)
+  val totalWidth = fluentResolveWidth(width, minWidth, defaultWidth)
+  val segmentWidth = if (count == 0u32) {
+    0.0f32
+  } else {
+    f32Max(
+      1.0f32,
+      (totalWidth - NAV_SEG_PAD * 2.0f32 - (count -% 1u32).toF32() * NAV_SEG_GAP) / count.toF32()
+    )
+  }
+  NavSegments(
+    bounds = ui.allocRect(totalWidth, totalHeight),
+    segmentWidth = segmentWidth,
+    segmentHeight = f32Max(18.0f32, totalHeight - NAV_SEG_PAD * 2.0f32),
+    fontSize = fontSize,
+    count = count
+  )
+}
+
+private fun navSegmentRect(ui: &Ui, segments: NavSegments, index: U32): Rect {
+  val bounds = segments.bounds
+  val x = if (ui.isRtl()) {
+    bounds.x + bounds.width - NAV_SEG_PAD - (index +% 1u32).toF32() * segments.segmentWidth -
+      index.toF32() * NAV_SEG_GAP
+  } else {
+    bounds.x + NAV_SEG_PAD + index.toF32() * (segments.segmentWidth + NAV_SEG_GAP)
+  }
+  fluentSnapRect(ui, Rect(x, bounds.y + NAV_SEG_PAD, segments.segmentWidth, segments.segmentHeight))
+}
+
+/// Elevated segment with the accent pill at its bottom edge.
+private fun navPaintSelectedSegment(
+  ui: &mut Ui,
+  bounds: Rect,
+  state: InteractionState,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val background = if (theme.highContrast) {
+    colors.accentFillDefault
+  } else if (state == InteractionState.Pressed) {
+    colors.controlFillTertiary
+  } else if (state == InteractionState.Hovered) {
+    colors.controlFillSecondary
+  } else {
+    colors.controlFillDefault
+  }
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  {
+    val _ = ui.paintQuad(bounds, background, colors.controlStrokeDefault, borderWidth, 3.0f32)
+  }
+  val pillWidth = f32Min(bounds.width, f32Min(16.0f32, f32Max(8.0f32, bounds.width - 8.0f32)))
+  val pillBounds = fluentSnapRect(
+    ui,
+    Rect(
+      bounds.x + (bounds.width - pillWidth) * 0.5f32,
+      bounds.y + bounds.height - 3.0f32,
+      pillWidth,
+      3.0f32
+    )
+  )
+  val pillColor =
+    if (theme.highContrast) { colors.textOnAccentPrimary } else { colors.accentFillDefault }
+  {
+    val _ = ui.paintQuad(pillBounds, pillColor, 0u32, 0.0f32, 1.5f32)
+  }
+}
+
+private fun navSegment(
+  ui: &mut Ui,
+  id: &String,
+  segments: NavSegments,
+  index: U32,
+  label: &String,
+  selectedIndex: &mut U32,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val bounds = navSegmentRect(ui, segments, index)
+  val key = navIndexedId(id, ".seg.", index)
+  val click = ui.headlessClickable(key, bounds, false, A11yRole.RadioButton, label.share())
+  if (click.clicked) {
+    selectedIndex = index
+  } else if (click.focused) {
+    navRovingKeys(ui, id, ".seg.", index, segments.count, selectedIndex)
+  }
+  val isSelected = selectedIndex == index
+  var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (isSelected) { flags = flags | A11Y_FLAG_SELECTED | A11Y_FLAG_CHECKED }
+  ui.pushA11yNode(click.nodeId, A11yRole.RadioButton, flags, bounds, label.share(), "")
+
+  if (isSelected) {
+    navPaintSelectedSegment(ui, bounds, click.state, theme)
+  } else {
+    val fill = navSubtleFill(colors, click.state, false, theme.highContrast)
+    if (fill != 0u32) {
+      val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, 3.0f32)
+    }
+  }
+  val foreground = if (isSelected && theme.highContrast) {
+    colors.textOnAccentPrimary
+  } else if (isSelected) {
+    colors.textPrimary
+  } else {
+    colors.textSecondary
+  }
+  val maxTextWidth = f32Max(4.0f32, bounds.width - 8.0f32)
+  val shown = ui.truncateText(label, segments.fontSize, maxTextWidth, bold = isSelected)
+  if (shown.len > 0u64) {
+    val textWidth = ui.measureText(shown, segments.fontSize, bold = isSelected).width
+    val paddingLeft = (bounds.width - maxTextWidth) * 0.5f32
+    val offset = f32Max(0.0f32, (maxTextWidth - textWidth) * 0.5f32)
+    val drawX = bounds.x + paddingLeft + offset
+    val drawWidth = f32Max(1.0f32, maxTextWidth - offset)
+    val scaledSize = ui.scaledFontSize(segments.fontSize)
+    val textY = bounds.y + f32Max(0.0f32, (bounds.height - scaledSize) * 0.5f32)
+    val maxHeight = f32Max(1.0f32, bounds.y + bounds.height - textY)
+    ui.paintTextClipped(
+      drawX,
+      textY,
+      drawWidth,
+      maxHeight,
+      shown,
+      segments.fontSize,
+      foreground,
+      isSelected
+    )
+  }
+  if (ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, 3.0f32)
+  }
+}
+
+impl Ui {
+  /// WinUI 3 `Segmented`: compact segmented track with elevated selected segment,
+  /// bottom Accent indicator pill, RTL mirroring, and Left/Right keyboard navigation.
+  fun fluentSegmented(
+    &mut this,
+    id: String,
+    labels: &Buf<String>,
+    selectedIndex: &mut U32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ) {
+    val theme = readFluentTheme()
+    val count = labels.len.truncU32()
+    if (count > 0u32 && selectedIndex >= count) {
+      selectedIndex = 0u32
+    }
+    val segments =
+      navSegmentsAlloc(this, labels, width, minWidth, height, theme.compactDensity || compact)
+    val bounds = segments.bounds
+    val nodeId = childId(id)
+    val spanStart = beginSpan()
+    val opened = beginPaintNode(nodeId, bounds, fluentTestIdBytes(id, testId))
+    val _ = paintQuad(
+      bounds,
+      theme.colors.controlFillSecondary,
+      theme.colors.controlStrokeDefault,
+      fluentStrokeWidth(theme.highContrast),
+      FLUENT_RADIUS_CONTROL
+    )
+    val arenaIndex = pushArenaNode(
+      nodeId,
+      NodeKind.Container,
+      NODE_FLAG_VISIBLE,
+      nodeId,
+      selectedIndex.toU64(),
+      bounds,
+      NODE_NONE
+    )
+    pushA11yNode(nodeId, A11yRole.Group, 0u32, bounds, id.share(), "")
+    val scope = fluentEnterNodeScope(this, nodeId, arenaIndex, bounds, opened)
+    for (i in 0u32 until count) {
+      val label = labels.get(i.toU64())
+      if (label != null) {
+        val text = label
+        navSegment(this, id, segments, i, text, selectedIndex, theme)
+      }
+    }
+    fluentCloseInlineNode(this, scope, spanStart)
+  }
+}

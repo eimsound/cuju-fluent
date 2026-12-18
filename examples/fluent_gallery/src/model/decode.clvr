@@ -1,0 +1,433 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Gallery state decoder (rejects malformed input without trapping).
+
+private const GALLERY_MAX_FONT_FAMILY_BYTES: U64 = 256u64
+
+/// Every field of the initial state is overwritten by one of the field-group readers below.
+fun galleryDecodeState(bytes: &Slice<U8>): GalleryState? {
+  val rawBytes = gSliceToBytes(bytes)
+  var cursor = 0u64
+  val magic = gTakeU32(rawBytes, cursor) ?: return null
+  val version = gTakeU32(rawBytes, cursor) ?: return null
+  if (magic != GALLERY_STATE_MAGIC || version != GALLERY_STATE_VERSION) { return null }
+
+  var state = galleryStateInit()
+  if (!galleryDecodeShellFields(rawBytes, cursor, state)) { return null }
+  if (!galleryDecodeHomeFields(rawBytes, cursor, state)) { return null }
+  if (!galleryDecodeInputFields(rawBytes, cursor, state)) { return null }
+  if (!galleryDecodeCollectionFields(rawBytes, cursor, state)) { return null }
+  if (!galleryDecodeNavigationFields(rawBytes, cursor, state)) { return null }
+  if (!galleryDecodeOverlayFields(rawBytes, cursor, state)) { return null }
+  if (!galleryDecodeLayoutMotionFields(rawBytes, cursor, state)) { return null }
+  if (!galleryDecodePageStateFields(rawBytes, cursor, state)) { return null }
+  if (cursor != rawBytes.len) { return null }
+  Some(state)
+}
+
+private fun galleryDecodeShellFields(
+  bytes: &Bytes,
+  cursor: &mut U64,
+  state: &mut GalleryState
+): Bool {
+  // Shell & Settings
+  val currentPage = gTakeString(bytes, cursor) ?: return false
+  if (galleryFindPage(currentPage) == null) { return false }
+  val history = gTakeStrBuf(bytes, cursor) ?: return false
+  val searchQuery = gTakeString(bytes, cursor) ?: return false
+  val paneOpen = gTakeBool(bytes, cursor) ?: return false
+  val themeModeRaw = gTakeU32(bytes, cursor) ?: return false
+  val themeMode = FluentThemeMode.fromDiscriminant(themeModeRaw) ?: return false
+  val accentRaw = gTakeU32(bytes, cursor) ?: return false
+  val accent = GalleryAccent.fromDiscriminant(accentRaw) ?: return false
+  val compact = gTakeBool(bytes, cursor) ?: return false
+  val rtl = gTakeBool(bytes, cursor) ?: return false
+  val motionRaw = gTakeU32(bytes, cursor) ?: return false
+  val motion = GalleryMotion.fromDiscriminant(motionRaw) ?: return false
+  val alwaysShowScrollBars = gTakeBool(bytes, cursor) ?: return false
+  val showExampleCodeByDefault = gTakeBool(bytes, cursor) ?: return false
+  val fontFamily = gTakeString(bytes, cursor) ?: return false
+  if (fontFamily.utf8.len > GALLERY_MAX_FONT_FAMILY_BYTES) { return false }
+  val monospaceFontFamily = gTakeString(bytes, cursor) ?: return false
+  if (monospaceFontFamily.utf8.len > GALLERY_MAX_FONT_FAMILY_BYTES) { return false }
+  val fontScaleRaw = gTakeF32(bytes, cursor) ?: return false
+  val globalScaleRaw = gTakeF32(bytes, cursor) ?: return false
+  val fontScale = gallerySanitizeFontScale(fontScaleRaw)
+  val globalScale = gallerySanitizeGlobalScale(globalScaleRaw)
+  state = state.copy(
+    currentPage = currentPage,
+    history = history,
+    searchQuery = searchQuery,
+    paneOpen = paneOpen,
+    themeMode = themeMode,
+    accent = accent,
+    compact = compact,
+    rtl = rtl,
+    motion = motion,
+    alwaysShowScrollBars = alwaysShowScrollBars,
+    showExampleCodeByDefault = showExampleCodeByDefault,
+    fontFamily = fontFamily,
+    monospaceFontFamily = monospaceFontFamily,
+    fontScale = fontScale,
+    globalScale = globalScale
+  )
+  galleryDecodeToasts(bytes, cursor, state)
+}
+
+private fun galleryDecodeHomeFields(
+  bytes: &Bytes,
+  cursor: &mut U64,
+  state: &mut GalleryState
+): Bool {
+  // Home
+  val homeClicks = gTakeU32(bytes, cursor) ?: return false
+  val homeByTen = gTakeBool(bytes, cursor) ?: return false
+  val homeEmail = gTakeBool(bytes, cursor) ?: return false
+  val homeTexts = gTakeBool(bytes, cursor) ?: return false
+  val homeSize = gTakeU32(bytes, cursor) ?: return false
+  val homeWifi = gTakeBool(bytes, cursor) ?: return false
+  val homeVolume = gTakeF32(bytes, cursor) ?: return false
+  val homeName = gTakeString(bytes, cursor) ?: return false
+  val homePassword = gTakeString(bytes, cursor) ?: return false
+  val homeFlavourIndex = gTakeI32(bytes, cursor) ?: return false
+  val homeDate = gTakeDate(bytes, cursor) ?: return false
+  val homeViewIndex = gTakeU32(bytes, cursor) ?: return false
+  val homeSelectedTracks = gTakeU64Buf(bytes, cursor) ?: return false
+  val homeSelectedActive = gTakeU32(bytes, cursor) ?: return false
+  val homeDetailsOpen = gTakeBool(bytes, cursor) ?: return false
+  val homeUpdateShown = gTakeBool(bytes, cursor) ?: return false
+  val homeLastCommand = gTakeString(bytes, cursor) ?: return false
+  val homeDropdownOpen = gTakeBool(bytes, cursor) ?: return false
+  val homeSplitOpen = gTakeBool(bytes, cursor) ?: return false
+  state = state.copy(
+    homeClicks = homeClicks,
+    homeByTen = homeByTen,
+    homeEmail = homeEmail,
+    homeTexts = homeTexts,
+    homeSize = homeSize,
+    homeWifi = homeWifi,
+    homeVolume = homeVolume,
+    homeName = homeName,
+    homePassword = homePassword,
+    homeFlavourIndex = homeFlavourIndex,
+    homeDate = homeDate,
+    homeViewIndex = homeViewIndex,
+    homeSelectedTracks = homeSelectedTracks,
+    homeSelectedActive = homeSelectedActive,
+    homeDetailsOpen = homeDetailsOpen,
+    homeUpdateShown = homeUpdateShown,
+    homeLastCommand = homeLastCommand,
+    homeDropdownOpen = homeDropdownOpen,
+    homeSplitOpen = homeSplitOpen
+  )
+  true
+}
+
+private fun galleryDecodeInputFields(
+  bytes: &Bytes,
+  cursor: &mut U64,
+  state: &mut GalleryState
+): Bool {
+  // Basic input & Pickers
+  val buttonClicks = gTakeU32(bytes, cursor) ?: return false
+  val buttonToggle = gTakeBool(bytes, cursor) ?: return false
+  val buttonRepeatCount = gTakeI32(bytes, cursor) ?: return false
+  val buttonSplitLast = gTakeString(bytes, cursor) ?: return false
+  val buttonToggleSplitChecked = gTakeBool(bytes, cursor) ?: return false
+  val buttonToggleSplitLast = gTakeString(bytes, cursor) ?: return false
+  val buttonDropdownOpen = gTakeBool(bytes, cursor) ?: return false
+  val buttonSplitOpen = gTakeBool(bytes, cursor) ?: return false
+  val buttonToggleSplitOpen = gTakeBool(bytes, cursor) ?: return false
+  val buttonLoading = gTakeBool(bytes, cursor) ?: return false
+  val buttonLoadingClicks = gTakeU32(bytes, cursor) ?: return false
+  val buttonLoadingToggle = gTakeBool(bytes, cursor) ?: return false
+  val buttonLoadingDropdownOpen = gTakeBool(bytes, cursor) ?: return false
+  val buttonLoadingSplitOpen = gTakeBool(bytes, cursor) ?: return false
+  val buttonLoadingLast = gTakeString(bytes, cursor) ?: return false
+  val checkboxOptionA = gTakeBool(bytes, cursor) ?: return false
+  val checkboxOptionB = gTakeBool(bytes, cursor) ?: return false
+  val checkboxOptionC = gTakeBool(bytes, cursor) ?: return false
+  val radioSize = gTakeU32(bytes, cursor) ?: return false
+  val radioColour = gTakeU32(bytes, cursor) ?: return false
+  val toggleWifi = gTakeBool(bytes, cursor) ?: return false
+  val sliderVolume = gTakeF32(bytes, cursor) ?: return false
+  val sliderStep = gTakeF32(bytes, cursor) ?: return false
+  val sliderTemperature = gTakeF32(bytes, cursor) ?: return false
+  val pickerCalendarDate = gTakeDate(bytes, cursor) ?: return false
+  val pickerDate = gTakeDate(bytes, cursor) ?: return false
+  val pickerCalendarPickerDate = gTakeDate(bytes, cursor) ?: return false
+  val pickerTime = gTakeTime(bytes, cursor) ?: return false
+  val pickerColorRgba8 = gTakeU32(bytes, cursor) ?: return false
+  val pickerAlphaEnabled = gTakeBool(bytes, cursor) ?: return false
+  state = state.copy(
+    buttonClicks = buttonClicks,
+    buttonToggle = buttonToggle,
+    buttonRepeatCount = buttonRepeatCount,
+    buttonSplitLast = buttonSplitLast,
+    buttonToggleSplitChecked = buttonToggleSplitChecked,
+    buttonToggleSplitLast = buttonToggleSplitLast,
+    buttonDropdownOpen = buttonDropdownOpen,
+    buttonSplitOpen = buttonSplitOpen,
+    buttonToggleSplitOpen = buttonToggleSplitOpen,
+    buttonLoading = buttonLoading,
+    buttonLoadingClicks = buttonLoadingClicks,
+    buttonLoadingToggle = buttonLoadingToggle,
+    buttonLoadingDropdownOpen = buttonLoadingDropdownOpen,
+    buttonLoadingSplitOpen = buttonLoadingSplitOpen,
+    buttonLoadingLast = buttonLoadingLast,
+    checkboxOptionA = checkboxOptionA,
+    checkboxOptionB = checkboxOptionB,
+    checkboxOptionC = checkboxOptionC,
+    radioSize = radioSize,
+    radioColour = radioColour,
+    toggleWifi = toggleWifi,
+    sliderVolume = sliderVolume,
+    sliderStep = sliderStep,
+    sliderTemperature = sliderTemperature,
+    pickerCalendarDate = pickerCalendarDate,
+    pickerDate = pickerDate,
+    pickerCalendarPickerDate = pickerCalendarPickerDate,
+    pickerTime = pickerTime,
+    pickerColorRgba8 = pickerColorRgba8,
+    pickerAlphaEnabled = pickerAlphaEnabled
+  )
+  true
+}
+
+private fun galleryDecodeCollectionFields(
+  bytes: &Bytes,
+  cursor: &mut U64,
+  state: &mut GalleryState
+): Bool {
+  // Text & Collections
+  val textBasic = gTakeString(bytes, cursor) ?: return false
+  val textHeadered = gTakeString(bytes, cursor) ?: return false
+  val textReadOnly = gTakeString(bytes, cursor) ?: return false
+  val textMaximumLength = gTakeString(bytes, cursor) ?: return false
+  val textPassword = gTakeString(bytes, cursor) ?: return false
+  val textNumberValue = gTakeF32(bytes, cursor) ?: return false
+  val textAutoSuggest = gTakeString(bytes, cursor) ?: return false
+  val listSingleSelection = gTakeU32(bytes, cursor) ?: return false
+  val listMultipleSelection = gTakeU64Buf(bytes, cursor) ?: return false
+  val listMultipleActive = gTakeU32(bytes, cursor) ?: return false
+  val listMultipleAnchor = gTakeU32(bytes, cursor) ?: return false
+  val listModeRaw = gTakeU32(bytes, cursor) ?: return false
+  val listMode = gSelectionModeFromCode(listModeRaw) ?: return false
+  val tableSortColumn = gTakeU32(bytes, cursor) ?: return false
+  val tableSortAscending = gTakeBool(bytes, cursor) ?: return false
+  val tableSelectedRow = gTakeI32(bytes, cursor) ?: return false
+  val treeSelectedId = gTakeU64(bytes, cursor) ?: return false
+  val treeExpandedIds = gTakeU64Buf(bytes, cursor) ?: return false
+  val annotatedScrollBarScrollOffset = gTakeF32(bytes, cursor) ?: return false
+  val annotatedScrollBarShowCallout = gTakeBool(bytes, cursor) ?: return false
+  val annotatedScrollBarDemonstrationRtl = gTakeBool(bytes, cursor) ?: return false
+  val semanticZoomZoomedIn = gTakeBool(bytes, cursor) ?: return false
+  val semanticZoomActiveGroupIndex = gTakeU32(bytes, cursor) ?: return false
+  val semanticZoomScrollOffset = gTakeF32(bytes, cursor) ?: return false
+  val semanticZoomShowToggle = gTakeBool(bytes, cursor) ?: return false
+  state = state.copy(
+    textBasic = textBasic,
+    textHeadered = textHeadered,
+    textReadOnly = textReadOnly,
+    textMaximumLength = textMaximumLength,
+    textPassword = textPassword,
+    textNumberValue = textNumberValue,
+    textAutoSuggest = textAutoSuggest,
+    listSingleSelection = listSingleSelection,
+    listMultipleSelection = listMultipleSelection,
+    listMultipleActive = listMultipleActive,
+    listMultipleAnchor = listMultipleAnchor,
+    listMode = listMode,
+    tableSortColumn = tableSortColumn,
+    tableSortAscending = tableSortAscending,
+    tableSelectedRow = tableSelectedRow,
+    treeSelectedId = treeSelectedId,
+    treeExpandedIds = treeExpandedIds,
+    annotatedScrollBarScrollOffset = annotatedScrollBarScrollOffset,
+    annotatedScrollBarShowCallout = annotatedScrollBarShowCallout,
+    annotatedScrollBarDemonstrationRtl = annotatedScrollBarDemonstrationRtl,
+    semanticZoomZoomedIn = semanticZoomZoomedIn,
+    semanticZoomActiveGroupIndex = semanticZoomActiveGroupIndex,
+    semanticZoomScrollOffset = semanticZoomScrollOffset,
+    semanticZoomShowToggle = semanticZoomShowToggle
+  )
+  true
+}
+
+private fun galleryDecodeNavigationFields(
+  bytes: &Bytes,
+  cursor: &mut U64,
+  state: &mut GalleryState
+): Bool {
+  // Navigation
+  val tabActiveIndex = gTakeU32(bytes, cursor) ?: return false
+  val menuLastCommand = gTakeString(bytes, cursor) ?: return false
+  val menuBarOpenIndex = gTakeI32(bytes, cursor) ?: return false
+  val menuFlyoutOpen = gTakeBool(bytes, cursor) ?: return false
+  val commandBarCompact = gTakeBool(bytes, cursor) ?: return false
+  val breadcrumbIndex = gTakeU32(bytes, cursor) ?: return false
+  val settingsExpanderOpen = gTakeBool(bytes, cursor) ?: return false
+  val splitPanelHorizontal = gTakeF32(bytes, cursor) ?: return false
+  val splitPanelVertical = gTakeF32(bytes, cursor) ?: return false
+  val selectorBarIndex = gTakeU32(bytes, cursor) ?: return false
+  val segmentedIndex = gTakeU32(bytes, cursor) ?: return false
+  val splitViewOpen = gTakeBool(bytes, cursor) ?: return false
+  val splitViewMode = gTakeU32(bytes, cursor) ?: return false
+  val pagerIndex = gTakeU32(bytes, cursor) ?: return false
+  val pagerMode = gTakeU32(bytes, cursor) ?: return false
+  val pipsIndex = gTakeU32(bytes, cursor) ?: return false
+  state = state.copy(
+    tabActiveIndex = tabActiveIndex,
+    menuLastCommand = menuLastCommand,
+    menuBarOpenIndex = menuBarOpenIndex,
+    menuFlyoutOpen = menuFlyoutOpen,
+    commandBarCompact = commandBarCompact,
+    breadcrumbIndex = breadcrumbIndex,
+    settingsExpanderOpen = settingsExpanderOpen,
+    splitPanelHorizontal = splitPanelHorizontal,
+    splitPanelVertical = splitPanelVertical,
+    selectorBarIndex = selectorBarIndex,
+    segmentedIndex = segmentedIndex,
+    splitViewOpen = splitViewOpen,
+    splitViewMode = splitViewMode,
+    pagerIndex = pagerIndex,
+    pagerMode = pagerMode,
+    pipsIndex = pipsIndex
+  )
+  true
+}
+
+private fun galleryDecodeOverlayFields(
+  bytes: &Bytes,
+  cursor: &mut U64,
+  state: &mut GalleryState
+): Bool {
+  // Status & Overlays
+  val progressValue = gTakeF32(bytes, cursor) ?: return false
+  val progressPaused = gTakeBool(bytes, cursor) ?: return false
+  val progressError = gTakeBool(bytes, cursor) ?: return false
+  val comboBoxIndex = gTakeI32(bytes, cursor) ?: return false
+  val comboBoxEditableIndex = gTakeI32(bytes, cursor) ?: return false
+  val flyoutOpen = gTakeBool(bytes, cursor) ?: return false
+  val teachingTipOpen = gTakeBool(bytes, cursor) ?: return false
+  val dialogOpen = gTakeBool(bytes, cursor) ?: return false
+  val dialogResultCode = gTakeU32(bytes, cursor) ?: return false
+  val dialogResult = gDialogResultFromCode(dialogResultCode) ?: return false
+  val popupOpen = gTakeBool(bytes, cursor) ?: return false
+  val commandBarFlyoutOpen = gTakeBool(bytes, cursor) ?: return false
+  val commandBarFlyoutLast = gTakeString(bytes, cursor) ?: return false
+  state = state.copy(
+    progressValue = progressValue,
+    progressPaused = progressPaused,
+    progressError = progressError,
+    comboBoxIndex = comboBoxIndex,
+    comboBoxEditableIndex = comboBoxEditableIndex,
+    flyoutOpen = flyoutOpen,
+    teachingTipOpen = teachingTipOpen,
+    dialogOpen = dialogOpen,
+    dialogResult = dialogResult,
+    popupOpen = popupOpen,
+    commandBarFlyoutOpen = commandBarFlyoutOpen,
+    commandBarFlyoutLast = commandBarFlyoutLast
+  )
+  true
+}
+
+private fun galleryDecodeLayoutMotionFields(
+  bytes: &Bytes,
+  cursor: &mut U64,
+  state: &mut GalleryState
+): Bool {
+  // Media, Layout, Styling & Motion
+  val iconSearch = gTakeString(bytes, cursor) ?: return false
+  val iconSizeIndex = gTakeU32(bytes, cursor) ?: return false
+  val iconStyleFilterIndex = gTakeU32(bytes, cursor) ?: return false
+  val iconSelectedIndex = gTakeU32(bytes, cursor) ?: return false
+  val pathStyleIndex = gTakeU32(bytes, cursor) ?: return false
+  val stackGap = gTakeF32(bytes, cursor) ?: return false
+  val stackAlignment = gTakeU32(bytes, cursor) ?: return false
+  val gridColumns = gTakeU32(bytes, cursor) ?: return false
+  val wrapWidth = gTakeF32(bytes, cursor) ?: return false
+  val sizingBoxWidth = gTakeF32(bytes, cursor) ?: return false
+  val sizingBoxHeight = gTakeF32(bytes, cursor) ?: return false
+  val directionDemonstrationRtl = gTakeBool(bytes, cursor) ?: return false
+  val absoluteStretchBanner = gTakeBool(bytes, cursor) ?: return false
+  val absoluteFrontRaw = gTakeU8(bytes, cursor) ?: return false
+  val absoluteFrontCard = GalleryAbsFrontCard.fromDiscriminant(absoluteFrontRaw) ?: return false
+  val absoluteInset = gTakeF32(bytes, cursor) ?: return false
+  val absoluteDemonstrationRtl = gTakeBool(bytes, cursor) ?: return false
+  val relativeGap = gTakeF32(bytes, cursor) ?: return false
+  val relativePadding = gTakeF32(bytes, cursor) ?: return false
+  val relativeDemonstrationRtl = gTakeBool(bytes, cursor) ?: return false
+  val viewboxStretchRaw = gTakeU8(bytes, cursor) ?: return false
+  val viewboxStretch = StretchMode.fromDiscriminant(viewboxStretchRaw) ?: return false
+  val viewboxDirectionRaw = gTakeU8(bytes, cursor) ?: return false
+  val viewboxDirection = StretchDirection.fromDiscriminant(viewboxDirectionRaw) ?: return false
+  val viewboxContainerWidth = gTakeF32(bytes, cursor) ?: return false
+  val viewboxContainerHeight = gTakeF32(bytes, cursor) ?: return false
+  val viewboxInnerClicks = gTakeU32(bytes, cursor) ?: return false
+  val familyAccentRaw = gTakeU32(bytes, cursor) ?: return false
+  val familyAccent = GalleryAccent.fromDiscriminant(familyAccentRaw) ?: return false
+  val transitionTarget = gTakeBool(bytes, cursor) ?: return false
+  val enterShown = gTakeBool(bytes, cursor) ?: return false
+  val springTarget = gTakeF32(bytes, cursor) ?: return false
+  val loopRunning = gTakeBool(bytes, cursor) ?: return false
+  state = state.copy(
+    iconSearch = iconSearch,
+    iconSizeIndex = iconSizeIndex,
+    iconStyleFilterIndex = iconStyleFilterIndex,
+    iconSelectedIndex = iconSelectedIndex,
+    pathStyleIndex = pathStyleIndex,
+    stackGap = stackGap,
+    stackAlignment = stackAlignment,
+    gridColumns = gridColumns,
+    wrapWidth = wrapWidth,
+    sizingBoxWidth = sizingBoxWidth,
+    sizingBoxHeight = sizingBoxHeight,
+    directionDemonstrationRtl = directionDemonstrationRtl,
+    absoluteStretchBanner = absoluteStretchBanner,
+    absoluteFrontCard = absoluteFrontCard,
+    absoluteInset = absoluteInset,
+    absoluteDemonstrationRtl = absoluteDemonstrationRtl,
+    relativeGap = relativeGap,
+    relativePadding = relativePadding,
+    relativeDemonstrationRtl = relativeDemonstrationRtl,
+    viewboxStretch = viewboxStretch,
+    viewboxDirection = viewboxDirection,
+    viewboxContainerWidth = viewboxContainerWidth,
+    viewboxContainerHeight = viewboxContainerHeight,
+    viewboxInnerClicks = viewboxInnerClicks,
+    familyAccent = familyAccent,
+    transitionTarget = transitionTarget,
+    enterShown = enterShown,
+    springTarget = springTarget,
+    loopRunning = loopRunning
+  )
+  true
+}
+
+private fun galleryDecodePageStateFields(
+  bytes: &Bytes,
+  cursor: &mut U64,
+  state: &mut GalleryState
+): Bool {
+  // Windows group
+  val windowsState = galleryDecodeWindowsStateBytes(bytes, cursor) ?: return false
+  // Advanced Text, Media & List, Desktop & Async, Accessibility sub-states
+  val textAdvancedState = galleryDecodeTextAdvStateBytes(bytes, cursor) ?: return false
+  val mediaListState = galleryDecodeMediaListStateBytes(bytes, cursor) ?: return false
+  val desktopAsynchronousState = galleryDecodeDesktopAsyncStateBytes(bytes, cursor) ?: return false
+  val a11yState = galleryDecodeA11yStateBytes(bytes, cursor) ?: return false
+  state = state.copy(
+    windowsState = windowsState,
+    textAdvancedState = textAdvancedState,
+    mediaListState = mediaListState,
+    desktopAsynchronousState = desktopAsynchronousState,
+    a11yState = a11yState
+  )
+  true
+}

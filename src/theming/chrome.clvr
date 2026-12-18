@@ -1,0 +1,585 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: `fluentIsCircularShape`, `fluentPaintDeflatedFill`, `fluentPlanBorder`,
+// `fluentPaintInsideBorder`, `fluentPaintOuterBorder`, `fluentPaintElevationSurfaceEdges`, and
+// `fluentPaintElevationSurface` are ported from `StylePainter` (`IsCircularShape`,
+// `DeflateInsideBorder`, `SplitStroke`, `PaintDecoration`, `PaintBackground`, `PaintBorder`) in
+// `src/Fuju/Styling/StylePainter.cs` of Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE
+// reads "Fuju / Copyright 2026 Tryanks"), modified (translated from C# to Clever and adapted to
+// Cuju's UI painting API by the cuju-fluent contributors) and remaining under the Apache License,
+// Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT
+// License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package cuju.fluent
+
+import cuju.*
+
+// Chrome painting primitives: pixel snapping, elevation borders, shadows, focus ring, surface / overlay / card chrome.
+
+/// Pixel-snaps `bounds` in GPU Scene mode and preserves logical coordinates in
+/// PaintSink mode.
+fun fluentSnapRect(ui: &Ui, bounds: Rect): Rect = ui.snapRect(bounds)
+
+/// Returns the WinUI 3 stroke width (`2px` in High Contrast, `1px` otherwise).
+@noabort
+fun fluentStrokeWidth(highContrast: Bool): F32 =
+  if (highContrast) { 2.0f32 } else { FLUENT_STROKE_WIDTH_PX }
+
+/// Which physical edge carries the secondary elevation or focus accent stroke.
+@derive(Eq, Show)
+enum FluentStrokeEdge: U8 {
+  None = 0,
+  Bottom = 1,
+  Top = 2,
+}
+
+/// Stable numeric discriminator for `FluentStrokeEdge` (for memo/props hashing).
+@noabort
+fun fluentStrokeEdgeCode(edge: FluentStrokeEdge): U64 = when (edge) {
+  FluentStrokeEdge.None -> 0u64
+  FluentStrokeEdge.Bottom -> 1u64
+  FluentStrokeEdge.Top -> 2u64
+}
+
+/// Returns `true` when `bounds` and `radii` form a circular or pill contour
+/// (`rTL + rBL >= h - 1` and `rTR + rBR >= h - 1`), matching Fuju
+/// `StylePainter.IsCircularShape`. Splitting top/bottom borders on a circular
+/// shape makes `quarter_ellipse_sdf` draw a 180-degree crescent.
+fun fluentIsCircularShape(bounds: Rect, radii: CornerRadii): Bool {
+  val height = bounds.height
+  if (!(f32IsFinite(height) && height > 0.0f32)) { return false }
+  val topLeft = fluentSanitizeDim(radii.topLeft)
+  val topRight = fluentSanitizeDim(radii.topRight)
+  val bottomRight = fluentSanitizeDim(radii.bottomRight)
+  val bottomLeft = fluentSanitizeDim(radii.bottomLeft)
+  (topLeft + bottomLeft) >= (height - 1.0f32) && (topRight + bottomRight) >= (height - 1.0f32)
+}
+
+/// Border widths of an elevation surface. When `split`, `main` and `edge` are two non-overlapping
+/// strokes; otherwise `main` covers all sides and `edge` is empty.
+private data FluentBorderPlan(
+  val split: Bool,
+  val full: Edges,
+  val main: Edges,
+  val edge: Edges
+)
+
+@noabort
+private fun fluentEdgesAnyPositive(widths: Edges): Bool =
+  widths.left > 0.0f32 || widths.top > 0.0f32 || widths.right > 0.0f32 || widths.bottom > 0.0f32
+
+private fun fluentPlanBorder(
+  widths: Edges,
+  edge: FluentStrokeEdge,
+  hasEdge: Bool,
+  sameColor: Bool,
+  circular: Bool
+): FluentBorderPlan {
+  val sameColorAndUniform = sameColor &&
+    (if (edge == FluentStrokeEdge.Top) {
+      widths.top == widths.left && widths.top == widths.right && widths.top == widths.bottom
+    } else if (edge == FluentStrokeEdge.Bottom) {
+      widths.bottom == widths.left && widths.bottom == widths.top && widths.bottom == widths.right
+    } else {
+      true
+    })
+  val edgeSideWidth = if (edge == FluentStrokeEdge.Top) {
+    widths.top
+  } else if (edge == FluentStrokeEdge.Bottom) {
+    widths.bottom
+  } else {
+    0.0f32
+  }
+  if (hasEdge && !circular && !sameColorAndUniform && edgeSideWidth > 0.0f32) {
+    return if (edge == FluentStrokeEdge.Top) {
+      FluentBorderPlan(
+        true,
+        widths,
+        Edges(widths.left, 0.0f32, widths.right, widths.bottom),
+        Edges(0.0f32, widths.top, 0.0f32, 0.0f32)
+      )
+    } else {
+      FluentBorderPlan(
+        true,
+        widths,
+        Edges(widths.left, widths.top, widths.right, 0.0f32),
+        Edges(0.0f32, 0.0f32, 0.0f32, widths.bottom)
+      )
+    }
+  }
+  val full = if (circular && edge != FluentStrokeEdge.None) {
+    val uniformWidth =
+      if (widths.left > 0.0f32) {
+        widths.left
+      } else if (widths.right > 0.0f32) {
+        widths.right
+      } else {
+        edgeSideWidth
+      }
+    Edges(uniformWidth, uniformWidth, uniformWidth, uniformWidth)
+  } else {
+    widths
+  }
+  FluentBorderPlan(false, full, full, edgesUniform(0.0f32))
+}
+
+/// Fill deflated inside `widths` with matching inner radii. `NODE_NONE` when nothing is left to fill.
+private fun fluentPaintDeflatedFill(
+  ui: &mut Ui,
+  bounds: Rect,
+  backgroundRgba8: U32,
+  widths: Edges,
+  radii: CornerRadii
+): U32 {
+  val innerWidth = f32Max(0.0f32, bounds.width - widths.left - widths.right)
+  val innerHeight = f32Max(0.0f32, bounds.height - widths.top - widths.bottom)
+  if (!(innerWidth > 0.0f32 && innerHeight > 0.0f32)) { return NODE_NONE }
+  val innerBounds = Rect(bounds.x + widths.left, bounds.y + widths.top, innerWidth, innerHeight)
+  val innerRadii = CornerRadii(
+    f32Max(0.0f32, radii.topLeft - f32Max(widths.left, widths.top)),
+    f32Max(0.0f32, radii.topRight - f32Max(widths.right, widths.top)),
+    f32Max(0.0f32, radii.bottomRight - f32Max(widths.right, widths.bottom)),
+    f32Max(0.0f32, radii.bottomLeft - f32Max(widths.left, widths.bottom))
+  )
+  ui.paintQuadEdges(innerBounds, backgroundRgba8, 0u32, edgesUniform(0.0f32), innerRadii)
+}
+
+/// `InsideBorder`: deflated fill first, then the border strokes on top without overlap.
+private fun fluentPaintInsideBorder(
+  ui: &mut Ui,
+  bounds: Rect,
+  backgroundRgba8: U32,
+  mainStrokeRgba8: U32,
+  edgeStrokeRgba8: U32,
+  plan: FluentBorderPlan,
+  radii: CornerRadii
+): U32 {
+  val hasBackground = rgbaA(backgroundRgba8) != 0u8
+  if (
+    !plan.split && hasBackground && mainStrokeRgba8 == backgroundRgba8 &&
+      plan.full.left > 0.0f32 && plan.full.top > 0.0f32 &&
+      plan.full.right > 0.0f32 && plan.full.bottom > 0.0f32
+  ) {
+    return ui.paintQuadEdges(bounds, backgroundRgba8, 0u32, edgesUniform(0.0f32), radii)
+  }
+  var primaryIndex = NODE_NONE
+  if (hasBackground) {
+    primaryIndex = fluentPaintDeflatedFill(ui, bounds, backgroundRgba8, plan.full, radii)
+  }
+  if (rgbaA(mainStrokeRgba8) != 0u8 && fluentEdgesAnyPositive(plan.main)) {
+    val mainIndex = ui.paintQuadEdges(bounds, 0u32, mainStrokeRgba8, plan.main, radii)
+    if (primaryIndex == NODE_NONE) { primaryIndex = mainIndex }
+  }
+  if (plan.split) {
+    val edgeIndex = ui.paintQuadEdges(bounds, 0u32, edgeStrokeRgba8, plan.edge, radii)
+    if (primaryIndex == NODE_NONE) { primaryIndex = edgeIndex }
+  }
+  primaryIndex
+}
+
+/// Fill and main stroke in one quad covering `bounds`, plus the split edge stroke.
+private fun fluentPaintOuterBorder(
+  ui: &mut Ui,
+  bounds: Rect,
+  backgroundRgba8: U32,
+  mainStrokeRgba8: U32,
+  edgeStrokeRgba8: U32,
+  plan: FluentBorderPlan,
+  radii: CornerRadii
+): U32 {
+  val hasBackground = rgbaA(backgroundRgba8) != 0u8
+  val hasMainStroke = rgbaA(mainStrokeRgba8) != 0u8
+  val mainBackground = if (hasBackground) { backgroundRgba8 } else { 0u32 }
+  val mainBorderColor = if (hasMainStroke) { mainStrokeRgba8 } else { 0u32 }
+  var mainIndex = NODE_NONE
+  if (hasBackground || (hasMainStroke && fluentEdgesAnyPositive(plan.main))) {
+    mainIndex = ui.paintQuadEdges(bounds, mainBackground, mainBorderColor, plan.main, radii)
+  }
+  if (plan.split) {
+    val edgeIndex = ui.paintQuadEdges(bounds, 0u32, edgeStrokeRgba8, plan.edge, radii)
+    if (mainIndex == NODE_NONE) { mainIndex = edgeIndex }
+  }
+  mainIndex
+}
+
+/// Paints a Fluent 2 elevation surface with explicit per-side border widths
+/// (`Edges(left, top, right, bottom)`), Fuju-exact `InsideBorder` background
+/// deflation, and curved split-stroke borders via `Ui.paintQuadEdges`.
+/// Returns the primary surface quad index (`NODE_NONE` in PaintSink mode or culled).
+fun fluentPaintElevationSurfaceEdges(
+  ui: &mut Ui,
+  bounds: Rect,
+  backgroundRgba8: U32,
+  mainStrokeRgba8: U32,
+  edgeStrokeRgba8: U32,
+  edge: FluentStrokeEdge,
+  borderWidths: Edges,
+  radii: CornerRadii,
+  insideBorder: Bool = true
+): U32 {
+  val widths = Edges(
+    fluentSanitizeDim(borderWidths.left),
+    fluentSanitizeDim(borderWidths.top),
+    fluentSanitizeDim(borderWidths.right),
+    fluentSanitizeDim(borderWidths.bottom)
+  )
+  val safeRadii = CornerRadii(
+    fluentSanitizeDim(radii.topLeft),
+    fluentSanitizeDim(radii.topRight),
+    fluentSanitizeDim(radii.bottomRight),
+    fluentSanitizeDim(radii.bottomLeft)
+  )
+  val hasMainStroke = rgbaA(mainStrokeRgba8) != 0u8
+  val hasEdge = edge != FluentStrokeEdge.None && rgbaA(edgeStrokeRgba8) != 0u8
+  if (!fluentEdgesAnyPositive(widths) || !(hasMainStroke || hasEdge)) {
+    return if (rgbaA(backgroundRgba8) != 0u8) {
+      ui.paintQuadEdges(bounds, backgroundRgba8, 0u32, edgesUniform(0.0f32), safeRadii)
+    } else {
+      NODE_NONE
+    }
+  }
+  val plan = fluentPlanBorder(
+    widths,
+    edge,
+    hasEdge,
+    edgeStrokeRgba8 == mainStrokeRgba8,
+    fluentIsCircularShape(bounds, safeRadii)
+  )
+  if (insideBorder) {
+    fluentPaintInsideBorder(
+      ui,
+      bounds,
+      backgroundRgba8,
+      mainStrokeRgba8,
+      edgeStrokeRgba8,
+      plan,
+      safeRadii
+    )
+  } else {
+    fluentPaintOuterBorder(
+      ui,
+      bounds,
+      backgroundRgba8,
+      mainStrokeRgba8,
+      edgeStrokeRgba8,
+      plan,
+      safeRadii
+    )
+  }
+}
+
+/// Paints a Fluent 2 elevation surface with optional `InsideBorder` background
+/// deflation and curved split-stroke borders via `Ui.paintQuadEdges`.
+/// - When `insideBorder` is true, deflates the background fill inside the border
+///   so translucent elevation strokes never double-blend over the control fill.
+/// - When `edge` is `Top` or `Bottom` (and not a circular/pill shape), emits two
+///   non-overlapping zero-fill border quads sharing `radii` so `quarter_ellipse_sdf`
+///   renders the exact WinUI 3 curved corner taper.
+fun fluentPaintElevationSurface(
+  ui: &mut Ui,
+  bounds: Rect,
+  backgroundRgba8: U32,
+  mainStrokeRgba8: U32,
+  edgeStrokeRgba8: U32,
+  edge: FluentStrokeEdge,
+  mainWidth: F32,
+  edgeWidth: F32,
+  radii: CornerRadii,
+  insideBorder: Bool = true
+): U32 {
+  val sanitizedMainWidth = fluentSanitizeDim(mainWidth)
+  val sanitizedEdgeWidth = fluentSanitizeDim(edgeWidth)
+  val hasEdge = edge != FluentStrokeEdge.None && rgbaA(edgeStrokeRgba8) != 0u8
+  val widths = if (
+    !hasEdge || (edgeStrokeRgba8 == mainStrokeRgba8 && sanitizedEdgeWidth == sanitizedMainWidth)
+  ) {
+    Edges(sanitizedMainWidth, sanitizedMainWidth, sanitizedMainWidth, sanitizedMainWidth)
+  } else if (edge == FluentStrokeEdge.Top) {
+    Edges(sanitizedMainWidth, sanitizedEdgeWidth, sanitizedMainWidth, sanitizedMainWidth)
+  } else {
+    Edges(sanitizedMainWidth, sanitizedMainWidth, sanitizedMainWidth, sanitizedEdgeWidth)
+  }
+  fluentPaintElevationSurfaceEdges(
+    ui,
+    bounds,
+    backgroundRgba8,
+    mainStrokeRgba8,
+    edgeStrokeRgba8,
+    edge,
+    widths,
+    radii,
+    insideBorder
+  )
+}
+
+/// Paints the unified WinUI 3 dual-layer keyboard focus visual:
+/// inner 1px `focusStrokeInner` + outer 2px `focusStrokeOuter`.
+fun fluentPaintFocusRing(
+  ui: &mut Ui,
+  colors: &FluentColors,
+  bounds: Rect,
+  radius: F32
+) {
+  val safeRadius = f32Max(0.0f32, if (f32IsFinite(radius)) { radius } else { 0.0f32 })
+  val innerRawBounds = Rect(
+    bounds.x - FLUENT_FOCUS_INNER_PX,
+    bounds.y - FLUENT_FOCUS_INNER_PX,
+    bounds.width + FLUENT_FOCUS_INNER_PX * 2.0f32,
+    bounds.height + FLUENT_FOCUS_INNER_PX * 2.0f32
+  )
+  val outerRawBounds = Rect(
+    bounds.x - FLUENT_FOCUS_MARGIN_PX,
+    bounds.y - FLUENT_FOCUS_MARGIN_PX,
+    bounds.width + FLUENT_FOCUS_MARGIN_PX * 2.0f32,
+    bounds.height + FLUENT_FOCUS_MARGIN_PX * 2.0f32
+  )
+  val innerBounds = fluentSnapRect(ui, innerRawBounds)
+  val outerBounds = fluentSnapRect(ui, outerRawBounds)
+  {
+    val _ = ui.paintQuad(
+      innerBounds,
+      0u32,
+      colors.focusStrokeInner,
+      FLUENT_FOCUS_INNER_PX,
+      safeRadius + FLUENT_FOCUS_INNER_PX
+    )
+  }
+  {
+    val _ = ui.paintQuad(
+      outerBounds,
+      0u32,
+      colors.focusStrokeOuter,
+      FLUENT_FOCUS_OUTER_PX,
+      safeRadius + FLUENT_FOCUS_MARGIN_PX
+    )
+  }
+}
+
+/// Paints a WinUI 3 elevation shadow using `fluentShadowRecipe(...)` when the
+/// elevation level is non-Rest and High Contrast mode is inactive.
+fun fluentPaintElevationShadow(
+  ui: &mut Ui,
+  level: FluentElevation,
+  bounds: Rect,
+  radius: F32,
+  isDark: Bool,
+  highContrast: Bool
+) {
+  val shadow = fluentShadowRecipe(level, isDark, highContrast)
+  if (shadow.blurRadius > 0.0f32 && shadow.colorRgba8 != 0u32) {
+    ui.paintShadow(
+      bounds,
+      f32Max(0.0f32, radius),
+      shadow.blurRadius * 0.5f32,
+      shadow.colorRgba8,
+      0.0f32,
+      shadow.offsetY
+    )
+  }
+}
+
+/// Paints optional elevation shadow followed by rounded surface fill & border.
+/// Returns the GPU scene quad index (`NODE_NONE` in PaintSink mode or culled).
+fun fluentPaintSurfaceChrome(
+  ui: &mut Ui,
+  bounds: Rect,
+  backgroundRgba8: U32,
+  borderRgba8: U32,
+  borderWidth: F32,
+  radius: F32,
+  elevation: FluentElevation,
+  isDark: Bool,
+  highContrast: Bool
+): U32 {
+  val safeRadius = f32Max(0.0f32, radius)
+  fluentPaintElevationShadow(ui, elevation, bounds, safeRadius, isDark, highContrast)
+  ui.paintQuad(bounds, backgroundRgba8, borderRgba8, borderWidth, safeRadius)
+}
+
+/// Paints WinUI 3 elevated flyout / dialog / tooltip chrome (shadow + fill +
+/// `surfaceStrokeFlyout` border).
+fun fluentPaintOverlayChrome(
+  ui: &mut Ui,
+  theme: &FluentTheme,
+  bounds: Rect,
+  elevation: FluentElevation? = null,
+  radius: F32 = 8.0f32
+): U32 {
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val effectiveElevation = elevation ?: FluentElevation.Flyout
+  fluentPaintSurfaceChrome(
+    ui,
+    bounds,
+    colors.flyoutBackground,
+    colors.surfaceStrokeFlyout,
+    borderWidth,
+    radius,
+    effectiveElevation,
+    theme.isDark,
+    theme.highContrast
+  )
+}
+
+/// Paints WinUI 3 card chrome (`cardBackgroundDefault` or
+/// `cardBackgroundSecondary` + `cardStrokeDefault` + optional elevation shadow).
+fun fluentPaintCardChrome(
+  ui: &mut Ui,
+  theme: &FluentTheme,
+  bounds: Rect,
+  secondary: Bool = false,
+  elevation: FluentElevation? = null,
+  radius: F32 = 8.0f32
+): U32 {
+  val colors = theme.colors
+  val background = if (secondary) {
+    colors.cardBackgroundSecondary
+  } else {
+    colors.cardBackgroundDefault
+  }
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val effectiveElevation = elevation ?: FluentElevation.Rest
+  fluentPaintSurfaceChrome(
+    ui,
+    bounds,
+    background,
+    colors.cardStrokeDefault,
+    borderWidth,
+    radius,
+    effectiveElevation,
+    theme.isDark,
+    theme.highContrast
+  )
+}
+
+impl Ui {
+  /// Paints the WinUI 3 dual-layer keyboard focus ring (`focusStrokeInner` 1px +
+  /// `focusStrokeOuter` 2px) using the active Fluent theme palette.
+  fun fluentFocusRing(&mut this, bounds: Rect, radius: F32 = 4.0f32) {
+    val colors = readFluentColors()
+    fluentPaintFocusRing(this, colors, bounds, radius)
+  }
+}
+
+// Shared internal helpers used across Fluent component submodules.
+
+internal fun flIndexedId(prefix: &String, suffix: &String, index: U32): String {
+  var buffer = Bytes()
+  buffer.append(prefix.utf8)
+  buffer.append(suffix.utf8)
+  appendI32(buffer, index.truncI32())
+  String.fromUtf8(buffer) ?: ""
+}
+
+internal fun flAppendU64(output: &mut Buf<U8>, value: U64) {
+  if (value == 0u64) {
+    output.push(48u8)
+    return
+  }
+  var reversedDigits = Bytes()
+  var current = value
+  while (current > 0u64) decreases (current) {
+    val digit = current % 10u64
+    reversedDigits.push((48u64 +% digit).truncU8())
+    current = current / 10u64
+  }
+  var i = reversedDigits.len
+  while (i > 0u64) decreases (i) {
+    val index = i -% 1u64
+    if (index < reversedDigits.len) {
+      output.push(reversedDigits[index])
+    }
+    i = index
+  }
+}
+
+internal fun flResolvePrevRect(ui: &Ui, nodeId: U64, fallback: Rect): Rect =
+  ui.prevNodeBounds(nodeId) ?: fallback
+
+/// Reads a single-axis scroll offset stored via `Ui.rememberF32ById`.
+internal fun flRememberScroll(ui: &mut Ui, slotId: U64): F32 {
+  val offset = ui.rememberF32ById(slotId, 0.0f32)
+  if (f32IsFinite(offset)) { offset } else { 0.0f32 }
+}
+
+/// Saves a single-axis scroll offset stored via `Ui.saveF32ById`.
+internal fun flSaveScroll(ui: &mut Ui, slotId: U64, scrollOffset: F32) {
+  val safeOffset = if (f32IsFinite(scrollOffset)) { scrollOffset } else { 0.0f32 }
+  ui.saveF32ById(slotId, safeOffset)
+}
+
+internal fun flScrollbarStyle(
+  theme: &FluentTheme,
+  modeOverride: ScrollBarMode? = null
+): ScrollbarStyle {
+  val colors = theme.colors
+  ScrollbarStyle(
+    color = colors.controlStrongStrokeDefault,
+    width = 6.0f32,
+    radius = 3.0f32,
+    trackColor = if (theme.highContrast) {
+    colors.solidBackgroundBase
+  } else {
+    colors.flyoutBackground
+  },
+    trackStrokeColor = if (theme.highContrast) { colors.controlStrokeDefault } else { 0u32 },
+    arrowColor = colors.controlStrongStrokeDefault,
+    arrowHoverColor = if (theme.highContrast) {
+    colors.accentFillDefault
+  } else {
+    colors.textPrimary
+  },
+    arrowPressedColor = if (theme.highContrast) {
+    colors.accentFillDefault
+  } else {
+    colors.controlStrongStrokeDefault
+  },
+    thumbHoverColor = if (theme.highContrast) {
+    colors.accentFillDefault
+  } else {
+    colors.textSecondary
+  },
+    thumbPressedColor = if (theme.highContrast) {
+    colors.accentFillDefault
+  } else {
+    colors.textPrimary
+  },
+    modeOverride = modeOverride
+  )
+}
+
+internal fun flSubtleFill(colors: &FluentColors, state: InteractionState): U32 = when (state) {
+  InteractionState.Disabled -> colors.subtleFillDisabled
+  InteractionState.Pressed -> colors.subtleFillTertiary
+  InteractionState.Hovered -> colors.subtleFillSecondary
+  else -> colors.subtleFillTransparent
+}
+
+internal fun flScaleAlphaRgba8(rgba: U32, factor: F32): U32 {
+  if (rgba == 0u32) { return 0u32 }
+  val clampedFactor = clampF32(factor, 0.0f32, 1.0f32)
+  if (!(clampedFactor > 0.001f32)) { return 0u32 }
+  if (clampedFactor >= 0.999f32) { return rgba }
+  val outputAlpha =
+    clampF32(f32Round(rgbaA(rgba).toF32() * clampedFactor), 0.0f32, 255.0f32).truncU8()
+  withAlphaRgba8(rgba, outputAlpha)
+}
+
+internal fun flFormatCoord(value: F32): String {
+  if (!f32IsFinite(value)) { return "0" }
+  val clamped = clampF32(value, -100_000.0f32, 100_000.0f32)
+  val isNegative = clamped < 0.0f32
+  val magnitude = if (isNegative) { 0.0f32 - clamped } else { clamped }
+  val scaled = f32Round(magnitude * 100.0f32).truncU32()
+  val whole = scaled / 100u32
+  val fraction = scaled % 100u32
+  if (whole == 0u32 && fraction == 0u32) { return "0" }
+  val sign = if (isNegative) { "-" } else { "" }
+  if (fraction == 0u32) {
+    "$sign$whole"
+  } else if (fraction < 10u32) {
+    "$sign$whole.0$fraction"
+  } else {
+    "$sign$whole.$fraction"
+  }
+}

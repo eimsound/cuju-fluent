@@ -1,0 +1,249 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Drag and drop page: the card whose two lists take cards from each other.
+
+/// One list's changes this frame: a card that arrived, and a card that moved away.
+private data DaListDelta(val added: String, val moved: String)
+
+private fun daListWithout(list: &Buf<String>, card: &String): Buf<String> {
+  var output = Buf<String>.withCapacity(list.len)
+  for (i in 0u64 until list.len) {
+    val item = list.get(i)
+    if (item != null && !galleryStrEq(item, card)) { output.push(item) }
+  }
+  output
+}
+
+private fun daListHolds(list: &Buf<String>, card: &String): Bool {
+  for (i in 0u64 until list.len) {
+    val item = list.get(i)
+    if (item != null && galleryStrEq(item, card)) { return true }
+  }
+  false
+}
+
+/// A list refuses a drag of a card that it already holds, so a card dropped back stays in place.
+private fun daListTakes(list: &Buf<String>, dragDrop: &DragDropState): U32 {
+  val payload = dragDrop.payload.share() ?: return DRAG_EFFECT_COPY | DRAG_EFFECT_MOVE
+  val card = daExtractCustomTaskName(payload) ?: return DRAG_EFFECT_NONE
+  if (daListHolds(list, card)) { DRAG_EFFECT_NONE } else { DRAG_EFFECT_COPY | DRAG_EFFECT_MOVE }
+}
+
+private fun dragDropCardStyle(
+  dragging: Bool,
+  colors: &FluentColors,
+  width: F32,
+  height: F32 = 36.0f32
+): Style = Style(
+  width = width,
+  height = height,
+  bg = if (dragging) {
+  withAlphaRgba8(colors.accentFillDefault, 0x20u8)
+} else {
+  colors.cardBackgroundDefault
+},
+  border = colors.cardStrokeDefault,
+  borderWidth = 1.0f32,
+  radius = FLUENT_RADIUS_CONTROL,
+  pad = 8.0f32,
+  clip = true
+)
+
+private fun dragDropListStyle(colors: &FluentColors, width: F32): DropTargetStyle =
+  DropTargetStyle(
+    normalBackground = colors.subtleFillSecondary,
+    normalBorder = colors.controlStrokeDefault,
+    dragOverBackground = withAlphaRgba8(colors.accentFillDefault, 0x30u8),
+    dragOverBorder = colors.accentFillDefault,
+    refusedBorder = colors.controlStrokeDefault,
+    borderWidth = 1.0f32,
+    radius = FLUENT_RADIUS_OVERLAY,
+    padding = 12.0f32,
+    width = width,
+    height = 0.0f32
+  )
+
+private fun dragDropList(
+  ui: &mut Ui,
+  listId: &String,
+  cardPrefix: &String,
+  title: &String,
+  width: F32,
+  rows: U64,
+  colors: &FluentColors,
+  dragDrop: &mut DragDropState,
+  cards: &Buf<String>,
+  effects: U32
+): DaListDelta {
+  val snapshot = daCopyStrBuf(cards)
+  val cardWidth = f32Max(80.0f32, width - 24.0f32)
+  val cardTextWidth = f32Max(40.0f32, cardWidth - 16.0f32)
+  val bodySize = fluentTypographyStyle(FluentTypeRamp.Body, false).fontSize
+  val cardHeight = f32Max(36.0f32, ui.scaledFontSize(bodySize) + 18.0f32)
+  val minColumnHeight = f32Max(136.0f32, 48.0f32 + rows.toF32() * (cardHeight + 8.0f32))
+  val takes = daListTakes(cards, dragDrop)
+  var movedName = ""
+  val targetId = listId.share()
+  val result = ui.dropTargetScope(
+    targetId,
+    dragDrop,
+    takes,
+    DRAG_KIND_CUSTOM,
+    daCardMime(),
+    dragDropListStyle(colors, width)
+  ) { targetUi, dragDropState, _ ->
+      targetUi.column(
+        Style(id = "${listId}.col", gap = 8.0f32, width = cardWidth, minHeight = minColumnHeight)
+      ) {
+        fluentTextBlock("${listId}.title", title.share(), FluentTypeRamp.BodyStrong)
+        for (i in 0u64 until snapshot.len) {
+          val card = snapshot.get(i)
+          if (card != null) {
+            val payloadCard = card.share()
+            val sourceResult = dragSource(
+              "${cardPrefix}.${i}",
+              dragDropState,
+              effects,
+              { DragDropPayload.Custom(daCardMime(), payloadCard.utf8) },
+              cardWidth,
+              cardHeight
+            ) { cardUi, dragging ->
+                val rawLabel = snapshot.get(i) ?: ""
+              val drawnLabel = cardUi.truncateText(rawLabel, bodySize, cardTextWidth)
+              cardUi.box(
+                "${cardPrefix}.box.${i}",
+                dragDropCardStyle(dragging, colors, cardWidth, cardHeight)
+              ) {
+                fluentTextBlock("${cardPrefix}.lbl.${i}", drawnLabel)
+              }
+            }
+            if (sourceResult.completed && sourceResult.effect == DRAG_EFFECT_MOVE) {
+              movedName = card.share()
+            }
+          }
+        }
+        if (snapshot.len == 0u64) {
+          fluentTextBlock(
+            "${listId}.hint",
+            "Drop cards here",
+            FluentTypeRamp.Body,
+            true,
+            width = cardWidth,
+            wrap = true
+          )
+        }
+      }
+  }
+  var addedName = ""
+  if (result.event == DropTargetEventKind.Drop) {
+    val payload = result.droppedPayload.share()
+    if (payload != null) { addedName = daExtractCustomTaskName(payload) ?: "" }
+  }
+  DaListDelta(addedName, movedName)
+}
+
+/// Applies `delta` to `list`; true where it changed.
+private fun daListApply(list: &mut Buf<String>, delta: &DaListDelta): Bool {
+  if (delta.added.len > 0u64) { list.push(delta.added.share()) }
+  if (delta.moved.len > 0u64) { list = daListWithout(list, delta.moved) }
+  delta.added.len > 0u64 || delta.moved.len > 0u64
+}
+
+internal fun dragDropListsCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  innerWidth: F32,
+  colors: &FluentColors,
+  dragDrop: &mut DragDropState,
+  next: &mut DaDragDropPageState,
+  needsRepaint: &mut Bool
+) {
+  var here = next.tasks.share()
+  var there = next.thereTasks.share()
+  var inner = next.droppedTasks.share()
+  var effectMode = next.effectMode
+  val code =
+    "column(Style(id = \"dd.list.col\", gap = 8.0f32)) {\n  // Page/app state: keep dragDrop, todo, and done across frames\n  var dragDrop = dragDropStateNew()\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var todo = Buf<String>()\n  todo.push(\"Review design\")\n  todo.push(\"Write tests\")\n  var done = Buf<String>()\n  var mode = rememberI32(\"dd.eff.mode\", 1i32)\n  var effectLabels = Buf<String>()\n  effectLabels.push(\"Copy\")\n  effectLabels.push(\"Move\")\n  var modeUnsigned = mode.truncU32()\n  fluentSegmented(\"dd.eff.seg\", effectLabels, modeUnsigned, width = f32Min(width, 240.0f32))\n  mode = modeUnsigned.truncI32()\n  val effects = if (mode == 0i32) { DRAG_EFFECT_COPY } else { DRAG_EFFECT_MOVE }\n  val listWidth = if (width >= 520.0f32) { (width - 12.0f32) * 0.5f32 } else { width }\n  val cardWidth = f32Max(80.0f32, listWidth - 24.0f32)\n  val listStyle = DropTargetStyle(width = listWidth, height = 0.0f32, padding = 12.0f32)\n  // Check if a list already holds the dragged card so dropping back is refused\n  var draggedName = \"\"\n  val activePayload = dragDrop.payload.share()\n  if (activePayload != null) {\n    val payload = activePayload\n    when (payload) {\n      is DragDropPayload.Custom -> draggedName = String.fromUtf8(payload.bytes.share()) ?: \"\"\n      else -> {}\n    }\n  }\n  var todoHas = false\n  for (i in 0u64 until todo.len) { if ((todo.get(i) ?: \"\").utf8 == draggedName.utf8) { todoHas = true } }\n  var doneHas = false\n  for (i in 0u64 until done.len) { if ((done.get(i) ?: \"\").utf8 == draggedName.utf8) { doneHas = true } }\n  var todoMoved = \"\"\n  var doneMoved = \"\"\n  var todoAdded = \"\"\n  var doneAdded = \"\"\n  dragDropBeginFrame(dragDrop, this)\n  wrap(Style(id = \"dd.lists\", gap = 12.0f32, rowGap = 12.0f32, width = width)) {\n    val todoTakes = if (draggedName.len > 0u64 && todoHas) { DRAG_EFFECT_NONE } else { DRAG_EFFECT_COPY | DRAG_EFFECT_MOVE }\n    val todoResult = dropTargetScope(\"todo\", dragDrop, todoTakes, DRAG_KIND_CUSTOM, \"dev.cuju.gallery.task\", listStyle) { targetUi, innerDragDrop, _ ->\n      targetUi.column(Style(id = \"todo.col\", gap = 8.0f32, width = cardWidth, minHeight = 136.0f32)) {\n        fluentTextBlock(\"todo.h\", \"To do\", FluentTypeRamp.BodyStrong)\n        for (i in 0u64 until todo.len) {\n          val card = todo.get(i)\n          if (card != null) {\n            val payloadCard = card.share()\n            val sourceResult = dragSource(\"todo.\${i}\", innerDragDrop, effects, { DragDropPayload.Custom(\"dev.cuju.gallery.task\", payloadCard.utf8) }, cardWidth, 36.0f32) { cardUi, _ ->\n              cardUi.box(\"todo.b.\${i}\", Style(width = cardWidth, height = 36.0f32, pad = 8.0f32, bg = colors.cardBackgroundDefault, border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n                fluentTextBlock(\"todo.t.\${i}\", todo.get(i) ?: \"\")\n              }\n            }\n            if (sourceResult.completed && sourceResult.effect == DRAG_EFFECT_MOVE) { todoMoved = card.share() }\n          }\n        }\n      }\n    }\n    if (todoResult.event == DropTargetEventKind.Drop) {\n      val payloadOption = todoResult.droppedPayload.share()\n      if (payloadOption != null) { val payload = payloadOption; when (payload) { is DragDropPayload.Custom -> todoAdded = String.fromUtf8(payload.bytes.share()) ?: \"\" else -> {} } }\n    }\n    val doneTakes = if (draggedName.len > 0u64 && doneHas) { DRAG_EFFECT_NONE } else { DRAG_EFFECT_COPY | DRAG_EFFECT_MOVE }\n    val doneResult = dropTargetScope(\"done\", dragDrop, doneTakes, DRAG_KIND_CUSTOM, \"dev.cuju.gallery.task\", listStyle) { targetUi, innerDragDrop, _ ->\n      targetUi.column(Style(id = \"done.col\", gap = 8.0f32, width = cardWidth, minHeight = 136.0f32)) {\n        fluentTextBlock(\"done.h\", \"Done\", FluentTypeRamp.BodyStrong)\n        for (i in 0u64 until done.len) {\n          val card = done.get(i)\n          if (card != null) {\n            val payloadCard = card.share()\n            val sourceResult = dragSource(\"done.\${i}\", innerDragDrop, effects, { DragDropPayload.Custom(\"dev.cuju.gallery.task\", payloadCard.utf8) }, cardWidth, 36.0f32) { cardUi, _ ->\n              cardUi.box(\"done.b.\${i}\", Style(width = cardWidth, height = 36.0f32, pad = 8.0f32, bg = colors.cardBackgroundDefault, border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n                fluentTextBlock(\"done.t.\${i}\", done.get(i) ?: \"\")\n              }\n            }\n            if (sourceResult.completed && sourceResult.effect == DRAG_EFFECT_MOVE) { doneMoved = card.share() }\n          }\n        }\n      }\n    }\n    if (doneResult.event == DropTargetEventKind.Drop) {\n      val payloadOption = doneResult.droppedPayload.share()\n      if (payloadOption != null) { val payload = payloadOption; when (payload) { is DragDropPayload.Custom -> doneAdded = String.fromUtf8(payload.bytes.share()) ?: \"\" else -> {} } }\n    }\n  }\n  if (todoAdded.len > 0u64) { todo.push(todoAdded) }\n  if (todoMoved.len > 0u64) {\n    var kept = Buf<String>()\n    for (i in 0u64 until todo.len) { val item = todo.get(i); if (item != null && item.utf8 != todoMoved.utf8) { kept.push(item) } }\n    todo = kept\n  }\n  if (doneAdded.len > 0u64) { done.push(doneAdded) }\n  if (doneMoved.len > 0u64) {\n    var kept = Buf<String>()\n    for (i in 0u64 until done.len) { val item = done.get(i); if (item != null && item.utf8 != doneMoved.utf8) { kept.push(item) } }\n    done = kept\n  }\n  val _ = fluentButton(\"dd.restore\", \"Restore cards\", kind = FluentButtonKind.Subtle) {\n    todo = Buf<String>(); todo.push(\"Review design\"); todo.push(\"Write tests\"); done = Buf<String>()\n  }\n  dragDropEndFrame(dragDrop, this, true)\n  saveI32(\"dd.eff.mode\", mode)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "drag-drop-lists",
+    "Between two lists",
+    "Cards are data of the gallery's own kind. A list takes only cards it does not hold already, so one dropped back stays in its place.",
+    code,
+    showCodeByDefault
+  ) {
+    var effectLabels = Buf<String>()
+    effectLabels.push("Copy")
+    effectLabels.push("Move")
+    var effectIndex = effectMode.discriminant.toU32()
+    fluentSegmented(
+      "dd.eff.seg",
+      effectLabels,
+      effectIndex,
+      width = f32Min(innerWidth, 240.0f32),
+      compact = compact,
+      testId = "drag-drop-effect-mode"
+    )
+    effectMode = DaDragEffectMode.fromDiscriminant(effectIndex.truncU8()) ?: DaDragEffectMode.Move
+    val effects =
+      if (effectMode == DaDragEffectMode.Copy) { DRAG_EFFECT_COPY } else { DRAG_EFFECT_MOVE }
+    val listWidth =
+      if (innerWidth >= 520.0f32) { (innerWidth - 12.0f32) * 0.5f32 } else { innerWidth }
+    val rows = if (here.len > there.len) { here.len } else { there.len }
+    var hereDelta = DaListDelta("", "")
+    var thereDelta = DaListDelta("", "")
+    wrap(Style(id = "dd.lists", gap = 12.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      hereDelta = dragDropList(
+        this,
+        "dd.here",
+        "dd.task",
+        "To do",
+        listWidth,
+        rows,
+        colors,
+        dragDrop,
+        here,
+        effects
+      )
+      thereDelta = dragDropList(
+        this,
+        "dd.there",
+        "dd.done",
+        "Done",
+        listWidth,
+        rows,
+        colors,
+        dragDrop,
+        there,
+        effects
+      )
+    }
+    if (daListApply(here, hereDelta)) { needsRepaint = true }
+    if (daListApply(there, thereDelta)) { needsRepaint = true }
+    val _ = fluentButton(
+      "dd.tasks.restore",
+      "Restore cards",
+      kind = FluentButtonKind.Subtle,
+      enabled = here.len != 3u64 || there.len > 0u64 || inner.len > 0u64,
+      compact = compact
+    ) {
+      here = daDefaultTasks()
+      there = Buf<String>()
+      inner = Buf<String>()
+      needsRepaint = true
+    }
+  }
+  next = next.copy(
+    dragDropState = next.dragDropState.share(),
+    effectMode = effectMode,
+    tasks = here,
+    thereTasks = there,
+    droppedTasks = inner
+  )
+}

@@ -1,0 +1,153 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+
+// WinUI 3 `Flyout`: light-dismiss popup with arbitrary content.
+
+private fun ovFlyoutSize(ui: &Ui, properties: &FluentLayoutProps, compact: Bool): Size {
+  val safeViewportWidth = ovFiniteClamp(ui.viewportWidth(), 800.0f32, 160.0f32, OV_MAX_COORD)
+  val safeViewportHeight = ovFiniteClamp(ui.viewportHeight(), 600.0f32, 80.0f32, OV_MAX_COORD)
+  val autoWidth = f32Min(260.0f32, f32Max(160.0f32, safeViewportWidth - 16.0f32))
+  val maxAutoHeight = if (compact) { 140.0f32 } else { 160.0f32 }
+  val autoHeight = f32Min(maxAutoHeight, f32Max(80.0f32, safeViewportHeight - 16.0f32))
+  Size(
+    f32Min(safeViewportWidth, fluentResolveWidth(properties.width, properties.minWidth, autoWidth)),
+    f32Min(
+      safeViewportHeight,
+      fluentResolveHeight(properties.height, autoHeight, autoHeight, compact, 48.0f32)
+    )
+  )
+}
+
+/// Remaining enter offset: the surface slides 8px away from its anchor.
+private fun ovFlyoutSlide(placement: OverlaySide, enterProgress: F32): Point {
+  val slidePixels = (1.0f32 - enterProgress) * 8.0f32
+  when (placement) {
+    OverlaySide.Right -> Point(-slidePixels, 0.0f32)
+    OverlaySide.Left -> Point(slidePixels, 0.0f32)
+    OverlaySide.Top -> Point(0.0f32, slidePixels)
+    OverlaySide.Bottom -> Point(0.0f32, -slidePixels)
+  }
+}
+
+/// Starts the surface the flyout's content is built in.
+private fun ovOpenFlyoutSurface(
+  ui: &mut Ui,
+  surfaceId: U64,
+  id: &String,
+  screenBounds: Rect,
+  drawBounds: Rect,
+  enterProgress: F32,
+  testIdBytes: &Bytes,
+  theme: &FluentTheme
+): FluentNodeScope {
+  val opened = ui.beginPaintNode(surfaceId, screenBounds, testIdBytes)
+  val _ = ovPaintAnimatedSurfaceChrome(
+    ui,
+    drawBounds,
+    theme.colors.flyoutBackground,
+    theme.colors.surfaceStrokeFlyout,
+    if (theme.highContrast) { 2.0f32 } else { FLUENT_STROKE_WIDTH_PX },
+    FLUENT_RADIUS_OVERLAY,
+    FluentElevation.Flyout,
+    theme.isDark,
+    theme.highContrast,
+    f32Lerp(0.15f32, 1.0f32, enterProgress)
+  )
+  val arenaIndex = ui.pushArenaNode(
+    surfaceId,
+    NodeKind.Popup,
+    NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE,
+    surfaceId,
+    0u64,
+    screenBounds,
+    NODE_NONE
+  )
+  ui.pushA11yNode(surfaceId, A11yRole.Group, A11Y_FLAG_EXPANDED, screenBounds, id.share(), "")
+  fluentEnterNodeScope(ui, surfaceId, arenaIndex, drawBounds, opened)
+}
+
+impl Ui {
+  /// WinUI 3 `Flyout`: elevated overlay surface (`flyoutBackground`, `surfaceStrokeFlyout`,
+  /// `FLUENT_RADIUS_OVERLAY`, `FluentElevation.Flyout`) with optional preferred `placement`
+  /// (defaulting to `OverlaySide.Bottom`), flattened layout overrides, and dismissal by Escape or,
+  /// with `lightDismiss`, by a press outside. Tab cycles inside once the focus is there. Menus, lists and
+  /// tips that open from inside close first.
+  fun fluentFlyout(
+    &mut this,
+    id: String,
+    anchorBounds: Rect,
+    isOpen: &mut Bool,
+    placement: OverlaySide? = null,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    lightDismiss: Bool = true,
+    content: once(&mut Ui).() -> Unit
+  ) {
+    val theme = readFluentTheme()
+    val side = placement ?: OverlaySide.Bottom
+    val effectiveCompact = theme.compactDensity || compact
+    val anchor = ovSanitizeAnchor(anchorBounds)
+    val size =
+      ovFlyoutSize(this, FluentLayoutProps(width, minWidth, height, compact), effectiveCompact)
+    val generationSlot = widgetIdMixU64(childId(id), FL_SALT_FLYOUT_GEN)
+    val packed = rememberI32ById(generationSlot, 0i32)
+
+    val focusSlot = widgetIdMixU64(childId(id), FL_SALT_FLYOUT_FOCUS)
+    val surfaceId = childId("${id}.surface")
+    val layer = headlessBeginOverlay(
+      id.share(),
+      isOpen,
+      anchor,
+      size.width,
+      size.height,
+      side,
+      lightDismiss
+    )
+    if (layer.isBuilding) {
+      val screenBounds = fluentSnapRect(this, layer.bounds)
+      val generation = ovTrackOpenGeneration(this, generationSlot, packed, true)
+      val enterProgress = useEnterProgress(
+        ovIndexedId("enter", ".", generation),
+        167u32,
+        0u32,
+        EaseCurve.FastOutSlowIn
+      )
+      val slide = ovFlyoutSlide(side, enterProgress)
+      val drawBounds = fluentSnapRect(this, ovShiftRect(screenBounds, slide.x, slide.y))
+      val testIdBytes = fluentTestIdBytes(id, testId)
+      val focusScope = ovBeginFocusScope(this)
+      val scope = ovOpenFlyoutSurface(
+        this,
+        surfaceId,
+        id,
+        screenBounds,
+        drawBounds,
+        enterProgress,
+        testIdBytes,
+        theme
+      )
+
+      val innerStyle = Style(
+        pad = if (effectiveCompact) { 8.0f32 } else { 12.0f32 },
+        gap = if (effectiveCompact) { 4.0f32 } else { 6.0f32 },
+        width = drawBounds.width,
+        height = drawBounds.height,
+        clip = true
+      )
+      box("content", innerStyle, content)
+      ovCycleTabFocus(this, focusSlot, surfaceId, focusScope, (packed & 1i32) == 0i32)
+      ovCloseSurface(this, scope, screenBounds)
+    }
+    val overlay = headlessEndOverlay(layer)
+    if (overlay.dismissed) { isOpen = false }
+    if (!overlay.isOpen) {
+      val _ = ovTrackOpenGeneration(this, generationSlot, packed, false)
+    }
+  }
+}

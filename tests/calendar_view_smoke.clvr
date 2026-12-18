@@ -1,0 +1,361 @@
+import cuju.*
+import cuju.fluent.*
+
+// CalendarView: keyboard navigation, modifier guards, minDate / maxDate range and calendar boundaries.
+
+private fun tsClick(
+  runtime: &mut UiRuntime,
+  x: F32,
+  y: F32,
+  build: (&mut Ui) -> Unit
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var pointerDownEvents = Bytes()
+  encodeInputEvent(pointerDownEvents, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(
+    pointerDownEvents,
+    InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      runtime,
+      pointerDownEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      build(this)
+    }
+  }
+  var pointerUpEvents = Bytes()
+  encodeInputEvent(pointerUpEvents, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+  {
+    val _ = uiStepFast(
+      runtime,
+      pointerUpEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      build(this)
+    }
+  }
+}
+
+private fun tsKeyDown(
+  runtime: &mut UiRuntime,
+  keyCode: U32,
+  modifiers: U32,
+  build: (&mut Ui) -> Unit
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.KeyDown(keyCode, modifiers, 0u32))
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      build(this)
+    }
+}
+
+private fun tsFindA11yLast(tree: &A11yTree, nodeId: U64): A11yNode? {
+  var found: A11yNode? = null
+  for (i in 0u64 until tree.nodes.len) {
+    val node = tree.nodes[i].share()
+    if (node.nodeId == nodeId) {
+      found = Some(node)
+    }
+  }
+  found
+}
+
+private fun tsCountA11yLabel(tree: &A11yTree, label: String): U32 {
+  var count = 0u32
+  for (i in 0u64 until tree.nodes.len) {
+    val node = tree.nodes[i].share()
+    if (node.label == label) {
+      count = count +% 1u32
+    }
+  }
+  count
+}
+
+// Only Dec 15..17 2026 (slots 16..18) are enabled.
+private fun tsRangeCalendarView(ui: &mut Ui, selected: FluentDate): FluentDate =
+  ui.fluentCalendarView(
+    "calR",
+    selected,
+    minDate = Some(FluentDate(2026i32, 12i32, 15i32)),
+    maxDate = Some(FluentDate(2026i32, 12i32, 17i32))
+  )
+
+// CalendarView keyboard navigation (ArrowRight + Enter selects next day; unfocused ignores PageDown)
+private fun testCalendarViewKeyboard(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var calendarKeyboardRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var calendarKeyboardDate = FluentDate(2026i32, 12i32, 8i32)
+  {
+    val _ = uiStepFast(
+      calendarKeyboardRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      calendarKeyboardDate = fluentCalendarView("cal.kb", calendarKeyboardDate)
+    }
+  }
+  // Unfocused PageDown MUST NOT consume or change month
+  var unfocusedPageDownEvents = Bytes()
+  encodeInputEvent(unfocusedPageDownEvents, InputEvent.KeyDown(KEY_PAGE_DOWN, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      calendarKeyboardRuntime,
+      unfocusedPageDownEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      calendarKeyboardDate = fluentCalendarView("cal.kb", calendarKeyboardDate)
+    }
+  }
+  // Click Dec 15 (row 2, col 2 -> x=107, y=173): focuses that cell with focusVisible == false
+  tsClick(calendarKeyboardRuntime, 107.0f32, 173.0f32) { ui ->
+      calendarKeyboardDate = ui.fluentCalendarView("cal.kb", calendarKeyboardDate)
+  }
+  if (
+    calendarKeyboardDate != FluentDate(2026i32, 12i32, 15i32) ||
+      calendarKeyboardRuntime.focusVisible
+  ) {
+    return 113u32
+  }
+  // ArrowRight moves focus to Dec 16 and enables focusVisible == true
+  tsKeyDown(calendarKeyboardRuntime, KEY_ARROW_RIGHT, 0u32) { ui ->
+      calendarKeyboardDate = ui.fluentCalendarView("cal.kb", calendarKeyboardDate)
+  }
+  if (!calendarKeyboardRuntime.focusVisible) { return 114u32 }
+  // Enter activates the focused Dec 16 cell
+  tsKeyDown(calendarKeyboardRuntime, KEY_ENTER, 0u32) { ui ->
+      calendarKeyboardDate = ui.fluentCalendarView("cal.kb", calendarKeyboardDate)
+  }
+  if (calendarKeyboardDate != FluentDate(2026i32, 12i32, 16i32)) { return 115u32 }
+
+  1u32
+}
+
+// Modifier guards: Ctrl+PageDown and Alt+ArrowLeft are ignored
+private fun testCalendarModifierGuards(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var calendarModifierRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var calendarModifierDate = FluentDate(2026i32, 12i32, 15i32)
+  var calendarModifierRootId = 0u64
+  var calendarModifierDay16Id = 0u64
+  val _ = uiStepFast(
+    calendarModifierRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    calendarModifierRootId = childId("calM")
+    calendarModifierDay16Id = childId("calM.d.16")
+    calendarModifierDate = fluentCalendarView("calM", calendarModifierDate)
+  }
+  // Click Dec 15 (slot 16: x=107, y=173) to focus it
+  tsClick(calendarModifierRuntime, 107.0f32, 173.0f32) { ui ->
+      calendarModifierDate = ui.fluentCalendarView("calM", calendarModifierDate)
+  }
+  if (calendarModifierRuntime.focusedId != calendarModifierDay16Id) { return 164u32 }
+  // Ctrl+PageDown MUST be ignored (header stays December 2026)
+  tsKeyDown(calendarModifierRuntime, KEY_PAGE_DOWN, MOD_CONTROL) { ui ->
+      calendarModifierDate = ui.fluentCalendarView("calM", calendarModifierDate)
+  }
+  val calendarModifierGroup =
+    tsFindA11yLast(calendarModifierRuntime.prevA11y, calendarModifierRootId) ?: return 165u32
+  if (calendarModifierGroup.label != "December 2026") { return 166u32 }
+  // Alt+ArrowLeft MUST be ignored (focus stays on slot 16)
+  tsKeyDown(calendarModifierRuntime, KEY_ARROW_LEFT, MOD_ALT) { ui ->
+      calendarModifierDate = ui.fluentCalendarView("calM", calendarModifierDate)
+  }
+  if (calendarModifierRuntime.focusedId != calendarModifierDay16Id) { return 167u32 }
+
+  1u32
+}
+
+// minDate/maxDate keyboard navigation: [2026-12-15 .. 2026-12-17] (slots 16..18). Arrows do not enter disabled cells,
+// Home / End clamp to enabled ones.
+private fun testCalendarRangeNavigation(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var calendarRangeRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var calendarRangeDate = FluentDate(2026i32, 12i32, 15i32)
+  var rangeSlot16 = 0u64
+  var rangeSlot18 = 0u64
+  val _ = uiStepFast(
+    calendarRangeRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    rangeSlot16 = childId("calR.d.16")
+    rangeSlot18 = childId("calR.d.18")
+    calendarRangeDate = tsRangeCalendarView(this, calendarRangeDate)
+  }
+  // Focus Dec 15 (slot 16)
+  tsClick(calendarRangeRuntime, 107.0f32, 173.0f32) { ui ->
+      calendarRangeDate = tsRangeCalendarView(ui, calendarRangeDate)
+  }
+  if (calendarRangeRuntime.focusedId != rangeSlot16) { return 168u32 }
+  // ArrowLeft toward disabled Dec 14 (slot 15) MUST NOT move focus
+  tsKeyDown(calendarRangeRuntime, KEY_ARROW_LEFT, 0u32) { ui ->
+      calendarRangeDate = tsRangeCalendarView(ui, calendarRangeDate)
+  }
+  if (calendarRangeRuntime.focusedId != rangeSlot16) { return 169u32 }
+  // ArrowUp toward disabled Dec 8 (slot 9) MUST NOT move focus
+  tsKeyDown(calendarRangeRuntime, KEY_ARROW_UP, 0u32) { ui ->
+      calendarRangeDate = tsRangeCalendarView(ui, calendarRangeDate)
+  }
+  if (calendarRangeRuntime.focusedId != rangeSlot16) { return 170u32 }
+  // End picks last enabled cell in row 2 -> Dec 17 (slot 18), NOT disabled Dec 19 (slot 20)
+  tsKeyDown(calendarRangeRuntime, KEY_END, 0u32) { ui ->
+      calendarRangeDate = tsRangeCalendarView(ui, calendarRangeDate)
+  }
+  if (calendarRangeRuntime.focusedId != rangeSlot18) { return 171u32 }
+  // ArrowRight toward disabled Dec 18 (slot 19) MUST NOT move focus
+  tsKeyDown(calendarRangeRuntime, KEY_ARROW_RIGHT, 0u32) { ui ->
+      calendarRangeDate = tsRangeCalendarView(ui, calendarRangeDate)
+  }
+  if (calendarRangeRuntime.focusedId != rangeSlot18) { return 172u32 }
+  // Home picks first enabled cell in row 2 -> Dec 15 (slot 16), NOT disabled Dec 13 (slot 14)
+  tsKeyDown(calendarRangeRuntime, KEY_HOME, 0u32) { ui ->
+      calendarRangeDate = tsRangeCalendarView(ui, calendarRangeDate)
+  }
+  if (calendarRangeRuntime.focusedId != rangeSlot16) { return 173u32 }
+
+  1u32
+}
+
+// Year 1 (0001-01) and Year 9999 (9999-12) boundary slot non-duplication
+private fun testCalendarYearBoundaries(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var year1Runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var year1Date = FluentDate(1i32, 1i32, 1i32)
+  var year1Slot0 = 0u64
+  var year1Slot1 = 0u64
+  {
+    val _ = uiStepFast(
+      year1Runtime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      year1Slot0 = childId("calY1.d.0")
+      year1Slot1 = childId("calY1.d.1")
+      year1Date = fluentCalendarView("calY1", year1Date)
+    }
+  }
+  val year1Node0 = tsFindA11yLast(year1Runtime.prevA11y, year1Slot0) ?: return 174u32
+  val year1Node1 = tsFindA11yLast(year1Runtime.prevA11y, year1Slot1) ?: return 175u32
+  if ((year1Node0.flags & A11Y_FLAG_DISABLED) == 0u32 || year1Node0.label != "") { return 176u32 }
+  if ((year1Node1.flags & A11Y_FLAG_DISABLED) != 0u32 || year1Node1.label != "Jan 1, 1") {
+    return 177u32
+  }
+  if (tsCountA11yLabel(year1Runtime.prevA11y, "Jan 1, 1") != 1u32) { return 178u32 }
+
+  var year9999Runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var year9999Date = FluentDate(9999i32, 12i32, 31i32)
+  var year9999Slot33 = 0u64
+  var year9999Slot34 = 0u64
+  var year9999Slot41 = 0u64
+  {
+    val _ = uiStepFast(
+      year9999Runtime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      year9999Slot33 = childId("calY9.d.33")
+      year9999Slot34 = childId("calY9.d.34")
+      year9999Slot41 = childId("calY9.d.41")
+      year9999Date = fluentCalendarView("calY9", year9999Date)
+    }
+  }
+  val year9999Node33 = tsFindA11yLast(year9999Runtime.prevA11y, year9999Slot33) ?: return 179u32
+  val year9999Node34 = tsFindA11yLast(year9999Runtime.prevA11y, year9999Slot34) ?: return 180u32
+  val year9999Node41 = tsFindA11yLast(year9999Runtime.prevA11y, year9999Slot41) ?: return 181u32
+  if ((year9999Node33.flags & A11Y_FLAG_DISABLED) != 0u32 || year9999Node33.label != "Dec 31, 9999") {
+    return 182u32
+  }
+  if ((year9999Node34.flags & A11Y_FLAG_DISABLED) == 0u32 || year9999Node34.label != "") {
+    return 183u32
+  }
+  if ((year9999Node41.flags & A11Y_FLAG_DISABLED) == 0u32 || year9999Node41.label != "") {
+    return 184u32
+  }
+  if (tsCountA11yLabel(year9999Runtime.prevA11y, "Dec 31, 9999") != 1u32) { return 185u32 }
+
+  1u32
+}
+
+private fun testCalendarModifierGuardsAndRange(): U32 {
+  val guards = testCalendarModifierGuards()
+  if (guards != 1u32) { return guards }
+  val range = testCalendarRangeNavigation()
+  if (range != 1u32) { return range }
+  testCalendarYearBoundaries()
+}
+
+export fun runCalendarViewSmoke(): U32 {
+  val keyboard = testCalendarViewKeyboard()
+  if (keyboard != 1u32) { return keyboard }
+  testCalendarModifierGuardsAndRange()
+}
+
+export fun main(): U32 = runCalendarViewSmoke()
+
+test "fluent pickers: calendar view keyboard navigation" {
+  checkEq(testCalendarViewKeyboard(), 1u32)
+}
+
+test "fluent pickers: calendar modifier guards and range" {
+  checkEq(testCalendarModifierGuardsAndRange(), 1u32)
+}

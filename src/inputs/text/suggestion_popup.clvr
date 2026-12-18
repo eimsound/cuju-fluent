@@ -1,0 +1,202 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+
+// Drop-down list popup shared by ComboBox and AutoSuggestBox: placement, rows and press capture.
+
+internal const FL_TXT_POPUP_PAD_PX: F32 = 4.0f32
+
+internal const FL_TXT_POPUP_ROW_TEXT_PAD_X: F32 = 12.0f32
+
+internal const FL_TXT_POPUP_VIEWPORT_MARGIN: F32 = 8.0f32
+
+internal const FL_TXT_POPUP_SCROLLBAR_W: F32 = SCROLLBAR_THICKNESS
+
+/// Anchor field, requested size and resolved on-screen bounds of one drop-down list.
+internal data FlTxtPopup(
+  val anchor: Rect,
+  val fontSize: F32,
+  val width: F32,
+  val height: F32,
+  val bounds: Rect,
+  val rowHeight: F32,
+  val rows: U64,
+  val hasScrollbar: Bool = false
+)
+
+internal fun flTxtPopupRowHeight(ui: &Ui, metrics: FlTxtMetrics): F32 {
+  val baseRowHeight = if (metrics.compact) { 28.0f32 } else { 32.0f32 }
+  if (ui.fontScale() == 1.0f32) {
+    baseRowHeight
+  } else {
+    f32Max(baseRowHeight, ui.scaledFontSize(metrics.fontSize) + 12.0f32)
+  }
+}
+
+/// Minimum popup width needed to show a label of `maxLabelWidth` pixels without clipping.
+internal fun flTxtPopupRequiredWidth(maxLabelWidth: F32, hasScrollbar: Bool): F32 {
+  val safeLabelWidth = if (f32IsFinite(maxLabelWidth) && maxLabelWidth > 0.0f32) {
+    f32Ceil(maxLabelWidth)
+  } else {
+    0.0f32
+  }
+  val scrollWidth = if (hasScrollbar) { FL_TXT_POPUP_SCROLLBAR_W } else { 0.0f32 }
+  safeLabelWidth + FL_TXT_POPUP_PAD_PX * 2.0f32 + FL_TXT_POPUP_ROW_TEXT_PAD_X * 2.0f32 + scrollWidth
+}
+
+/// Widest measured label in `items` at `fontSize`.
+internal fun flTxtMaxItemWidth(ui: &Ui, items: &Buf<String>, fontSize: F32): F32 {
+  var maxWidth = 0.0f32
+  for (i in 0u64 until items.len) {
+    val width = ui.measureText(items[i], fontSize).width
+    if (f32IsFinite(width) && width > maxWidth) { maxWidth = width }
+  }
+  maxWidth
+}
+
+internal fun flTxtPlacePopup(
+  ui: &Ui,
+  metrics: FlTxtMetrics,
+  rows: U64,
+  desiredWidth: F32 = 0.0f32,
+  hasScrollbar: Bool = false
+): FlTxtPopup {
+  val rowHeight = flTxtPopupRowHeight(ui, metrics)
+  val popupHeight = FL_TXT_POPUP_PAD_PX * 2.0f32 + rows.toF32() * rowHeight
+  val safeViewportWidth = fluentFiniteClamp(ui.viewportWidth(), 800.0f32, 0.0f32, FLUENT_MAX_COORD)
+  val minPopupWidth = fluentFiniteClamp(metrics.width, 160.0f32, 0.0f32, FLUENT_MAX_COORD)
+  val maxPopupWidth =
+    f32Max(minPopupWidth, safeViewportWidth - FL_TXT_POPUP_VIEWPORT_MARGIN * 2.0f32)
+  val popupWidth = fluentFiniteClamp(desiredWidth, minPopupWidth, minPopupWidth, maxPopupWidth)
+  val popupBounds = fluentComputePopupRect(
+    ui,
+    metrics.bounds,
+    popupWidth,
+    popupHeight,
+    OverlaySide.Bottom,
+    160.0f32,
+    40.0f32,
+    false
+  )
+  FlTxtPopup(
+    metrics.bounds,
+    metrics.fontSize,
+    popupWidth,
+    popupHeight,
+    popupBounds,
+    rowHeight,
+    rows,
+    hasScrollbar
+  )
+}
+
+/// `<prefix>#<index>`
+internal fun flTxtPopupRowKey(prefix: &String, index: U64): String {
+  var buffer = Bytes()
+  buffer.append(prefix.utf8)
+  buffer.append(b"#")
+  appendU32(buffer, index.truncU32())
+  String.fromUtf8(buffer) ?: prefix.share()
+}
+
+/// Paints the popup chrome and publishes its accessible list node.
+internal fun flTxtPaintPopupList(
+  ui: &mut Ui,
+  popup: FlTxtPopup,
+  theme: &FluentTheme,
+  listTag: &String,
+  label: String
+) {
+  val _ = fluentPaintOverlayChrome(
+    ui,
+    theme,
+    popup.bounds,
+    FluentElevation.Flyout,
+    FLUENT_RADIUS_OVERLAY
+  )
+  val listId = ui.childId(listTag)
+  ui.pushA11yNode(listId, A11yRole.List, A11Y_FLAG_EXPANDED, popup.bounds, label, "")
+}
+
+/// One selectable row, in the Tab order if it is a `tabStop`. `lit` rows get the hover fill, `marked` rows the accent pill. Returns `true` on click.
+internal fun flTxtPopupRow(
+  ui: &mut Ui,
+  popup: FlTxtPopup,
+  index: U64,
+  key: String,
+  label: &String,
+  lit: Bool,
+  marked: Bool,
+  colors: &FluentColors,
+  tabStop: Bool = true
+): Bool {
+  val fontSize = popup.fontSize
+  val rowBounds = Rect(
+    popup.bounds.x + FL_TXT_POPUP_PAD_PX,
+    popup.bounds.y + FL_TXT_POPUP_PAD_PX + index.toF32() * popup.rowHeight,
+    f32Max(1.0f32, popup.bounds.width - FL_TXT_POPUP_PAD_PX * 2.0f32),
+    popup.rowHeight - 2.0f32
+  )
+  val click =
+    ui.headlessClickable(key, rowBounds, false, A11yRole.ListItem, label.share(), tabStop)
+  val rowBackground = if (click.pressed) {
+    colors.subtleFillTertiary
+  } else if (click.hovered || lit) {
+    colors.subtleFillSecondary
+  } else {
+    colors.subtleFillTransparent
+  }
+  if (rowBackground != 0u32) {
+    val _ = ui.paintQuad(rowBounds, rowBackground, 0u32, 0.0f32, 3.0f32)
+  }
+  if (marked) {
+    val pillX = if (ui.isRtl()) {
+      rowBounds.x + rowBounds.width - 5.0f32
+    } else {
+      rowBounds.x + 2.0f32
+    }
+    val pillBounds =
+      Rect(pillX, rowBounds.y + (rowBounds.height - 16.0f32) * 0.5f32, 3.0f32, 16.0f32)
+    val _ = ui.paintQuad(pillBounds, colors.accentFillDefault, 0u32, 0.0f32, 1.5f32)
+  }
+  val rtl = ui.isRtl()
+  val scrollReserve = if (popup.hasScrollbar) { FL_TXT_POPUP_SCROLLBAR_W } else { 0.0f32 }
+  val leftPadding = if (rtl) {
+    FL_TXT_POPUP_ROW_TEXT_PAD_X + scrollReserve
+  } else {
+    FL_TXT_POPUP_ROW_TEXT_PAD_X
+  }
+  val rightPadding = if (rtl) {
+    FL_TXT_POPUP_ROW_TEXT_PAD_X
+  } else {
+    FL_TXT_POPUP_ROW_TEXT_PAD_X + scrollReserve
+  }
+  val textX = rowBounds.x + leftPadding
+  val maxTextWidth = f32Max(0.0f32, rowBounds.width - leftPadding - rightPadding)
+  val textY = rowBounds.y + (rowBounds.height - ui.scaledFontSize(fontSize)) * 0.5f32
+  val maxTextHeight = f32Max(1.0f32, rowBounds.y + rowBounds.height - textY)
+  fluentPaintClippedText(
+    ui,
+    textX,
+    textY,
+    maxTextWidth,
+    maxTextHeight,
+    label,
+    fontSize,
+    colors.textPrimary,
+    false,
+    rtl
+  )
+
+  var a11yFlags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (marked) { a11yFlags = a11yFlags | A11Y_FLAG_SELECTED }
+  ui.pushA11yNode(click.nodeId, A11yRole.ListItem, a11yFlags, rowBounds, label.share(), "")
+  click.clicked
+}
+
+/// Keeps a press inside the popup from reaching the content below it.
+internal fun flTxtCapturePopupPress(ui: &mut Ui, popupBounds: Rect) {
+  fluentPopupCapturePress(ui, popupBounds)
+}

@@ -1,0 +1,205 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Gallery state encoder.
+
+fun galleryEncodeState(state: &GalleryState, output: &mut Buf<U8>) {
+  output.clear()
+  writeU32Le(output, GALLERY_STATE_MAGIC)
+  writeU32Le(output, GALLERY_STATE_VERSION)
+  galleryEncodeShellFields(state, output)
+  galleryEncodeHomeFields(state, output)
+  galleryEncodeInputFields(state, output)
+  galleryEncodeCollectionFields(state, output)
+  galleryEncodeNavigationFields(state, output)
+  galleryEncodeOverlayFields(state, output)
+  galleryEncodeLayoutMotionFields(state, output)
+  galleryEncodePageStateFields(state, output)
+}
+
+private fun galleryEncodeShellFields(state: &GalleryState, output: &mut Buf<U8>) {
+  // Shell & Settings
+  gWriteStr(output, state.currentPage)
+  gWriteStrBuf(output, state.history)
+  gWriteStr(output, state.searchQuery)
+  gWriteBool(output, state.paneOpen)
+  writeU32Le(output, state.themeMode.discriminant)
+  writeU32Le(output, state.accent.discriminant)
+  gWriteBool(output, state.compact)
+  gWriteBool(output, state.rtl)
+  writeU32Le(output, state.motion.discriminant)
+  gWriteBool(output, state.alwaysShowScrollBars)
+  gWriteBool(output, state.showExampleCodeByDefault)
+  gWriteStr(output, state.fontFamily)
+  gWriteStr(output, state.monospaceFontFamily)
+  writeF32Bits(output, gallerySanitizeFontScale(state.fontScale))
+  writeF32Bits(output, gallerySanitizeGlobalScale(state.globalScale))
+  galleryEncodeToasts(state, output)
+}
+
+private fun galleryEncodeHomeFields(state: &GalleryState, output: &mut Buf<U8>) {
+  // Home
+  writeU32Le(output, state.homeClicks)
+  gWriteBool(output, state.homeByTen)
+  gWriteBool(output, state.homeEmail)
+  gWriteBool(output, state.homeTexts)
+  writeU32Le(output, state.homeSize)
+  gWriteBool(output, state.homeWifi)
+  writeF32Bits(output, state.homeVolume)
+  gWriteStr(output, state.homeName)
+  gWriteStr(output, state.homePassword)
+  writeI32Le(output, state.homeFlavourIndex)
+  gWriteDate(output, state.homeDate)
+  writeU32Le(output, state.homeViewIndex)
+  gWriteU64Buf(output, state.homeSelectedTracks)
+  writeU32Le(output, state.homeSelectedActive)
+  gWriteBool(output, state.homeDetailsOpen)
+  gWriteBool(output, state.homeUpdateShown)
+  gWriteStr(output, state.homeLastCommand)
+  gWriteBool(output, state.homeDropdownOpen)
+  gWriteBool(output, state.homeSplitOpen)
+}
+
+private fun galleryEncodeInputFields(state: &GalleryState, output: &mut Buf<U8>) {
+  // Basic input & Pickers
+  writeU32Le(output, state.buttonClicks)
+  gWriteBool(output, state.buttonToggle)
+  writeI32Le(output, state.buttonRepeatCount)
+  gWriteStr(output, state.buttonSplitLast)
+  gWriteBool(output, state.buttonToggleSplitChecked)
+  gWriteStr(output, state.buttonToggleSplitLast)
+  gWriteBool(output, state.buttonDropdownOpen)
+  gWriteBool(output, state.buttonSplitOpen)
+  gWriteBool(output, state.buttonToggleSplitOpen)
+  gWriteBool(output, state.buttonLoading)
+  writeU32Le(output, state.buttonLoadingClicks)
+  gWriteBool(output, state.buttonLoadingToggle)
+  gWriteBool(output, state.buttonLoadingDropdownOpen)
+  gWriteBool(output, state.buttonLoadingSplitOpen)
+  gWriteStr(output, state.buttonLoadingLast)
+  gWriteBool(output, state.checkboxOptionA)
+  gWriteBool(output, state.checkboxOptionB)
+  gWriteBool(output, state.checkboxOptionC)
+  writeU32Le(output, state.radioSize)
+  writeU32Le(output, state.radioColour)
+  gWriteBool(output, state.toggleWifi)
+  writeF32Bits(output, state.sliderVolume)
+  writeF32Bits(output, state.sliderStep)
+  writeF32Bits(output, state.sliderTemperature)
+  gWriteDate(output, state.pickerCalendarDate)
+  gWriteDate(output, state.pickerDate)
+  gWriteDate(output, state.pickerCalendarPickerDate)
+  gWriteTime(output, state.pickerTime)
+  writeU32Le(output, state.pickerColorRgba8)
+  gWriteBool(output, state.pickerAlphaEnabled)
+}
+
+private fun galleryEncodeCollectionFields(state: &GalleryState, output: &mut Buf<U8>) {
+  // Text & Collections
+  gWriteStr(output, state.textBasic)
+  gWriteStr(output, state.textHeadered)
+  gWriteStr(output, state.textReadOnly)
+  gWriteStr(output, state.textMaximumLength)
+  gWriteStr(output, state.textPassword)
+  writeF32Bits(output, state.textNumberValue)
+  gWriteStr(output, state.textAutoSuggest)
+  writeU32Le(output, state.listSingleSelection)
+  gWriteU64Buf(output, state.listMultipleSelection)
+  writeU32Le(output, state.listMultipleActive)
+  writeU32Le(output, state.listMultipleAnchor)
+  writeU32Le(output, gSelectionModeCode(state.listMode))
+  writeU32Le(output, state.tableSortColumn)
+  gWriteBool(output, state.tableSortAscending)
+  writeI32Le(output, state.tableSelectedRow)
+  writeU64Le(output, state.treeSelectedId)
+  gWriteU64Buf(output, state.treeExpandedIds)
+  writeF32Bits(output, state.annotatedScrollBarScrollOffset)
+  gWriteBool(output, state.annotatedScrollBarShowCallout)
+  gWriteBool(output, state.annotatedScrollBarDemonstrationRtl)
+  gWriteBool(output, state.semanticZoomZoomedIn)
+  writeU32Le(output, state.semanticZoomActiveGroupIndex)
+  writeF32Bits(output, state.semanticZoomScrollOffset)
+  gWriteBool(output, state.semanticZoomShowToggle)
+}
+
+private fun galleryEncodeNavigationFields(state: &GalleryState, output: &mut Buf<U8>) {
+  // Navigation
+  writeU32Le(output, state.tabActiveIndex)
+  gWriteStr(output, state.menuLastCommand)
+  writeI32Le(output, state.menuBarOpenIndex)
+  gWriteBool(output, state.menuFlyoutOpen)
+  gWriteBool(output, state.commandBarCompact)
+  writeU32Le(output, state.breadcrumbIndex)
+  gWriteBool(output, state.settingsExpanderOpen)
+  writeF32Bits(output, state.splitPanelHorizontal)
+  writeF32Bits(output, state.splitPanelVertical)
+  writeU32Le(output, state.selectorBarIndex)
+  writeU32Le(output, state.segmentedIndex)
+  gWriteBool(output, state.splitViewOpen)
+  writeU32Le(output, state.splitViewMode)
+  writeU32Le(output, state.pagerIndex)
+  writeU32Le(output, state.pagerMode)
+  writeU32Le(output, state.pipsIndex)
+}
+
+private fun galleryEncodeOverlayFields(state: &GalleryState, output: &mut Buf<U8>) {
+  // Status & Overlays
+  writeF32Bits(output, state.progressValue)
+  gWriteBool(output, state.progressPaused)
+  gWriteBool(output, state.progressError)
+  writeI32Le(output, state.comboBoxIndex)
+  writeI32Le(output, state.comboBoxEditableIndex)
+  gWriteBool(output, state.flyoutOpen)
+  gWriteBool(output, state.teachingTipOpen)
+  gWriteBool(output, state.dialogOpen)
+  writeU32Le(output, fluentDialogResultCode(state.dialogResult))
+  gWriteBool(output, state.popupOpen)
+  gWriteBool(output, state.commandBarFlyoutOpen)
+  gWriteStr(output, state.commandBarFlyoutLast)
+}
+
+private fun galleryEncodeLayoutMotionFields(state: &GalleryState, output: &mut Buf<U8>) {
+  // Media, Layout, Styling & Motion
+  gWriteStr(output, state.iconSearch)
+  writeU32Le(output, state.iconSizeIndex)
+  writeU32Le(output, state.iconStyleFilterIndex)
+  writeU32Le(output, state.iconSelectedIndex)
+  writeU32Le(output, state.pathStyleIndex)
+  writeF32Bits(output, state.stackGap)
+  writeU32Le(output, state.stackAlignment)
+  writeU32Le(output, state.gridColumns)
+  writeF32Bits(output, state.wrapWidth)
+  writeF32Bits(output, state.sizingBoxWidth)
+  writeF32Bits(output, state.sizingBoxHeight)
+  gWriteBool(output, state.directionDemonstrationRtl)
+  gWriteBool(output, state.absoluteStretchBanner)
+  writeU8(output, state.absoluteFrontCard.discriminant)
+  writeF32Bits(output, state.absoluteInset)
+  gWriteBool(output, state.absoluteDemonstrationRtl)
+  writeF32Bits(output, state.relativeGap)
+  writeF32Bits(output, state.relativePadding)
+  gWriteBool(output, state.relativeDemonstrationRtl)
+  writeU8(output, state.viewboxStretch.discriminant)
+  writeU8(output, state.viewboxDirection.discriminant)
+  writeF32Bits(output, state.viewboxContainerWidth)
+  writeF32Bits(output, state.viewboxContainerHeight)
+  writeU32Le(output, state.viewboxInnerClicks)
+  writeU32Le(output, state.familyAccent.discriminant)
+  gWriteBool(output, state.transitionTarget)
+  gWriteBool(output, state.enterShown)
+  writeF32Bits(output, state.springTarget)
+  gWriteBool(output, state.loopRunning)
+}
+
+private fun galleryEncodePageStateFields(state: &GalleryState, output: &mut Buf<U8>) {
+  // Windows group
+  galleryEncodeWindowsStateBytes(state.windowsState, output)
+  // Advanced Text, Media & List, Desktop & Async, Accessibility sub-states
+  galleryEncodeTextAdvStateBytes(state.textAdvancedState, output)
+  galleryEncodeMediaListStateBytes(state.mediaListState, output)
+  galleryEncodeDesktopAsyncStateBytes(state.desktopAsynchronousState, output)
+  galleryEncodeA11yStateBytes(state.a11yState, output)
+}

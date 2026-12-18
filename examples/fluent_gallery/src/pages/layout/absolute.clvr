@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: absolute-coordinates, z-order bring-to-front button labels, and edge-pinning card
+// titles are adapted from `AbsolutePage` in `samples/Gallery/Gallery/Pages/Layout/AbsolutePage.cs`
+// of Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Absolute layout page.
+
+private fun mlsmAbsCardName(card: GalleryAbsFrontCard): String =
+  when (card) {
+    GalleryAbsFrontCard.Alpha -> "Card 1"
+    GalleryAbsFrontCard.Beta -> "Card 2"
+    GalleryAbsFrontCard.Gamma -> "Card 3"
+  }
+
+internal fun renderAbsolutePage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+  val innerWidth = f32Max(220.0f32, galleryContentWidth(ui) - 32.0f32)
+
+  absoluteCoordinatesCard(ui, state, innerWidth)
+  absoluteEdgesCard(ui, state, innerWidth)
+}
+
+// Example 1: Coordinates and stacking order
+private fun absoluteCoordinatesCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"abs.z\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val containerWidth = availableWidth()\n  var front = rememberI32(\"abs.front\", 0i32)\n  wrap(Style(id = \"abs.ctrl\", gap = 8.0f32, rowGap = 8.0f32, width = containerWidth)) {\n    { val _ = fluentButton(\"c1\", \"Bring Card 1 to front\") { front = 0i32 } }\n    { val _ = fluentButton(\"c2\", \"Bring Card 2 to front\") { front = 1i32 } }\n    { val _ = fluentButton(\"c3\", \"Bring Card 3 to front\") { front = 2i32 } }\n  }\n  saveI32(\"abs.front\", front)\n  val firstZIndex = if (front == 0i32) { 10i32 } else { 1i32 }\n  val secondZIndex = if (front == 1i32) { 10i32 } else { 2i32 }\n  val thirdZIndex = if (front == 2i32) { 10i32 } else { 3i32 }\n  absolute(Style(id = \"abs.canvas\", width = f32Min(280.0f32, containerWidth), height = 156.0f32,\n    bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n    borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n    absoluteItem(\"a\", absoluteAt(16.0f32, 16.0f32, firstZIndex)) {\n      box(\"a.b\", Style(width = 110.0f32, height = 64.0f32, pad = 8.0f32,\n        bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"a.t\", \"Card 1\")\n      }\n    }\n    absoluteItem(\"b\", absoluteAt(64.0f32, 42.0f32, secondZIndex)) {\n      box(\"b.b\", Style(width = 110.0f32, height = 64.0f32, pad = 8.0f32,\n        bg = colors.cardBackgroundDefault, border = colors.cardStrokeDefault,\n        borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"b.t\", \"Card 2\")\n      }\n    }\n    absoluteItem(\"c\", absoluteAt(112.0f32, 68.0f32, thirdZIndex)) {\n      box(\"c.b\", Style(width = 110.0f32, height = 64.0f32, pad = 8.0f32,\n        bg = colors.subtleFillSecondary, border = colors.cardStrokeDefault,\n        borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"c.t\", \"Card 3\")\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "absolute-coordinates",
+    "Coordinates and stacking order",
+    "Children placed by coordinates; the one with the highest zIndex is in front.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var front = state.absoluteFrontCard
+    wrap(Style(id = "abs.z.ctrl", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      {
+        val _ = fluentButton("abs.z.alpha", "Bring Card 1 to front", testId = "abs-z-alpha") {
+          front = GalleryAbsFrontCard.Alpha
+        }
+      }
+      {
+        val _ = fluentButton("abs.z.beta", "Bring Card 2 to front", testId = "abs-z-beta") {
+          front = GalleryAbsFrontCard.Beta
+        }
+      }
+      {
+        val _ = fluentButton("abs.z.gamma", "Bring Card 3 to front", testId = "abs-z-gamma") {
+          front = GalleryAbsFrontCard.Gamma
+        }
+      }
+    }
+    if (front != state.absoluteFrontCard) {
+      state = state.copy(absoluteFrontCard = front)
+    }
+
+    val firstZIndex =
+      if (state.absoluteFrontCard == GalleryAbsFrontCard.Alpha) { 10i32 } else { 1i32 }
+    val secondZIndex =
+      if (state.absoluteFrontCard == GalleryAbsFrontCard.Beta) { 10i32 } else { 2i32 }
+    val thirdZIndex =
+      if (state.absoluteFrontCard == GalleryAbsFrontCard.Gamma) { 10i32 } else { 3i32 }
+    absolute(mlsmAreaStyle(this, f32Min(280.0f32, innerWidth), 156.0f32, "abs.z.canvas", true)) {
+      absoluteItem("abs.card.a", absoluteAt(16.0f32, 16.0f32, firstZIndex)) {
+        mlsmSwatch(this, "abs.card.a.sw", "Card 1", 110.0f32, 64.0f32, 0u32)
+      }
+      absoluteItem("abs.card.b", absoluteAt(64.0f32, 42.0f32, secondZIndex)) {
+        mlsmSwatch(this, "abs.card.b.sw", "Card 2", 110.0f32, 64.0f32, 1u32)
+      }
+      absoluteItem("abs.card.c", absoluteAt(112.0f32, 68.0f32, thirdZIndex)) {
+        mlsmSwatch(this, "abs.card.c.sw", "Card 3", 110.0f32, 64.0f32, 2u32)
+      }
+    }
+
+    wrap(Style(id = "abs.z.stat", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      galleryStatusPill(this, "Front: ${mlsmAbsCardName(state.absoluteFrontCard)}")
+      galleryStatusPill(this, "zIndex: 1 = ${firstZIndex}, 2 = ${secondZIndex}, 3 = ${thirdZIndex}")
+    }
+  }
+}
+
+// Example 2: Edge pinning and stretching
+private fun absoluteEdgesCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"abs.edges\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val containerWidth = availableWidth()\n  var stretch = rememberBool(\"abs.stretch\", true)\n  var rtl = rememberBool(\"abs.rtl\", false)\n  var inset = clampF32(rememberF32(\"abs.inset\", 12.0f32), 8.0f32, 28.0f32)\n  wrap(Style(id = \"abs.edge.ctrl\", gap = 12.0f32, rowGap = 8.0f32, width = containerWidth, align = Align.Center)) {\n    { val _ = fluentToggleSwitch(\"sw.stretch\", \"Opposing-edge stretch\", stretch) }\n    { val _ = fluentToggleSwitch(\"sw.rtl\", \"Scoped RTL\", rtl) }\n    { val _ = fluentButton(\"i8\", \"8px\",\n      kind = if (inset < 10.0f32) { FluentButtonKind.Accent } else { FluentButtonKind.Standard },\n      compact = true) { inset = 8.0f32 } }\n    { val _ = fluentButton(\"i12\", \"12px\",\n      kind = if (inset >= 10.0f32 && inset <= 20.0f32) { FluentButtonKind.Accent } else { FluentButtonKind.Standard },\n      compact = true) { inset = 12.0f32 } }\n    { val _ = fluentButton(\"i28\", \"28px\",\n      kind = if (inset > 20.0f32) { FluentButtonKind.Accent } else { FluentButtonKind.Standard },\n      compact = true) { inset = 28.0f32 } }\n  }\n  saveBool(\"abs.stretch\", stretch)\n  saveBool(\"abs.rtl\", rtl)\n  saveF32(\"abs.inset\", inset)\n  val banner = AbsolutePlacement(start = Some(inset), top = Some(inset),\n    end = if (stretch) { Some(inset) } else { null })\n  withDirection(rtl) {\n    absolute(Style(id = \"abs.edge.canvas\", width = f32Min(320.0f32, containerWidth), height = 120.0f32,\n      bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n      borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n      absoluteItem(\"banner\", banner) {\n        val bannerWidth = if (stretch) { f32Max(32.0f32, availableWidth()) } else { 88.0f32 }\n        box(\"banner.b\", Style(width = bannerWidth, height = 32.0f32, pad = 6.0f32,\n          bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"banner.t\", \"Banner\")\n        }\n      }\n      absoluteItem(\"badge\", AbsolutePlacement(end = Some(inset), bottom = Some(inset))) {\n        box(\"badge.b\", Style(pad = 6.0f32, bg = colors.cardBackgroundDefault,\n          border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"badge.t\", \"Badge\")\n        }\n      }\n      absoluteItem(\"footer\", AbsolutePlacement(start = Some(inset), bottom = Some(inset))) {\n        box(\"footer.b\", Style(pad = 6.0f32, bg = colors.subtleFillSecondary,\n          border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"footer.t\", \"Footer\")\n        }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "absolute-edges",
+    "Edge pinning and stretching",
+    "Pinned to the edges by start, end, top and bottom; pinned to two opposite edges, a child is stretched between them.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var stretchBanner = state.absoluteStretchBanner
+    var demonstrationRtl = state.absoluteDemonstrationRtl
+    var inset = clampF32(state.absoluteInset, 8.0f32, 28.0f32)
+    absoluteEdgeControls(this, innerWidth, stretchBanner, demonstrationRtl, inset)
+    if (
+      stretchBanner != state.absoluteStretchBanner ||
+        demonstrationRtl != state.absoluteDemonstrationRtl ||
+        inset != state.absoluteInset
+    ) {
+      state = state.copy(
+        absoluteStretchBanner = stretchBanner,
+        absoluteDemonstrationRtl = demonstrationRtl,
+        absoluteInset = inset
+      )
+    }
+
+    val effectiveRtl = state.rtl || state.absoluteDemonstrationRtl
+    val currentInset = clampF32(state.absoluteInset, 8.0f32, 28.0f32)
+    val stretched = state.absoluteStretchBanner
+    val bannerPlacement = if (stretched) {
+      AbsolutePlacement(
+        start = Some(currentInset),
+        top = Some(currentInset),
+        end = Some(currentInset)
+      )
+    } else {
+      AbsolutePlacement(start = Some(currentInset), top = Some(currentInset))
+    }
+    withDirection(effectiveRtl) {
+      absolute(mlsmAreaStyle(
+        this,
+        f32Min(320.0f32, innerWidth),
+        120.0f32,
+        "abs.edge.canvas",
+        true
+      )) {
+        absoluteItem("abs.banner", bannerPlacement) {
+          val bannerWidth = if (stretched) { f32Max(32.0f32, availableWidth()) } else { 0.0f32 }
+          mlsmSwatch(this, "abs.banner.sw", "Banner", bannerWidth, 32.0f32, 0u32)
+        }
+        absoluteItem(
+          "abs.badge",
+          AbsolutePlacement(end = Some(currentInset), bottom = Some(currentInset))
+        ) {
+          mlsmSwatch(this, "abs.badge.sw", "Badge", variant = 1u32)
+        }
+        absoluteItem(
+          "abs.footer",
+          AbsolutePlacement(start = Some(currentInset), bottom = Some(currentInset))
+        ) {
+          mlsmSwatch(this, "abs.footer.sw", "Footer", variant = 2u32)
+        }
+      }
+    }
+  }
+}
+
+private fun absoluteEdgeControls(
+  ui: &mut Ui,
+  innerWidth: F32,
+  stretchBanner: &mut Bool,
+  demonstrationRtl: &mut Bool,
+  inset: &mut F32
+) {
+  ui.wrap(
+    Style(
+      id = "abs.edge.ctrl",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    {
+      val _ = fluentToggleSwitch(
+        "abs.sw.stretch",
+        "Opposing-edge stretch",
+        stretchBanner,
+        onText = "Stretched",
+        offText = "Start-pinned",
+        testId = "abs-stretch-toggle"
+      )
+    }
+    {
+      val _ = fluentToggleSwitch(
+        "abs.sw.rtl",
+        "Scoped RTL",
+        demonstrationRtl,
+        onText = "RTL",
+        offText = "LTR",
+        testId = "abs-rtl-toggle"
+      )
+    }
+    {
+      val _ = fluentButton(
+        "abs.inset.8",
+        "8px",
+        kind = if (inset < 10.0f32) { FluentButtonKind.Accent } else { FluentButtonKind.Standard },
+        compact = true
+      ) {
+        inset = 8.0f32
+      }
+    }
+    {
+      val _ = fluentButton(
+        "abs.inset.12",
+        "12px",
+        kind = if (inset >= 10.0f32 && inset <= 20.0f32) {
+        FluentButtonKind.Accent
+      } else {
+        FluentButtonKind.Standard
+      },
+        compact = true
+      ) {
+        inset = 12.0f32
+      }
+    }
+    {
+      val _ = fluentButton(
+        "abs.inset.28",
+        "28px",
+        kind = if (inset > 20.0f32) { FluentButtonKind.Accent } else { FluentButtonKind.Standard },
+        compact = true
+      ) {
+        inset = 28.0f32
+      }
+    }
+  }
+}

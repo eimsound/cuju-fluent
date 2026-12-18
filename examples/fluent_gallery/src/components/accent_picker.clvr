@@ -1,0 +1,178 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Shared accent colour picker reused by both Settings and Themes.
+
+private fun accentPickerShade(
+  ui: &mut Ui,
+  id: String,
+  rgba: U32,
+  borderColor: U32,
+  borderWidth: F32
+) {
+  ui.box(
+    id,
+    Style(
+      width = 20.0f32,
+      height = 20.0f32,
+      bg = rgba,
+      border = borderColor,
+      borderWidth = borderWidth,
+      radius = 2.0f32
+    )
+  ) {}
+}
+
+private fun accentPickerShadeStrip(
+  ui: &mut Ui,
+  idPrefix: String,
+  palette: &AccentPalette,
+  borderColor: U32,
+  borderWidth: F32
+) {
+  ui.row(Style(id = "${idPrefix}.sh", gap = 2.0f32, align = Align.Center)) {
+    accentPickerShade(this, "${idPrefix}.s0", palette.dark3, borderColor, borderWidth)
+    accentPickerShade(this, "${idPrefix}.s1", palette.dark2, borderColor, borderWidth)
+    accentPickerShade(this, "${idPrefix}.s2", palette.dark1, borderColor, borderWidth)
+    accentPickerShade(this, "${idPrefix}.s3", palette.accent, borderColor, borderWidth)
+    accentPickerShade(this, "${idPrefix}.s4", palette.light1, borderColor, borderWidth)
+    accentPickerShade(this, "${idPrefix}.s5", palette.light2, borderColor, borderWidth)
+    accentPickerShade(this, "${idPrefix}.s6", palette.light3, borderColor, borderWidth)
+  }
+}
+
+private fun accentPickerUpdateButtonA11y(
+  ui: &mut Ui,
+  id: String,
+  label: String,
+  value: String,
+  checked: Bool
+) {
+  val nodeId = ui.childId(id)
+  val index = a11yFindNode(ui.a11y, nodeId)
+  if (index != NODE_NONE && index.toU64() < ui.a11y.nodes.len) {
+    val node = ui.a11y.nodes[index.toU64()].share()
+    val flags = if (checked) { node.flags | A11Y_FLAG_CHECKED } else { node.flags }
+    ui.pushA11yNode(nodeId, node.role, flags, rectFromBits(node.boundsBits), label, value)
+  }
+}
+
+/// Renders the canonical 6-row accent colour picker (System first, followed by the 5 presets).
+/// Each row displays the accent name, its 7-shade colour swatch strip, optional interactive
+/// preview controls (`showPreview = true` on Themes), and a compact aligned `"Use"` / `"Active"`
+/// selection button. Returns `Some(accent)` when the user selects an accent on this frame.
+internal fun galleryAccentPicker(
+  ui: &mut Ui,
+  idPrefix: String,
+  testIdPrefix: String,
+  selected: GalleryAccent,
+  innerWidth: F32,
+  showPreview: Bool = false
+): GalleryAccent? {
+  val theme = ui.readFluentTheme()
+  val swatchBorder = theme.colors.controlStrokeDefault
+  val swatchBorderWidth = fluentStrokeWidth(theme.highContrast)
+  val labelTypography = fluentTypographyStyle(FluentTypeRamp.BodyStrong, theme.compactDensity)
+  var labelWidth = 76.0f32
+  for (i in 0u32 until GALLERY_ACCENT_COUNT) {
+    val name = galleryAccentName(galleryAccentAt(i))
+    val width = ui.measureText(name, labelTypography.fontSize, false, true).width + 12.0f32
+    if (width > labelWidth) { labelWidth = width }
+  }
+  val buttonTypography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)
+  val useWidth = ui.measureText("Use", buttonTypography.fontSize).width + 28.0f32
+  val activeWidth = ui.measureText("Active", buttonTypography.fontSize).width + 28.0f32
+  val buttonWidth = f32Max(72.0f32, f32Max(useWidth, activeWidth))
+
+  val systemRgba = ui.systemAccentRgba8()
+  var previewValue = if (showPreview) {
+    ui.rememberF32("${idPrefix}.value", 60.0f32)
+  } else {
+    60.0f32
+  }
+  val rowGap = if (showPreview) { 12.0f32 } else { 8.0f32 }
+  var picked: GalleryAccent? = null
+
+  ui.column(Style(id = "${idPrefix}.col", gap = rowGap, width = innerWidth)) {
+    for (i in 0u32 until GALLERY_ACCENT_COUNT) {
+      val accent = galleryAccentAt(i)
+      val key = galleryAccentKey(accent)
+      val name = galleryAccentName(accent)
+      val rowId = "${idPrefix}.${key}"
+      val isActive = selected == accent
+      val rgba = galleryAccentResolvedRgba8(accent, systemRgba)
+      val palette = deriveAccentPalette(rgba)
+
+      wrap(Style(
+        id = rowId.share(),
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )) {
+        fluentTextBlock(
+          "${rowId}.n",
+          name.share(),
+          if (isActive) { FluentTypeRamp.BodyStrong } else { FluentTypeRamp.Body },
+          false,
+          width = labelWidth,
+          testId = "${testIdPrefix}-label-${key}"
+        )
+        accentPickerShadeStrip(this, rowId.share(), palette, swatchBorder, swatchBorderWidth)
+        if (showPreview) {
+          withFluentAccent(rgba) {
+            {
+              val _ = fluentButton(
+                "${rowId}.a",
+                "Accent",
+                kind = Some(FluentButtonKind.Accent)
+              ) {}
+            }
+            accentPickerUpdateButtonA11y(
+              this,
+              "${rowId}.a",
+              "${name} accent sample",
+              "",
+              false
+            )
+            {
+              val _ = fluentSlider(
+                "${rowId}.s",
+                previewValue,
+                width = 120.0f32,
+                label = "${name} accent preview"
+              )
+            }
+          }
+        }
+        val buttonLabel = if (isActive) { "Active" } else { "Use" }
+        val buttonKind =
+          if (isActive) { FluentButtonKind.Accent } else { FluentButtonKind.Standard }
+        val _ = fluentButton(
+          "${rowId}.use",
+          buttonLabel,
+          kind = Some(buttonKind),
+          width = buttonWidth,
+          testId = "${testIdPrefix}-${key}"
+        ) {
+          picked = Some(accent)
+        }
+        accentPickerUpdateButtonA11y(
+          this,
+          "${rowId}.use",
+          "${name} accent",
+          if (isActive) { "Active" } else { "" },
+          isActive
+        )
+      }
+    }
+  }
+
+  if (showPreview) {
+    ui.saveF32("${idPrefix}.value", previewValue)
+  }
+  picked
+}

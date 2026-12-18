@@ -1,0 +1,241 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Menus page: MenuBar, CommandBar and BreadcrumbBar.
+
+private fun menuBarTitles(): Buf<String> {
+  var titles = Buf<String>()
+  titles.push("File")
+  titles.push("Edit")
+  titles.push("View")
+  titles
+}
+
+private fun menuBarMenus(showPreview: Bool): Buf<Buf<FluentMenuItem>> {
+  var recent = Buf<FluentMenuItem>()
+  recent.push(fluentMenuItem("recent.report", "Report.docx"))
+  recent.push(fluentMenuItem("recent.budget", "Budget.xlsx"))
+
+  var file = Buf<FluentMenuItem>()
+  file.push(fluentMenuItem("new", "New", "Ctrl+N", fluentIconDocumentAdd20Regular()))
+  file.push(fluentMenuItem("open", "Open", "Ctrl+O", fluentIconFolderOpen20Regular()))
+  fluentMenuAddSubmenu(file, "recent", "Open recent", recent)
+  file.push(fluentMenuItem("save", "Save", "Ctrl+S", fluentIconSave20Regular()))
+  file.push(fluentMenuSeparator("sep"))
+  file.push(fluentMenuItem("close", "Close", "Ctrl+W", fluentIconDismiss16Regular()))
+
+  var edit = Buf<FluentMenuItem>()
+  edit.push(fluentMenuItem("cut", "Cut", "Ctrl+X", fluentIconCut16Regular()))
+  edit.push(fluentMenuItem("copy", "Copy", "Ctrl+C", fluentIconCopy16Regular()))
+  edit.push(fluentMenuItem("paste", "Paste", "Ctrl+V", fluentIconClipboardPaste16Regular()))
+  edit.push(fluentMenuSeparator("sep"))
+  edit.push(fluentMenuItem("delete", "Delete", "Del", fluentIconDelete16Regular()))
+
+  var view = Buf<FluentMenuItem>()
+  view.push(fluentMenuItem("zoom-in", "Zoom in", "Ctrl++", fluentIconZoomIn20Regular()))
+  view.push(fluentMenuItem("zoom-out", "Zoom out", "Ctrl+-", fluentIconZoomOut20Regular()))
+  view.push(fluentMenuSeparator("sep"))
+  view.push(fluentMenuCheckItem("preview", "Show preview", showPreview))
+
+  var menus = Buf<Buf<FluentMenuItem>>()
+  menus.push(file)
+  menus.push(edit)
+  menus.push(view)
+  menus
+}
+
+internal fun menusMenuBarCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"mb.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var showPreview = rememberBool(\"mb.preview\", true)\n  var last = String.fromUtf8(rememberBytes(\"mb.last\", \"None\".utf8)) ?: \"None\"\n  var recent = Buf<FluentMenuItem>()\n  recent.push(fluentMenuItem(\"recent.report\", \"Report.docx\"))\n  recent.push(fluentMenuItem(\"recent.budget\", \"Budget.xlsx\"))\n  var file = Buf<FluentMenuItem>()\n  file.push(fluentMenuItem(\"new\", \"New\", \"Ctrl+N\", fluentIconDocumentAdd20Regular()))\n  file.push(fluentMenuItem(\"open\", \"Open\", \"Ctrl+O\", fluentIconFolderOpen20Regular()))\n  fluentMenuAddSubmenu(file, \"recent\", \"Open recent\", recent)\n  file.push(fluentMenuItem(\"save\", \"Save\", \"Ctrl+S\", fluentIconSave20Regular()))\n  file.push(fluentMenuSeparator(\"sep\"))\n  file.push(fluentMenuItem(\"close\", \"Close\", \"Ctrl+W\", fluentIconDismiss16Regular()))\n  var edit = Buf<FluentMenuItem>()\n  edit.push(fluentMenuItem(\"cut\", \"Cut\", \"Ctrl+X\", fluentIconCut16Regular()))\n  edit.push(fluentMenuItem(\"copy\", \"Copy\", \"Ctrl+C\", fluentIconCopy16Regular()))\n  edit.push(fluentMenuItem(\"paste\", \"Paste\", \"Ctrl+V\", fluentIconClipboardPaste16Regular()))\n  edit.push(fluentMenuSeparator(\"sep\"))\n  edit.push(fluentMenuItem(\"delete\", \"Delete\", \"Del\", fluentIconDelete16Regular()))\n  var view = Buf<FluentMenuItem>()\n  view.push(fluentMenuItem(\"zoom-in\", \"Zoom in\", \"Ctrl++\", fluentIconZoomIn20Regular()))\n  view.push(fluentMenuItem(\"zoom-out\", \"Zoom out\", \"Ctrl+-\", fluentIconZoomOut20Regular()))\n  view.push(fluentMenuSeparator(\"sep\"))\n  view.push(fluentMenuCheckItem(\"preview\", \"Show preview\", showPreview))\n  var titles = Buf<String>()\n  titles.push(\"File\")\n  titles.push(\"Edit\")\n  titles.push(\"View\")\n  var menus = Buf<Buf<FluentMenuItem>>()\n  menus.push(file)\n  menus.push(edit)\n  menus.push(view)\n  var openMenu = rememberI32(\"mb.open\", -1i32)\n  var clickedMenu = -1i32\n  var clickedItem = -1i32\n  fluentMenuBar(\"mb.bar\", titles, menus, openMenu, clickedMenu, clickedItem, width = width)\n  val menu = menus.get(clickedMenu.truncU32().toU64())\n  val title = titles.get(clickedMenu.truncU32().toU64()) ?: \"\"\n  if (clickedMenu >= 0i32 && menu != null) {\n    if (fluentMenuClickedId(menu, clickedItem) == \"preview\") { showPreview = !showPreview }\n    val item = menu.get(clickedItem.truncU32().toU64())\n    if (item != null) { last = \"\${title} > \${item.label}\" }\n  }\n  fluentTextBlock(\"mb.status\", \"Last command: \${last}\", FluentTypeRamp.Caption, true, width = width, wrap = true)\n  saveI32(\"mb.open\", openMenu)\n  saveBool(\"mb.preview\", showPreview)\n  saveBytes(\"mb.last\", last.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "menus-menubar",
+    "MenuBar",
+    "Click a title; with a menu open, hover or press Left and Right to switch. Shortcuts are only shown: the application handles the keys.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val previewSlot = navSlot(this, "mn.bar.preview")
+    var showPreview = rememberBoolById(previewSlot, true)
+    val titles = menuBarTitles()
+    val menus = menuBarMenus(showPreview)
+    var openMenu = state.menuBarOpenIndex
+    var clickedMenu = -1i32
+    var clickedItem = -1i32
+    fluentMenuBar(
+      "mn.bar",
+      titles,
+      menus,
+      openMenu,
+      clickedMenu,
+      clickedItem,
+      width = innerWidth,
+      testId = "menus-menubar-ctrl"
+    )
+    var last = state.menuLastCommand.share()
+    val menu = menus.get(clickedMenu.truncU32().toU64())
+    val title = titles.get(clickedMenu.truncU32().toU64()) ?: ""
+    if (clickedMenu >= 0i32 && menu != null) {
+      val choice = fluentMenuClickedId(menu, clickedItem)
+      if (choice == "preview") { showPreview = !showPreview }
+      val item = menu.get(clickedItem.truncU32().toU64())
+      if (item != null) { last = "${title} > ${item.label}" }
+    }
+    saveBoolById(previewSlot, showPreview)
+    if (openMenu != state.menuBarOpenIndex || last.utf8 != state.menuLastCommand.utf8) {
+      state = state.copy(menuBarOpenIndex = openMenu, menuLastCommand = last)
+    }
+
+    wrap(Style(
+      id = "mn.bar.status",
+      gap = 8.0f32,
+      rowGap = 6.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )) {
+      fluentTextBlock("mn.bar.lbl", "Last command:", FluentTypeRamp.Caption, true)
+      galleryStatusPill(this, state.menuLastCommand.share())
+    }
+  }
+}
+
+private fun commandBarItems(favorite: Bool, details: Bool): Buf<FluentCommandItem> {
+  var items = Buf<FluentCommandItem>()
+  items.push(fluentCommandItem("add", "Add", fluentIconAdd16Regular()))
+  items.push(fluentCommandItem("edit", "Edit", fluentIconEdit16Regular()))
+  items.push(fluentCommandSeparator("sep1"))
+  items.push(fluentCommandToggle("favorite", "Favorite", favorite, fluentIconStar16Regular()))
+  items.push(fluentCommandItem("share", "Share", fluentIconShare20Regular()))
+  items.push(fluentCommandItem("copy", "Copy link", fluentIconLink20Regular(), primary = false))
+  items.push(fluentCommandSeparator("sep2", primary = false))
+  items.push(
+    fluentCommandToggle(
+      "details",
+      "Show details",
+      details,
+      fluentIconInfo16Regular(),
+      primary = false
+    )
+  )
+  items
+}
+
+internal fun menusCommandBarCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"cb.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var compact = rememberBool(\"cb.cmp\", false)\n  var favorite = rememberBool(\"cb.fav\", true)\n  var details = rememberBool(\"cb.det\", false)\n  var last = String.fromUtf8(rememberBytes(\"cb.last\", \"none\".utf8)) ?: \"none\"\n  val _ = fluentToggleSwitch(\"cb.cmp.sw\", \"Compact command bar\", compact)\n  var items = Buf<FluentCommandItem>()\n  items.push(fluentCommandItem(\"add\", \"Add\", fluentIconAdd16Regular()))\n  items.push(fluentCommandItem(\"edit\", \"Edit\", fluentIconEdit16Regular()))\n  items.push(fluentCommandSeparator(\"sep1\"))\n  items.push(fluentCommandToggle(\"favorite\", \"Favorite\", favorite, fluentIconStar16Regular()))\n  items.push(fluentCommandItem(\"share\", \"Share\", fluentIconShare20Regular()))\n  items.push(fluentCommandItem(\"copy\", \"Copy link\", fluentIconLink20Regular(), primary = false))\n  items.push(fluentCommandSeparator(\"sep2\", primary = false))\n  items.push(fluentCommandToggle(\"details\", \"Show details\", details, fluentIconInfo16Regular(), primary = false))\n  var clicked = -1i32\n  fluentCommandBar(\"cb.bar\", items, clicked, maxPrimary = if (compact) { 3u32 } else { 4u32 }, width = width, compact = compact)\n  val item = items.get(clicked.truncU32().toU64())\n  if (clicked >= 0i32 && item != null) {\n    last = item.label.share()\n    if (item.id == \"favorite\") { favorite = !favorite }\n    if (item.id == \"details\") { details = !details }\n  }\n  val favoriteText = if (favorite) { \"on\" } else { \"off\" }\n  val detailsText = if (details) { \"on\" } else { \"off\" }\n  fluentTextBlock(\"cb.state\", \"Last command: \${last}. Favorite \${favoriteText}, details \${detailsText}.\", FluentTypeRamp.Body, width = width, wrap = true)\n  saveBool(\"cb.cmp\", compact)\n  saveBool(\"cb.fav\", favorite)\n  saveBool(\"cb.det\", details)\n  saveBytes(\"cb.last\", last.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "menus-commandbar",
+    "CommandBar",
+    "A toggle looks pressed while it is on. Commands that do not fit go behind the more button, where a toggle is a check item.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val favoriteSlot = navSlot(this, "mn.cmd.favorite")
+    val detailsSlot = navSlot(this, "mn.cmd.details")
+    val lastSlot = navSlot(this, "mn.cmd.last")
+    var favorite = rememberBoolById(favoriteSlot, true)
+    var details = rememberBoolById(detailsSlot, false)
+    var last = navRememberString(this, lastSlot, "none")
+    var compact = state.commandBarCompact
+    val _ = fluentToggleSwitch(
+      "mn.cmd.cmp",
+      "Compact command bar",
+      compact,
+      onText = "Compact, three commands",
+      offText = "Standard, four commands",
+      testId = "menus-cmdbar-compact"
+    )
+    if (compact != state.commandBarCompact) {
+      state = state.copy(commandBarCompact = compact)
+    }
+
+    val items = commandBarItems(favorite, details)
+    var clicked = -1i32
+    fluentCommandBar(
+      "mn.cmdbar",
+      items,
+      clicked,
+      maxPrimary = if (compact) { 3u32 } else { 4u32 },
+      width = innerWidth,
+      compact = compact,
+      testId = "menus-commandbar-ctrl"
+    )
+    val item = items.get(clicked.truncU32().toU64())
+    if (clicked >= 0i32 && item != null) {
+      last = item.label.share()
+      if (item.id == "favorite") { favorite = !favorite }
+      if (item.id == "details") { details = !details }
+    }
+    val favoriteText = if (favorite) { "on" } else { "off" }
+    val detailsText = if (details) { "on" } else { "off" }
+    fluentTextBlock(
+      "mn.cmd.state",
+      "Last command: ${last}. Favorite ${favoriteText}, details ${detailsText}.",
+      FluentTypeRamp.Body,
+      width = innerWidth,
+      testId = "menus-commandbar-state",
+      wrap = true
+    )
+    saveBoolById(favoriteSlot, favorite)
+    saveBoolById(detailsSlot, details)
+    navSaveString(this, lastSlot, last)
+  }
+}
+
+private fun breadcrumbSegments(depth: U32): Buf<String> {
+  var segments = Buf<String>()
+  segments.push("Home")
+  if (depth >= 1u32) { segments.push("Projects") }
+  if (depth >= 2u32) { segments.push("Cuju") }
+  if (depth >= 3u32) { segments.push("Fluent 2") }
+  segments
+}
+
+internal fun menusBreadcrumbCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"bc.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var depth = rememberI32(\"bc.depth\", 3i32)\n  var segments = Buf<String>()\n  segments.push(\"Home\")\n  if (depth >= 1i32) { segments.push(\"Projects\") }\n  if (depth >= 2i32) { segments.push(\"Cuju\") }\n  if (depth >= 3i32) { segments.push(\"Fluent 2\") }\n  var clicked = -1i32\n  fluentBreadcrumbBar(\"bc.bar\", segments, clicked, width = width)\n  if (clicked >= 0i32) { depth = clicked }\n  wrap(Style(id = \"bc.row\", gap = 8.0f32, rowGap = 6.0f32, width = width, align = Align.Center)) {\n    val _ = fluentButton(\"bc.reset\", \"Restore full path\", enabled = depth < 3i32) { depth = 3i32 }\n    fluentTextBlock(\"bc.depth\", \"Depth: \${depth +% 1i32} / 4\", FluentTypeRamp.Caption, true)\n  }\n  saveI32(\"bc.depth\", depth)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "menus-breadcrumb",
+    "BreadcrumbBar",
+    "Click any ancestor segment to navigate back up the hierarchy (Home > Projects > Cuju > Fluent 2).",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val segments = breadcrumbSegments(state.breadcrumbIndex)
+    var clicked = -1i32
+    fluentBreadcrumbBar(
+      "mn.bc",
+      segments,
+      clicked,
+      width = innerWidth,
+      testId = "menus-breadcrumb-ctrl"
+    )
+    if (clicked >= 0i32) {
+      state = state.copy(breadcrumbIndex = clicked.truncU32())
+    }
+
+    wrap(Style(
+      id = "mn.bc.row",
+      gap = 8.0f32,
+      rowGap = 6.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )) {
+      val _ = fluentButton(
+        "mn.bc.reset",
+        "Restore full path",
+        enabled = state.breadcrumbIndex < 3u32,
+        testId = "menus-breadcrumb-reset"
+      ) {
+        state = state.copy(breadcrumbIndex = 3u32)
+      }
+      galleryStatusPill(this, "Depth: ${state.breadcrumbIndex +% 1u32} / 4")
+    }
+  }
+}

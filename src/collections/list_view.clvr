@@ -1,0 +1,226 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// WinUI 3 `ListView`: virtualized list with single / multiple / extended selection.
+
+private fun colListRowId(ui: &Ui, id: &String, row: U32): U64 =
+  ui.childId(colIndexedId(id, ".row.", row))
+
+/// Row that Tab reaches while the focus is elsewhere.
+private fun colListRestingRow(rows: ColRows, activeRow: U32): U32 =
+  if (activeRow < rows.count) { activeRow } else { 0u32 }
+
+/// The focused row, or `INDEX_NONE`. Where it was the last one and is gone, the resting row takes its place.
+private fun colListFocusedRow(
+  ui: &Ui,
+  id: &String,
+  nodeId: U64,
+  rows: ColRows,
+  last: ColRowFocus,
+  activeRow: U32
+): U32 {
+  if (!colKeptFocus(ui, nodeId, last)) { return colFocusedRow(ui, id, rows, activeRow) }
+  if (last.widgetId != 0u64 && last.key < rows.count.toU64()) { return last.key.truncU32() }
+  colListRestingRow(rows, activeRow)
+}
+
+private fun colListFocusNow(ui: &Ui, id: &String, built: &Buf<U32>): ColRowFocus {
+  for (row in built) {
+    val rowId = colListRowId(ui, id, row)
+    if (ui.isFocused(rowId)) { return ColRowFocus(rowId, row.toU64()) }
+  }
+  ColRowFocus(0u64, 0u64)
+}
+
+private fun colListFocusRow(
+  ui: &mut Ui,
+  id: &String,
+  row: U32,
+  rows: &mut ColRows,
+  focused: &mut U32
+) {
+  ui.requestFocus(colListRowId(ui, id, row))
+  colScrollToRow(rows, row)
+  focused = row
+}
+
+/// Typing moves to the next row whose label starts with the typed text, as an arrow key would.
+private fun colListTyping(
+  ui: &mut Ui,
+  id: &String,
+  nodeId: U64,
+  items: &Buf<String>,
+  rows: &mut ColRows,
+  selection: &mut SelectionModel,
+  focused: &mut U32
+): Bool {
+  if (focused >= rows.count || ui.keyConsumed()) {
+    ui.headlessTypeAheadReset(nodeId)
+    return false
+  }
+  val hit = ui.headlessTypeAheadFind(nodeId, items, focused)
+  if (hit >= rows.count) { return false }
+  colListFocusRow(ui, id, hit, rows, focused)
+  selectionModelReach(selection, hit, 0u32)
+}
+
+/// Up / Down / Home / End move to another row, Space selects the focused one and Enter invokes it. Returns `true`
+/// when the key selected or invoked a row.
+private fun colListKeys(
+  ui: &mut Ui,
+  id: &String,
+  rows: &mut ColRows,
+  selection: &mut SelectionModel,
+  focused: &mut U32
+): Bool {
+  if (focused >= rows.count || !ui.input.keyDown || ui.keyConsumed()) { return false }
+  val keyCode = ui.input.keyDownCode
+  val modifiers = ui.input.keyDownModifiers
+  if ((modifiers & MOD_ALT) != 0u32) { return false }
+  if (keyCode == KEY_SPACE) {
+    selectionModelPress(selection, focused, modifiers)
+    ui.markKeyConsumed()
+    return true
+  }
+  if (ui.activationKeyPressed()) {
+    selection = selection.copy(activeIndex = focused)
+    ui.markKeyConsumed()
+    return true
+  }
+  val next = colRowForKey(keyCode, focused, rows.count)
+  if (next >= rows.count) { return false }
+  colListFocusRow(ui, id, next, rows, focused)
+  ui.markKeyConsumed()
+  selectionModelReach(selection, next, modifiers)
+}
+
+/// Returns `true` when the row was clicked.
+private fun colListRow(
+  ui: &mut Ui,
+  id: &String,
+  rows: ColRows,
+  index: U32,
+  label: String,
+  selection: &mut SelectionModel,
+  tabStop: Bool,
+  theme: &FluentTheme
+): Bool {
+  val view = rows.viewBounds
+  val rowY = view.y + index.toF32() * rows.rowHeight - rows.scrollY
+  val bounds = fluentSnapRect(
+    ui,
+    Rect(
+      view.x + 4.0f32,
+      rowY + 2.0f32,
+      f32Max(16.0f32, view.width - 12.0f32),
+      f32Max(16.0f32, rows.rowHeight - 4.0f32)
+    )
+  )
+  val inView = colVisiblePart(bounds, view)
+  val key = colIndexedId(id, ".row.", index)
+  val click = ui.headlessClickable(key, inView, false, A11yRole.ListItem, label.share(), tabStop)
+  if (click.clicked) {
+    selectionModelPress(selection, index, ui.input.pointerModifiers)
+    ui.requestFocus(click.nodeId)
+  }
+  val isSelected = selectionModelIsSelected(selection, index)
+  colPaintRowBackground(ui, bounds, click.state, isSelected, false, FLUENT_RADIUS_CONTROL, theme)
+  val foreground = colRowFg(theme.colors, click.state, isSelected, theme.highContrast)
+  val textWidth = f32Max(1.0f32, bounds.width - 28.0f32)
+  colPaintRowText(
+    ui,
+    bounds,
+    bounds.x + 14.0f32,
+    textWidth,
+    label,
+    rows.fontSize,
+    foreground,
+    isSelected
+  )
+  if (ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+  colPushRowA11y(ui, click.nodeId, inView, label, isSelected, false)
+  click.clicked
+}
+
+impl Ui {
+  /// WinUI 3 `ListView`: virtualized scrolling list with 3px leading Accent selection pill
+  /// (RTL-aware), subtle hover/selected fills, SlotTable scroll offset + mouse wheel scrolling,
+  /// single/multi/extended Shift+Ctrl selection via `SelectionModel`, keyboard roving navigation
+  /// (`Up`/`Down`/`Home`/`End`/`Space`/`Enter` and typing a label), one Tab stop, and
+  /// `A11yRole.List`/`LIST_ITEM`. `multiSelect` turns a `Single` selection into an `Extended` one.
+  ///
+  /// Returns `true` when the user selected a row, or invoked row `selection.activeIndex` with Enter.
+  fun fluentListView(
+    &mut this,
+    id: String,
+    items: &Buf<String>,
+    selection: &mut SelectionModel,
+    rowHeight: F32 = 36.0f32,
+    viewportHeight: F32 = 200.0f32,
+    multiSelect: Bool = false,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): Bool {
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || compact
+    val itemCount = items.len.truncU32()
+    if (selection.itemCount != itemCount) {
+      selectionModelResize(selection, itemCount)
+    }
+    if (multiSelect && selection.mode == SelectionMode.Single) {
+      selection = selection.copy(mode = SelectionMode.Extended)
+    }
+
+    val rawRowHeight = if (effectiveCompact && rowHeight == 36.0f32) { 28.0f32 } else { rowHeight }
+    val clampedRowHeight = colFiniteClamp(rawRowHeight, 36.0f32, 20.0f32, COL_MAX_DIM)
+    val rawViewHeight = if (fluentSanitizeDim(height) > 0.0f32) { height } else { viewportHeight }
+    val viewHeight = colFiniteClamp(rawViewHeight, 200.0f32, 40.0f32, COL_MAX_DIM)
+    val autoWidth = colFiniteClamp(availableWidth(), 160.0f32, 160.0f32, COL_MAX_DIM)
+    val listWidth =
+      colFiniteClamp(fluentResolveWidth(width, minWidth, autoWidth), 160.0f32, 48.0f32, COL_MAX_DIM)
+    val bounds = allocRect(listWidth, viewHeight)
+    val nodeId = childId(id)
+    val scrollSlot = widgetIdMixU64(nodeId, FL_SALT_LIST_SCROLL)
+    val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact).fontSize
+    var rows =
+      colReadRows(this, bounds, viewHeight, clampedRowHeight, fontSize, itemCount, scrollSlot)
+    colStepWheel(this, nodeId, bounds, rows)
+
+    val spanStart = beginSpan()
+    val testIdBytes = fluentTestIdBytes(id, testId)
+    val scope = colOpenView(this, id, nodeId, bounds, itemCount, "", testIdBytes, theme)
+    val scrollBar = colStepScrollBar(this, id, rows, theme)
+    val last = colLastFocus(this, nodeId)
+    var focused = colListFocusedRow(this, id, nodeId, rows, last, selection.activeIndex)
+    colSettleFocus(this, nodeId, last, focused, colListRowId(this, id, focused), rows)
+    var changed = colListTyping(this, id, nodeId, items, rows, selection, focused)
+    val typing = keyConsumed()
+    if (colListKeys(this, id, rows, selection, focused)) { changed = true }
+    if (!typing && keyConsumed()) { headlessTypeAheadReset(nodeId) }
+
+    val clip = fluentPushClip(this, bounds, FLUENT_RADIUS_CONTROL)
+    val resting = colListRestingRow(rows, selection.activeIndex)
+    val stop = if (focused < itemCount) { focused } else { resting }
+    val built = colBuiltRows(rows, stop)
+    for (index in built) {
+      val labelOption = items.get(index.toU64())
+      val label = if (labelOption != null) { labelOption.share() } else { "" }
+      if (colListRow(this, id, rows, index, label, selection, index == stop, theme)) {
+        changed = true
+        headlessTypeAheadReset(nodeId)
+      }
+    }
+    fluentPopClip(this, clip)
+    colSaveFocus(this, nodeId, last, colListFocusNow(this, id, built))
+    colCloseView(this, scrollBar, rows, scrollSlot, scope, spanStart)
+    if (changed) { markChanged() }
+    changed
+  }
+}

@@ -1,0 +1,798 @@
+package cuju.fluent
+
+// Pure Verified Fluent Design 2 Math, Color Packing & Metrics
+// Zero external dependencies so every `@noabort` invariant and formal `law`
+// proves quickly via Clever's word/data kernels without pulling in GUI modules.
+
+// Corner radii (WinUI 3 CornerRadius_themeresources.xaml)
+const FLUENT_RADIUS_CONTROL: F32 = 4.0f32
+const FLUENT_RADIUS_OVERLAY: F32 = 8.0f32
+const FLUENT_RADIUS_CARD: F32 = 8.0f32
+const FLUENT_RADIUS_PILL: F32 = 999.0f32
+
+// Focus visual & border stroke thicknesses (WinUI 3 DependencyProperty.cpp)
+const FLUENT_FOCUS_OUTER_PX: F32 = 2.0f32
+const FLUENT_FOCUS_INNER_PX: F32 = 1.0f32
+const FLUENT_FOCUS_MARGIN_PX: F32 = 3.0f32
+const FLUENT_STROKE_WIDTH_PX: F32 = 1.0f32
+
+// Standard Fluent 2 / WinUI 3 motion durations (milliseconds)
+const FLUENT_DURATION_FASTER_MS: U32 = 83u32
+const FLUENT_DURATION_FAST_MS: U32 = 167u32
+const FLUENT_DURATION_NORMAL_MS: U32 = 250u32
+const FLUENT_DURATION_SLOW_MS: U32 = 333u32
+
+// Theme mode selectors (0..2 match Cuju ThemeMode discriminants, 255 follows live SystemEnv)
+@derive(Eq, Show)
+enum FluentThemeMode: U32 {
+  Light = 0,
+  Dark = 1,
+  HighContrast = 2,
+  System = 255
+}
+
+// Binary wire format constants for FluentThemeConfig SlotTable persistence
+internal const FLUENT_THEME_CONFIG_MAGIC: U32 = 0x464c_5432u32
+internal const FLUENT_THEME_CONFIG_VERSION: U32 = 1u32
+internal const FLUENT_THEME_CONFIG_WIRE_LEN: U64 = 15u64
+internal const FLUENT_CFG_FLAG_CUSTOM_ACCENT: U8 = 1u8
+internal const FLUENT_CFG_FLAG_COMPACT_DENSITY: U8 = 2u8
+
+// WinUI 3 default Windows 11 blue (#0078D4) in Cuju 0xRRGGBBAA packing
+const FLUENT_DEFAULT_ACCENT_RGBA8: U32 = 0x0078_d4ffu32
+
+// Fixed-point tint/shade factors (denominator 256) for 7-shade accent derivation
+internal const ACCENT_TINT_LIGHT1_256: U32 = 46u32
+internal const ACCENT_TINT_LIGHT2_256: U32 = 97u32
+internal const ACCENT_TINT_LIGHT3_256: U32 = 154u32
+internal const ACCENT_SHADE_DARK1_256: U32 = 215u32
+internal const ACCENT_SHADE_DARK2_256: U32 = 159u32
+internal const ACCENT_SHADE_DARK3_256: U32 = 108u32
+
+@noabort
+fun argbToRgba8(color: U32): U32 = (color << 8u32) | (color >> 24u32)
+
+@noabort
+fun rgba8ToArgb(rgba: U32): U32 = (rgba >> 8u32) | (rgba << 24u32)
+
+@noabort
+fun withAlphaRgba8(rgba: U32, alpha: U8): U32 = (rgba & 0xffff_ff00u32) | alpha.toU32()
+
+@noabort
+internal fun pureRgbaR(color: U32): U8 = (color >> 24u32).truncU8()
+
+@noabort
+internal fun pureRgbaG(color: U32): U8 = (color >> 16u32).truncU8()
+
+@noabort
+internal fun pureRgbaB(color: U32): U8 = (color >> 8u32).truncU8()
+
+@noabort
+internal fun pureRgbaA(color: U32): U8 = color.truncU8()
+
+@noabort
+internal fun purePackRgba8(r: U8, g: U8, b: U8, a: U8): U32 =
+  (r.toU32() << 24u32) | (g.toU32() << 16u32) | (b.toU32() << 8u32) | a.toU32()
+
+@derive(Eq)
+data AccentPalette(
+  val light3: U32,
+  val light2: U32,
+  val light1: U32,
+  val accent: U32,
+  val dark1: U32,
+  val dark2: U32,
+  val dark3: U32
+)
+
+@noabort
+internal fun tintLightChannel(channel: U8, factor256: U32): U8 {
+  val channelValue = channel.toU32()
+  val delta = ((255u32 -% channelValue) *% factor256 +% 128u32) >> 8u32
+  (channelValue +% delta).truncU8()
+}
+
+@noabort
+internal fun shadeDarkChannel(channel: U8, scale256: U32): U8 =
+  ((channel.toU32() *% scale256 +% 128u32) >> 8u32).truncU8()
+
+@noabort
+internal fun tintLightRgba8(rgba: U32, factor256: U32): U32 = purePackRgba8(
+  tintLightChannel(pureRgbaR(rgba), factor256),
+  tintLightChannel(pureRgbaG(rgba), factor256),
+  tintLightChannel(pureRgbaB(rgba), factor256),
+  255u8
+)
+
+@noabort
+internal fun shadeDarkRgba8(rgba: U32, scale256: U32): U32 = purePackRgba8(
+  shadeDarkChannel(pureRgbaR(rgba), scale256),
+  shadeDarkChannel(pureRgbaG(rgba), scale256),
+  shadeDarkChannel(pureRgbaB(rgba), scale256),
+  255u8
+)
+
+/// Exact Windows 11 / WinUI 3 default blue (`#0078D4`) 7-shade accent palette.
+/// Source: Windows 11 default-blue AccentPalette registry exports
+/// (`#99EBFF`, `#4CC2FF`, `#0091F8`, `#0078D4`, `#0067C0`, `#003E92`, `#001A68`).
+@noabort
+fun fluentDefaultAccentPalette(): AccentPalette = AccentPalette(
+  light3 = argbToRgba8(0xFF99_EBFFu32),
+  light2 = argbToRgba8(0xFF4C_C2FFu32),
+  light1 = argbToRgba8(0xFF00_91F8u32),
+  accent = argbToRgba8(0xFF00_78D4u32),
+  dark1 = argbToRgba8(0xFF00_67C0u32),
+  dark2 = argbToRgba8(0xFF00_3E92u32),
+  dark3 = argbToRgba8(0xFF00_1A68u32)
+)
+
+/// Derives a deterministic 7-shade Fluent `AccentPalette` from any Cuju `Rgba8` accent color.
+/// Transparent/zero input (`alpha == 0`) or WinUI default blue returns `fluentDefaultAccentPalette()`.
+@noabort
+fun deriveAccentPalette(baseAccentRgba8: U32): AccentPalette =
+  if (pureRgbaA(baseAccentRgba8) == 0u8) {
+    fluentDefaultAccentPalette()
+  } else {
+    val opaque = withAlphaRgba8(baseAccentRgba8, 255u8)
+    if (opaque == FLUENT_DEFAULT_ACCENT_RGBA8) {
+      fluentDefaultAccentPalette()
+    } else {
+      AccentPalette(
+        light3 = tintLightRgba8(opaque, ACCENT_TINT_LIGHT3_256),
+        light2 = tintLightRgba8(opaque, ACCENT_TINT_LIGHT2_256),
+        light1 = tintLightRgba8(opaque, ACCENT_TINT_LIGHT1_256),
+        accent = opaque,
+        dark1 = shadeDarkRgba8(opaque, ACCENT_SHADE_DARK1_256),
+        dark2 = shadeDarkRgba8(opaque, ACCENT_SHADE_DARK2_256),
+        dark3 = shadeDarkRgba8(opaque, ACCENT_SHADE_DARK3_256)
+      )
+    }
+  }
+
+@derive(Eq, Show)
+enum FluentTypeRamp: U8 {
+  Caption = 0,
+  Body = 1,
+  BodyStrong = 2,
+  BodyLarge = 3,
+  Subtitle = 4,
+  Title = 5,
+  TitleLarge = 6,
+  Display = 7,
+}
+
+@derive(Eq)
+data FluentTypeRampMetrics(
+  val fontSizePixels: U16,
+  val lineHeightPixels: U16,
+  val fontWeight: U16
+)
+
+@noabort
+fun fluentTypeRampCode(ramp: FluentTypeRamp): U8 = when (ramp) {
+  FluentTypeRamp.Caption -> 0u8
+  FluentTypeRamp.Body -> 1u8
+  FluentTypeRamp.BodyStrong -> 2u8
+  FluentTypeRamp.BodyLarge -> 3u8
+  FluentTypeRamp.Subtitle -> 4u8
+  FluentTypeRamp.Title -> 5u8
+  FluentTypeRamp.TitleLarge -> 6u8
+  FluentTypeRamp.Display -> 7u8
+}
+
+@noabort
+fun fluentTypeRampFromCode(code: U8): FluentTypeRamp? =
+  if (code == 0u8) {
+    Some(FluentTypeRamp.Caption)
+  } else if (code == 1u8) {
+    Some(FluentTypeRamp.Body)
+  } else if (code == 2u8) {
+    Some(FluentTypeRamp.BodyStrong)
+  } else if (code == 3u8) {
+    Some(FluentTypeRamp.BodyLarge)
+  } else if (code == 4u8) {
+    Some(FluentTypeRamp.Subtitle)
+  } else if (code == 5u8) {
+    Some(FluentTypeRamp.Title)
+  } else if (code == 6u8) {
+    Some(FluentTypeRamp.TitleLarge)
+  } else if (code == 7u8) {
+    Some(FluentTypeRamp.Display)
+  } else {
+    null
+  }
+
+@noabort
+fun fluentTypeFontSizeU16(ramp: FluentTypeRamp): U16 = when (ramp) {
+  FluentTypeRamp.Caption -> 12u16
+  FluentTypeRamp.Body -> 14u16
+  FluentTypeRamp.BodyStrong -> 14u16
+  FluentTypeRamp.BodyLarge -> 18u16
+  FluentTypeRamp.Subtitle -> 20u16
+  FluentTypeRamp.Title -> 28u16
+  FluentTypeRamp.TitleLarge -> 40u16
+  FluentTypeRamp.Display -> 68u16
+}
+
+@noabort
+fun fluentTypeLineHeightU16(ramp: FluentTypeRamp): U16 = when (ramp) {
+  FluentTypeRamp.Caption -> 16u16
+  FluentTypeRamp.Body -> 20u16
+  FluentTypeRamp.BodyStrong -> 20u16
+  FluentTypeRamp.BodyLarge -> 24u16
+  FluentTypeRamp.Subtitle -> 28u16
+  FluentTypeRamp.Title -> 36u16
+  FluentTypeRamp.TitleLarge -> 52u16
+  FluentTypeRamp.Display -> 92u16
+}
+
+@noabort
+fun fluentTypeFontWeightU16(ramp: FluentTypeRamp): U16 = when (ramp) {
+  FluentTypeRamp.Caption -> 400u16
+  FluentTypeRamp.Body -> 400u16
+  FluentTypeRamp.BodyStrong -> 600u16
+  FluentTypeRamp.BodyLarge -> 400u16
+  FluentTypeRamp.Subtitle -> 600u16
+  FluentTypeRamp.Title -> 600u16
+  FluentTypeRamp.TitleLarge -> 600u16
+  FluentTypeRamp.Display -> 600u16
+}
+
+@noabort
+fun fluentTypeRampMetrics(ramp: FluentTypeRamp): FluentTypeRampMetrics = FluentTypeRampMetrics(
+  fontSizePixels = fluentTypeFontSizeU16(ramp),
+  lineHeightPixels = fluentTypeLineHeightU16(ramp),
+  fontWeight = fluentTypeFontWeightU16(ramp)
+)
+
+@noabort
+fun fluentTypeFontSize(ramp: FluentTypeRamp): F32 = when (ramp) {
+  FluentTypeRamp.Caption -> 12.0f32
+  FluentTypeRamp.Body -> 14.0f32
+  FluentTypeRamp.BodyStrong -> 14.0f32
+  FluentTypeRamp.BodyLarge -> 18.0f32
+  FluentTypeRamp.Subtitle -> 20.0f32
+  FluentTypeRamp.Title -> 28.0f32
+  FluentTypeRamp.TitleLarge -> 40.0f32
+  FluentTypeRamp.Display -> 68.0f32
+}
+
+@noabort
+fun fluentTypeLineHeight(ramp: FluentTypeRamp): F32 = when (ramp) {
+  FluentTypeRamp.Caption -> 16.0f32
+  FluentTypeRamp.Body -> 20.0f32
+  FluentTypeRamp.BodyStrong -> 20.0f32
+  FluentTypeRamp.BodyLarge -> 24.0f32
+  FluentTypeRamp.Subtitle -> 28.0f32
+  FluentTypeRamp.Title -> 36.0f32
+  FluentTypeRamp.TitleLarge -> 52.0f32
+  FluentTypeRamp.Display -> 92.0f32
+}
+
+@noabort
+fun fluentTypeFontWeight(ramp: FluentTypeRamp): U32 = fluentTypeFontWeightU16(ramp).toU32()
+
+@derive(Eq, Show)
+enum FluentElevation: U8 {
+  Rest = 0,
+  Card = 1,
+  Flyout = 2,
+  Dialog = 3,
+  Tooltip = 4,
+}
+
+@derive(Eq)
+data FluentElevationMetrics(
+  val depthPixels: U16,
+  val offsetYPixels: U16,
+  val blurRadiusPixels: U16,
+  val opacityLightU8: U8,
+  val opacityDarkU8: U8
+)
+
+@noabort
+fun fluentElevationCode(level: FluentElevation): U8 = when (level) {
+  FluentElevation.Rest -> 0u8
+  FluentElevation.Card -> 1u8
+  FluentElevation.Flyout -> 2u8
+  FluentElevation.Dialog -> 3u8
+  FluentElevation.Tooltip -> 4u8
+}
+
+@noabort
+fun fluentElevationFromCode(code: U8): FluentElevation? =
+  if (code == 0u8) {
+    Some(FluentElevation.Rest)
+  } else if (code == 1u8) {
+    Some(FluentElevation.Card)
+  } else if (code == 2u8) {
+    Some(FluentElevation.Flyout)
+  } else if (code == 3u8) {
+    Some(FluentElevation.Dialog)
+  } else if (code == 4u8) {
+    Some(FluentElevation.Tooltip)
+  } else {
+    null
+  }
+
+/// WinUI 3 DropShadowRecipe metrics (depth -> directional shadow offsetY, blurRadius = e + 1, byte opacity).
+@noabort
+fun fluentElevationMetrics(level: FluentElevation): FluentElevationMetrics = when (level) {
+  FluentElevation.Rest -> FluentElevationMetrics(0u16, 0u16, 0u16, 0u8, 0u8)
+  FluentElevation.Card -> FluentElevationMetrics(8u16, 2u16, 5u16, 25u8, 66u8)
+  FluentElevation.Flyout -> FluentElevationMetrics(32u16, 8u16, 17u16, 35u8, 66u8)
+  FluentElevation.Dialog -> FluentElevationMetrics(128u16, 32u16, 65u16, 48u8, 94u8)
+  FluentElevation.Tooltip -> FluentElevationMetrics(16u16, 4u16, 9u16, 35u8, 66u8)
+}
+
+@derive(Eq, Show)
+enum FluentMotionCurve: U8 {
+  FastInvoke = 0,
+  StrongInvoke = 1,
+  ControlFastOutSlowIn = 2,
+  Linear = 3,
+}
+
+@derive(Eq)
+data FluentMotionCurveMetrics(
+  val x1Thousandths: U16,
+  val y1Thousandths: U16,
+  val x2Thousandths: U16,
+  val y2Thousandths: U16,
+  val defaultDurationMilliseconds: U32
+)
+
+data FluentCubicBezier(
+  val x1: F32,
+  val y1: F32,
+  val x2: F32,
+  val y2: F32
+)
+
+@noabort
+fun fluentMotionCurveCode(curve: FluentMotionCurve): U8 = when (curve) {
+  FluentMotionCurve.FastInvoke -> 0u8
+  FluentMotionCurve.StrongInvoke -> 1u8
+  FluentMotionCurve.ControlFastOutSlowIn -> 2u8
+  FluentMotionCurve.Linear -> 3u8
+}
+
+@noabort
+fun fluentMotionCurveFromCode(code: U8): FluentMotionCurve? =
+  if (code == 0u8) {
+    Some(FluentMotionCurve.FastInvoke)
+  } else if (code == 1u8) {
+    Some(FluentMotionCurve.StrongInvoke)
+  } else if (code == 2u8) {
+    Some(FluentMotionCurve.ControlFastOutSlowIn)
+  } else if (code == 3u8) {
+    Some(FluentMotionCurve.Linear)
+  } else {
+    null
+  }
+
+@noabort
+fun fluentMotionCurveMetrics(curve: FluentMotionCurve): FluentMotionCurveMetrics = when (curve) {
+  FluentMotionCurve.FastInvoke -> FluentMotionCurveMetrics(
+    0u16,
+    0u16,
+    0u16,
+    1000u16,
+    FLUENT_DURATION_FAST_MS
+  )
+  FluentMotionCurve.StrongInvoke -> FluentMotionCurveMetrics(
+    100u16,
+    900u16,
+    200u16,
+    1000u16,
+    FLUENT_DURATION_NORMAL_MS
+  )
+  FluentMotionCurve.ControlFastOutSlowIn -> FluentMotionCurveMetrics(
+    0u16,
+    0u16,
+    0u16,
+    1000u16,
+    FLUENT_DURATION_NORMAL_MS
+  )
+  FluentMotionCurve.Linear -> FluentMotionCurveMetrics(
+    0u16,
+    0u16,
+    1000u16,
+    1000u16,
+    FLUENT_DURATION_FASTER_MS
+  )
+}
+
+@noabort
+fun fluentMotionBezier(curve: FluentMotionCurve): FluentCubicBezier = when (curve) {
+  FluentMotionCurve.FastInvoke -> FluentCubicBezier(0.0f32, 0.0f32, 0.0f32, 1.0f32)
+  FluentMotionCurve.StrongInvoke -> FluentCubicBezier(0.1f32, 0.9f32, 0.2f32, 1.0f32)
+  FluentMotionCurve.ControlFastOutSlowIn -> FluentCubicBezier(0.0f32, 0.0f32, 0.0f32, 1.0f32)
+  FluentMotionCurve.Linear -> FluentCubicBezier(0.0f32, 0.0f32, 1.0f32, 1.0f32)
+}
+
+@derive(Eq, Show)
+enum FluentMaterialKind: U8 {
+  Solid = 0,
+  Mica = 1,
+  MicaAlt = 2,
+  Acrylic = 3,
+  Smoke = 4,
+}
+
+@derive(Eq)
+data FluentMaterialMetrics(
+  val tintOpacityLightU8: U8,
+  val tintOpacityDarkU8: U8,
+  val luminosityOpacityLightU8: U8,
+  val luminosityOpacityDarkU8: U8,
+  val blurRadiusPixels: U16,
+  val useBackdropBlur: Bool
+)
+
+@noabort
+fun fluentMaterialKindCode(kind: FluentMaterialKind): U8 = when (kind) {
+  FluentMaterialKind.Solid -> 0u8
+  FluentMaterialKind.Mica -> 1u8
+  FluentMaterialKind.MicaAlt -> 2u8
+  FluentMaterialKind.Acrylic -> 3u8
+  FluentMaterialKind.Smoke -> 4u8
+}
+
+@noabort
+fun fluentMaterialKindFromCode(code: U8): FluentMaterialKind? =
+  if (code == 0u8) {
+    Some(FluentMaterialKind.Solid)
+  } else if (code == 1u8) {
+    Some(FluentMaterialKind.Mica)
+  } else if (code == 2u8) {
+    Some(FluentMaterialKind.MicaAlt)
+  } else if (code == 3u8) {
+    Some(FluentMaterialKind.Acrylic)
+  } else if (code == 4u8) {
+    Some(FluentMaterialKind.Smoke)
+  } else {
+    null
+  }
+
+/// WinUI 3 material tint/luminosity opacity & blur radius parameters.
+@noabort
+fun fluentMaterialMetrics(kind: FluentMaterialKind): FluentMaterialMetrics = when (kind) {
+  FluentMaterialKind.Solid -> FluentMaterialMetrics(255u8, 255u8, 255u8, 255u8, 0u16, false)
+  FluentMaterialKind.Mica -> FluentMaterialMetrics(128u8, 204u8, 255u8, 255u8, 60u16, true)
+  FluentMaterialKind.MicaAlt -> FluentMaterialMetrics(128u8, 0u8, 255u8, 255u8, 60u16, true)
+  FluentMaterialKind.Acrylic -> FluentMaterialMetrics(0u8, 38u8, 217u8, 245u8, 30u16, true)
+  FluentMaterialKind.Smoke -> FluentMaterialMetrics(77u8, 77u8, 0u8, 0u8, 0u16, false)
+}
+
+@noabort
+fun isValidFluentConfigMode(mode: U32): Bool =
+  FluentThemeMode.fromDiscriminant(mode) != null
+
+@noabort
+fun normalizeFluentConfigMode(mode: U32): FluentThemeMode =
+  FluentThemeMode.fromDiscriminant(mode) ?: FluentThemeMode.System
+
+@noabort
+internal fun packFluentConfigFlags(useCustomAccent: Bool, compactDensity: Bool): U8 {
+  val customAccentFlag = if (useCustomAccent) { FLUENT_CFG_FLAG_CUSTOM_ACCENT } else { 0u8 }
+  val compactDensityFlag = if (compactDensity) { FLUENT_CFG_FLAG_COMPACT_DENSITY } else { 0u8 }
+  customAccentFlag | compactDensityFlag
+}
+
+@noabort
+internal fun isValidFluentConfigFlags(flags: U8): Bool = (flags & 0xfcu8) == 0u8
+
+@noabort
+internal fun unpackFluentUseCustomAccent(flags: U8): Bool =
+  (flags & FLUENT_CFG_FLAG_CUSTOM_ACCENT) != 0u8
+
+@noabort
+internal fun unpackFluentCompactDensity(flags: U8): Bool =
+  (flags & FLUENT_CFG_FLAG_COMPACT_DENSITY) != 0u8
+
+law argbToRgba8_roundtrip(color: U32): rgba8ToArgb(argbToRgba8(color)) == color
+  proof by bv
+
+law rgba8ToArgb_roundtrip(color: U32): argbToRgba8(rgba8ToArgb(color)) == color
+  proof by bv
+
+law argbToRgba8_channels(a: U8, r: U8, g: U8, b: U8):
+  {
+    val packed = (a.toU32() << 24u32) | (r.toU32() << 16u32) | (g.toU32() << 8u32) | b.toU32()
+    val rgba = argbToRgba8(packed)
+    pureRgbaR(rgba) == r && pureRgbaG(rgba) == g && pureRgbaB(rgba) == b && pureRgbaA(rgba) == a
+  }
+  proof by bv
+
+law withAlphaRgba8_spec(color: U32, alpha: U8):
+  {
+    val updated = withAlphaRgba8(color, alpha)
+    pureRgbaR(updated) == pureRgbaR(color) &&
+      pureRgbaG(updated) == pureRgbaG(color) &&
+      pureRgbaB(updated) == pureRgbaB(color) &&
+      pureRgbaA(updated) == alpha
+  }
+  proof by bv
+
+law withAlphaRgba8_idempotent(color: U32, firstAlpha: U8, secondAlpha: U8):
+  withAlphaRgba8(withAlphaRgba8(color, firstAlpha), secondAlpha) ==
+  withAlphaRgba8(color, secondAlpha)
+  proof by bv
+
+law tintLightChannel_monotone(channel: U8):
+  channel <= tintLightChannel(channel, ACCENT_TINT_LIGHT1_256) &&
+  tintLightChannel(channel, ACCENT_TINT_LIGHT1_256) <=
+  tintLightChannel(channel, ACCENT_TINT_LIGHT2_256) &&
+  tintLightChannel(channel, ACCENT_TINT_LIGHT2_256) <=
+  tintLightChannel(channel, ACCENT_TINT_LIGHT3_256)
+  proof by bv
+
+law shadeDarkChannel_monotone(channel: U8):
+  shadeDarkChannel(channel, ACCENT_SHADE_DARK3_256) <=
+  shadeDarkChannel(channel, ACCENT_SHADE_DARK2_256) &&
+  shadeDarkChannel(channel, ACCENT_SHADE_DARK2_256) <=
+  shadeDarkChannel(channel, ACCENT_SHADE_DARK1_256) &&
+  shadeDarkChannel(channel, ACCENT_SHADE_DARK1_256) <= channel
+  proof by bv
+
+law withAlphaRgba8_alpha(color: U32, alpha: U8): pureRgbaA(withAlphaRgba8(color, alpha)) == alpha
+  proof by bv
+
+law tintLightRgba8_opaque(color: U32, factor: U32): pureRgbaA(tintLightRgba8(color, factor)) ==
+  255u8
+  proof by bv
+
+law shadeDarkRgba8_opaque(color: U32, scale: U32): pureRgbaA(shadeDarkRgba8(color, scale)) == 255u8
+  proof by bv
+
+@noabort
+fun isAccentPaletteOpaque(palette: AccentPalette): Bool =
+  pureRgbaA(palette.light3) == 255u8 &&
+  pureRgbaA(palette.light2) == 255u8 &&
+  pureRgbaA(palette.light1) == 255u8 &&
+  pureRgbaA(palette.accent) == 255u8 &&
+  pureRgbaA(palette.dark1) == 255u8 &&
+  pureRgbaA(palette.dark2) == 255u8 &&
+  pureRgbaA(palette.dark3) == 255u8
+
+law fluentDefaultAccentPalette_opaque():
+  isAccentPaletteOpaque(fluentDefaultAccentPalette())
+  proof by decide
+
+law isAccentPaletteOpaque_ctor(
+  light3: U32,
+  light2: U32,
+  light1: U32,
+  accent: U32,
+  dark1: U32,
+  dark2: U32,
+  dark3: U32
+):
+  isAccentPaletteOpaque(AccentPalette(light3, light2, light1, accent, dark1, dark2, dark3)) ==
+  (pureRgbaA(light3) == 255u8 && pureRgbaA(light2) == 255u8 && pureRgbaA(light1) == 255u8 &&
+      pureRgbaA(accent) == 255u8 && pureRgbaA(dark1) == 255u8 && pureRgbaA(dark2) == 255u8 &&
+      pureRgbaA(dark3) == 255u8)
+  proof by simp
+
+law deriveAccentPalette_opaque(color: U32):
+  isAccentPaletteOpaque(deriveAccentPalette(color))
+  proof by simp [fluentDefaultAccentPalette_opaque, isAccentPaletteOpaque_ctor, withAlphaRgba8_alpha, tintLightRgba8_opaque, shadeDarkRgba8_opaque]
+
+law deriveAccentPalette_default():
+  deriveAccentPalette(FLUENT_DEFAULT_ACCENT_RGBA8) == fluentDefaultAccentPalette() &&
+  deriveAccentPalette(0u32) == fluentDefaultAccentPalette()
+  proof by decide
+
+law packFluentConfigFlags_roundtrip(custom: Bool, compact: Bool):
+  {
+    val flags = packFluentConfigFlags(custom, compact)
+    isValidFluentConfigFlags(flags) &&
+      unpackFluentUseCustomAccent(flags) == custom &&
+      unpackFluentCompactDensity(flags) == compact
+  }
+  proof by bv
+
+law normalizeFluentConfigMode_valid(mode: U32):
+  isValidFluentConfigMode(normalizeFluentConfigMode(mode).discriminant)
+  proof by simp
+
+law fluentTypeRamp_code_roundtrip(ramp: FluentTypeRamp):
+  fluentTypeRampFromCode(fluentTypeRampCode(ramp)) == Some(ramp)
+  proof by
+    cases ramp
+    simp
+    simp
+    simp
+    simp
+    simp
+    simp
+    simp
+    simp
+
+law fluentElevation_code_roundtrip(elevation: FluentElevation):
+  fluentElevationFromCode(fluentElevationCode(elevation)) == Some(elevation)
+  proof by
+    cases elevation
+    simp
+    simp
+    simp
+    simp
+    simp
+
+law fluentMotionCurve_code_roundtrip(curve: FluentMotionCurve):
+  fluentMotionCurveFromCode(fluentMotionCurveCode(curve)) == Some(curve)
+  proof by
+    cases curve
+    simp
+    simp
+    simp
+    simp
+
+law fluentMaterialKind_code_roundtrip(kind: FluentMaterialKind):
+  fluentMaterialKindFromCode(fluentMaterialKindCode(kind)) == Some(kind)
+  proof by
+    cases kind
+    simp
+    simp
+    simp
+    simp
+    simp
+
+law fluentTypeMetrics_ordered(ramp: FluentTypeRamp):
+  fluentTypeLineHeightU16(ramp) > fluentTypeFontSizeU16(ramp) &&
+  fluentTypeFontSizeU16(ramp) >= 12u16 &&
+  (fluentTypeFontWeightU16(ramp) == 400u16 || fluentTypeFontWeightU16(ramp) == 600u16)
+  proof by
+    cases ramp
+    simp
+    simp
+    simp
+    simp
+    simp
+    simp
+    simp
+    simp
+
+law fluentElevationMetrics_spec(elevation: FluentElevation):
+  {
+    val metrics = fluentElevationMetrics(elevation)
+    (elevation == FluentElevation.Rest && metrics.blurRadiusPixels == 0u16 &&
+        metrics.offsetYPixels == 0u16 && metrics.opacityLightU8 == 0u8 &&
+        metrics.opacityDarkU8 == 0u8) ||
+      (elevation != FluentElevation.Rest && metrics.blurRadiusPixels > 0u16 &&
+          metrics.opacityLightU8 > 0u8 && metrics.opacityDarkU8 >= metrics.opacityLightU8)
+  }
+  proof by
+    cases elevation
+    simp
+    simp
+    simp
+    simp
+    simp
+
+law fluentMotionCurveMetrics_valid(curve: FluentMotionCurve):
+  {
+    val metrics = fluentMotionCurveMetrics(curve)
+    metrics.x1Thousandths <= 1000u16 && metrics.y1Thousandths <= 1000u16 &&
+      metrics.x2Thousandths <= 1000u16 && metrics.y2Thousandths <= 1000u16 &&
+      metrics.defaultDurationMilliseconds >= FLUENT_DURATION_FASTER_MS
+  }
+  proof by
+    cases curve
+    simp
+    simp
+    simp
+    simp
+
+export fun pureThemeSmoke(): I32 {
+  // 1. ARGB -> RGBA8 channel conversion (WinUI #AARRGGBB -> Cuju 0xRRGGBBAA)
+  if (argbToRgba8(0xE400_0000u32) != 0x0000_00E4u32) { return 10i32 }
+  if (argbToRgba8(0xB3FF_FFFFu32) != 0xFFFF_FFB3u32) { return 11i32 }
+  if (argbToRgba8(0xFF00_78D4u32) != 0x0078_D4FFu32) { return 12i32 }
+  if (argbToRgba8(0x80F9_F9F9u32) != 0xF9F9_F980u32) { return 13i32 }
+  if (rgba8ToArgb(0x1234_5678u32) != 0x7812_3456u32) { return 14i32 }
+  if (withAlphaRgba8(0x0067_C0FFu32, 0xE6u8) != 0x0067_C0E6u32) { return 15i32 }
+
+  // 2. Default Windows 11 blue 7-shade palette & custom accent derivation
+  val defaultPalette = fluentDefaultAccentPalette()
+  if (
+    defaultPalette.light3 != 0x99EB_FFFFu32 || defaultPalette.light2 != 0x4CC2_FFFFu32 ||
+      defaultPalette.light1 != 0x0091_F8FFu32 || defaultPalette.accent != 0x0078_D4FFu32 ||
+      defaultPalette.dark1 != 0x0067_C0FFu32 || defaultPalette.dark2 != 0x003E_92FFu32 ||
+      defaultPalette.dark3 != 0x001A_68FFu32
+  ) {
+    return 20i32
+  }
+  if (deriveAccentPalette(0u32) != defaultPalette) { return 21i32 }
+  if (deriveAccentPalette(FLUENT_DEFAULT_ACCENT_RGBA8) != defaultPalette) { return 22i32 }
+
+  val red = argbToRgba8(0xFFD1_3438u32)
+  val redPalette = deriveAccentPalette(red)
+  if (redPalette.accent != red) { return 23i32 }
+  if (
+    !(pureRgbaR(redPalette.dark3) <= pureRgbaR(redPalette.dark2) &&
+        pureRgbaR(redPalette.dark2) <= pureRgbaR(redPalette.dark1) &&
+        pureRgbaR(redPalette.dark1) <= pureRgbaR(redPalette.accent) &&
+        pureRgbaR(redPalette.accent) <= pureRgbaR(redPalette.light1) &&
+        pureRgbaR(redPalette.light1) <= pureRgbaR(redPalette.light2) &&
+        pureRgbaR(redPalette.light2) <= pureRgbaR(redPalette.light3))
+  ) {
+    return 24i32
+  }
+
+  // 3. Typography ramp exact WinUI 3 values
+  if (
+    fluentTypeFontSizeU16(FluentTypeRamp.Caption) != 12u16 ||
+      fluentTypeLineHeightU16(FluentTypeRamp.Caption) != 16u16 ||
+      fluentTypeFontWeightU16(FluentTypeRamp.Caption) != 400u16
+  ) {
+    return 30i32
+  }
+  if (
+    fluentTypeFontSizeU16(FluentTypeRamp.BodyStrong) != 14u16 ||
+      fluentTypeLineHeightU16(FluentTypeRamp.BodyStrong) != 20u16 ||
+      fluentTypeFontWeightU16(FluentTypeRamp.BodyStrong) != 600u16
+  ) {
+    return 31i32
+  }
+  if (
+    fluentTypeFontSizeU16(FluentTypeRamp.Display) != 68u16 ||
+      fluentTypeLineHeightU16(FluentTypeRamp.Display) != 92u16 ||
+      fluentTypeFontWeightU16(FluentTypeRamp.Display) != 600u16
+  ) {
+    return 32i32
+  }
+
+  // 4. Elevation, motion curves, materials, and radii constants
+  val restElevation = fluentElevationMetrics(FluentElevation.Rest)
+  val cardElevation = fluentElevationMetrics(FluentElevation.Card)
+  val dialogElevation = fluentElevationMetrics(FluentElevation.Dialog)
+  if (
+    restElevation.blurRadiusPixels != 0u16 || cardElevation.blurRadiusPixels != 5u16 ||
+      dialogElevation.blurRadiusPixels != 65u16
+  ) {
+    return 40i32
+  }
+  val strongCurve = fluentMotionCurveMetrics(FluentMotionCurve.StrongInvoke)
+  if (
+    strongCurve.x1Thousandths != 100u16 || strongCurve.y1Thousandths != 900u16 ||
+      strongCurve.y2Thousandths != 1000u16
+  ) {
+    return 41i32
+  }
+  val acrylicMaterial = fluentMaterialMetrics(FluentMaterialKind.Acrylic)
+  val solidMaterial = fluentMaterialMetrics(FluentMaterialKind.Solid)
+  if (
+    !acrylicMaterial.useBackdropBlur || acrylicMaterial.blurRadiusPixels != 30u16 ||
+      solidMaterial.useBackdropBlur
+  ) {
+    return 42i32
+  }
+  if (
+    FLUENT_DURATION_FASTER_MS != 83u32 || FLUENT_DURATION_FAST_MS != 167u32 ||
+      FLUENT_DURATION_NORMAL_MS != 250u32 || FLUENT_DURATION_SLOW_MS != 333u32
+  ) {
+    return 43i32
+  }
+
+  // 5. Config mode normalization & flag packing verification
+  if (
+    !isValidFluentConfigMode(FluentThemeMode.Light.discriminant) ||
+      !isValidFluentConfigMode(FluentThemeMode.Dark.discriminant) ||
+      !isValidFluentConfigMode(FluentThemeMode.HighContrast.discriminant) ||
+      !isValidFluentConfigMode(FluentThemeMode.System.discriminant) ||
+      isValidFluentConfigMode(7u32) || normalizeFluentConfigMode(7u32) != FluentThemeMode.System
+  ) {
+    return 50i32
+  }
+  val packedFlags = packFluentConfigFlags(true, true)
+  if (
+    !isValidFluentConfigFlags(packedFlags) || !unpackFluentUseCustomAccent(packedFlags) ||
+      !unpackFluentCompactDensity(packedFlags)
+  ) {
+    return 51i32
+  }
+
+  1i32
+}

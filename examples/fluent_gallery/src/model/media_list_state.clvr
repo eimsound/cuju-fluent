@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: the 15-node default outline hierarchy (`mlDefaultHierarchyNodes`) is adapted from
+// `ListPage.Outline` in `samples/Gallery/Gallery/Pages/Collections/ListPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// State shared by the List and Images pages.
+
+private const ML_DEFAULT_LAZY_COUNT: U32 = 100_000u32
+
+internal const ML_GRID_ITEM_COUNT: U32 = 24u32
+
+data GalleryMediaListState(
+  // Images page
+  val imageCornerRadius: F32,
+  val imageCircular: Bool,
+  val imageOpacity: F32,
+  // List page: 100k LazyList + HierarchyList + GridView
+  val lazyState: LazyListState,
+  val lazyItemCount: U32,
+  val lazyInsertedAbove: U32,
+  val lazyRemovedAbove: U32,
+  val lazyScrollAlignment: ScrollAlignment,
+  val hierarchyNodes: Buf<TreeNodeSpec>,
+  val hierarchyState: HierarchyListState,
+  val gridSelection: SelectionModel,
+  val gridLastInvoked: U32
+)
+
+internal fun mlShareLazy(state: &LazyListState): LazyListState = LazyListState(
+  anchorIndex = state.anchorIndex,
+  anchorOffset = state.anchorOffset,
+  scrollY = state.scrollY,
+  estimatedHeight = state.estimatedHeight,
+  gap = state.gap,
+  measuredHeights = state.measuredHeights.share(),
+  measuredCount = state.measuredCount,
+  measuredSum = state.measuredSum,
+  pendingScrollTo = state.pendingScrollTo,
+  pendingScrollAlignment = state.pendingScrollAlignment,
+  lastItemCount = state.lastItemCount
+)
+
+internal fun mlShareSel(selection: &SelectionModel): SelectionModel = SelectionModel(
+  mode = selection.mode,
+  itemCount = selection.itemCount,
+  activeIndex = selection.activeIndex,
+  anchorIndex = selection.anchorIndex,
+  selectedWords = selection.selectedWords.share()
+)
+
+// The List page's HierarchyList outline (Fuju `ListPage.Outline`; titles in
+// `pages/collections/list_hierarchy.clvr`).
+internal fun mlDefaultHierarchyNodes(): Buf<TreeNodeSpec> {
+  var nodes = Buf<TreeNodeSpec>.withCapacity(15u64)
+  nodes.push(TreeNodeSpec(300u64, INDEX_NONE, 0u32, true, true)) // 0 Introduction
+  nodes.push(TreeNodeSpec(301u64, 0u32, 1u32, false, false)) // 1 Why Fuju
+  nodes.push(TreeNodeSpec(302u64, 0u32, 1u32, true, false)) // 2 Principles
+  nodes.push(TreeNodeSpec(303u64, 2u32, 2u32, false, false)) // 3 Native AOT first
+  nodes.push(TreeNodeSpec(304u64, 2u32, 2u32, false, false)) // 4 No waste
+  nodes.push(TreeNodeSpec(305u64, 2u32, 2u32, false, false)) // 5 Speed over size
+  nodes.push(TreeNodeSpec(306u64, INDEX_NONE, 0u32, true, false)) // 6 Nodes
+  nodes.push(TreeNodeSpec(307u64, 6u32, 1u32, false, false)) // 7 Show, For, Dynamic
+  nodes.push(TreeNodeSpec(308u64, 6u32, 1u32, false, false)) // 8 Components
+  nodes.push(TreeNodeSpec(309u64, 6u32, 1u32, false, false)) // 9 Modifiers
+  nodes.push(TreeNodeSpec(310u64, INDEX_NONE, 0u32, true, false)) // 10 Layout
+  nodes.push(TreeNodeSpec(311u64, 10u32, 1u32, false, false)) // 11 Rows and columns
+  nodes.push(TreeNodeSpec(312u64, 10u32, 1u32, false, false)) // 12 Grid
+  nodes.push(TreeNodeSpec(313u64, 10u32, 1u32, true, false)) // 13 Scrolling
+  nodes.push(TreeNodeSpec(314u64, 13u32, 2u32, false, false)) // 14 The lazy list
+  nodes
+}
+
+private fun mlDefaultGridSelection(): SelectionModel {
+  var selection = selectionModelNew(SelectionMode.Extended, ML_GRID_ITEM_COUNT)
+  selectionModelSelectIndex(selection, 1u32, false, false)
+  selectionModelSelectIndex(selection, 4u32, true, false)
+  selection
+}
+
+fun galleryMediaListStateDefault(): GalleryMediaListState = GalleryMediaListState(
+  imageCornerRadius = 8.0f32,
+  imageCircular = false,
+  imageOpacity = 100.0f32,
+  lazyState = lazyListStateNew(60.0f32, 0.0f32),
+  lazyItemCount = ML_DEFAULT_LAZY_COUNT,
+  lazyInsertedAbove = 0u32,
+  lazyRemovedAbove = 0u32,
+  lazyScrollAlignment = ScrollAlignment.Start,
+  hierarchyNodes = mlDefaultHierarchyNodes(),
+  hierarchyState = hierarchyListStateNew(),
+  gridSelection = mlDefaultGridSelection(),
+  gridLastInvoked = INDEX_NONE
+)

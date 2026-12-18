@@ -1,0 +1,508 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.navigation.shared.*
+
+// WinUI 3 `PagerControl`: ComboBox / NumberBox / button-panel display modes.
+
+private const NAV_EX_PAGER_GAP: F32 = 4.0f32
+
+/// Resolved mode, metrics and limits of one PagerControl.
+internal data NavPager(
+  val mode: FluentPagerControlDisplayMode,
+  val pageCount: U32,
+  val enabled: Bool,
+  val canBack: Bool,
+  val canForward: Bool,
+  val compact: Bool,
+  val buttonSize: F32,
+  val fontSize: F32,
+  val centerWidth: F32,
+  val bounds: Rect
+)
+
+internal fun navPagerItemY(pager: NavPager): F32 =
+  pager.bounds.y + (pager.bounds.height - pager.buttonSize) * 0.5f32
+
+/// Takes the next segment of `width` from the leading edge. Returns its x.
+internal fun navPagerTake(ui: &Ui, currentX: &mut F32, width: F32): F32 {
+  if (ui.isRtl()) {
+    val x = currentX - width
+    currentX = x - NAV_EX_PAGER_GAP
+    return x
+  }
+  val x = currentX
+  currentX = x + width + NAV_EX_PAGER_GAP
+  x
+}
+
+/// Page selected by PageUp / PageDown / Home / End or the given arrow keys, or null.
+internal fun navPagerKeyTarget(
+  pager: NavPager,
+  selected: U32,
+  keyCode: U32,
+  backArrow: U32,
+  forwardArrow: U32
+): U32? {
+  if ((keyCode == backArrow || keyCode == KEY_PAGE_UP) && selected > 0u32) {
+    return Some(selected -% 1u32)
+  }
+  if ((keyCode == forwardArrow || keyCode == KEY_PAGE_DOWN) && selected +% 1u32 < pager.pageCount) {
+    return Some(selected +% 1u32)
+  }
+  if (keyCode == KEY_HOME) { return Some(0u32) }
+  if (keyCode == KEY_END && pager.pageCount > 0u32) { return Some(pager.pageCount -% 1u32) }
+  null
+}
+
+private fun navExFormatOfPages(pageCount: U32): String {
+  var buffer = Bytes()
+  val ofPrefix = "of "
+  buffer.append(ofPrefix.utf8)
+  appendI32(buffer, pageCount.truncI32())
+  String.fromUtf8(buffer) ?: "of 0"
+}
+
+/// Texts around the center selector; empty when hidden.
+private data NavPagerLabels(
+  val prefix: String,
+  val suffix: String,
+  val prefixWidth: F32,
+  val suffixWidth: F32
+)
+
+private fun navPagerLabels(
+  ui: &Ui,
+  mode: FluentPagerControlDisplayMode,
+  pageCount: U32,
+  prefixText: &String,
+  suffixText: &String,
+  hidePrefix: Bool,
+  hideSuffix: Bool,
+  fontSize: F32
+): NavPagerLabels {
+  if (mode == FluentPagerControlDisplayMode.ButtonPanel) {
+    return NavPagerLabels("", "", 0.0f32, 0.0f32)
+  }
+  val prefix = if (hidePrefix) { "" } else { prefixText.share() }
+  val suffix = if (hideSuffix) {
+    ""
+  } else if (suffixText.len > 0u64) {
+    suffixText.share()
+  } else {
+    navExFormatOfPages(pageCount)
+  }
+  val prefixWidth =
+    if (prefix.len > 0u64) { ui.measureText(prefix, fontSize).width + 4.0f32 } else { 0.0f32 }
+  val suffixWidth =
+    if (suffix.len > 0u64) { ui.measureText(suffix, fontSize).width + 4.0f32 } else { 0.0f32 }
+  NavPagerLabels(prefix, suffix, prefixWidth, suffixWidth)
+}
+
+private data NavPagerButtons(
+  val first: Bool,
+  val previous: Bool,
+  val next: Bool,
+  val last: Bool
+)
+
+private fun navPagerButtonShown(
+  visibility: FluentPagerControlButtonVisibility?,
+  canNavigate: Bool
+): Bool = navExPagerShouldShowButton(
+  visibility ?: FluentPagerControlButtonVisibility.Visible,
+  canNavigate
+)
+
+private fun navPagerCenterWidth(
+  ui: &Ui,
+  mode: FluentPagerControlDisplayMode,
+  entries: &Buf<I32>,
+  buttonSize: F32,
+  fontSize: F32
+): F32 {
+  if (mode == FluentPagerControlDisplayMode.ComboBox) { return 68.0f32 }
+  if (mode != FluentPagerControlDisplayMode.ButtonPanel) { return 88.0f32 }
+  var totalWidth = 0.0f32
+  for (i in 0u64 until entries.len) {
+    val entry = entries.get(i) ?: 0i32
+    totalWidth = totalWidth + navPagerEntryWidth(ui, entry, buttonSize, fontSize)
+    if (i +% 1u64 < entries.len) {
+      totalWidth = totalWidth + NAV_EX_PAGER_GAP
+    }
+  }
+  totalWidth
+}
+
+/// Counts visible first / prev / next / last navigation buttons.
+private fun navPagerChromeWidth(buttons: NavPagerButtons, buttonSize: F32): F32 {
+  var count = 0u32
+  if (buttons.first) { count = count +% 1u32 }
+  if (buttons.previous) { count = count +% 1u32 }
+  if (buttons.next) { count = count +% 1u32 }
+  if (buttons.last) { count = count +% 1u32 }
+  count.toF32() * (buttonSize + NAV_EX_PAGER_GAP)
+}
+
+/// Reduces `ButtonPanel` entries to a contiguous window around the active page when narrow.
+private fun navPagerFitEntries(
+  ui: &Ui,
+  pageCount: U32,
+  selected: U32,
+  entries: &Buf<I32>,
+  maxCenterWidth: F32,
+  buttonSize: F32,
+  fontSize: F32
+): Buf<I32> {
+  if (
+    pageCount == 0u32 ||
+      navPagerCenterWidth(
+        ui,
+        FluentPagerControlDisplayMode.ButtonPanel,
+        entries,
+        buttonSize,
+        fontSize
+      ) <=
+      maxCenterWidth
+  ) {
+    return entries.share()
+  }
+  val current = minU32(selected, pageCount -% 1u32) +% 1u32
+  var low = current
+  var high = current
+  var usedWidth = navPagerEntryWidth(ui, current.truncI32(), buttonSize, fontSize)
+  for (step in 0u32 until 6u32) {
+    val tryLeftFirst = (step & 1u32) == 0u32
+    var added = false
+    if (tryLeftFirst) {
+      if (low > 1u32) {
+        val nextWidth = navPagerEntryWidth(ui, (low -% 1u32).truncI32(), buttonSize, fontSize)
+        if (usedWidth + NAV_EX_PAGER_GAP + nextWidth <= maxCenterWidth) {
+          low = low -% 1u32
+          usedWidth = usedWidth + NAV_EX_PAGER_GAP + nextWidth
+          added = true
+        }
+      }
+      if (!added && high < pageCount) {
+        val nextWidth = navPagerEntryWidth(ui, (high +% 1u32).truncI32(), buttonSize, fontSize)
+        if (usedWidth + NAV_EX_PAGER_GAP + nextWidth <= maxCenterWidth) {
+          high = high +% 1u32
+          usedWidth = usedWidth + NAV_EX_PAGER_GAP + nextWidth
+          added = true
+        }
+      }
+    } else {
+      if (high < pageCount) {
+        val nextWidth = navPagerEntryWidth(ui, (high +% 1u32).truncI32(), buttonSize, fontSize)
+        if (usedWidth + NAV_EX_PAGER_GAP + nextWidth <= maxCenterWidth) {
+          high = high +% 1u32
+          usedWidth = usedWidth + NAV_EX_PAGER_GAP + nextWidth
+          added = true
+        }
+      }
+      if (!added && low > 1u32) {
+        val nextWidth = navPagerEntryWidth(ui, (low -% 1u32).truncI32(), buttonSize, fontSize)
+        if (usedWidth + NAV_EX_PAGER_GAP + nextWidth <= maxCenterWidth) {
+          low = low -% 1u32
+          usedWidth = usedWidth + NAV_EX_PAGER_GAP + nextWidth
+          added = true
+        }
+      }
+    }
+    if (!added) { break }
+  }
+  var output = Buf<I32>()
+  var page = low
+  for (i in 0u32 until 7u32) {
+    if (page > high) { break }
+    output.push(page.truncI32())
+    page = page +% 1u32
+  }
+  output
+}
+
+/// Width of all visible segments with gaps between them.
+private fun navPagerAutoWidth(
+  buttons: NavPagerButtons,
+  labels: &NavPagerLabels,
+  centerWidth: F32,
+  buttonSize: F32
+): F32 {
+  var totalWidth = 0.0f32
+  var segments = 0u32
+  if (buttons.first) { totalWidth = totalWidth + buttonSize; segments = segments +% 1u32 }
+  if (buttons.previous) { totalWidth = totalWidth + buttonSize; segments = segments +% 1u32 }
+  if (labels.prefix.len > 0u64) { totalWidth = totalWidth + labels.prefixWidth; segments = segments +% 1u32 }
+  if (centerWidth > 0.0f32) { totalWidth = totalWidth + centerWidth; segments = segments +% 1u32 }
+  if (labels.suffix.len > 0u64) { totalWidth = totalWidth + labels.suffixWidth; segments = segments +% 1u32 }
+  if (buttons.next) { totalWidth = totalWidth + buttonSize; segments = segments +% 1u32 }
+  if (buttons.last) { totalWidth = totalWidth + buttonSize; segments = segments +% 1u32 }
+  if (segments > 1u32) {
+    totalWidth = totalWidth + (segments -% 1u32).toF32() * NAV_EX_PAGER_GAP
+  }
+  totalWidth
+}
+
+private fun navPagerNavButton(
+  ui: &mut Ui,
+  pager: NavPager,
+  currentX: &mut F32,
+  key: String,
+  glyphKind: U32,
+  label: String,
+  enabled: Bool,
+  theme: &FluentTheme
+): Bool {
+  val x = navPagerTake(ui, currentX, pager.buttonSize)
+  val bounds = fluentSnapRect(ui, Rect(x, navPagerItemY(pager), pager.buttonSize, pager.buttonSize))
+  val rtl = ui.isRtl()
+  navExPaintPagerNavButton(
+    ui,
+    theme.colors,
+    theme.highContrast,
+    key,
+    bounds,
+    glyphKind,
+    label,
+    enabled,
+    rtl
+  )
+}
+
+/// First (`<<`) and previous (`<`) buttons.
+private fun navPagerBackButtons(
+  ui: &mut Ui,
+  id: &String,
+  pager: NavPager,
+  buttons: NavPagerButtons,
+  currentX: &mut F32,
+  selected: &mut U32,
+  theme: &FluentTheme
+) {
+  if (
+    buttons.first &&
+      navPagerNavButton(
+        ui,
+        pager,
+        currentX,
+        "${id}.first",
+        0u32,
+        "First page",
+        pager.canBack,
+        theme
+      )
+  ) {
+    selected = 0u32
+    ui.markChanged()
+  }
+  if (
+    buttons.previous &&
+      navPagerNavButton(
+        ui,
+        pager,
+        currentX,
+        "${id}.prev",
+        1u32,
+        "Previous page",
+        pager.canBack,
+        theme
+      )
+  ) {
+    if (selected > 0u32) {
+      selected = selected -% 1u32
+      ui.markChanged()
+    }
+  }
+}
+
+/// Next (`>`) and last (`>>`) buttons.
+private fun navPagerForwardButtons(
+  ui: &mut Ui,
+  id: &String,
+  pager: NavPager,
+  buttons: NavPagerButtons,
+  currentX: &mut F32,
+  selected: &mut U32,
+  theme: &FluentTheme
+) {
+  if (
+    buttons.next &&
+      navPagerNavButton(
+        ui,
+        pager,
+        currentX,
+        "${id}.next",
+        2u32,
+        "Next page",
+        pager.canForward,
+        theme
+      )
+  ) {
+    if (selected +% 1u32 < pager.pageCount) {
+      selected = selected +% 1u32
+      ui.markChanged()
+    }
+  }
+  if (
+    buttons.last &&
+      navPagerNavButton(
+        ui,
+        pager,
+        currentX,
+        "${id}.last",
+        3u32,
+        "Last page",
+        pager.canForward,
+        theme
+      )
+  ) {
+    if (pager.pageCount > 0u32) {
+      selected = pager.pageCount -% 1u32
+      ui.markChanged()
+    }
+  }
+}
+
+private fun navPagerPaintLabel(
+  ui: &mut Ui,
+  pager: NavPager,
+  currentX: &mut F32,
+  text: &String,
+  width: F32,
+  colors: &FluentColors
+) {
+  if (text.len == 0u64) { return }
+  val x = navPagerTake(ui, currentX, width)
+  val y = pager.bounds.y + (pager.bounds.height - pager.fontSize) * 0.5f32
+  ui.paintText(x + 2.0f32, y, text, pager.fontSize, colors.textSecondary, false)
+}
+
+impl Ui {
+  /// WinUI 3 `PagerControl`: First (`<<`), Previous (`<`), center page indicator
+  /// (`Auto` / `ButtonPanel` / `ComboBox` / `NumberBox` with optional prefix/suffix labels),
+  /// Next (`>`), and Last (`>>`) buttons with disabled edge states and keyboard shortcuts.
+  fun fluentPagerControl(
+    &mut this,
+    id: String,
+    pageCount: U32,
+    selectedPageIndex: U32,
+    displayMode: FluentPagerControlDisplayMode? = null,
+    firstButtonVisibility: FluentPagerControlButtonVisibility? = null,
+    previousButtonVisibility: FluentPagerControlButtonVisibility? = null,
+    nextButtonVisibility: FluentPagerControlButtonVisibility? = null,
+    lastButtonVisibility: FluentPagerControlButtonVisibility? = null,
+    prefixText: String = "Page",
+    suffixText: String = "",
+    hidePrefix: Bool = false,
+    hideSuffix: Bool = false,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): U32 {
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || compact
+    val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact).fontSize
+    val buttonSize = if (effectiveCompact) { 28.0f32 } else { 32.0f32 }
+    val mode = fluentPagerResolveDisplayMode(
+      displayMode ?: FluentPagerControlDisplayMode.Auto,
+      pageCount
+    )
+    var selected =
+      if (pageCount > 0u32) { minU32(selectedPageIndex, pageCount -% 1u32) } else { 0u32 }
+    val canBack = enabled && pageCount > 0u32 && selected > 0u32
+    val canForward = enabled && pageCount > 0u32 && selected +% 1u32 < pageCount
+    val buttons = NavPagerButtons(
+      first = navPagerButtonShown(firstButtonVisibility, canBack),
+      previous = navPagerButtonShown(previousButtonVisibility, canBack),
+      next = navPagerButtonShown(nextButtonVisibility, canForward),
+      last = navPagerButtonShown(lastButtonVisibility, canForward)
+    )
+    val labels =
+      navPagerLabels(
+        this,
+        mode,
+        pageCount,
+        prefixText,
+        suffixText,
+        hidePrefix,
+        hideSuffix,
+        fontSize
+      )
+    val rawEntries = if (mode == FluentPagerControlDisplayMode.ButtonPanel) {
+      fluentPagerBuildButtonPanel(pageCount, selected)
+    } else {
+      Buf<I32>()
+    }
+    val rawCenterWidth = navPagerCenterWidth(this, mode, rawEntries, buttonSize, fontSize)
+    val defaultWidth = navPagerAutoWidth(buttons, labels, rawCenterWidth, buttonSize)
+    val availableWidthValue = availableWidth()
+    val clampedDefaultWidth = if (width <= 0.0f32 && availableWidthValue > 0.0f32) {
+      f32Min(f32Max(buttonSize, defaultWidth), availableWidthValue)
+    } else {
+      f32Max(buttonSize, defaultWidth)
+    }
+    val resolvedWidth = fluentResolveWidth(width, minWidth, clampedDefaultWidth)
+    val entries = if (mode == FluentPagerControlDisplayMode.ButtonPanel) {
+      val maxCenterWidth =
+        f32Max(buttonSize, resolvedWidth - navPagerChromeWidth(buttons, buttonSize))
+      navPagerFitEntries(
+        this,
+        pageCount,
+        selected,
+        rawEntries,
+        maxCenterWidth,
+        buttonSize,
+        fontSize
+      )
+    } else {
+      rawEntries
+    }
+    val centerWidth = if (mode == FluentPagerControlDisplayMode.ButtonPanel) {
+      navPagerCenterWidth(this, mode, entries, buttonSize, fontSize)
+    } else {
+      rawCenterWidth
+    }
+    val resolvedHeight = fluentResolveHeight(height, buttonSize, 28.0f32, effectiveCompact, 24.0f32)
+    val pager = NavPager(
+      mode = mode,
+      pageCount = pageCount,
+      enabled = enabled,
+      canBack = canBack,
+      canForward = canForward,
+      compact = effectiveCompact,
+      buttonSize = buttonSize,
+      fontSize = fontSize,
+      centerWidth = centerWidth,
+      bounds = allocRect(resolvedWidth, resolvedHeight)
+    )
+
+    val nodeId = childId(id)
+    val spanStart = beginSpan()
+    val testIdBytes = fluentTestIdBytes(id, testId)
+    val scope = navOpenGroup(this, nodeId, pager.bounds, selected.toU64(), id.share(), testIdBytes)
+    val clip = fluentPushClip(this, pager.bounds, 0.0f32)
+    var currentX = if (this.isRtl()) { pager.bounds.x + pager.bounds.width } else { pager.bounds.x }
+    var comboBox = NavPagerCombo(false, rectZero())
+    navPagerBackButtons(this, id, pager, buttons, currentX, selected, theme)
+    navPagerPaintLabel(this, pager, currentX, labels.prefix, labels.prefixWidth, theme.colors)
+    if (mode == FluentPagerControlDisplayMode.ButtonPanel) {
+      navPagerButtonPanel(this, id, pager, entries, currentX, selected, theme.colors)
+    } else if (mode == FluentPagerControlDisplayMode.ComboBox) {
+      comboBox = navPagerComboField(this, id, nodeId, pager, currentX, selected, theme)
+    } else {
+      navPagerNumberBox(this, id, pager, currentX, selected, theme)
+    }
+    navPagerPaintLabel(this, pager, currentX, labels.suffix, labels.suffixWidth, theme.colors)
+    navPagerForwardButtons(this, id, pager, buttons, currentX, selected, theme)
+    fluentPopClip(this, clip)
+    fluentCloseInlineNode(this, scope, spanStart)
+
+    navPagerComboPopup(this, id, nodeId, pager, comboBox, selected, theme)
+    selected
+  }
+}

@@ -1,0 +1,65 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Smoke: renders every registered page and round-trips state.
+
+/// Full 67-page integration smoke: verifies catalog integrity (`galleryPages().len == 67`,
+/// zero duplicate slugs, exact 15-group Fuju order), renders EVERY SINGLE ONE of the 67 pages
+/// through `galleryDispatchPage` via `gRenderPageMetaOnly` with balanced non-empty `PaintSink`,
+/// and verifies lossless v8 state persistence across all rendered sub-states.
+export fun allPagesIntegrationSmoke(): U32 {
+  val allPages = galleryPages()
+  val catalogCode = gVerifyCatalogIntegrity(allPages)
+  if (catalogCode != 0u32) { return catalogCode }
+
+  var runtime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+  var state = galleryStateInit().copy(
+    paneOpen = false,
+    showExampleCodeByDefault = false
+  )
+  val emptyInput = Bytes()
+
+  for (i in 0u64 until allPages.len) {
+    runtime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+    val pageOption = allPages.get(i) ?: return 400u32 +% i.truncU32()
+    val darkMode = (i & 3u64) == 1u64
+    val mode = if (darkMode) { FluentThemeMode.Dark } else { FluentThemeMode.Light }
+    state = state.copy(
+      currentPage = pageOption.id.share(),
+      themeMode = mode,
+      rtl = (i % 17u64) == 0u64
+    )
+    var sceneOutput = Bytes()
+    var paintSinkOutput = Bytes()
+    var commandsOutput = Bytes()
+    var a11yOutput = Bytes()
+    val result = uiStepFast(
+      runtime,
+      emptyInput,
+      RenderMode.PaintSink.discriminant,
+      sceneOutput,
+      paintSinkOutput,
+      commandsOutput,
+      a11yOutput
+    ) {
+      gRenderPageMetaOnly(this, state, pageOption)
+    }
+    val expectedClear = if (darkMode) { 0x2020_20FFu32 } else { 0xF3F3_F3FFu32 }
+    if (result.header.clearColorRgba8 != expectedClear) { return 500u32 +% i.truncU32() }
+    if (paintSinkOutput.len == 0u64 || !gCheckPaintSinkBalanced(paintSinkOutput)) {
+      return 600u32 +% i.truncU32()
+    }
+  }
+
+  // Verify lossless v8 state persistence after rendering all 67 pages across all 5 sub-states
+  var encoded = Bytes()
+  galleryEncodeState(state, encoded)
+  val decoded = galleryDecodeState(encoded.sub(0u64, encoded.len)) ?: return 700u32
+  var reencoded = Bytes()
+  galleryEncodeState(decoded, reencoded)
+  if (reencoded != encoded) { return 800u32 }
+  1u32
+}

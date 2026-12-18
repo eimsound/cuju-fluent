@@ -1,0 +1,80 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+
+// Vector paths page: drawings made of several paths, each in a 64 x 64 square.
+
+private fun pathsDrawing(
+  ui: &mut Ui,
+  id: String,
+  name: String,
+  draw: once(&mut CustomCanvas).() -> Unit
+) {
+  ui.customCanvas("pa.dr.${id}", 96.0f32, 96.0f32, name, draw)
+}
+
+internal fun pathsDrawingsCard(ui: &mut Ui, showCode: Bool, innerWidth: F32) {
+  val code =
+    "wrap(Style(id = \"pa.dr.root\", gap = 24.0f32, rowGap = 16.0f32, width = availableWidth())) {\n  val scale = 1.5f32\n  // Later paths cover earlier ones.\n  customCanvas(\"badge\", 96.0f32, 96.0f32, alternativeText = \"Badge\") {\n    drawPath(0u32, \"M32 4 L56 14 L52 40 C50 51 42 57 32 60 C22 57 14 51 12 40 L8 14 Z\", 0x0078_d4ffu32, scale = scale)\n    drawPath(0u32, \"M32 14 L46 20 L43 37 C42 44 37 49 32 51 C27 49 22 44 21 37 L18 20 Z\", 0x50e6_ffffu32, scale = scale)\n    drawPath(0u32, \"M23 32 L29 38 L42 24\", 0x003c_78ffu32, isStroke = true, strokeWidth = 4.5f32, scale = scale)\n  }\n  customCanvas(\"compass\", 96.0f32, 96.0f32, alternativeText = \"Compass\") {\n    drawPath(0u32, \"M32 6 C46.4 6 58 17.6 58 32 C58 46.4 46.4 58 32 58 C17.6 58 6 46.4 6 32 C6 17.6 17.6 6 32 6 Z\",\n      0x0078_d4ffu32, isStroke = true, strokeWidth = 3.5f32, scale = scale)\n    drawPath(0u32, \"M32 14 L39 32 L25 32 Z\", 0xc42b_1cffu32, scale = scale)\n    drawPath(0u32, \"M32 50 L25 32 L39 32 Z\", 0x0099_bcffu32, scale = scale)\n  }\n  customCanvas(\"sparkle\", 96.0f32, 96.0f32, alternativeText = \"Sparkle\") {\n    drawPath(0u32, \"M30 6 L36 24 L54 30 L36 36 L30 54 L24 36 L6 30 L24 24 Z\", 0x8764_b8ffu32, scale = scale)\n    drawPath(0u32, \"M48 8 L50 14 L56 16 L50 18 L48 24 L46 18 L40 16 L46 14 Z\", 0xffb9_00ffu32, scale = scale)\n    drawPath(0u32, \"M14 48 L16 52 L20 54 L16 56 L14 60 L12 56 L8 54 L12 52 Z\", 0x00b7_c3ffu32, scale = scale)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "paths-drawings",
+    "Several paths in one drawing",
+    "Each drawing is one customCanvas with a handful of drawPath calls, painted in order.",
+    code,
+    showCode
+  ) {
+    val scale = 1.5f32
+    wrap(Style(id = "pa.dr", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {
+      pathsDrawing(this, "badge", "Badge") {
+        drawPath(
+          0u32,
+          "M32 4 L56 14 L52 40 C50 51 42 57 32 60 C22 57 14 51 12 40 L8 14 Z",
+          0x0078_d4ffu32,
+          scale = scale
+        )
+        drawPath(
+          0u32,
+          "M32 14 L46 20 L43 37 C42 44 37 49 32 51 C27 49 22 44 21 37 L18 20 Z",
+          0x50e6_ffffu32,
+          scale = scale
+        )
+        drawPath(0u32, "M23 32 L29 38 L42 24", 0x003c_78ffu32, true, 4.5f32, scale)
+      }
+      pathsDrawing(this, "compass", "Compass") {
+        drawPath(
+          0u32,
+          "M32 6 C46.4 6 58 17.6 58 32 C58 46.4 46.4 58 32 58 C17.6 58 6 46.4 6 32 C6 17.6 17.6 6 32 6 Z",
+          0x0078_d4ffu32,
+          true,
+          3.5f32,
+          scale
+        )
+        drawPath(0u32, "M32 14 L39 32 L25 32 Z", 0xc42b_1cffu32, scale = scale)
+        drawPath(0u32, "M32 50 L25 32 L39 32 Z", 0x0099_bcffu32, scale = scale)
+      }
+      pathsDrawing(this, "sparkle", "Sparkle") {
+        drawPath(
+          0u32,
+          "M30 6 L36 24 L54 30 L36 36 L30 54 L24 36 L6 30 L24 24 Z",
+          0x8764_b8ffu32,
+          scale = scale
+        )
+        drawPath(
+          0u32,
+          "M48 8 L50 14 L56 16 L50 18 L48 24 L46 18 L40 16 L46 14 Z",
+          0xffb9_00ffu32,
+          scale = scale
+        )
+        drawPath(
+          0u32,
+          "M14 48 L16 52 L20 54 L16 56 L14 60 L12 56 L8 54 L12 52 Z",
+          0x00b7_c3ffu32,
+          scale = scale
+        )
+      }
+    }
+  }
+}

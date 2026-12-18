@@ -1,0 +1,407 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Keyed TabView input: wheel, overflow / add buttons, tab selection, closing and roving keys.
+
+private const KTV_SCROLL_STEP: F32 = 50.0f32
+private const KTV_KEY_W: U32 = 87u32
+
+/// Inputs shared by the passes over one strip.
+internal data KtvStrip(
+  val id: String,
+  val layout: KtvLayout,
+  val canReorder: Bool,
+  val canTearOut: Bool,
+  val tearThreshold: F32,
+  val fontSize: F32
+)
+
+/// Selection and events collected this frame. `scrollTarget` brings a keyboard-selected tab into view.
+internal data KtvOutcome(
+  val selectedIndex: I32,
+  val selectedKey: String,
+  val selectionChanged: Bool,
+  val closedKey: String,
+  val movedKey: String,
+  val moveFromIndex: I32,
+  val moveToIndex: I32,
+  val tornOutKey: String,
+  val scrollTarget: F32
+)
+
+/// Starts from the caller's selection, falling back to the first tab when its key is missing.
+internal fun ktvResolveSelection(
+  items: &Buf<FluentKeyedTabItem>,
+  selectedKey: &String
+): KtvOutcome {
+  val found = ktvFindIndexByKey(items, selectedKey)
+  val index = if (found < 0i32 && items.len > 0u64) { 0i32 } else { found }
+  val key = if (index < 0i32) { "" } else { items[index.truncU32().toU64()].key.share() }
+  val changed = key.utf8 != selectedKey.utf8
+  KtvOutcome(
+    selectedIndex = index,
+    selectedKey = key,
+    selectionChanged = changed,
+    closedKey = "",
+    movedKey = "",
+    moveFromIndex = -1i32,
+    moveToIndex = -1i32,
+    tornOutKey = "",
+    scrollTarget = 0.0f32
+  )
+}
+
+private fun ktvSelect(items: &Buf<FluentKeyedTabItem>, index: U32, outcome: &mut KtvOutcome) {
+  val key = items[index.toU64()].key.share()
+  val changed = outcome.selectionChanged || outcome.selectedKey.utf8 != key.utf8
+  outcome =
+    outcome.copy(selectedIndex = index.truncI32(), selectedKey = key, selectionChanged = changed)
+}
+
+/// Scrolls an overflowing strip with either wheel axis.
+internal fun ktvHandleWheel(ui: &mut Ui, layout: KtvLayout, state: &mut KtvState) {
+  if (
+    !layout.hasOverflow || !ui.input.hasScroll || ui.scrollConsumed() ||
+      !rectContains(layout.viewportBounds, ui.input.scrollX, ui.input.scrollY)
+  ) {
+    return
+  }
+  val delta = if (f32IsFinite(ui.input.scrollDeltaX) && ui.input.scrollDeltaX.abs() > 0.001f32) {
+    ui.input.scrollDeltaX
+  } else if (f32IsFinite(ui.input.scrollDeltaY)) {
+    ui.input.scrollDeltaY
+  } else {
+    0.0f32
+  }
+  val next = clampF32(state.scrollX + delta, 0.0f32, layout.maxScroll)
+  if ((next - state.scrollX).abs() > 0.001f32) {
+    state = state.copy(scrollX = next)
+    ui.markChanged()
+  }
+  ui.markScrollConsumed()
+}
+
+internal data KtvButton(val nodeId: U64, val state: InteractionState, val clicked: Bool)
+
+private fun ktvStepButton(
+  ui: &mut Ui,
+  key: String,
+  label: String,
+  bounds: Rect,
+  enabled: Bool
+): KtvButton {
+  val click = ui.headlessClickable(key, bounds, !enabled, A11yRole.Button, label)
+  KtvButton(click.nodeId, click.state, click.clicked && enabled)
+}
+
+internal data KtvScrollButtons(val back: KtvButton, val forward: KtvButton)
+
+/// Overflow buttons, stepping the scroll offset by 50px. Painted once the offset has settled.
+internal fun ktvStepScrollButtons(
+  ui: &mut Ui,
+  id: &String,
+  layout: KtvLayout,
+  state: &mut KtvState
+): KtvScrollButtons {
+  val canBack = state.scrollX > 0.5f32
+  val back =
+    ktvStepButton(ui, "${id}.scroll.back", "Scroll Tabs Back", layout.backBounds, canBack)
+  if (back.clicked) {
+    state =
+      state.copy(scrollX = clampF32(state.scrollX - KTV_SCROLL_STEP, 0.0f32, layout.maxScroll))
+    ui.markChanged()
+  }
+  val canForward = state.scrollX < layout.maxScroll - 0.5f32
+  val forward = ktvStepButton(
+    ui,
+    "${id}.scroll.forward",
+    "Scroll Tabs Forward",
+    layout.forwardBounds,
+    canForward
+  )
+  if (forward.clicked) {
+    state =
+      state.copy(scrollX = clampF32(state.scrollX + KTV_SCROLL_STEP, 0.0f32, layout.maxScroll))
+    ui.markChanged()
+  }
+  KtvScrollButtons(back, forward)
+}
+
+internal fun ktvStepAddButton(ui: &mut Ui, id: &String, bounds: Rect): KtvButton {
+  val add = ktvStepButton(ui, "${id}.add", "Add New Tab", bounds, true)
+  if (add.clicked) { ui.markChanged() }
+  add
+}
+
+/// Close button of `item`; a click also drops a drag of that tab. Inert for tabs that cannot close.
+private fun ktvHitCloseButton(
+  ui: &mut Ui,
+  id: &String,
+  item: &FluentKeyedTabItem,
+  geometry: KtvTabGeom,
+  state: &mut KtvState,
+  outcome: &mut KtvOutcome
+): KtvButton {
+  if (!item.closable) { return KtvButton(0u64, InteractionState.Idle, false) }
+  val click = ui.headlessClickable(
+    ktvKeyedId(id, ".close.", item.key),
+    geometry.closeHitBounds,
+    !geometry.closeVisible,
+    A11yRole.Button,
+    "Close Tab"
+  )
+  val clicked = click.clicked && geometry.closeVisible
+  if (clicked) {
+    outcome = outcome.copy(closedKey = item.key.share())
+    ui.markChanged()
+    if (state.dragKey.utf8 == item.key.utf8) { ktvClearDrag(state) }
+  }
+  KtvButton(click.nodeId, click.state, clicked)
+}
+
+/// Tab an unmodified arrow / Home / End press moves to, or null for other keys.
+private fun ktvKeyTarget(ui: &Ui, index: U32, count: U32): U32? {
+  if (
+    (ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META | MOD_SHIFT)) != 0u32
+  ) {
+    return null
+  }
+  val keyCode = ui.input.keyDownCode
+  val rtl = ui.isRtl()
+  if (keyCode == KEY_ARROW_RIGHT) {
+    return Some(rovingTabIndexStep(index, count, if (rtl) { -1i32 } else { 1i32 }, true))
+  }
+  if (keyCode == KEY_ARROW_LEFT) {
+    return Some(rovingTabIndexStep(index, count, if (rtl) { 1i32 } else { -1i32 }, true))
+  }
+  if (keyCode == KEY_HOME) { return Some(0u32) }
+  if (keyCode == KEY_END) { return Some(count -% 1u32) }
+  null
+}
+
+/// Ctrl+W, Ctrl+F4 or Delete.
+private fun ktvIsCloseKey(ui: &Ui): Bool {
+  val keyCode = ui.input.keyDownCode
+  val modifiers = ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META | MOD_SHIFT)
+  (keyCode == KTV_KEY_W && modifiers == MOD_CONTROL) ||
+    (keyCode == KEY_F4 && modifiers == MOD_CONTROL) ||
+    (keyCode == KEY_DELETE && modifiers == 0u32)
+}
+
+private fun ktvScrollIntoView(layout: KtvLayout, index: U32, scrollX: F32): F32 {
+  if (!layout.hasOverflow) { return scrollX }
+  val tabOffset = index.toF32() * layout.tabWidth
+  if (tabOffset < scrollX) { return tabOffset }
+  if (tabOffset + layout.tabWidth > scrollX + layout.viewportBounds.width) {
+    return clampF32(
+      tabOffset + layout.tabWidth - layout.viewportBounds.width,
+      0.0f32,
+      layout.maxScroll
+    )
+  }
+  scrollX
+}
+
+private fun ktvSelectAndFocus(
+  ui: &mut Ui,
+  strip: &KtvStrip,
+  items: &Buf<FluentKeyedTabItem>,
+  target: U32,
+  outcome: &mut KtvOutcome
+) {
+  ktvSelect(items, target, outcome)
+  ktvFocusTab(ui, strip.id, items[target.toU64()].key)
+  outcome =
+    outcome.copy(scrollTarget = ktvScrollIntoView(strip.layout, target, outcome.scrollTarget))
+}
+
+internal fun ktvFocusTab(ui: &mut Ui, stripId: &String, key: &String) {
+  ui.requestFocusVisible(ui.childId(ktvKeyedId(stripId, ".tab.", key)))
+}
+
+/// Ctrl+Tab / Ctrl+Shift+Tab with the focus in the strip rooted at `nodeId`.
+internal fun ktvHandleTabCycle(
+  ui: &mut Ui,
+  strip: &KtvStrip,
+  items: &Buf<FluentKeyedTabItem>,
+  nodeId: U64,
+  outcome: &mut KtvOutcome
+) {
+  if (outcome.selectedIndex < 0i32) { return }
+  val target =
+    navTakeTabCycle(ui, nodeId, outcome.selectedIndex.truncU32(), strip.layout.count) ?: return
+  ktvSelectAndFocus(ui, strip, items, target, outcome)
+}
+
+/// Scrolls to the selected tab when the panel around the strip changed it.
+internal fun ktvRevealSelected(layout: KtvLayout, selectedIndex: I32, state: &mut KtvState) {
+  if (!state.revealSelected) { return }
+  val scrollX = if (selectedIndex < 0i32) {
+    state.scrollX
+  } else {
+    ktvScrollIntoView(layout, selectedIndex.truncU32(), state.scrollX)
+  }
+  state = state.copy(scrollX = scrollX, revealSelected = false)
+}
+
+private fun ktvHandleTabKeys(
+  ui: &mut Ui,
+  strip: &KtvStrip,
+  items: &Buf<FluentKeyedTabItem>,
+  index: U32,
+  outcome: &mut KtvOutcome
+) {
+  val target = ktvKeyTarget(ui, index, strip.layout.count)
+  if (target != null) {
+    ktvSelectAndFocus(ui, strip, items, target, outcome)
+  } else if (items[index.toU64()].closable && ktvIsCloseKey(ui)) {
+    outcome = outcome.copy(closedKey = items[index.toU64()].key.share())
+  } else {
+    return
+  }
+  ui.markKeyConsumed()
+  ui.markChanged()
+}
+
+/// Whether a primary press on the tab (outside its close button) should arm a drag.
+private fun ktvArmsDrag(
+  ui: &Ui,
+  strip: &KtvStrip,
+  item: &FluentKeyedTabItem,
+  hitBounds: Rect,
+  state: &KtvState
+): Bool =
+  state.dragKey.len == 0u64 && (strip.canReorder || (strip.canTearOut && item.canTearOut)) &&
+  ui.input.pointerDown && !ui.pointerConsumed() &&
+  ui.input.pointerButton == PointerButton.Primary && hitBounds.width > 0.5f32 &&
+  rectContains(hitBounds, ui.pointerX(), ui.pointerY())
+
+/// Hit-tests tab `index`: close button first, so closing never selects or drags the tab.
+private fun ktvHitTab(
+  ui: &mut Ui,
+  strip: &KtvStrip,
+  items: &Buf<FluentKeyedTabItem>,
+  index: U32,
+  ignoreClicks: Bool,
+  state: &mut KtvState,
+  outcome: &mut KtvOutcome
+): KtvTabMeta {
+  val item = items[index.toU64()].share()
+  val geometry = ktvComputeTabGeom(ui, strip.layout, state.scrollX, index, item.closable)
+  val close = ktvHitCloseButton(ui, strip.id, item, geometry, state, outcome)
+  val armsDrag = !close.clicked && ktvArmsDrag(ui, strip, item, geometry.tabHitBounds, state)
+  val click = ui.headlessClickable(
+    ktvKeyedId(strip.id, ".tab.", item.key),
+    geometry.tabHitBounds,
+    !(geometry.tabHitBounds.width > 0.5f32),
+    A11yRole.Tab,
+    item.title.share()
+  )
+  if (armsDrag) {
+    state = KtvState(
+      scrollX = state.scrollX,
+      dragKey = item.key.share(),
+      pressX = ui.pointerX(),
+      pressY = ui.pointerY(),
+      dragging = false,
+      dragFromIndex = index.truncI32(),
+      dropIndex = index.truncI32(),
+      tearingOut = false,
+      suppressClick = false,
+      revealSelected = false
+    )
+  }
+  if (!close.clicked && !ignoreClicks && click.clicked) {
+    ktvSelect(items, index, outcome)
+  } else if (click.focused && ui.input.keyDown && !ui.keyConsumed()) {
+    ktvHandleTabKeys(ui, strip, items, index, outcome)
+  }
+  KtvTabMeta(
+    baseBounds = geometry.baseBounds,
+    closeBounds = geometry.closeBounds,
+    tabState = click.state,
+    tabNodeId = click.nodeId,
+    closeState = close.state,
+    closeNodeId = close.nodeId,
+    visible = geometry.visible,
+    closeVisible = geometry.closeVisible
+  )
+}
+
+/// Hit-tests every tab against the same scroll offset; `outcome.scrollTarget` holds the offset to settle on.
+internal fun ktvHitTabs(
+  ui: &mut Ui,
+  strip: &KtvStrip,
+  items: &Buf<FluentKeyedTabItem>,
+  state: &mut KtvState,
+  outcome: &mut KtvOutcome
+): Buf<KtvTabMeta> {
+  val ignoreClicks = state.dragging || state.suppressClick
+  outcome = outcome.copy(scrollTarget = state.scrollX)
+  var metadataList = Buf<KtvTabMeta>()
+  for (i in 0u32 until strip.layout.count) {
+    metadataList.push(ktvHitTab(ui, strip, items, i, ignoreClicks, state, outcome))
+  }
+  metadataList
+}
+
+/// Re-projects tab `index` to the settled scroll offset and republishes its accessibility nodes.
+private fun ktvSettleTab(
+  ui: &mut Ui,
+  layout: KtvLayout,
+  item: &FluentKeyedTabItem,
+  index: U32,
+  scrollX: F32,
+  isSelected: Bool,
+  metadata: &mut KtvTabMeta
+) {
+  val geometry = ktvComputeTabGeom(ui, layout, scrollX, index, item.closable)
+  metadata = metadata.copy(
+    baseBounds = geometry.baseBounds,
+    closeBounds = geometry.closeBounds,
+    visible = geometry.visible,
+    closeVisible = geometry.closeVisible
+  )
+  if (item.closable && metadata.closeNodeId != 0u64) {
+    var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+    if (!geometry.closeVisible) { flags = flags | A11Y_FLAG_DISABLED }
+    ui.pushA11yNode(
+      metadata.closeNodeId,
+      A11yRole.Button,
+      flags,
+      geometry.closeHitBounds,
+      "Close Tab",
+      ""
+    )
+  }
+  var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (!geometry.visible) { flags = flags | A11Y_FLAG_DISABLED }
+  if (isSelected) { flags = flags | A11Y_FLAG_SELECTED }
+  ui.pushA11yNode(
+    metadata.tabNodeId,
+    A11yRole.Tab,
+    flags,
+    geometry.baseBounds,
+    item.title.share(),
+    ""
+  )
+}
+
+internal fun ktvSettleTabs(
+  ui: &mut Ui,
+  layout: KtvLayout,
+  items: &Buf<FluentKeyedTabItem>,
+  scrollX: F32,
+  selectedIndex: I32,
+  metadataList: &mut Buf<KtvTabMeta>
+) {
+  for (i in 0u32 until layout.count) {
+    val item = items[i.toU64()].share()
+    var metadata = metadataList[i.toU64()]
+    ktvSettleTab(ui, layout, item, i, scrollX, selectedIndex == i.truncI32(), metadata)
+    metadataList[i.toU64()] = metadata
+  }
+}

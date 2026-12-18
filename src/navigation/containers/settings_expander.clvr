@@ -1,0 +1,659 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.navigation.shared.*
+
+// `SettingsExpander`: expandable settings card and its nested item rows.
+
+private data CtSettingsExpanderOpts(
+  val title: String = "",
+  val description: String = "",
+  val icon: FluentSystemIcon? = null,
+  val initialExpanded: Bool = false,
+  val hasControlledExpanded: Bool = false,
+  val expanded: Bool = false,
+  val enabled: Bool = true,
+  val width: F32 = 0.0f32,
+  val minWidth: F32 = 0.0f32,
+  val height: F32 = 0.0f32,
+  val compact: Bool = false,
+  val testId: String = ""
+)
+
+private fun navExScaleAlpha(rgba: U32, factor: F32): U32 {
+  val alpha = rgbaA(rgba).toF32()
+  val scaled =
+    clampF32(f32Round(alpha * clampF32(factor, 0.0f32, 1.0f32)), 0.0f32, 255.0f32).truncU32()
+  withAlphaRgba8(rgba, scaled.truncU8())
+}
+
+/// Header geometry, node identity and pointer state carried over from the previous frame.
+private data CtSexpHeader(
+  val bounds: Rect,
+  val height: F32,
+  val chevronBounds: Rect,
+  val rightBounds: Rect,
+  val nodeId: U64,
+  val enabled: Bool,
+  val wasPressed: Bool
+)
+
+private fun ctSexpPlaceHeader(
+  ui: &Ui,
+  bounds: Rect,
+  height: F32,
+  totalWidth: F32,
+  nodeId: U64,
+  enabled: Bool,
+  wasPressed: Bool
+): CtSexpHeader {
+  val rtl = ui.isRtl()
+  val chevronSize = 32.0f32
+  val chevronX =
+    if (rtl) { bounds.x + 12.0f32 } else { bounds.x + bounds.width - chevronSize - 12.0f32 }
+  val chevronBounds = fluentSnapRect(
+    ui,
+    Rect(chevronX, bounds.y + (height - chevronSize) * 0.5f32, chevronSize, chevronSize)
+  )
+  val rightWidth = clampF32(totalWidth * 0.28f32, 48.0f32, 160.0f32)
+  val rightHeight = f32Max(28.0f32, height - 20.0f32)
+  val rightX = if (rtl) {
+    chevronBounds.x + chevronSize + 8.0f32
+  } else {
+    chevronBounds.x - 8.0f32 - rightWidth
+  }
+  val rightBounds =
+    fluentSnapRect(
+      ui,
+      Rect(rightX, bounds.y + (height - rightHeight) * 0.5f32, rightWidth, rightHeight)
+    )
+  CtSexpHeader(
+    bounds,
+    height,
+    chevronBounds,
+    rightBounds,
+    nodeId,
+    enabled,
+    wasPressed
+  )
+}
+
+private fun ctSexpPushHeader(ui: &mut Ui, header: CtSexpHeader, expanded: Bool): U32 {
+  ui.registerFocusable(header.nodeId, !header.enabled)
+  var flags = NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE | NODE_FLAG_FOCUSABLE
+  if (!header.enabled) { flags = flags | NODE_FLAG_DISABLED }
+  ui.pushArenaNode(
+    header.nodeId,
+    NodeKind.Button,
+    flags,
+    header.nodeId,
+    if (expanded) { 1u64 } else { 0u64 },
+    header.bounds,
+    NODE_NONE
+  )
+}
+
+/// Header fill. It paints under the action slot, so it uses last frame's slot occupancy.
+private fun ctSexpPaintBackground(
+  ui: &mut Ui,
+  id: &String,
+  header: CtSexpHeader,
+  hadRight: Bool,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val inRight =
+    hadRight && rectContains(header.rightBounds, ui.pointerX(), ui.pointerY())
+  val hovered =
+    header.enabled && rectContains(header.bounds, ui.pointerX(), ui.pointerY()) && !inRight
+  val pressed = if (!header.enabled || inRight || ui.input.pointerCancel) {
+    false
+  } else {
+    header.wasPressed ||
+      (hovered && ui.input.pointerDown && !ui.pointerConsumed() && !ui.input.pointerUp &&
+          ui.input.pointerButton == PointerButton.Primary)
+  }
+  val state = resolveInteractionState(
+    hovered,
+    pressed,
+    header.enabled && ui.isFocused(header.nodeId),
+    !header.enabled
+  )
+  val targetBackground = navCardInteractiveFill(colors, state)
+  val background =
+    ui.useAnimatedColor(
+      "${id}.hdr.bg",
+      targetBackground,
+      FLUENT_DURATION_FASTER_MS,
+      EaseCurve.Linear
+    )
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val _ =
+    ui.paintQuad(
+      header.bounds,
+      background,
+      colors.cardStrokeDefault,
+      borderWidth,
+      FLUENT_RADIUS_CONTROL
+    )
+}
+
+private fun ctSexpPaintLabels(
+  ui: &mut Ui,
+  options: &CtSettingsExpanderOpts,
+  header: CtSexpHeader,
+  hadRight: Bool,
+  compact: Bool,
+  colors: &FluentColors
+) {
+  val titleColor = if (options.enabled) { colors.textPrimary } else { colors.textDisabled }
+  val iconOption = options.icon.share()
+  if (iconOption != null) {
+    ctPaintCardIcon(ui, iconOption, header.bounds, header.height, titleColor)
+  }
+  val trailingSpace = if (hadRight) {
+    header.rightBounds.width + 48.0f32
+  } else {
+    40.0f32
+  }
+  val text = CtCardText(
+    iconSpace = if (iconOption != null) { 36.0f32 } else { 0.0f32 },
+    stackHeight = 40.0f32,
+    descriptionOffset = 24.0f32,
+    titleColor = titleColor,
+    descriptionColor = if (options.enabled) { colors.textSecondary } else { colors.textDisabled },
+    trailingSpace = trailingSpace
+  )
+  ctPaintCardText(
+    ui,
+    header.bounds,
+    header.height,
+    options.title,
+    options.description,
+    text,
+    compact
+  )
+}
+
+/// Runs the header action slot. Returns `true` when it contains any node.
+private fun ctSexpRunRight(
+  ui: &mut Ui,
+  id: &String,
+  parentIndex: U32,
+  bounds: Rect,
+  headerRight: once(&mut Ui).() -> Unit
+): Bool {
+  val nodesBefore = ui.arenaNodeCount()
+  val style = Style(
+    id = "${id}.headerRight",
+    width = bounds.width,
+    height = bounds.height,
+    align = Align.Center,
+    justify = Justify.End,
+    clip = true
+  )
+  fluentRunInRowSlot(ui, parentIndex, bounds, style, headerRight)
+  ui.arenaNodeCount() > nodesBefore +% 1u64
+}
+
+/// Click, key and accessibility activation of the header outside its action slot.
+private fun ctSexpStepHeader(
+  ui: &mut Ui,
+  header: CtSexpHeader,
+  hasRight: Bool,
+  pressSlot: U64,
+  expanded: &mut Bool
+): InteractionState {
+  val enabled = header.enabled
+  val inRight =
+    hasRight && rectContains(header.rightBounds, ui.pointerX(), ui.pointerY())
+  val hovered =
+    enabled && rectContains(header.bounds, ui.pointerX(), ui.pointerY()) && !inRight
+  val focused = enabled && ui.isFocused(header.nodeId)
+  val pointerDown =
+    ui.input.pointerDown && !ui.pointerConsumed() &&
+    ui.input.pointerButton == PointerButton.Primary
+  val pointerUp = ui.input.pointerUp && ui.input.pointerButton == PointerButton.Primary
+  val keyActivate = focused && ui.activationKeyPressed()
+  val a11yClick =
+    enabled && ui.input.hasA11yAction && ui.input.a11yTargetId == header.nodeId &&
+    ui.input.a11yAction == A11yAction.Click
+  val wasPressed = if (!enabled || inRight || ui.input.pointerCancel) {
+    false
+  } else {
+    header.wasPressed || (hovered && pointerDown && pointerUp)
+  }
+  val step = clickableStep(
+    wasPressed,
+    hovered,
+    pointerDown && !ui.input.pointerCancel,
+    pointerUp || ui.input.pointerCancel,
+    keyActivate || a11yClick,
+    !enabled
+  )
+  val pressed = if (ui.input.pointerCancel || inRight) { false } else { step.pressed }
+  ui.saveBoolById(pressSlot, pressed)
+  if (hovered && pointerDown) {
+    ui.markPointerConsumed()
+  }
+  if (keyActivate) {
+    ui.markKeyConsumed()
+  }
+  if (step.clicked && enabled) {
+    expanded = !expanded
+    ui.markChanged()
+  }
+  if (enabled) {
+    ctApplyExpandAction(ui, header.nodeId, expanded)
+  }
+  resolveInteractionState(hovered, pressed, focused, !enabled)
+}
+
+private fun ctSexpPaintChevron(
+  ui: &mut Ui,
+  id: &String,
+  header: CtSexpHeader,
+  state: InteractionState,
+  expanded: Bool,
+  colors: &FluentColors
+) {
+  val bounds = header.chevronBounds
+  val targetFill = navSubtleFill(colors, state, false)
+  val fill = ui.useAnimatedColor(
+    "${id}.chev.bg",
+    targetFill,
+    FLUENT_DURATION_FASTER_MS,
+    EaseCurve.Linear
+  )
+  if (fill != 0u32) {
+    val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  val progress = ui.useAnimatedF32(
+    "${id}.chev.t",
+    if (expanded) { 1.0f32 } else { 0.0f32 },
+    FLUENT_DURATION_FAST_MS,
+    EaseCurve.FastOutSlowIn
+  )
+  val shiftY = (progress - 0.5f32) * -1.5f32
+  fluentSystemIconPaintAt(
+    ui,
+    if (progress >= 0.5f32) {
+    fluentIconChevronUp12Regular()
+  } else {
+    fluentIconChevronDown12Regular()
+  },
+    Rect(bounds.x + 10.0f32, bounds.y + 10.0f32 + shiftY, 12.0f32, 12.0f32),
+    if (header.enabled) { colors.textPrimary } else { colors.textDisabled }
+  )
+}
+
+/// Divider and body card, faded and unrolled while expanding or collapsing.
+private fun ctSexpBody(
+  ui: &mut Ui,
+  id: &String,
+  outerNodeId: U64,
+  expanded: Bool,
+  totalWidth: F32,
+  theme: &FluentTheme,
+  body: once(&mut Ui).() -> Unit
+) {
+  val colors = theme.colors
+  val presence = ui.useAnimatedPresence("${id}.presence", expanded, 250u32, 167u32)
+  val heightSlot = widgetIdMixU64(outerNodeId, FL_SALT_SEXP_BODYH)
+  val measuredHeight = ui.rememberF32ById(heightSlot, 0.0f32)
+  if (!presence.visible) { return }
+  val dividerBounds = ui.allocRect(totalWidth, 1.0f32)
+  val dividerColor = navExScaleAlpha(colors.dividerStrokeDefault, presence.progress)
+  val _ = ui.paintQuad(dividerBounds, dividerColor, 0u32, 0.0f32, 0.0f32)
+  val style = Style(
+    pad = 12.0f32,
+    gap = 0.0f32,
+    width = totalWidth,
+    height = ctRevealHeight(presence.progress, measuredHeight),
+    bg = navExScaleAlpha(colors.cardBackgroundSecondary, presence.progress),
+    border = navExScaleAlpha(colors.cardStrokeDefault, presence.progress),
+    borderWidth = fluentStrokeWidth(theme.highContrast),
+    radius = FLUENT_RADIUS_CONTROL,
+    clip = true
+  )
+  val contentNodeId = ui.childId("${id}.content")
+  ui.box("${id}.content", style, body)
+  ctSaveRevealHeight(ui, contentNodeId, presence.progress, measuredHeight, heightSlot)
+}
+
+private fun ctSettingsExpanderImpl(
+  ui: &mut Ui,
+  id: String,
+  options: CtSettingsExpanderOpts,
+  headerRight: once(&mut Ui).() -> Unit,
+  body: once(&mut Ui).() -> Unit
+): Bool {
+  val theme = ui.readFluentTheme()
+  val compact = theme.compactDensity || options.compact
+  val outerNodeId = ui.childId(id)
+  val openSlot = widgetIdMixU64(outerNodeId, FL_SALT_SEXP_OPEN)
+  val rightSlot = widgetIdMixU64(outerNodeId, FL_SALT_SEXP_RIGHT)
+  val pressSlot = widgetIdMixU64(outerNodeId, FL_SALT_SEXP_PRESS)
+  var isExpanded = if (options.hasControlledExpanded) {
+    options.expanded
+  } else {
+    ui.rememberBoolById(openSlot, options.initialExpanded)
+  }
+  val hadRight = ui.rememberBoolById(rightSlot, false)
+  val wasPressed = ui.rememberBoolById(pressSlot, false)
+
+  val totalWidth =
+    fluentResolveWidth(options.width, options.minWidth, f32Max(200.0f32, ui.availableWidth()))
+  val wrapper =
+    fluentBeginVerticalWrapper(ui, id, totalWidth, if (isExpanded) { 1u64 } else { 0u64 })
+  val hasDescription = options.description.len > 0u64
+  val defaultHeight = if (hasDescription) { 68.0f32 } else { 56.0f32 }
+  val compactHeight = if (hasDescription) { 58.0f32 } else { 46.0f32 }
+  val baseHeaderHeight =
+    fluentResolveHeight(options.height, defaultHeight, compactHeight, compact, 40.0f32)
+  val fontScale = ui.fontScale()
+  val headerHeight = if (options.height > 0.0f32 || fontScale <= 1.0f32) {
+    baseHeaderHeight
+  } else {
+    f32Max(
+      baseHeaderHeight,
+      if (hasDescription) { 40.0f32 * fontScale + 24.0f32 } else { 14.0f32 * fontScale + 28.0f32 }
+    )
+  }
+  val headerBounds = ui.allocRect(totalWidth, headerHeight)
+  val headerKey = "${id}.header"
+  val spanStart = ui.beginSpan()
+  val headerId = ui.childId(headerKey)
+  val opened =
+    ui.beginPaintNode(headerId, headerBounds, fluentTestIdBytes(headerKey, options.testId))
+  val header =
+    ctSexpPlaceHeader(
+      ui,
+      headerBounds,
+      headerHeight,
+      totalWidth,
+      headerId,
+      options.enabled,
+      wasPressed
+    )
+  val arenaIndex = ctSexpPushHeader(ui, header, isExpanded)
+  ctSexpPaintBackground(ui, id, header, hadRight, theme)
+  ctSexpPaintLabels(ui, options, header, hadRight, compact, theme.colors)
+
+  // The action slot runs before header input so its children consume the pointer first.
+  val slotParent = if (arenaIndex != NODE_NONE) { arenaIndex } else { wrapper.outerArenaIndex }
+  val hasRight = ctSexpRunRight(ui, id, slotParent, header.rightBounds, headerRight)
+  ui.saveBoolById(rightSlot, hasRight)
+  val state = ctSexpStepHeader(ui, header, hasRight, pressSlot, isExpanded)
+  if (!options.hasControlledExpanded) {
+    ui.saveBoolById(openSlot, isExpanded)
+  }
+  ctPushExpanderA11y(ui, headerId, headerBounds, options.title, isExpanded, options.enabled)
+  ctSexpPaintChevron(ui, id, header, state, isExpanded, theme.colors)
+  if (options.enabled && ui.isFocusVisible(headerId)) {
+    fluentPaintFocusRing(ui, theme.colors, headerBounds, FLUENT_RADIUS_CONTROL)
+  }
+  if (opened) { ui.endPaintNode() }
+  val span = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  if (arenaIndex != NODE_NONE) {
+    ui.recordChildMeta(arenaIndex, span)
+  }
+
+  ctSexpBody(ui, id, outerNodeId, isExpanded, totalWidth, theme, body)
+  fluentEndVerticalWrapper(ui, wrapper, options.title.share())
+  isExpanded
+}
+
+impl Ui {
+  /// WinUI 3 CommunityToolkit `SettingsExpander`: SettingsCard-styled header
+  /// (leading icon, title, description, trailing animated chevron button) plus an
+  /// expandable `cardBackgroundSecondary` body below a 1px divider revealed with
+  /// `useAnimatedPresence`. Returns current expanded state.
+  fun fluentSettingsExpander(
+    &mut this,
+    id: String,
+    title: String,
+    description: String = "",
+    icon: FluentSystemIcon? = null,
+    initialExpanded: Bool = false,
+    hasControlledExpanded: Bool = false,
+    expanded: Bool = false,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    body: once(&mut Ui).() -> Unit
+  ): Bool = ctSettingsExpanderImpl(
+    this,
+    id,
+    CtSettingsExpanderOpts(
+      title = title,
+      description = description,
+      icon = icon,
+      initialExpanded = initialExpanded,
+      hasControlledExpanded = hasControlledExpanded,
+      expanded = expanded,
+      enabled = enabled,
+      width = width,
+      minWidth = minWidth,
+      height = height,
+      compact = compact,
+      testId = testId
+    ),
+    {},
+    body
+  )
+
+  /// WinUI 3 CommunityToolkit `SettingsExpander` with an optional `headerRight` action slot
+  /// next to the chevron toggle. Returns current expanded state.
+  fun fluentSettingsExpanderWithHeader(
+    &mut this,
+    id: String,
+    title: String,
+    description: String = "",
+    icon: FluentSystemIcon? = null,
+    initialExpanded: Bool = false,
+    hasControlledExpanded: Bool = false,
+    expanded: Bool = false,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    headerRight: once(&mut Ui).() -> Unit,
+    body: once(&mut Ui).() -> Unit
+  ): Bool = ctSettingsExpanderImpl(
+    this,
+    id,
+    CtSettingsExpanderOpts(
+      title = title,
+      description = description,
+      icon = icon,
+      initialExpanded = initialExpanded,
+      hasControlledExpanded = hasControlledExpanded,
+      expanded = expanded,
+      enabled = enabled,
+      width = width,
+      minWidth = minWidth,
+      height = height,
+      compact = compact,
+      testId = testId
+    ),
+    headerRight,
+    body
+  )
+
+  /// Lightweight child row helper for stacked items inside `fluentSettingsExpander`
+  /// with optional 1px top divider, title/description stack, and trailing control slot.
+  fun fluentSettingsExpanderItem(
+    &mut this,
+    id: String,
+    title: String,
+    description: String = "",
+    showTopDivider: Bool = true,
+    trailing: once(&mut Ui).() -> Unit
+  ) {
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val rtl = this.isRtl()
+    val effectiveCompact = theme.compactDensity
+    val hasDescription = description.len > 0u64
+
+    val totalWidth = f32Max(160.0f32, availableWidth())
+    val baseRowHeight = if (hasDescription) {
+      if (effectiveCompact) { 48.0f32 } else { 54.0f32 }
+    } else {
+      if (effectiveCompact) { 38.0f32 } else { 44.0f32 }
+    }
+    val fontScale = fontScale()
+    val headerHeight = if (fontScale <= 1.0f32) {
+      baseRowHeight
+    } else {
+      f32Max(
+        baseRowHeight,
+        if (hasDescription) { 36.0f32 * fontScale + 18.0f32 } else { 14.0f32 * fontScale + 24.0f32 }
+      )
+    }
+    val stackTrailing = totalWidth < 300.0f32
+    val stackedTrailingHeight = if (effectiveCompact) { 30.0f32 } else { 34.0f32 }
+    val rowHeight =
+      if (stackTrailing) { headerHeight + stackedTrailingHeight + 6.0f32 } else { headerHeight }
+    val bounds = allocRect(totalWidth, rowHeight)
+    val nodeId = childId(id)
+    val spanStart = beginSpan()
+    val opened = beginPaintNode(nodeId, bounds, id.utf8)
+
+    if (showTopDivider) {
+      val dividerBounds = fluentSnapRect(this, Rect(bounds.x, bounds.y, bounds.width, 1.0f32))
+      val _ = paintQuad(dividerBounds, colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32)
+    }
+
+    val outerArenaIndex = pushArenaNode(
+      nodeId,
+      NodeKind.Box,
+      NODE_FLAG_VISIBLE,
+      nodeId,
+      0u64,
+      bounds,
+      NODE_NONE
+    )
+    pushA11yNode(nodeId, A11yRole.Group, 0u32, bounds, title.share(), description.share())
+    val savedA11yDepth = pushA11yParent(nodeId)
+
+    val paddingX = 12.0f32
+    val trailingWidth = if (stackTrailing) {
+      f32Max(40.0f32, bounds.width - paddingX * 2.0f32)
+    } else {
+      clampF32(totalWidth * 0.34f32, 56.0f32, 160.0f32)
+    }
+    val textWidth = if (stackTrailing) {
+      bounds.width - paddingX * 2.0f32
+    } else {
+      bounds.width - paddingX * 2.0f32 - trailingWidth - 12.0f32
+    }
+    val textX =
+      if (rtl && !stackTrailing) { bounds.x + paddingX + trailingWidth + 12.0f32 } else { bounds.x + paddingX }
+    val bodyStyle = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact)
+    val captionStyle = fluentTypographyStyle(FluentTypeRamp.Caption, effectiveCompact)
+    if (textWidth > 1.0f32) {
+      if (hasDescription) {
+        val stackHeight = if (fontScale == 1.0f32) { 36.0f32 } else { 36.0f32 * fontScale }
+        val descriptionOffset = if (fontScale == 1.0f32) { 20.0f32 } else { 20.0f32 * fontScale }
+        val topOffset = f32Max(4.0f32, (headerHeight - stackHeight) * 0.5f32)
+        val titleY = bounds.y + topOffset
+        val titleMaximumHeight =
+          f32Max(1.0f32, f32Min(descriptionOffset, bounds.y + headerHeight - titleY))
+        navPaintClippedText(
+          this,
+          textX,
+          titleY,
+          textWidth,
+          titleMaximumHeight,
+          title,
+          bodyStyle.fontSize,
+          colors.textPrimary,
+          false,
+          rtl
+        )
+        val descriptionY = bounds.y + topOffset + descriptionOffset
+        val descriptionMaximumHeight = f32Max(1.0f32, bounds.y + headerHeight - descriptionY)
+        navPaintClippedText(
+          this,
+          textX,
+          descriptionY,
+          textWidth,
+          descriptionMaximumHeight,
+          description,
+          captionStyle.fontSize,
+          colors.textSecondary,
+          false,
+          rtl
+        )
+      } else {
+        val titleY = bounds.y + (headerHeight - scaledFontSize(bodyStyle.fontSize)) * 0.5f32
+        val titleMaximumHeight = f32Max(1.0f32, bounds.y + headerHeight - titleY)
+        navPaintClippedText(
+          this,
+          textX,
+          titleY,
+          textWidth,
+          titleMaximumHeight,
+          title,
+          bodyStyle.fontSize,
+          colors.textPrimary,
+          false,
+          rtl
+        )
+      }
+    }
+
+    val trailingBounds = if (stackTrailing) {
+      fluentSnapRect(
+        this,
+        Rect(
+          bounds.x + paddingX,
+          bounds.y + headerHeight - 2.0f32,
+          trailingWidth,
+          stackedTrailingHeight
+        )
+      )
+    } else {
+      val trailingHeight = f32Max(26.0f32, rowHeight - 12.0f32)
+      val trailingX = if (rtl) {
+        bounds.x + paddingX
+      } else {
+        bounds.x + bounds.width - paddingX - trailingWidth
+      }
+      fluentSnapRect(
+        this,
+        Rect(
+          trailingX,
+          bounds.y + (rowHeight - trailingHeight) * 0.5f32,
+          trailingWidth,
+          trailingHeight
+        )
+      )
+    }
+    val trailingStyle = Style(
+      id = "${id}.trailing",
+      width = trailingBounds.width,
+      height = trailingBounds.height,
+      align = Align.Center,
+      justify = if (stackTrailing) { Justify.Start } else { Justify.End },
+      clip = true
+    )
+    fluentRunInRowSlot(this, outerArenaIndex, trailingBounds, trailingStyle, trailing)
+
+    popA11yParent(savedA11yDepth)
+    if (opened) { endPaintNode() }
+    val finalSpan = endSpan(spanStart)
+    markFullRebuild()
+    recordChildMeta(outerArenaIndex, finalSpan)
+  }
+}

@@ -1,0 +1,148 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+import self.shell.*
+
+// Smoke: scrolling the gallery page and the scroll views on it.
+
+private data GScroller(val nodeId: U64, val bounds: Rect)
+
+// First scroll view in the last frame whose height is within the range.
+private fun gFindScroller(runtime: &UiRuntime, minHeight: F32, maxHeight: F32): GScroller? {
+  for (i in 0u64 until runtime.prevArena.nodes.len) {
+    val node = runtime.prevArena.nodes[i]
+    val bounds = rectFromBits(node.boundsBits)
+    if (
+      node.kind == NodeKind.Scroll && bounds.height >= minHeight && bounds.height <= maxHeight &&
+        slotTableGet(runtime.slotTable, node.nodeId) != null
+    ) {
+      return Some(GScroller(node.nodeId, bounds))
+    }
+  }
+  null
+}
+
+private fun gScrollY(runtime: &UiRuntime, nodeId: U64): F32 {
+  val record = slotTableGet(runtime.slotTable, nodeId)
+  if (record == null) { return -1.0f32 }
+  readF32Bits(record.payload, 0u64) ?: -1.0f32
+}
+
+private fun gScrollFrame(runtime: &mut UiRuntime, model: &mut AppModel, input: &Bytes) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ = uiStepFast(
+    runtime,
+    input,
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    appView(model)
+  }
+}
+
+private fun gScrollEvent(event: InputEvent): Bytes {
+  var input = Bytes()
+  encodeInputEvent(input, event)
+  input
+}
+
+// Feeds the event, then one idle frame for the scroll to show.
+private fun gScrollFrames(runtime: &mut UiRuntime, model: &mut AppModel, event: InputEvent) {
+  gScrollFrame(runtime, model, gScrollEvent(event))
+  gScrollFrame(runtime, model, Bytes())
+}
+
+private fun gHasLabel(runtime: &UiRuntime, start: String): Bool {
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    if (runtime.prevA11y.nodes[i].label.startsWith(start)) { return true }
+  }
+  false
+}
+
+// The keyboard scrolls the page, and a list in it hands the wheel over to the page at its end.
+internal fun gSmokeScrollViewPage(): U32 {
+  var runtime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+  var model = AppModel(
+    galleryStateInit().copy(currentPage = "scroll-view", motion = GalleryMotion.Reduced)
+  )
+  gScrollFrames(runtime, model, InputEvent.Tick(2000u64))
+  val page = gFindScroller(runtime, 500.0f32, 840.0f32) ?: return 480u32
+  val list = gFindScroller(runtime, 150.0f32, 210.0f32) ?: return 481u32
+  gScrollFrames(runtime, model, InputEvent.KeyDown(KEY_PAGE_DOWN, 0u32, 0u32))
+  if (!(gScrollY(runtime, page.nodeId) > 100.0f32)) { return 482u32 }
+  gScrollFrames(runtime, model, InputEvent.KeyDown(KEY_HOME, 0u32, 0u32))
+  if (gScrollY(runtime, page.nodeId) != 0.0f32) { return 483u32 }
+  val x = list.bounds.x + 40.0f32
+  val y = list.bounds.y + 40.0f32
+  gScrollFrames(runtime, model, InputEvent.Scroll(x, y, 0.0f32, 2000.0f32, 0u32))
+  val listEnd = gScrollY(runtime, list.nodeId)
+  if (!(listEnd > 100.0f32) || gScrollY(runtime, page.nodeId) != 0.0f32) { return 484u32 }
+  gScrollFrames(runtime, model, InputEvent.Scroll(x, y, 0.0f32, 50.0f32, 0u32))
+  if (gScrollY(runtime, page.nodeId) != 50.0f32) { return 485u32 }
+
+  // The offset shown next to a view is the one of the same frame.
+  val below = gFindScroller(runtime, 178.0f32, 182.0f32) ?: return 486u32
+  val toView = below.bounds.y - 300.0f32
+  gScrollFrames(
+    runtime,
+    model,
+    InputEvent.Scroll(20.0f32 + page.bounds.x, 600.0f32, 0.0f32, toView, 0u32)
+  )
+  val scroller = gFindScroller(runtime, 178.0f32, 182.0f32) ?: return 486u32
+  if (!gHasLabel(runtime, "Offset 0 of ")) { return 487u32 }
+  val wheel = InputEvent.Scroll(
+    scroller.bounds.x + 40.0f32,
+    scroller.bounds.y + 40.0f32,
+    0.0f32,
+    50.0f32,
+    0u32
+  )
+  gScrollFrame(runtime, model, gScrollEvent(wheel))
+  if (!gHasLabel(runtime, "Offset 50 of ")) { return 488u32 }
+  0u32
+}
+
+// Whether a code view of one long line takes a wheel of `dx`, or of `dy` with Shift held.
+private fun gCodeTakesWheel(runtime: &mut UiRuntime, dx: F32, dy: F32): Bool {
+  val modifiers = if (dy != 0.0f32) { MOD_SHIFT } else { 0u32 }
+  val input = gScrollEvent(InputEvent.Scroll(60.0f32, 10.0f32, dx, dy, modifiers))
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var taken = false
+  val line = "val sum = first + second + third + fourth + fifth + sixth + seventh + eighth"
+  val _ = uiStepFast(
+    runtime,
+    input,
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    galleryCodeView(this, "code", line, 200.0f32)
+    taken = scrollConsumed()
+  }
+  taken
+}
+
+// At its edge a code view leaves the wheel to what is around it.
+internal fun gSmokeCodeViewWheel(): U32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val _ = gCodeTakesWheel(runtime, 0.0f32, 0.0f32)
+  if (gCodeTakesWheel(runtime, -30.0f32, 0.0f32)) { return 489u32 }
+  if (!gCodeTakesWheel(runtime, 0.0f32, 30.0f32)) { return 490u32 }
+  if (!gCodeTakesWheel(runtime, 5000.0f32, 0.0f32)) { return 491u32 }
+  if (gCodeTakesWheel(runtime, 30.0f32, 0.0f32)) { return 492u32 }
+  0u32
+}

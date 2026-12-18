@@ -1,0 +1,354 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.feedback.*
+import self.overlays.*
+
+// Tooltip smoke: when one opens by itself, what closes it, and where it lands.
+
+private fun ttsLong(): String =
+  "A tip that says a great deal more than its control does, so that it needs several lines to say all of it in full"
+
+private data TipIds(val save: U64, val off: U64)
+
+private fun ttsPage(ui: &mut Ui, ids: &mut TipIds) {
+  ui.column(Style(id = "tts", pad = 100.0f32, gap = 40.0f32, width = 600.0f32)) {
+    ids = TipIds(childId("save"), childId("off"))
+    fbSmokeButton(this, "save", "Save")
+    fluentToolTipFor(ids.save, "Save the document")
+    fbSmokeButton(this, "off", "Print", enabled = false)
+    fluentToolTipFor(ids.off, ttsLong(), OverlaySide.Bottom)
+  }
+}
+
+/// Runs one frame and returns how soon it asked for the next one.
+private fun ttsFrame(
+  runtime: &mut UiRuntime,
+  ids: &mut TipIds,
+  events: &Bytes,
+  nowMilliseconds: U64
+): U64 {
+  var eventsBuffer = Buf<U8>()
+  encodeInputEvent(eventsBuffer, InputEvent.Tick(nowMilliseconds))
+  eventsBuffer.append(events)
+  val frame =
+    fbSmokeStep(runtime, eventsBuffer, RenderMode.GpuScene) {
+      ttsPage(this, ids)
+    }
+  frame.wakeMilliseconds
+}
+
+private fun ttsMove(point: Point): Bytes {
+  var events = Buf<U8>()
+  encodeInputEvent(events, InputEvent.PointerMove(point.x, point.y, 0u32))
+  events
+}
+
+private fun ttsKey(code: U32): Bytes {
+  var events = Buf<U8>()
+  fbEncodeKey(events, code)
+  events
+}
+
+private fun ttsTip(runtime: &UiRuntime, anchorId: U64): Rect? =
+  fbNodeRect(runtime, fbToolTipId(anchorId))
+
+private fun ttsShown(runtime: &UiRuntime, anchorId: U64): Bool {
+  val bounds = ttsTip(runtime, anchorId)
+  bounds != null
+}
+
+private fun ttsCheckPointer(): I32 {
+  var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var ids = TipIds(0u64, 0u64)
+  val away = Point(4.0f32, 4.0f32)
+  { val _ = ttsFrame(runtime, ids, Bytes(), 1000u64) }
+  val save = fbClickCenter(runtime, ids.save) ?: return 100i32
+  val off = fbClickCenter(runtime, ids.off) ?: return 101i32
+  if (ttsFrame(runtime, ids, Bytes(), 1900u64) != CUJU_NO_NEXT_FRAME) { return 119i32 }
+  { val _ = ttsFrame(runtime, ids, ttsMove(save), 2000u64) }
+  if (ttsFrame(runtime, ids, Bytes(), 2400u64) != 100u64) { return 120i32 }
+  if (ttsShown(runtime, ids.save)) { return 102i32 }
+  { val _ = ttsFrame(runtime, ids, Bytes(), 2500u64) }
+  if (ttsFrame(runtime, ids, Bytes(), 2510u64) != CUJU_NO_NEXT_FRAME) { return 121i32 }
+  val tooltip = ttsTip(runtime, ids.save) ?: return 103i32
+  val anchor = fbNodeRect(runtime, ids.save) ?: return 104i32
+  if ((tooltip.y + tooltip.height + 4.0f32 - anchor.y).abs() > 1.0f32) { return 105i32 }
+  if ((tooltip.x + tooltip.width * 0.5f32 - save.x).abs() > 1.5f32) { return 106i32 }
+
+  // The next one takes its place at once, under its own disabled button, in several lines.
+  if (ttsFrame(runtime, ids, ttsMove(off), 2600u64) != 0u64) { return 122i32 }
+  if (ttsShown(runtime, ids.off)) { return 123i32 }
+  { val _ = ttsFrame(runtime, ids, Bytes(), 2616u64) }
+  if (ttsShown(runtime, ids.save)) { return 109i32 }
+  val second = ttsTip(runtime, ids.off) ?: return 107i32
+  if (second.y < off.y || second.height <= 40.0f32 || second.width > 321.0f32) { return 108i32 }
+
+  { val _ = ttsFrame(runtime, ids, ttsMove(away), 5000u64) }
+  { val _ = ttsFrame(runtime, ids, Bytes(), 5200u64) }
+  if (ttsShown(runtime, ids.off)) { return 110i32 }
+
+  // A press puts it away until the pointer has left.
+  var press = Buf<U8>()
+  fbEncodeClick(press, save)
+  { val _ = ttsFrame(runtime, ids, ttsMove(save), 8000u64) }
+  { val _ = ttsFrame(runtime, ids, Bytes(), 8600u64) }
+  if (!ttsShown(runtime, ids.save)) { return 111i32 }
+  { val _ = ttsFrame(runtime, ids, press, 8700u64) }
+  { val _ = ttsFrame(runtime, ids, Bytes(), 9900u64) }
+  if (ttsShown(runtime, ids.save)) { return 112i32 }
+  { val _ = ttsFrame(runtime, ids, ttsMove(away), 10000u64) }
+  { val _ = ttsFrame(runtime, ids, ttsMove(save), 11000u64) }
+  { val _ = ttsFrame(runtime, ids, Bytes(), 11600u64) }
+  if (!ttsShown(runtime, ids.save)) { return 113i32 }
+  1i32
+}
+
+/// Opens the tip of one of two neighbours.
+private fun ttsOpen(runtime: &mut UiRuntime, ids: &mut TipIds): TipSpots? {
+  { val _ = ttsFrame(runtime, ids, Bytes(), 1000u64) }
+  val save = fbClickCenter(runtime, ids.save) ?: return null
+  val off = fbClickCenter(runtime, ids.off) ?: return null
+  { val _ = ttsFrame(runtime, ids, ttsMove(save), 2000u64) }
+  { val _ = ttsFrame(runtime, ids, Bytes(), 2500u64) }
+  Some(TipSpots(save, off))
+}
+
+private data TipSpots(val save: Point, val off: Point)
+
+/// To the neighbour and back before its own tip has closed.
+private fun ttsCheckReturn(): I32 {
+  for (stay in 0u64 until 3u64) {
+    var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+    var ids = TipIds(0u64, 0u64)
+    val at = ttsOpen(runtime, ids) ?: return 124i32
+    var nowMilliseconds = 2600u64
+    { val _ = ttsFrame(runtime, ids, ttsMove(at.off), nowMilliseconds) }
+    for (_ in 0u64 until stay) {
+      nowMilliseconds = nowMilliseconds +% 16u64
+      val _ = ttsFrame(runtime, ids, Bytes(), nowMilliseconds)
+    }
+    { val _ = ttsFrame(runtime, ids, ttsMove(at.save), nowMilliseconds +% 16u64) }
+    { val _ = ttsFrame(runtime, ids, Bytes(), nowMilliseconds +% 32u64) }
+    if (!ttsShown(runtime, ids.save) || ttsShown(runtime, ids.off)) { return 125i32 }
+    { val _ = ttsFrame(runtime, ids, Bytes(), 9000u64) }
+    if (!ttsShown(runtime, ids.save)) { return 126i32 }
+  }
+  1i32
+}
+
+/// The pointer's tip stays in the place of the focused control's until the pointer gets there.
+private fun ttsCheckFocusAndPointer(): I32 {
+  var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var ids = TipIds(0u64, 0u64)
+  { val _ = ttsFrame(runtime, ids, Bytes(), 1000u64) }
+  val off = fbClickCenter(runtime, ids.off) ?: return 127i32
+  { val _ = ttsFrame(runtime, ids, ttsKey(KEY_TAB), 2000u64) }
+  { val _ = ttsFrame(runtime, ids, Bytes(), 2600u64) }
+  if (!ttsShown(runtime, ids.save)) { return 128i32 }
+  { val _ = ttsFrame(runtime, ids, ttsMove(off), 3000u64) }
+  { val _ = ttsFrame(runtime, ids, Bytes(), 3500u64) }
+  for (i in 1u64 until 4u64) {
+    val wakeMilliseconds = ttsFrame(runtime, ids, Bytes(), 3500u64 +% i *% 16u64)
+    if (!ttsShown(runtime, ids.off) || ttsShown(runtime, ids.save)) { return 129i32 }
+    if (i > 1u64 && wakeMilliseconds != CUJU_NO_NEXT_FRAME) { return 130i32 }
+  }
+  val save = fbClickCenter(runtime, ids.save) ?: return 142i32
+  { val _ = ttsFrame(runtime, ids, ttsMove(save), 3600u64) }
+  { val _ = ttsFrame(runtime, ids, Bytes(), 3616u64) }
+  if (!ttsShown(runtime, ids.save) || ttsShown(runtime, ids.off)) { return 143i32 }
+  1i32
+}
+
+private data TipDialog(val open: Bool, val confirmId: U64)
+
+private fun ttsDialogFrame(
+  runtime: &mut UiRuntime,
+  state: &mut TipDialog,
+  events: &Bytes,
+  nowMilliseconds: U64
+) {
+  var eventsBuffer = Buf<U8>()
+  encodeInputEvent(eventsBuffer, InputEvent.Tick(nowMilliseconds))
+  eventsBuffer.append(events)
+  var open = state.open
+  var confirmId = state.confirmId
+  val _ =
+    fbSmokeStep(runtime, eventsBuffer, RenderMode.GpuScene) {
+      var result = FluentDialogResult.None
+      fluentContentDialog("dlg", "Title", open, result) {
+        confirmId = childId("ok")
+        fbSmokeButton(this, "ok", "Fine")
+        fluentToolTipFor(confirmId, "All of it is fine")
+      }
+    }
+  state = TipDialog(open, confirmId)
+}
+
+/// Escape closes the tip, and the dialog around it only once no tip is open.
+private fun ttsCheckEscape(): I32 {
+  var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var state = TipDialog(true, 0u64)
+  ttsDialogFrame(runtime, state, Bytes(), 1000u64)
+  ttsDialogFrame(runtime, state, Bytes(), 2000u64)
+  val at = fbClickCenter(runtime, state.confirmId) ?: return 131i32
+  ttsDialogFrame(runtime, state, ttsMove(at), 2100u64)
+  ttsDialogFrame(runtime, state, Bytes(), 2600u64)
+  if (!ttsShown(runtime, state.confirmId)) { return 132i32 }
+  ttsDialogFrame(runtime, state, ttsKey(KEY_ESCAPE), 2700u64)
+  if (ttsShown(runtime, state.confirmId) || !state.open) { return 133i32 }
+  ttsDialogFrame(runtime, state, ttsKey(KEY_ESCAPE), 2800u64)
+  if (state.open) { return 134i32 }
+
+  runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  state = TipDialog(true, 0u64)
+  ttsDialogFrame(runtime, state, Bytes(), 1000u64)
+  ttsDialogFrame(runtime, state, ttsMove(at), 2000u64)
+  ttsDialogFrame(runtime, state, ttsKey(KEY_ESCAPE), 2100u64)
+  if (state.open) { return 144i32 }
+  1i32
+}
+
+private fun ttsScrollFrame(
+  runtime: &mut UiRuntime,
+  anchor: &mut U64,
+  events: &Bytes,
+  nowMilliseconds: U64
+): U64 {
+  var eventsBuffer = Buf<U8>()
+  encodeInputEvent(eventsBuffer, InputEvent.Tick(nowMilliseconds))
+  eventsBuffer.append(events)
+  var id = anchor
+  val frame =
+    fbSmokeStep(runtime, eventsBuffer, RenderMode.GpuScene) {
+      val _ =
+        scrollView("sv", 300.0f32, 160.0f32, padding = 20.0f32, showScrollbar = false) {
+          id = childId("go")
+          fbSmokeButton(this, "go", "Go")
+          fluentToolTipFor(id, "Goes on", OverlaySide.Bottom)
+          box("tall", Style(width = 200.0f32, height = 900.0f32)) {}
+        }
+    }
+  anchor = id
+  frame.wakeMilliseconds
+}
+
+/// Scrolls a button that the keyboard focus is on out of sight and back.
+private fun ttsCheckScroll(): I32 {
+  var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var go = 0u64
+  { val _ = ttsScrollFrame(runtime, go, Bytes(), 1000u64) }
+  var tab = ttsKey(KEY_TAB)
+  for (i in 0u64 until 3u64) {
+    if (runtime.focusedId != go) { val _ = ttsScrollFrame(runtime, go, tab, 1100u64 +% i) }
+  }
+  { val _ = ttsScrollFrame(runtime, go, Bytes(), 1700u64) }
+  if (!ttsShown(runtime, go)) { return 135i32 }
+  var down = Buf<U8>()
+  encodeInputEvent(down, InputEvent.Scroll(100.0f32, 100.0f32, 0.0f32, 300.0f32, 0u32))
+  if (ttsScrollFrame(runtime, go, down, 1800u64) != 0u64) { return 136i32 }
+  { val _ = ttsScrollFrame(runtime, go, Bytes(), 1816u64) }
+  if (ttsShown(runtime, go)) { return 137i32 }
+  var up = Buf<U8>()
+  encodeInputEvent(up, InputEvent.Scroll(100.0f32, 100.0f32, 0.0f32, -300.0f32, 0u32))
+  { val _ = ttsScrollFrame(runtime, go, up, 5000u64) }
+  { val _ = ttsScrollFrame(runtime, go, Bytes(), 5016u64) }
+  { val _ = ttsScrollFrame(runtime, go, Bytes(), 5600u64) }
+  if (!ttsShown(runtime, go)) { return 138i32 }
+  1i32
+}
+
+/// One turn of the wheel, with nothing after it, brings a button under the resting pointer.
+private fun ttsCheckScrollUnderPointer(): I32 {
+  var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var buttonId = 0u64
+  { val _ = ttsScrollFrame(runtime, buttonId, Bytes(), 1000u64) }
+  val targetPoint = fbClickCenter(runtime, buttonId) ?: return 145i32
+  var scrollDownEvents = Buf<U8>()
+  encodeInputEvent(
+    scrollDownEvents,
+    InputEvent.Scroll(targetPoint.x, targetPoint.y, 0.0f32, 300.0f32, 0u32)
+  )
+  { val _ = ttsScrollFrame(runtime, buttonId, scrollDownEvents, 1100u64) }
+  { val _ = ttsScrollFrame(runtime, buttonId, ttsMove(targetPoint), 1200u64) }
+  { val _ = ttsScrollFrame(runtime, buttonId, Bytes(), 3000u64) }
+  if (ttsShown(runtime, buttonId)) { return 146i32 }
+  var scrollUpEvents = Buf<U8>()
+  encodeInputEvent(
+    scrollUpEvents,
+    InputEvent.Scroll(targetPoint.x, targetPoint.y, 0.0f32, -300.0f32, 0u32)
+  )
+  if (ttsScrollFrame(runtime, buttonId, scrollUpEvents, 4000u64) != 0u64) { return 147i32 }
+  { val _ = ttsScrollFrame(runtime, buttonId, Bytes(), 4016u64) }
+  { val _ = ttsScrollFrame(runtime, buttonId, Bytes(), 4400u64) }
+  if (ttsShown(runtime, buttonId)) { return 149i32 }
+  { val _ = ttsScrollFrame(runtime, buttonId, Bytes(), 4600u64) }
+  if (!ttsShown(runtime, buttonId)) { return 148i32 }
+  1i32
+}
+
+private fun ttsCheckKeyboard(): I32 {
+  var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var ids = TipIds(0u64, 0u64)
+  { val _ = ttsFrame(runtime, ids, Bytes(), 1000u64) }
+  { val _ = ttsFrame(runtime, ids, ttsKey(KEY_TAB), 2000u64) }
+  { val _ = ttsFrame(runtime, ids, Bytes(), 2600u64) }
+  if (!ttsShown(runtime, ids.save)) { return 114i32 }
+  { val _ = ttsFrame(runtime, ids, ttsKey(KEY_ESCAPE), 2700u64) }
+  { val _ = ttsFrame(runtime, ids, Bytes(), 4000u64) }
+  if (ttsShown(runtime, ids.save)) { return 115i32 }
+  1i32
+}
+
+/// Near an edge the tip goes to the opposite side.
+private fun ttsCheckSides(): I32 {
+  var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var root = 0u64
+  val _ = fbSmokeFrame(runtime, Bytes(), RenderMode.GpuScene) {
+    root = currentId()
+    fluentToolTip("top", "Tip", 300.0f32, 2.0f32, 60.0f32, 20.0f32)
+    fluentToolTip("left", "Tip", 2.0f32, 200.0f32, 60.0f32, 20.0f32, side = OverlaySide.Left)
+  }
+  val top = fbNodeRect(runtime, widgetIdMixTag(root, "top")) ?: return 116i32
+  val left = fbNodeRect(runtime, widgetIdMixTag(root, "left")) ?: return 117i32
+  if (top.y < 22.0f32 || left.x < 62.0f32) { return 118i32 }
+  1i32
+}
+
+/// A narrow tip wraps its text to its own width.
+private fun ttsCheckWidth(): I32 {
+  var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var root = 0u64
+  val _ = fbSmokeFrame(runtime, Bytes(), RenderMode.GpuScene) {
+    root = currentId()
+    fluentToolTip("auto", ttsLong(), 300.0f32, 300.0f32, 60.0f32, 20.0f32)
+    fluentToolTip("thin", ttsLong(), 300.0f32, 300.0f32, 60.0f32, 20.0f32, width = 160.0f32)
+  }
+  val auto = fbNodeRect(runtime, widgetIdMixTag(root, "auto")) ?: return 139i32
+  val thin = fbNodeRect(runtime, widgetIdMixTag(root, "thin")) ?: return 140i32
+  if ((thin.width - 160.0f32).abs() > 1.0f32 || thin.height < auto.height * 1.5f32) { return 141i32 }
+  1i32
+}
+
+export fun toolTipSmoke(): I32 {
+  val pointer = ttsCheckPointer()
+  if (pointer != 1i32) { return pointer }
+  val keyboard = ttsCheckKeyboard()
+  if (keyboard != 1i32) { return keyboard }
+  val back = ttsCheckReturn()
+  if (back != 1i32) { return back }
+  val both = ttsCheckFocusAndPointer()
+  if (both != 1i32) { return both }
+  val escape = ttsCheckEscape()
+  if (escape != 1i32) { return escape }
+  val scroll = ttsCheckScroll()
+  if (scroll != 1i32) { return scroll }
+  val scrollUnderPointer = ttsCheckScrollUnderPointer()
+  if (scrollUnderPointer != 1i32) { return scrollUnderPointer }
+  val width = ttsCheckWidth()
+  if (width != 1i32) { return width }
+  ttsCheckSides()
+}
+
+export fun main(): I32 = toolTipSmoke()

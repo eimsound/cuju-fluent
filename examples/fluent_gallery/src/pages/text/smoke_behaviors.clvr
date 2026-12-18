@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: test assertions repeating sample text fixtures (`"Shopping\n- bread\n- milk"`,
+// `"Press Save to keep your changes, or Undo them. This build is preview."`, and `"Why do leaves
+// change colour in autumn?"`) are adapted from `TextAreaPage.cs`, `InlineContentPage.cs`, and
+// `StreamingTextPage.cs` in `samples/Gallery/Gallery/Pages/Text/` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Advanced text smoke: state codec and pure behaviours.
+
+internal fun taSmokeCodec(): U32 {
+  var initialState = galleryTextAdvStateDefault()
+  var document = initialState.textAreaSharedDocument.share()
+  val _ = textDocInsert(document, 0u64, "[12:00] Header\n")
+  var streamDocument = initialState.streamDocument.share()
+  streamingTextSetSelection(streamDocument, 0u64, 15u64)
+  var revealMain = textRevealStateNew()
+  textRevealSync(revealMain, "Custom reveal 😀 שלום", TextRevealUnit.Word, 1200u64, 40u64)
+  var revealUnits = textRevealStateNew()
+  textRevealSync(
+    revealUnits,
+    "Line one\nLine two",
+    TextRevealUnit.Line,
+    1300u64,
+    60u64,
+    420.0f32,
+    16.0f32
+  )
+  var revealStyled = textRevealStateNew()
+  textRevealSync(revealStyled, "שלום עולם 🌍", TextRevealUnit.Grapheme, 1400u64, 12u64)
+  initialState = GalleryTextAdvState(
+    textAreaBoundNotes = "Alpha\nBeta\nGamma",
+    textAreaSharedDocument = document,
+    textAreaSharedInsertCount = 4u32,
+    textAreaUnwrappedText = "Long unwrapped log line",
+    textAreaLargeLoaded = true,
+    textAreaLargeDocument = textDocEmpty(),
+    selectionArticle = selectionAreaStateNew(),
+    selectionArticleDownloads = 3u32,
+    selectionArticleLinkClicks = 2u32,
+    selectionNestedOuter = selectionAreaStateNew(),
+    selectionNestedInner = selectionAreaStateNew(),
+    selectionSwatches = selectionAreaStateNew(),
+    selectionSteps = selectionAreaStateNew(),
+    inlineLinkClicks = 5u32,
+    inlineLastLink = "api-docs",
+    inlineWarmHighlight = false,
+    inlineWrapWidth = 960.0f32,
+    emojiBoxWidth = 820.0f32,
+    emojiFieldText = "Emoji 👍🏽 👨‍👩‍👧‍👦 🇯🇵",
+    emojiOpacity = 0.45f32,
+    emojiSelectionArea = selectionAreaStateNew(),
+    streamDocument = streamDocument,
+    streamTokenIndex = 10u32,
+    streamRunning = true,
+    streamLastStepMilliseconds = 999u64,
+    streamLinkClicks = 2u32,
+    streamRunCount = 3u32,
+    revealMode = TextRevealMode.WaveSlide,
+    revealUnit = TextRevealUnit.Word,
+    revealText = "Custom reveal 😀 שלום",
+    revealSentenceIndex = 2u32,
+    revealMainState = revealMain.share(),
+    revealUnitsMode = TextRevealUnit.Line,
+    revealUnitsState = revealUnits.share(),
+    revealStyledState = revealStyled.share(),
+    revealForceReducedMotion = true,
+    revealLinkClicks = 1u32
+  )
+
+  var encoded = Bytes()
+  galleryEncodeTextAdvState(encoded, initialState)
+  var cursor = 0u64
+  val decoded = galleryDecodeTextAdvState(encoded, cursor) ?: return 10u32
+  if (cursor != encoded.len) { return 11u32 }
+  if (!galleryStrEq(decoded.textAreaBoundNotes, initialState.textAreaBoundNotes)) { return 12u32 }
+  if (
+    !galleryStrEq(
+      textDocToString(decoded.textAreaSharedDocument),
+      textDocToString(initialState.textAreaSharedDocument)
+    )
+  ) {
+    return 13u32
+  }
+  if (decoded.textAreaSharedInsertCount != 4u32 || !decoded.textAreaLargeLoaded) { return 14u32 }
+  if (decoded.selectionArticleDownloads != 3u32 || decoded.selectionArticleLinkClicks != 2u32) {
+    return 15u32
+  }
+  if (
+    decoded.inlineLinkClicks != 5u32 ||
+      !galleryStrEq(decoded.inlineLastLink, "api-docs")
+  ) {
+    return 16u32
+  }
+  if (decoded.inlineWarmHighlight || (decoded.inlineWrapWidth - 960.0f32).abs() > 0.01f32) {
+    return 17u32
+  }
+  if (
+    !galleryStrEq(decoded.emojiFieldText, initialState.emojiFieldText) ||
+      (decoded.emojiBoxWidth - 820.0f32).abs() > 0.01f32 ||
+      (decoded.emojiOpacity - 0.45f32).abs() > 0.01f32
+  ) {
+    return 18u32
+  }
+  if (
+    decoded.streamTokenIndex != 10u32 || !decoded.streamRunning || decoded.streamRunCount != 3u32
+  ) {
+    return 19u32
+  }
+  if (
+    !decoded.streamDocument.hasSelection ||
+      decoded.streamDocument.selectionAnchor != 0u64 ||
+      decoded.streamDocument.selectionFocus != 15u64
+  ) {
+    return 20u32
+  }
+  if (decoded.revealMode != TextRevealMode.WaveSlide || decoded.revealUnit != TextRevealUnit.Word) {
+    return 21u32
+  }
+  if (
+    decoded.revealUnitsMode != TextRevealUnit.Line ||
+      !decoded.revealForceReducedMotion ||
+      decoded.revealLinkClicks != 1u32
+  ) {
+    return 22u32
+  }
+  if (
+    decoded.revealMainState.lastText.len != revealMain.lastText.len ||
+      decoded.revealMainState.unitArrivalMilliseconds.len !=
+      revealMain.unitArrivalMilliseconds.len ||
+      decoded.revealMainState.unitArrivalMilliseconds.len == 0u64 ||
+      decoded.revealMainState.startMilliseconds != 1200u64 || !decoded.revealMainState.active ||
+      decoded.revealUnitsState.unitArrivalMilliseconds.len !=
+      revealUnits.unitArrivalMilliseconds.len ||
+      decoded.revealUnitsState.startMilliseconds != 1300u64 ||
+      decoded.revealStyledState.unitArrivalMilliseconds.len !=
+      revealStyled.unitArrivalMilliseconds.len ||
+      decoded.revealStyledState.startMilliseconds != 1400u64
+  ) {
+    return 25u32
+  }
+
+  // Truncated and bad-magic rejection
+  var truncated = Bytes()
+  for (i in 0u64 until 16u64) {
+    truncated.push(encoded.get(i) ?: 0u8)
+  }
+  var truncatedCursor = 0u64
+  if (galleryDecodeTextAdvState(truncated, truncatedCursor) != null) { return 23u32 }
+  var invalidBytes = Bytes()
+  writeU32Le(invalidBytes, 0xdead_beefu32)
+  writeU32Le(invalidBytes, 1u32)
+  var invalidCursor = 0u64
+  if (galleryDecodeTextAdvState(invalidBytes, invalidCursor) != null) { return 24u32 }
+
+  0u32
+}
+
+internal fun taSmokeCoreBehaviors(): U32 {
+  // 1. TextDocument edit + undo + redo + 100,000-line repeat doc
+  var document = textDocNew("Shopping\n- bread\n- milk")
+  if (textDocLineCount(document) != 3u64) { return 30u32 }
+  val _ = textDocInsert(document, 0u64, "[12:00] First\n")
+  if (textDocLineCount(document) != 4u64 || !textDocCanUndo(document)) { return 31u32 }
+  val undoResult = textDocUndo(document)
+  if (!undoResult.applied || textDocLineCount(document) != 3u64 || !textDocCanRedo(document)) {
+    return 32u32
+  }
+  val redoResult = textDocRedo(document)
+  if (!redoResult.applied || textDocLineCount(document) != 4u64) { return 33u32 }
+  val huge = taMakeLargeDoc()
+  if (textDocLineCount(huge) != TEXT_AREA_LARGE_LINE_COUNT) { return 34u32 }
+
+  // 2. Emoji graphemeFindBoundaries checks
+  if (taGraphemeCount("👍🏽") != 1u64) { return 40u32 }
+  if (taGraphemeCount("👩‍💻") != 1u64) { return 41u32 }
+  if (taGraphemeCount("👨‍👩‍👧‍👦") != 1u64) { return 42u32 }
+  if (taGraphemeCount("🇯🇵") != 1u64) { return 43u32 }
+  if (taGraphemeCount("1️⃣") != 1u64) { return 44u32 }
+  val heartEmoji = taAppendPresentation("❤", 0x8fu8)
+  val heartText = taAppendPresentation("❤", 0x8eu8)
+  if (taGraphemeCount(heartEmoji) != 1u64 || taGraphemeCount(heartText) != 1u64) { return 45u32 }
+  // 2b. taScaleRgbaAlpha never emits literal 0u32 unset-color sentinel at 0% opacity
+  val fadedZero = taScaleRgbaAlpha(0x0000_00e4u32, 0.0f32)
+  if (fadedZero == 0u32 || rgbaA(fadedZero) != 0u8) { return 47u32 }
+  // 2c. taPreviewSingleLine never splits multi-codepoint emoji clusters
+  val previewSource = "Hi 👨‍👩‍👧‍👦🇯🇵1️⃣👍🏽"
+  val previewBoundaries = graphemeFindBoundaries(previewSource.utf8)
+  val previewTruncated = taPreviewSingleLine(previewSource, 10u64)
+  if (!taBytesHasSuffix(previewTruncated.utf8, b"...")) { return 48u32 }
+  val previewPrefixLength = previewTruncated.utf8.len -% 3u64
+  if (
+    !taIsValidGraphemeBoundary(previewBoundaries, previewPrefixLength) ||
+      !taBytesHasPrefix(
+        previewSource.utf8,
+        sliceBytes(previewTruncated.utf8, ByteSpan(0u64, previewPrefixLength))
+      )
+  ) {
+    return 49u32
+  }
+
+  // 3. Inline objects alternativeText fallback in richTextLayoutCompute
+  val lightPalette = fluentDefaultAccentPalette()
+  val lightColors = fluentColorsLight(lightPalette)
+  val objectSpans = taBuildInlineObjectsSpans(lightColors)
+  val objectLayout = richTextLayoutCompute(objectSpans, 480.0f32, 14.0f32)
+  val expectedPlain =
+    "Press Save to keep your changes, or Undo them. This build is preview."
+  if (!galleryStrEq(objectLayout.plainText, expectedPlain)) { return 46u32 }
+
+  // 4. StreamingText incremental append + selection preservation
+  var streamDocument = taStreamInitDoc()
+  streamingTextLayoutIncremental(streamDocument, 480.0f32, 14.0f32)
+  streamingTextSetSelection(streamDocument, 0u64, 38u64)
+  val selectionBefore = streamingTextSelectedText(streamDocument)
+  if (!galleryStrEq(selectionBefore, "Why do leaves change colour in autumn?")) { return 50u32 }
+  for (i in 0u32 until taStreamTokenCount()) {
+    taStreamAppendToken(streamDocument, i)
+    streamingTextLayoutIncremental(streamDocument, 480.0f32, 14.0f32)
+  }
+  if (streamDocument.incrementalLayoutCount == 0u64) { return 51u32 }
+  val selectionAfter = streamingTextSelectedText(streamDocument)
+  if (!galleryStrEq(selectionAfter, selectionBefore)) { return 52u32 }
+
+  // 5. TextReveal stagger & reduced-motion instant snap
+  val middleFade = textRevealEvalUnit(TextRevealMode.FadeRise, 100u64, 340u64, 10.0f32, false)
+  if (!(middleFade.opacity > 0.0f32 && middleFade.opacity < 1.0f32 && middleFade.offsetY > 0.0f32)) {
+    return 60u32
+  }
+  val snapReducedMotion = textRevealEvalUnit(TextRevealMode.FadeRise, 0u64, 340u64, 10.0f32, true)
+  if (
+    snapReducedMotion.opacity != 1.0f32 ||
+      snapReducedMotion.offsetX != 0.0f32 ||
+      snapReducedMotion.offsetY != 0.0f32
+  ) {
+    return 61u32
+  }
+  val waveMiddle = textRevealEvalUnit(TextRevealMode.WaveSlide, 80u64, 340u64, 10.0f32, false)
+  if (!(waveMiddle.offsetX > 0.0f32 && waveMiddle.offsetY > 0.0f32)) { return 62u32 }
+
+  0u32
+}

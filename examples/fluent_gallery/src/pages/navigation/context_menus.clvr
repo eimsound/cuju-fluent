@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: context-menu card titles, descriptions, menu items, and status labels are adapted
+// from `MenusPage` (`ContextArea`) in `samples/Gallery/Gallery/Pages/Navigation/MenusPage.cs` of
+// Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Menus page: context menus.
+
+private fun sortMenuItems(): Buf<FluentMenuItem> {
+  var sorts = Buf<FluentMenuItem>()
+  sorts.push(fluentMenuItem("by-name", "Name"))
+  sorts.push(fluentMenuItem("by-date", "Date"))
+  var items = Buf<FluentMenuItem>()
+  items.push(fluentMenuItem("refresh", "Refresh", "", fluentIconArrowClockwise16Regular()))
+  fluentMenuAddSubmenu(items, "sort", "Sort by", sorts)
+  items.push(fluentMenuSeparator("sep"))
+  items.push(fluentMenuItem("props", "Properties", enabled = false))
+  items
+}
+
+private fun contextMenuActionText(choice: &String): String =
+  if (choice == "refresh") {
+    "Refreshed"
+  } else if (choice == "by-name") {
+    "Sorted by name"
+  } else {
+    "Sorted by date"
+  }
+
+internal fun contextMenuAreaCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"ctx.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  val areaRectangle = allocRect(width, 100.0f32)\n  val area = headlessClickable(\"ctx.area\", areaRectangle, false, A11yRole.Group, \"Right-click here\")\n  val _ = paintQuad(areaRectangle, colors.subtleFillSecondary, colors.cardStrokeDefault, 1.0f32, FLUENT_RADIUS_CONTROL)\n  paintText(areaRectangle.x + 12.0f32, areaRectangle.y + 42.0f32, \"Right-click here\", 14.0f32, colors.textSecondary, false)\n  var sorts = Buf<FluentMenuItem>()\n  sorts.push(fluentMenuItem(\"by-name\", \"Name\"))\n  sorts.push(fluentMenuItem(\"by-date\", \"Date\"))\n  var items = Buf<FluentMenuItem>()\n  items.push(fluentMenuItem(\"refresh\", \"Refresh\", \"\", fluentIconArrowClockwise16Regular()))\n  fluentMenuAddSubmenu(items, \"sort\", \"Sort by\", sorts)\n  items.push(fluentMenuSeparator(\"sep\"))\n  items.push(fluentMenuItem(\"props\", \"Properties\", enabled = false))\n  var clicked = -1i32\n  fluentContextMenuFor(\"ctx.menu\", area.nodeId, items, clicked)\n  var lastIndex = rememberI32(\"ctx.last\", 0i32)\n  val choice = fluentMenuClickedId(items, clicked)\n  if (choice == \"refresh\") {\n    lastIndex = 1i32\n  } else if (choice == \"by-name\") {\n    lastIndex = 2i32\n  } else if (choice == \"by-date\") {\n    lastIndex = 3i32\n  }\n  saveI32(\"ctx.last\", lastIndex)\n  val status = if (lastIndex == 1i32) { \"Refreshed\" } else if (lastIndex == 2i32) { \"Sorted by name\" } else if (lastIndex == 3i32) { \"Sorted by date\" } else { \"Nothing chosen yet.\" }\n  fluentTextBlock(\"ctx.status\", status, FluentTypeRamp.Body, width = width, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "menus-context",
+    "A context menu",
+    "Right-click the area, or focus it and press the Menu key or Shift+F10.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val lastSlot = navSlot(this, "mn.ctx.last")
+    var last = navRememberString(this, lastSlot, "Nothing chosen yet.")
+    val areaId = galleryContextArea(
+      this,
+      "mn.ctx.area",
+      "Right-click here",
+      innerWidth,
+      120.0f32,
+      "menus-context-area"
+    )
+    val items = sortMenuItems()
+    var clicked = -1i32
+    fluentContextMenuFor("mn.ctx.menu", areaId, items, clicked, testId = "menus-context-menu")
+    val choice = fluentMenuClickedId(items, clicked)
+    if (choice.len > 0u64) { last = contextMenuActionText(choice) }
+    fluentTextBlock(
+      "mn.ctx.last",
+      last.share(),
+      FluentTypeRamp.Body,
+      width = innerWidth,
+      testId = "menus-context-action",
+      wrap = true
+    )
+    navSaveString(this, lastSlot, last)
+  }
+}
+
+private fun contextFileName(index: U32): String =
+  if (index == 0u32) {
+    "Report.docx"
+  } else if (index == 1u32) {
+    "Budget.xlsx"
+  } else {
+    "Photo.png"
+  }
+
+private const CONTEXT_FILE_COUNT: U32 = 3u32
+
+private fun fileMenuItems(pinned: Bool): Buf<FluentMenuItem> {
+  var items = Buf<FluentMenuItem>()
+  items.push(fluentMenuItem("open", "Open", "", fluentIconFolderOpen20Regular()))
+  items.push(fluentMenuCheckItem("pin", "Pinned", pinned))
+  items.push(fluentMenuSeparator("sep"))
+  items.push(fluentMenuItem("delete", "Delete", "", fluentIconDelete16Regular()))
+  items
+}
+
+// One menu per row, each with its own target.
+internal fun contextMenuFilesCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"ctx.files\", gap = 4.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  var files = Buf<String>()\n  files.push(\"Report.docx\")\n  files.push(\"Budget.xlsx\")\n  files.push(\"Photo.png\")\n  var pins = rememberI32(\"ctx.pins\", 0i32)\n  var last = String.fromUtf8(rememberBytes(\"ctx.files.last.v\", \"Nothing chosen yet.\".utf8)) ?: \"Nothing chosen yet.\"\n  for (i in 0u32 until files.len.truncU32()) {\n    val name = files[i.toU64()].share()\n    val bit = 1i32 << i\n    val pinned = (pins & bit) != 0i32\n    val label = if (pinned) { \"\${name} (pinned)\" } else { name.share() }\n    val rowRectangle = allocRect(width, 36.0f32)\n    val target = headlessClickable(\"ctx.file.\${i}\", rowRectangle, false, A11yRole.Group, label.share())\n    val _ = paintQuad(rowRectangle, colors.subtleFillSecondary, colors.cardStrokeDefault, 1.0f32, FLUENT_RADIUS_CONTROL)\n    paintText(rowRectangle.x + 12.0f32, rowRectangle.y + 10.0f32, label, 14.0f32, colors.textSecondary, false)\n    var items = Buf<FluentMenuItem>()\n    items.push(fluentMenuItem(\"open\", \"Open\", \"\", fluentIconFolderOpen20Regular()))\n    items.push(fluentMenuCheckItem(\"pin\", \"Pinned\", pinned))\n    items.push(fluentMenuSeparator(\"sep\"))\n    items.push(fluentMenuItem(\"delete\", \"Delete\", \"\", fluentIconDelete16Regular()))\n    var clicked = -1i32\n    fluentContextMenuFor(\"ctx.file.menu.\${i}\", target.nodeId, items, clicked)\n    if (fluentMenuClickedId(items, clicked) == \"pin\") { pins = pins ^ bit }\n    val chosen = items.get(clicked.truncU32().toU64())\n    if (clicked >= 0i32 && chosen != null) { last = \"\${chosen.label}: \${name}\" }\n  }\n  fluentTextBlock(\"ctx.files.last\", last.share(), FluentTypeRamp.Body, width = width, wrap = true)\n  saveI32(\"ctx.pins\", pins)\n  saveBytes(\"ctx.files.last.v\", last.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "menus-context-files",
+    "A context menu for each item",
+    "Right-click a file, or Tab to it and press the Menu key or Shift+F10: the menu opens at the focused file.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val lastSlot = navSlot(this, "mn.files.last")
+    val pinSlot = navSlot(this, "mn.files.pins")
+    var last = navRememberString(this, lastSlot, "Nothing chosen yet.")
+    var pins = rememberI32ById(pinSlot, 0i32)
+    column(Style(id = "mn.files", gap = 4.0f32, width = innerWidth)) {
+      for (i in 0u32 until CONTEXT_FILE_COUNT) {
+        val name = contextFileName(i)
+        val bit = 1i32 << i
+        val pinned = (pins & bit) != 0i32
+        val label = if (pinned) { "${name} (pinned)" } else { name.share() }
+        val fileId = galleryContextArea(
+          this,
+          "mn.file.${i}",
+          label,
+          innerWidth,
+          36.0f32,
+          "menus-file-${i}"
+        )
+        val items = fileMenuItems(pinned)
+        var clicked = -1i32
+        fluentContextMenuFor("mn.file.menu.${i}", fileId, items, clicked)
+        val choice = fluentMenuClickedId(items, clicked)
+        if (choice == "pin") { pins = pins ^ bit }
+        val chosen = items.get(clicked.truncU32().toU64())
+        if (clicked >= 0i32 && chosen != null) { last = "${chosen.label}: ${name}" }
+      }
+    }
+    fluentTextBlock(
+      "mn.files.last",
+      last.share(),
+      FluentTypeRamp.Body,
+      width = innerWidth,
+      testId = "menus-files-action",
+      wrap = true
+    )
+    navSaveString(this, lastSlot, last)
+    saveI32ById(pinSlot, pins)
+  }
+}

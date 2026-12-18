@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: 500-message virtual-list conversation generator (`SELECTION_CONVERSATION_COUNT`,
+// `selConvAuthor`, `selConvSentence`, `selConvParagraphCount`, `selConvParagraph`,
+// `selConvTranscript`), sample author/sentence datasets, and card copy are adapted from
+// `SelectionAreaPage` (`Conversation`) in `samples/Gallery/Gallery/Pages/Text/SelectionAreaPage.cs`
+// of Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// SelectionArea page: five hundred messages in a virtual list inside one selection area.
+
+private const SELECTION_CONVERSATION_COUNT: U32 = 500u32
+private const SELECTION_CONVERSATION_ITEM_HEIGHT: F32 = 116.0f32
+
+private fun selConvAuthor(index: U32): String = when (index % 4u32) {
+  0u32 -> "Ada"
+  1u32 -> "Grace"
+  2u32 -> "Linus"
+  else -> "Margaret"
+}
+
+private fun selConvSentence(index: U32): String = when (index % 6u32) {
+  0u32 -> "The build is green again."
+  1u32 -> "I moved the list's estimate into the data, so the scroll bar stops jumping."
+  2u32 -> "Could you look at the copy of a whole conversation?"
+  3u32 -> "It has every message, even the ones the list has not built."
+  4u32 -> "Let's keep the template as it is and add the text for whole messages."
+  else -> "Done, and the test covers a selection that starts halfway through a message."
+}
+
+private fun selConvParagraphCount(index: U32): U32 = 1u32 +% (index % 3u32)
+
+private fun selConvParagraph(messageIndex: U32, paragraphIndex: U32): String =
+  "${selConvSentence(messageIndex +% paragraphIndex)} (${messageIndex +% 1u32}.${paragraphIndex +% 1u32})"
+
+// The text of every message, built or not: author, then its paragraphs, one per line.
+internal fun selConvTranscript(): String {
+  var output = Bytes()
+  for (i in 0u32 until SELECTION_CONVERSATION_COUNT) {
+    if (i > 0u32) { output.push(10u8) }
+    val author = selConvAuthor(i)
+    output.append(author.utf8)
+    for (j in 0u32 until selConvParagraphCount(i)) {
+      output.push(10u8)
+      val paragraph = selConvParagraph(i, j)
+      output.append(paragraph.utf8)
+    }
+  }
+  String.fromUtf8(output) ?: ""
+}
+
+private fun selRangeChanged(first: &SelectionAreaState, second: &SelectionAreaState): Bool =
+  first.hasSelection != second.hasSelection ||
+  first.anchorParticipant != second.anchorParticipant ||
+  first.anchorOffset != second.anchorOffset || first.focusParticipant != second.focusParticipant ||
+  first.focusOffset != second.focusOffset
+
+// Called before the messages are built, while `selection` still tells what the input did to the selection.
+private fun selTracksAll(
+  ui: &Ui,
+  before: &SelectionAreaState,
+  selection: &SelectionAreaState,
+  allSelected: Bool
+): Bool {
+  val controlPressed = (ui.input.keyDownModifiers & (MOD_CONTROL | MOD_META)) != 0u32
+  if (
+    ui.input.keyDown &&
+      controlPressed &&
+      ui.input.keyDownCode == KEY_A &&
+      ui.isFocused(selection.areaNodeId)
+  ) {
+    return true
+  }
+  allSelected && !selRangeChanged(before, selection)
+}
+
+private fun selConvMessage(
+  ui: &mut Ui,
+  selection: &mut SelectionAreaState,
+  index: U32,
+  bubbleWidth: F32,
+  colors: &FluentColors
+) {
+  val textWidth = f32Max(140.0f32, bubbleWidth - 26.0f32)
+  ui.box(
+    "sel.list.bubble",
+    Style(
+      width = bubbleWidth,
+      pad = 12.0f32,
+      radius = 8.0f32,
+      bg = colors.cardBackgroundDefault,
+      border = colors.cardStrokeDefault,
+      borderWidth = 1.0f32
+    )
+  ) {
+    column(Style(id = "sel.list.col", gap = 4.0f32, width = textWidth)) {
+      val _ = selectableParagraph(
+        selection,
+        "sel.list.a.${index}",
+        selConvAuthor(index),
+        textWidth,
+        14.0f32,
+        colors.textPrimary,
+        true
+      )
+      for (j in 0u32 until selConvParagraphCount(index)) {
+        val _ = selectableParagraph(
+          selection,
+          "sel.list.p.${index}.${j}",
+          selConvParagraph(index, j),
+          textWidth,
+          14.0f32,
+          colors.textPrimary
+        )
+      }
+    }
+  }
+}
+
+// Example 6: The messages in view are built; select all takes the others too
+internal fun selectionListCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  val codeList =
+    "column(Style(id = \"sel.list.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val itemHeight = if (innerWidth >= 520.0f32) { 116.0f32 } else if (innerWidth >= 420.0f32) { 140.0f32 } else if (innerWidth >= 300.0f32) { 180.0f32 } else { 228.0f32 }\n  val textWidth = f32Max(140.0f32, innerWidth - 50.0f32)\n  val colors = readFluentColors()\n  // Keep selection in your app model across frames; initialized here so the example compiles standalone\n  var selection = selectionAreaStateNew()\n  var allSelected = rememberBool(\"sel.list.all\", false)\n  val beforeAnchor = selection.anchorOffset\n  val beforeFocus = selection.focusOffset\n  val copyKey = selectionArea(\"sel.list\", selection, Style(id = \"sel.list\", width = innerWidth)) { scope ->\n    val controlPressed = (this.input.keyDownModifiers & (MOD_CONTROL | MOD_META)) != 0u32\n    if (this.input.keyDown && controlPressed && this.input.keyDownCode == KEY_A && isFocused(scope.areaNodeId)) {\n      allSelected = true\n    } else if (scope.anchorOffset != beforeAnchor || scope.focusOffset != beforeFocus) {\n      allSelected = false\n    }\n    // Only the messages in view are built; each is a bubble of selectable paragraphs\n    val _ = virtualList(\"sel.list.v\", 500u32, itemHeight, innerWidth, 320.0f32) { i ->\n      column(Style(id = \"m.item\", width = innerWidth, height = itemHeight, pad = 4.0f32, clip = true)) {\n        box(\"m.\${i}\", Style(width = f32Max(160.0f32, innerWidth - 24.0f32), pad = 12.0f32, radius = 8.0f32, bg = colors.cardBackgroundDefault)) {\n          { val _ = selectableParagraph(scope, \"a.\${i}\", \"Message #\${i +% 1u32}\", textWidth, bold = true) }\n          { val _ = selectableParagraph(scope, \"p.\${i}\", \"Selectable text inside a virtualised list.\", textWidth) }\n        }\n      }\n    }\n  }\n  if (allSelected) { selectionAreaSelectAll(selection) }\n  var copyClicked = false\n  wrap(Style(id = \"sel.list.btns\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    { val _ = fluentButton(\"sel.list.all.btn\", \"Select all\") {\n      selectionAreaSelectAll(selection)\n      allSelected = true\n    } }\n    { val _ = fluentButton(\"sel.list.copy\", \"Copy\") { copyClicked = true } }\n  }\n  saveBool(\"sel.list.all\", allSelected)\n  if (copyKey || copyClicked) {\n    // When allSelected is true, assemble the full 500-message transcript (including unbuilt rows)\n    val copied = if (allSelected) {\n      var output = Bytes()\n      for (i in 0u32 until 500u32) {\n        if (i > 0u32) { output.push(10u8) }\n        output.append(\"Message #\${i +% 1u32}\\nSelectable text inside a virtualised list.\".utf8)\n      }\n      String.fromUtf8(output) ?: \"\"\n    } else {\n      selectionAreaSelectedText(selection)\n    }\n    emitPlatformCmd(PlatformCmd.SetClipboard(copied.utf8))\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "selection-list",
+    "Through a long list",
+    "Five hundred messages in a lazy list, which builds only those in view. Drag across those to select part of them. Select all takes every message, and the copy then has all five hundred.",
+    codeList,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val itemHeight = if (innerWidth >= 520.0f32) {
+      SELECTION_CONVERSATION_ITEM_HEIGHT
+    } else if (innerWidth >= 420.0f32) {
+      140.0f32
+    } else if (innerWidth >= 300.0f32) {
+      180.0f32
+    } else {
+      228.0f32
+    }
+    val colors = readFluentColors()
+    var selection = selpLoad(this, "sel.list.live", selectionAreaStateNew())
+    val before = selection.share()
+    val allSlot = childId("sel.list.all")
+    var allSelected = rememberBoolById(allSlot, false)
+
+    var doCopy = selectionArea(
+      "sel.list.scope",
+      selection,
+      Style(id = "sel.list.scope", width = innerWidth)
+    ) { scope ->
+        allSelected = selTracksAll(this, before, scope, allSelected)
+      val _ =
+        virtualList(
+          "sel.list.v",
+          SELECTION_CONVERSATION_COUNT,
+          itemHeight,
+          innerWidth,
+          320.0f32
+        ) { i ->
+            column(Style(
+              id = "sel.list.item",
+              width = innerWidth,
+              height = itemHeight,
+              pad = 4.0f32,
+              clip = true
+            )) {
+              selConvMessage(this, scope, i, f32Max(160.0f32, innerWidth - 24.0f32), colors)
+            }
+        }
+    }
+    if (allSelected) {
+      val shown = selection.share()
+      selectionAreaSelectAll(selection)
+      if (selRangeChanged(shown, selection)) { markChanged() }
+    }
+
+    wrap(
+      Style(
+        id = "sel.list.btns",
+        gap = 8.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      {
+        val _ = fluentButton("sel.list.all.btn", "Select all") {
+          selectionAreaSelectAll(selection)
+          allSelected = true
+        }
+      }
+      {
+        val _ = fluentButton("sel.list.copy", "Copy") {
+          doCopy = true
+        }
+      }
+      if (doCopy) {
+        val copied =
+          if (allSelected) { selConvTranscript() } else { selectionAreaSelectedText(selection) }
+        if (copied.len > 0u64) {
+          taCopyToClipboard(this, copied)
+          selection = selection.copy(lastCopied = copied)
+        }
+      }
+    }
+    saveBoolById(allSlot, allSelected)
+    selpSave(this, "sel.list.live", selection)
+  }
+}

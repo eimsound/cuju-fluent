@@ -1,0 +1,180 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+
+// WinUI 3 `ToggleSplitButton` core: checkable primary part plus a chevron trigger that
+// delegates popup/menu rendering to a caller-provided callback (zero `overlays` dependency).
+
+data FluentToggleSplitButtonResult(
+  val checked: Bool,
+  val toggled: Bool,
+  val isOpen: Bool,
+  val selectedIndex: I32,
+  val selectedItemId: String
+)
+
+@noabort
+private fun flToggleSplitKind(checked: Bool): FluentButtonKind =
+  if (checked) { FluentButtonKind.Accent } else { FluentButtonKind.Standard }
+
+/// Alt+Down or F4 while either half has keyboard focus.
+private fun flToggleSplitOpenKeyPressed(ui: &Ui, outerId: U64): Bool {
+  val focused =
+    ui.isFocused(widgetIdMixTag(outerId, "primary")) ||
+    ui.isFocused(widgetIdMixTag(outerId, "dropdown"))
+  if (!focused || !ui.input.keyDown || ui.keyConsumed()) { return false }
+  val keyCode = ui.input.keyDownCode
+  val modifiers = ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META | MOD_SHIFT)
+  (keyCode == KEY_ARROW_DOWN && modifiers == MOD_ALT) ||
+    (keyCode == KEY_F4 && modifiers == 0u32)
+}
+
+private data FlToggleSplitPrimaryOut(val toggled: Bool, val background: U32)
+
+/// Primary half: a click flips `checked` and closes the menu. Returns toggle state and animated fill.
+private fun flToggleSplitPrimaryPart(
+  ui: &mut Ui,
+  bounds: Rect,
+  label: &String,
+  checked: &mut Bool,
+  isOpen: &mut Bool,
+  properties: &FlBtnProps,
+  theme: &FluentTheme
+): FlToggleSplitPrimaryOut {
+  val interactive = flBtnInteractive(properties)
+  val clickable =
+    ui.headlessClickable("primary", bounds, !interactive, A11yRole.Button, label.share())
+  val target = flBtnClickTarget(ui, clickable, bounds)
+  val toggled = clickable.clicked && interactive
+  if (toggled) {
+    checked = !checked
+    isOpen = false
+    ui.markChanged()
+  }
+  val extraFlags = 10u64 | (if (checked) { 1u64 } else { 0u64 })
+  val primaryBackground = flBtnPaintSplitPrimary(
+    ui,
+    target,
+    label,
+    flToggleSplitKind(checked),
+    properties,
+    theme,
+    extraFlags
+  )
+
+  var a11yFlags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (!interactive) { a11yFlags = a11yFlags | A11Y_FLAG_DISABLED }
+  if (checked) { a11yFlags = a11yFlags | A11Y_FLAG_CHECKED }
+  ui.pushA11yNode(
+    clickable.nodeId,
+    A11yRole.Button,
+    a11yFlags,
+    bounds,
+    label.share(),
+    if (checked) { "on" } else { "off" }
+  )
+  FlToggleSplitPrimaryOut(toggled, primaryBackground)
+}
+
+impl Ui {
+  /// Fluent 2 ToggleSplitButton core: renders the checkable primary half, full-height divider,
+  /// and drop-down chevron, then invokes `openMenu(anchorBounds, isOpen)` so callers can attach
+  /// any flyout/menu without coupling `inputs` to `overlays`.
+  fun fluentToggleSplitButtonWithMenu(
+    &mut this,
+    id: String,
+    label: String,
+    checked: Bool,
+    hasMenu: Bool = true,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    loading: Bool = false,
+    openMenu: once(&mut Ui).(Rect, &mut Bool) -> Unit
+  ): FluentToggleSplitButtonResult {
+    val theme = readFluentTheme()
+    val buttonProperties = FlBtnProps(
+      enabled = enabled,
+      width = width,
+      minWidth = minWidth,
+      height = height,
+      compact = compact,
+      testId = testId,
+      loading = loading
+    )
+    val metrics = flBtnMeasureSplit(this, label, buttonProperties, theme)
+    val canOpen = flBtnInteractive(buttonProperties) && hasMenu
+    val outerId = childId(id)
+    val openSlot = widgetIdMixU64(outerId, FL_SALT_TOGGLE_SPLIT_OPEN)
+    var isOpen = rememberBoolById(openSlot, false)
+    if (!canOpen) {
+      isOpen = false
+    }
+    if (canOpen && !isOpen && flToggleSplitOpenKeyPressed(this, outerId)) {
+      isOpen = true
+      markKeyConsumed()
+      markChanged()
+    }
+
+    var nextChecked = checked
+    var toggled = false
+    var anchorBounds = rectZero()
+    row(Style(id = id.share(), gap = 0.0f32, align = Align.Center)) {
+      val primaryBounds = allocRect(metrics.primaryWidth, metrics.height)
+      val dividerBounds = allocRect(metrics.dividerWidth, metrics.height)
+      val dropdownBounds = allocRect(metrics.dropdownWidth, metrics.height)
+      val primary = flToggleSplitPrimaryPart(
+        this,
+        primaryBounds,
+        label,
+        nextChecked,
+        isOpen,
+        buttonProperties,
+        theme
+      )
+      toggled = primary.toggled
+      val kind = flToggleSplitKind(nextChecked)
+      val divider = flBtnReserveSplitDivider(this, dividerBounds, kind, buttonProperties.enabled)
+      val dropdown = flBtnPrepareSplitDropDown(
+        this,
+        dropdownBounds,
+        isOpen,
+        canOpen,
+        kind,
+        buttonProperties,
+        theme
+      )
+      val dividerUnderBackground = flBtnSplitDividerUnderBg(
+        theme.colors,
+        kind,
+        buttonProperties.enabled,
+        primary.background,
+        dropdown.visual.background
+      )
+      flBtnPaintSplitDivider(
+        this,
+        divider,
+        kind,
+        buttonProperties.enabled,
+        dividerUnderBackground,
+        theme.colors
+      )
+      flBtnFinishSplitDropDown(this, dropdown, isOpen, kind, theme.colors)
+      anchorBounds = Rect(
+        f32Min(primaryBounds.x, dropdownBounds.x),
+        primaryBounds.y,
+        metrics.totalWidth,
+        metrics.height
+      )
+    }
+
+    openMenu(this, anchorBounds, isOpen)
+    saveBoolById(openSlot, isOpen)
+    FluentToggleSplitButtonResult(nextChecked, toggled, isOpen, -1i32, "")
+  }
+}

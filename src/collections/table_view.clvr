@@ -1,0 +1,348 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// WinUI 3 style table: column / model types and virtualized rows.
+
+/// `numeric` columns end at the end edge and sort by the number in each cell, such as "$1,234.50",
+/// "-3", "(12.00)" or "1e6": the first one, with a decimal point and commas between thousands.
+data TableColumn(
+  val id: String,
+  val title: String,
+  val widthPixels: F32,
+  val sortable: Bool,
+  val numeric: Bool = false
+)
+
+fun tableColumn(
+  id: String,
+  title: String,
+  widthPixels: F32 = 120.0f32,
+  sortable: Bool = true,
+  numeric: Bool = false
+): TableColumn = TableColumn(id, title, widthPixels, sortable, numeric)
+
+/// `selectedRow` is the row selected last, or `null`. `selectedRows` holds every selected row of a
+/// table with `multiSelect`, in ascending order. Shift selects from `anchorRow`. Tab reaches the
+/// `activeRow`, from which the keys move; while it is `null`, Tab reaches the first row.
+/// `invokedRow` is the row that a double click or Enter invoked in this frame, or `null`: read it
+/// after the table. All are positions in `rows`, so sorting keeps them.
+///
+/// The model moves when it is assigned. Keep it in the app's state, and call `model.share()` for a
+/// second one; that does not copy `selectedRows` until one of the two changes it.
+@derive(Eq)
+data TableModel(
+  val sort: TableSortState,
+  val selectedRow: U32? = null,
+  val activeRow: U32? = null,
+  val selectedRows: Buf<U32> = Buf<U32>(),
+  val anchorRow: U32? = null,
+  val invokedRow: U32? = null
+)
+
+fun tableModelNew(): TableModel = TableModel(tableSortNone())
+
+fun tableClearSelection(model: &mut TableModel) {
+  model = model.copy(selectedRow = null, selectedRows = Buf<U32>(), anchorRow = null)
+}
+
+private fun colTablePaintCells(
+  ui: &mut Ui,
+  columns: &Buf<TableColumn>,
+  cells: &Buf<Buf<String>>,
+  rowIndex: U32,
+  layout: &ColTableColumns,
+  bounds: Rect,
+  view: Rect,
+  fontSize: F32,
+  color: U32
+) {
+  for (columnIndex in 0u64 until layout.xPositions.len) {
+    val cellBounds = Rect(
+      layout.xPositions[columnIndex],
+      bounds.y,
+      layout.widths[columnIndex],
+      bounds.height
+    )
+    if (colVisiblePart(cellBounds, view).width > 0.0f32) {
+      val text = colCellText(cells, rowIndex, columnIndex.truncU32())
+      colTablePaintText(
+        ui,
+        cellBounds,
+        text,
+        fontSize,
+        color,
+        false,
+        columns[columnIndex].numeric
+      )
+    }
+  }
+}
+
+/// Every cell of the row, for assistive technology.
+private fun colTableRowLabel(
+  cells: &Buf<Buf<String>>,
+  rowIndex: U32,
+  columnCount: U32
+): String {
+  var label = colCellText(cells, rowIndex, 0u32)
+  for (columnIndex in 1u32 until columnCount) {
+    label = "${label}, ${colCellText(cells, rowIndex, columnIndex)}"
+  }
+  label
+}
+
+/// A primary double click on the row, without modifiers.
+private fun colTableDoubleClicked(ui: &Ui, click: &HeadlessClickableOut): Bool =
+  ui.input.pointerDown && ui.input.pointerButton == PointerButton.Primary &&
+  ui.input.pointerClickCount == 2u32 && colTableHeldMods(ui.input.pointerModifiers) == 0u32 &&
+  click.hovered && (click.pressed || click.clicked)
+
+/// The row at `visibleIndex` in display order. Returns `true` when clicked or invoked.
+private fun colTableRow(
+  ui: &mut Ui,
+  id: &String,
+  columns: &Buf<TableColumn>,
+  cells: &Buf<Buf<String>>,
+  layout: &ColTableColumns,
+  rows: ColRows,
+  order: &ColTableOrder,
+  visibleIndex: U32,
+  model: &mut TableModel,
+  multiSelect: Bool,
+  theme: &FluentTheme
+): Bool {
+  val colors = theme.colors
+  val view = rows.viewBounds
+  val rowIndex = colTableRowAt(order, visibleIndex)
+  val rowY = view.y + visibleIndex.toF32() * rows.rowHeight - rows.scrollY
+  // Rows end before the scroll bar unless they scroll under it.
+  val endGap = if (rows.maxScrollX > 0.0f32) { 2.0f32 } else { 8.0f32 }
+  val x = view.x + (if (ui.isRtl()) { endGap } else { 2.0f32 })
+  val bounds =
+    fluentSnapRect(ui, Rect(x, rowY, f32Max(16.0f32, view.width - 2.0f32 - endGap), rows.rowHeight))
+  val hitBounds = colVisiblePart(bounds, view)
+  val label = colTableRowLabel(cells, rowIndex, columns.len.truncU32())
+  val click = ui.headlessClickable(
+    colTableRowId(id, rowIndex),
+    hitBounds,
+    false,
+    A11yRole.ListItem,
+    label.share(),
+    tabStop = false
+  )
+  if (click.clicked) {
+    val modifiers = if (ui.input.pointerUp) { ui.input.pointerModifiers } else { 0u32 }
+    colTableSelect(model, order, visibleIndex, colTableGesture(modifiers, multiSelect), multiSelect)
+    ui.requestFocus(click.nodeId)
+  }
+  val invoked = colTableDoubleClicked(ui, click)
+  if (invoked) { model = model.copy(invokedRow = Some(rowIndex)) }
+  val isSelected = colTableIsSelected(model, rowIndex, multiSelect)
+  val isAlternate = (visibleIndex & 1u32) == 1u32
+  colPaintRowBackground(ui, bounds, click.state, isSelected, isAlternate, 2.0f32, theme)
+  val separator =
+    fluentSnapRect(ui, Rect(bounds.x, bounds.y + bounds.height - 1.0f32, bounds.width, 1.0f32))
+  val _ = ui.paintQuad(separator, colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32)
+  val foreground = colRowFg(colors, click.state, isSelected, theme.highContrast)
+  colTablePaintCells(
+    ui,
+    columns,
+    cells,
+    rowIndex,
+    layout,
+    bounds,
+    view,
+    rows.fontSize,
+    foreground
+  )
+  if (ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, 2.0f32)
+  }
+  var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (isSelected) { flags = flags | A11Y_FLAG_SELECTED }
+  val position = "row ${visibleIndex +% 1u32} of ${rows.count}"
+  ui.pushA11yNode(click.nodeId, A11yRole.ListItem, flags, hitBounds, label, position)
+  click.clicked || invoked
+}
+
+private fun colTableSummary(rowCount: U32, columnCount: U32): String =
+  "table, ${rowCount} rows, ${columnCount} columns"
+
+/// Fits the model to the rows there are, and moves the focus on from a row that is gone.
+private fun colTableFit(ui: &mut Ui, id: &String, model: &mut TableModel, rowCount: U32): Bool {
+  val active = model.activeRow
+  val stranded = active != null && active >= rowCount &&
+    ui.isFocused(ui.childId(colTableRowId(id, active)))
+  val changed = colTableFitModel(model, rowCount)
+  if (stranded) {
+    val next = model.activeRow
+    ui.setFocus(
+      if (next == null) { 0u64 } else { ui.childId(colTableRowId(id, next)) }
+    )
+  }
+  changed
+}
+
+impl Ui {
+  /// WinUI 3 `TableView`: virtualized rows under a sticky header.
+  ///
+  /// A click on a sortable header cycles its sort, dragging a header's end edge resizes the column,
+  /// and columns wider than the table scroll sideways. With `multiSelect`, Ctrl and Shift with
+  /// clicks and arrow keys select several rows and Ctrl+A selects all. With `sortRows = false` the
+  /// rows keep the given order and the table only reports the requested sort in `model.sort`.
+  /// `model.invokedRow` reports a double click or Enter on a row.
+  ///
+  /// The table sorts again only when the sort or the rows change. To notice changed rows it reads
+  /// the sorted column in every frame. Apps with very many rows avoid that with `rowsVersion`: a
+  /// number that they change whenever they change `rows`.
+  ///
+  /// Returns `true` when a row was invoked or the model changed, which it also does when rows that
+  /// it names are gone. An `activeRow` that only follows the focus does not count.
+  fun fluentTableView(
+    &mut this,
+    id: String,
+    columns: &Buf<TableColumn>,
+    rows: &Buf<Buf<String>>,
+    model: &mut TableModel,
+    rowHeight: F32 = 34.0f32,
+    viewportHeight: F32 = 220.0f32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    multiSelect: Bool = false,
+    sortRows: Bool = true,
+    rowsVersion: U64? = null
+  ): Bool {
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || compact
+    val rowCount = rows.len.truncU32()
+    val columnCount = columns.len.truncU32()
+    val autoWidth = colFiniteClamp(availableWidth(), 200.0f32, 120.0f32, COL_MAX_DIM)
+    val tableWidth =
+      colFiniteClamp(
+        fluentResolveWidth(width, minWidth, autoWidth),
+        200.0f32,
+        120.0f32,
+        COL_MAX_DIM
+      )
+    val headerHeight = if (effectiveCompact) { 30.0f32 } else { 36.0f32 }
+    val rawRowHeight = if (effectiveCompact && rowHeight == 34.0f32) { 28.0f32 } else { rowHeight }
+    val clampedRowHeight = colFiniteClamp(rawRowHeight, 34.0f32, 22.0f32, COL_MAX_DIM)
+    val rawViewHeight = if (fluentSanitizeDim(height) > 0.0f32) { height } else { viewportHeight }
+    val viewHeight = colFiniteClamp(rawViewHeight, 220.0f32, headerHeight + 32.0f32, COL_MAX_DIM)
+    val bodyHeight = colFiniteClamp(viewHeight - headerHeight, 32.0f32, 32.0f32, COL_MAX_DIM)
+    val bounds = allocRect(tableWidth, viewHeight)
+    val bodyBounds =
+      fluentSnapRect(this, Rect(bounds.x, bounds.y + headerHeight, bounds.width, bodyHeight))
+    val nodeId = childId(id)
+    val scrollSlot = widgetIdMixU64(nodeId, FL_SALT_TABLE_SCROLL_Y)
+    val scrollXSlot = widgetIdMixU64(nodeId, FL_SALT_TABLE_SCROLL_X)
+    val focusSlot = widgetIdMixU64(nodeId, FL_SALT_TABLE_FOCUS)
+    val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact).fontSize
+    var changed = colTableFit(this, id, model, rowCount)
+    if (model.invokedRow != null) { model = model.copy(invokedRow = null) }
+
+    val grip = colTableStepResize(this, id, nodeId, columns)
+    val body =
+      colTableBody(
+        this,
+        nodeId,
+        columns,
+        bodyBounds,
+        clampedRowHeight,
+        fontSize,
+        rowCount,
+        scrollSlot,
+        scrollXSlot
+      )
+    var view = body.rows
+    colStepWheel(this, nodeId, bounds, view)
+    val sortedBy = if (sortRows) { model.sort } else { tableSortNone() }
+    var order = colTableOrder(this, nodeId, columns, rows, sortedBy, rowsVersion)
+    val focused =
+      colTableFocusedRow(this, id, order, view, colTableTabStop(order, model.activeRow))
+    colTableShowFocus(this, focusSlot, order, view, focused)
+    colTableSidewaysKeys(this, id, body, view, focused < rowCount)
+    if (focused < rowCount && model.activeRow != Some(focused)) {
+      model = model.copy(activeRow = Some(focused))
+    }
+
+    val spanStart = beginSpan()
+    val testIdBytes = fluentTestIdBytes(id, testId)
+    val scope = colOpenView(this, id, nodeId, bounds, rowCount, "table", testIdBytes, theme)
+    val sideBar = colTableStepSideBar(this, id, bodyBounds, body.contentWidth, view, theme)
+    val layout = colTableLayoutColumns(body.widths, view, this.isRtl())
+    var sort = model.sort
+    if (colTableHeader(
+      this,
+      id,
+      columns,
+      layout,
+      bounds,
+      headerHeight,
+      grip,
+      sort,
+      fontSize,
+      theme
+    )) {
+      changed = true
+      model = model.copy(sort = sort)
+      if (sortRows) {
+        order = colTableOrder(this, nodeId, columns, rows, sort, rowsVersion)
+      } else {
+        // The app's new order shows in the next frame.
+        requestAnimationFrame()
+      }
+    }
+    val scrollBar = colStepScrollBar(this, id, view, theme)
+    if (colTableKeys(this, id, order, view, model, focused, multiSelect)) {
+      changed = true
+    }
+
+    val borderWidth = fluentStrokeWidth(theme.highContrast)
+    val inner = Rect(
+      bodyBounds.x + borderWidth,
+      bodyBounds.y,
+      f32Max(1.0f32, bodyBounds.width - borderWidth * 2.0f32),
+      view.viewBounds.height
+    )
+    val clip = fluentPushClip(this, inner, 0.0f32)
+    val built = colTableBuiltRows(order, view, colTableTabStop(order, model.activeRow))
+    for (visibleIndex in built) {
+      if (
+        colTableRow(
+          this,
+          id,
+          columns,
+          rows,
+          layout,
+          view,
+          order,
+          visibleIndex,
+          model,
+          multiSelect,
+          theme
+        )
+      ) {
+        changed = true
+      }
+    }
+    fluentPopClip(this, clip)
+    // After the rows: a click on one of them may have made it the active one.
+    if (rowCount > 0u32) {
+      registerFocusable(childId(colTableRowId(id, colTableTabStop(order, model.activeRow))), false)
+    }
+    interactiveScrollBarPaint(sideBar, bodyBounds, view.scrollX)
+    colWriteScroll(this, scrollXSlot, view.scrollX, body.contentWidth)
+    colCloseView(this, scrollBar, view, scrollSlot, scope, spanStart)
+    var summary = colTableSummary(rowCount, columnCount)
+    if (multiSelect) { summary = "${summary}, ${model.selectedRows.len} selected" }
+    pushA11yNode(nodeId, A11yRole.List, 0u32, bounds, id.share(), summary)
+    if (changed) { markChanged() }
+    changed
+  }
+}

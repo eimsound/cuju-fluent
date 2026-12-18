@@ -1,0 +1,149 @@
+import cuju.*
+import cuju.fluent.*
+
+// ContentDialog size: the card is as tall as its body, within its least height and the window.
+
+private data OvDialogSizes(val body: Rect, val close: Rect, val maxScroll: F32, val settled: Bool)
+
+private fun ovDialogNodeRect(runtime: &UiRuntime, nodeId: U64): Rect? {
+  val index = arenaFindByNodeId(runtime.prevArena, nodeId)
+  if (index == NODE_NONE) { return null }
+  Some(rectFromBits(runtime.prevArena.nodes[index.toU64()].boundsBits))
+}
+
+/// Body of a dialog: as tall as it says, or as tall as there is room, alone, below text or by way of
+/// a control that does so.
+private enum OvDialogBody {
+  Block(val height: F32),
+  Fill,
+  TextAndFill,
+  SplitView
+}
+
+private fun ovDialogBodyOf(ui: &mut Ui, kind: OvDialogBody) {
+  when (kind) {
+    is OvDialogBody.Block -> {
+      val _ = ui.allocRect(100.0f32, kind.height)
+    }
+    OvDialogBody.Fill -> ui.box("fill", Style(height = ui.availableHeight())) {}
+    OvDialogBody.TextAndFill -> {
+      val _ = ui.allocRect(100.0f32, 21.0f32)
+      ui.box("fill", Style(height = ui.availableHeight())) {}
+    }
+    OvDialogBody.SplitView -> {
+      var pane = 120.0f32
+      ui.fluentSplitView("split", pane, pane = {}, content = {})
+    }
+  }
+}
+
+/// Three frames of a dialog around `kind` in a window 600 px tall.
+private fun ovDialogSizes(
+  runtime: &mut UiRuntime,
+  nowMilliseconds: &mut U64,
+  kind: OvDialogBody,
+  mode: RenderMode,
+  height: F32 = 0.0f32
+): OvDialogSizes? {
+  var open = true
+  var result = FluentDialogResult.None
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var bodyId = 0u64
+  var closeId = 0u64
+  var maxScroll = 0.0f32
+  var delay = 0u64
+  for (i in 0u32 until 3u32) {
+    nowMilliseconds = nowMilliseconds +% 400u64
+    var tick = Bytes()
+    encodeInputEvent(tick, InputEvent.Tick(nowMilliseconds))
+    val step = uiStepFast(runtime, tick, mode.discriminant, scene, paint, commands, a11y) {
+      closeId = childId("dlg.close")
+      fluentContentDialog("dlg", "Title", open, result, height = height) {
+        bodyId = currentId()
+        ovDialogBodyOf(this, kind)
+      }
+      maxScroll = scrollPosition(bodyId).maxY
+    }
+    delay = step.header.nextFrameDelayMs
+    if (mode == RenderMode.PaintSink && !psIsBalanced(runtime.prevPaintSink)) { return null }
+  }
+  Some(
+    OvDialogSizes(
+      ovDialogNodeRect(runtime, bodyId) ?: return null,
+      ovDialogNodeRect(runtime, closeId) ?: return null,
+      maxScroll,
+      delay == CUJU_NO_NEXT_FRAME
+    )
+  )
+}
+
+/// Whether the card holds a footer right below the body and is centered in the window.
+private fun ovDialogIsCentered(sizes: OvDialogSizes): Bool {
+  val top = sizes.body.y - 52.0f32
+  val bottom = sizes.close.y + sizes.close.height + 20.0f32
+  (top - (600.0f32 - bottom)).abs() <= 1.5f32 && sizes.close.y > sizes.body.y + sizes.body.height
+}
+
+private fun ovCheckDialogSizeIn(mode: RenderMode): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var nowMilliseconds = 1000u64
+  val short =
+    ovDialogSizes(runtime, nowMilliseconds, OvDialogBody.Block(20.0f32), mode) ?: return 2i32
+  if (!ovDialogIsCentered(short) || (short.body.height - 48.0f32).abs() > 1.0f32) { return 3i32 }
+
+  val tall =
+    ovDialogSizes(runtime, nowMilliseconds, OvDialogBody.Block(300.0f32), mode) ?: return 4i32
+  if (!ovDialogIsCentered(tall) || !tall.settled) { return 5i32 }
+  if (tall.body.height < 300.0f32 || tall.body.height > 303.0f32) { return 6i32 }
+  if (tall.maxScroll != 0.0f32) { return 7i32 }
+
+  val huge =
+    ovDialogSizes(runtime, nowMilliseconds, OvDialogBody.Block(2000.0f32), mode) ?: return 8i32
+  if (!ovDialogIsCentered(huge) || huge.close.y > 560.0f32) { return 9i32 }
+  if (huge.maxScroll < 1500.0f32) { return 10i32 }
+
+  val again =
+    ovDialogSizes(runtime, nowMilliseconds, OvDialogBody.Block(20.0f32), mode) ?: return 11i32
+  if (!rectBitsEq(rectToBits(again.body), rectToBits(short.body))) { return 12i32 }
+
+  val fixed = ovDialogSizes(
+    runtime,
+    nowMilliseconds,
+    OvDialogBody.Block(20.0f32),
+    mode,
+    260.0f32
+  ) ?: return 13i32
+  if (!ovDialogIsCentered(fixed) || (fixed.body.height - 124.0f32).abs() > 1.0f32) { return 14i32 }
+  ovCheckDialogFilled(mode)
+}
+
+/// A body that takes all the height there is leaves the dialog its size.
+private fun ovCheckDialogFilled(mode: RenderMode): I32 {
+  var kinds = Buf<OvDialogBody>()
+  kinds.push(OvDialogBody.Fill)
+  kinds.push(OvDialogBody.TextAndFill)
+  kinds.push(OvDialogBody.SplitView)
+  for (i in 0u64 until kinds.len) {
+    var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+    var nowMilliseconds = 1000u64
+    val first = ovDialogSizes(runtime, nowMilliseconds, kinds[i], mode) ?: return 15i32
+    if (!first.settled || first.maxScroll != 0.0f32 || !ovDialogIsCentered(first)) { return 16i32 }
+    if (first.body.height < 180.0f32 || first.body.height > 220.0f32) { return 17i32 }
+    val later = ovDialogSizes(runtime, nowMilliseconds, kinds[i], mode) ?: return 18i32
+    if (!rectBitsEq(rectToBits(later.body), rectToBits(first.body))) { return 19i32 }
+  }
+  1i32
+}
+
+export fun overlaysDialogSizeSmoke(): I32 {
+  val gpu = ovCheckDialogSizeIn(RenderMode.GpuScene)
+  if (gpu != 1i32) { return 200i32 +% gpu }
+  val paint = ovCheckDialogSizeIn(RenderMode.PaintSink)
+  if (paint != 1i32) { return 220i32 +% paint }
+  1i32
+}
+
+export fun main(): I32 = overlaysDialogSizeSmoke()

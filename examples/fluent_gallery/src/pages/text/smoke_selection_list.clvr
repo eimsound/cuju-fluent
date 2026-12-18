@@ -1,0 +1,98 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Selection area smoke: what "Through a long list" copies.
+
+private data SelListRun(val runtime: UiRuntime, val commands: Bytes)
+
+private fun selListFrame(run: &mut SelListRun, input: &Bytes) {
+  var runtime = run.runtime.share()
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ = uiStepFast(
+    runtime,
+    input,
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "sel.list.smoke", width = 720.0f32, pad = 16.0f32)) {
+        selectionListCard(this, false)
+      }
+    }
+  }
+  run = SelListRun(runtime, commands)
+}
+
+// Bounds of the first node with `label`: the code panel below the card has a Copy button too.
+private fun selListRect(run: &SelListRun, label: String): Rect {
+  for (i in 0u64 until run.runtime.prevA11y.nodes.len) {
+    val node = run.runtime.prevA11y.nodes[i].share()
+    if (galleryStrEq(node.label, label)) { return rectFromBits(node.boundsBits) }
+  }
+  rectZero()
+}
+
+private fun selListPointer(run: &mut SelListRun, fromX: F32, fromY: F32, toX: F32, toY: F32) {
+  var down = Bytes()
+  encodeInputEvent(down, InputEvent.PointerMove(fromX, fromY, 0u32))
+  encodeInputEvent(down, InputEvent.PointerDown(fromX, fromY, PointerButton.Primary, 1u32, 0u32))
+  selListFrame(run, down)
+  var move = Bytes()
+  encodeInputEvent(move, InputEvent.PointerMove(toX, toY, 0u32))
+  selListFrame(run, move)
+  var up = Bytes()
+  encodeInputEvent(up, InputEvent.PointerUp(toX, toY, PointerButton.Primary, 0u32))
+  selListFrame(run, up)
+}
+
+private fun selListClick(run: &mut SelListRun, label: String) {
+  val bounds = selListRect(run, label)
+  val x = bounds.x + bounds.width * 0.5f32
+  val y = bounds.y + bounds.height * 0.5f32
+  selListPointer(run, x, y, x, y)
+}
+
+private fun selListClipboard(command: &PlatformCmd): Bytes? = when (command) {
+  is PlatformCmd.SetClipboard -> Some(command.utf8.share())
+  else -> null
+}
+
+private fun selListCopied(commands: &Bytes): String {
+  var copied = ""
+  var offset = 0u64
+  while (offset < commands.len) decreases (commands.len -% offset) {
+    val next = decodePlatformCmd(commands, offset) ?: return copied
+    val text = selListClipboard(next.command)
+    if (text != null) { copied = String.fromUtf8(text) ?: "" }
+    if (next.nextOffset <= offset) { return copied }
+    offset = next.nextOffset
+  }
+  copied
+}
+
+/// Select all copies every message; a drag after it copies only what was dragged over.
+internal fun taSmokeSelectionList(): U32 {
+  var run = SelListRun(uiRuntimeNew(800u32, 700u32, 1.0f32, ThemeMode.Light), Bytes())
+  selListFrame(run, Bytes())
+  selListFrame(run, Bytes())
+  selListClick(run, "Select all")
+  selListClick(run, "Copy")
+  if (!galleryStrEq(selListCopied(run.commands), selConvTranscript())) { return 87u32 }
+
+  val author = selListRect(run, "sel.list.a.0")
+  if (author.width <= 0.0f32) { return 88u32 }
+  val y = author.y + author.height * 0.5f32
+  selListPointer(run, author.x + 0.5f32, y, author.x + author.width + 40.0f32, y)
+  selListClick(run, "Copy")
+  if (!galleryStrEq(selListCopied(run.commands), "Ada")) { return 89u32 }
+  0u32
+}

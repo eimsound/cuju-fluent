@@ -1,0 +1,7 @@
+[package]
+name = "fluent_gallery"
+
+[deps]
+cuju = { path = "../../../cuju" }
+"cuju.fluent" = { path = "../.." }
+"cuju.icons.fluent" = { path = "../../../cuju-icons-fluent" }

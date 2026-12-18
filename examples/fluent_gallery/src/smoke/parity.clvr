@@ -1,0 +1,625 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+import self.shell.*
+
+// Smoke: fast/naive step parity and paint-sink balance.
+
+internal fun gSmokeParity(): U32 {
+  // 4. `uiStepFast == uiStepNaive` parity across Home, Settings, Windows & newly wired groups
+  var smokeIds = Buf<String>()
+  smokeIds.push("home")
+  smokeIds.push("text-area")
+  smokeIds.push("list")
+  smokeIds.push("tab-view")
+  smokeIds.push("images")
+  smokeIds.push("title-bar")
+  smokeIds.push("file-pickers")
+  smokeIds.push("semantic-tree")
+  smokeIds.push("settings")
+
+  var fastRuntime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+  var fastModel = appInit()
+  var naiveModel = appInit()
+  var tickMilliseconds = 1000u64
+
+  for (index in 0u64 until smokeIds.len) {
+    if (index == 5u64) {
+      fastRuntime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+      naiveRuntime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+    }
+    val pageId = smokeIds.get(index) ?: "home"
+    val mode = if (index == 1u64 || index == 5u64) {
+      FluentThemeMode.Dark
+    } else if (index == 2u64 || index == 7u64) {
+      FluentThemeMode.HighContrast
+    } else {
+      FluentThemeMode.Light
+    }
+    val accent = GalleryAccent.fromDiscriminant(index.truncU32() & 3u32) ?: GalleryAccent.Blue
+    val rtl = index == 2u64 || index == 6u64 || index == 8u64
+    val compact = index == 3u64
+    val reduced =
+      if (index == 6u64 || index == 8u64) { GalleryMotion.Reduced } else { GalleryMotion.System }
+    val paneOpen = index == 3u64
+    val query = if (index == 3u64) { "tab" } else { "" }
+    val showToast = index == 0u64 || index == 8u64
+    val showCode = false
+
+    var nextFast = fastModel.state.share()
+    nextFast.navigate(pageId.share())
+    nextFast = nextFast.copy(
+      searchQuery = query.share(),
+      paneOpen = paneOpen,
+      themeMode = mode,
+      accent = accent,
+      compact = compact,
+      rtl = rtl,
+      motion = reduced,
+      showExampleCodeByDefault = showCode
+    )
+    if (showToast) { galleryShowToast(nextFast, "Cuju Gallery", "Hello from Cuju.") }
+    fastModel = AppModel(nextFast)
+
+    var nextNaive = naiveModel.state.share()
+    nextNaive.navigate(pageId.share())
+    nextNaive = nextNaive.copy(
+      searchQuery = query.share(),
+      paneOpen = paneOpen,
+      themeMode = mode,
+      accent = accent,
+      compact = compact,
+      rtl = rtl,
+      motion = reduced,
+      showExampleCodeByDefault = showCode
+    )
+    if (showToast) { galleryShowToast(nextNaive, "Cuju Gallery", "Hello from Cuju.") }
+    naiveModel = AppModel(nextNaive)
+
+    tickMilliseconds = tickMilliseconds +% 16u64
+    val inputEvent = gMakeTickInput(tickMilliseconds)
+    var fastScene = Bytes()
+    var fastPaintSink = Bytes()
+    var fastCommands = Bytes()
+    var fastA11y = Bytes()
+    val fastResult =
+      uiStepFast(
+        fastRuntime,
+        inputEvent,
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaintSink,
+        fastCommands,
+        fastA11y
+      ) {
+        appView(fastModel)
+      }
+
+    var naiveScene = Bytes()
+    var naivePaintSink = Bytes()
+    var naiveCommands = Bytes()
+    var naiveA11y = Bytes()
+    val naiveResult =
+      uiStepNaive(
+        naiveRuntime,
+        inputEvent,
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaintSink,
+        naiveCommands,
+        naiveA11y
+      ) {
+        appView(naiveModel)
+      }
+
+    val expectedClear =
+      if (mode == FluentThemeMode.Dark || mode == FluentThemeMode.HighContrast) {
+        0x2020_20FFu32
+      } else {
+        0xF3F3_F3FFu32
+      }
+    if (fastResult.header.quadCount == 0u32) { return 40u32 +% index.truncU32() }
+    if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) {
+      return 50u32 +% index.truncU32()
+    }
+    if (
+      fastResult.header.clearColorRgba8 != naiveResult.header.clearColorRgba8 ||
+        fastResult.header.clearColorRgba8 != expectedClear
+    ) {
+      return 60u32 +% index.truncU32()
+    }
+  }
+  gSmokeMemoAndPerf()
+}
+
+private fun gMakeTimedClick(timestampMilliseconds: U64, bounds: Rect): Bytes {
+  var buffer = Bytes()
+  encodeInputEvent(buffer, InputEvent.Tick(timestampMilliseconds))
+  val centerX = bounds.x + bounds.width * 0.5f32
+  val centerY = bounds.y + bounds.height * 0.5f32
+  encodeInputEvent(buffer, InputEvent.PointerMove(centerX, centerY, 0u32))
+  encodeInputEvent(
+    buffer,
+    InputEvent.PointerDown(centerX, centerY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(buffer, InputEvent.PointerUp(centerX, centerY, PointerButton.Primary, 0u32))
+  buffer
+}
+
+private fun gBuildSurfaceCardCode(ui: &mut Ui) {
+  val snippet = "val enabled = true\nfluentToggleSwitch(\"sw\", \"Wi-Fi\", enabled)"
+  ui.setFluentTheme(fluentThemeConfigDefault())
+  ui.fluentSurface(
+    "perf.root",
+    variant = FluentSurfaceKind.Base,
+    width = 640.0f32,
+    height = 360.0f32
+  ) {
+    fluentCard("perf.card", width = 600.0f32) {
+      fluentTextBlock("perf.title", "Steady-state surface", FluentTypeRamp.BodyStrong)
+      galleryCodeView(this, "perf.code", snippet, 560.0f32)
+    }
+  }
+}
+
+private fun gStepSurfaceCardCode(
+  runtime: &mut UiRuntime,
+  useFast: Bool,
+  input: &Bytes,
+  scene: &mut Buf<U8>,
+  paintSink: &mut Buf<U8>,
+  commands: &mut Buf<U8>,
+  a11y: &mut Buf<U8>
+): UiFrameResult =
+  if (useFast) {
+    uiStepFast(runtime, input, RenderMode.GpuScene.discriminant, scene, paintSink, commands, a11y) {
+      gBuildSurfaceCardCode(this)
+    }
+  } else {
+    uiStepNaive(
+      runtime,
+      input,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gBuildSurfaceCardCode(this)
+    }
+  }
+
+/// Verifies zero-rebuild steady state for `fluentSurface`/`fluentCard`/`galleryCodeView` and
+/// high memo-hit / reduced full-rebuild counts + 100% Fast/Naive parity across steady-state,
+/// single-control toggle, and navigation clicks in full `galleryFrame`.
+internal fun gSmokeMemoAndPerf(): U32 {
+  // 1. Standalone surface + card + text + expanded code view: steady-state frame hits 0 fullRebuilds
+  var surfaceFastRuntime = uiRuntimeNew(640u32, 360u32, 1.0f32, ThemeMode.Light)
+  var surfaceNaiveRuntime = uiRuntimeNew(640u32, 360u32, 1.0f32, ThemeMode.Light)
+  var fastScene = Bytes()
+  var fastPaintSink = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaintSink = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+
+  {
+    val _ = gStepSurfaceCardCode(
+      surfaceFastRuntime,
+      true,
+      gMakeTickInput(1000u64),
+      fastScene,
+      fastPaintSink,
+      fastCommands,
+      fastA11y
+    )
+  }
+  {
+    val _ = gStepSurfaceCardCode(
+      surfaceNaiveRuntime,
+      false,
+      gMakeTickInput(1000u64),
+      naiveScene,
+      naivePaintSink,
+      naiveCommands,
+      naiveA11y
+    )
+  }
+  if (!scenesPrimitivesEq(surfaceFastRuntime.prevScene, surfaceNaiveRuntime.prevScene)) {
+    return 300u32
+  }
+
+  val surfaceFastSecond = gStepSurfaceCardCode(
+    surfaceFastRuntime,
+    true,
+    gMakeTickInput(1016u64),
+    fastScene,
+    fastPaintSink,
+    fastCommands,
+    fastA11y
+  )
+  val surfaceNaiveSecond = gStepSurfaceCardCode(
+    surfaceNaiveRuntime,
+    false,
+    gMakeTickInput(1016u64),
+    naiveScene,
+    naivePaintSink,
+    naiveCommands,
+    naiveA11y
+  )
+  if (!scenesPrimitivesEq(surfaceFastRuntime.prevScene, surfaceNaiveRuntime.prevScene)) {
+    return 301u32
+  }
+  // `Ui.beginSurface` / `Ui.endSurface` (like `Ui.box`) preserves zero-rebuild steady state without
+  // counting non-memoized container frames in `memoHits`; text & code leaves still hit memo.
+  if (
+    surfaceFastSecond.isBoundary || surfaceFastSecond.fullRebuilds != 0u32 ||
+      surfaceFastSecond.memoHits < 2u32 ||
+      (surfaceFastSecond.header.flags & FRAME_FLAG_FULL_REDRAW) != 0u32 ||
+      surfaceFastRuntime.prevScene.damageRects.len != 0u64
+  ) {
+    return 302u32
+  }
+  if (surfaceNaiveSecond.fullRebuilds == 0u32) { return 303u32 }
+
+  // 2. Full gallery shell on `toggle-switch` with open nav pane & expanded code panels
+  var fastRuntime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+  val initialState = galleryStateInit().copy(
+    currentPage = "toggle-switch",
+    paneOpen = true,
+    showExampleCodeByDefault = true
+  )
+  var fastModel = AppModel(initialState.share())
+  var naiveModel = AppModel(initialState)
+
+  val firstTick = gMakeTickInput(1000u64)
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      firstTick,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaintSink,
+      fastCommands,
+      fastA11y
+    ) {
+      appView(fastModel)
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveRuntime,
+      firstTick,
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaintSink,
+      naiveCommands,
+      naiveA11y
+    ) {
+      appView(naiveModel)
+    }
+  }
+  if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) { return 310u32 }
+
+  // Settle auto-hide scrollbar timer (>2000ms), then measure true steady state:
+  // title bar, 67-item nav pane, page header, cards, strip buttons & expanded code views all hit memo
+  val settleTick = gMakeTickInput(4000u64)
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      settleTick,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaintSink,
+      fastCommands,
+      fastA11y
+    ) {
+      appView(fastModel)
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveRuntime,
+      settleTick,
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaintSink,
+      naiveCommands,
+      naiveA11y
+    ) {
+      appView(naiveModel)
+    }
+  }
+  if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) { return 311u32 }
+
+  val steadyTick = gMakeTickInput(4016u64)
+  val galleryFastSteady =
+    uiStepFast(
+      fastRuntime,
+      steadyTick,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaintSink,
+      fastCommands,
+      fastA11y
+    ) {
+      appView(fastModel)
+    }
+  val galleryNaiveSteady =
+    uiStepNaive(
+      naiveRuntime,
+      steadyTick,
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaintSink,
+      naiveCommands,
+      naiveA11y
+    ) {
+      appView(naiveModel)
+    }
+  if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) { return 311u32 }
+  if (
+    galleryFastSteady.isBoundary || galleryFastSteady.memoHits < 20u32 ||
+      galleryFastSteady.fullRebuilds > 2u32 ||
+      galleryFastSteady.header.nextFrameDelayMs != CUJU_NO_NEXT_FRAME ||
+      (galleryFastSteady.header.flags & FRAME_FLAG_FULL_REDRAW) != 0u32 ||
+      fastRuntime.prevScene.damageRects.len != 0u64
+  ) {
+    return 312u32
+  }
+  if (galleryFastSteady.fullRebuilds >= galleryNaiveSteady.fullRebuilds) { return 313u32 }
+
+  // Single-control click ("Wi-Fi" toggle switch): shell & unrelated cards still hit memo,
+  // conservative partial damage is emitted, and rendered primitives match Naive 100%
+  val wifiBounds = gNamedRect(fastRuntime, "Wi-Fi") ?: return 314u32
+  val wifiBefore = fastModel.state.toggleWifi
+  val toggleClick = gMakeTimedClick(4032u64, wifiBounds)
+  val galleryFastToggle =
+    uiStepFast(
+      fastRuntime,
+      toggleClick,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaintSink,
+      fastCommands,
+      fastA11y
+    ) {
+      appView(fastModel)
+    }
+  val galleryNaiveToggle =
+    uiStepNaive(
+      naiveRuntime,
+      toggleClick,
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaintSink,
+      naiveCommands,
+      naiveA11y
+    ) {
+      appView(naiveModel)
+    }
+  if (
+    fastModel.state.toggleWifi == wifiBefore ||
+      fastModel.state.toggleWifi != naiveModel.state.toggleWifi
+  ) {
+    return 315u32
+  }
+  if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) { return 316u32 }
+  if (
+    galleryFastToggle.memoHits < 16u32 ||
+      galleryFastToggle.fullRebuilds >= galleryNaiveToggle.fullRebuilds ||
+      (galleryFastToggle.header.flags & FRAME_FLAG_FULL_REDRAW) != 0u32 ||
+      fastRuntime.prevScene.damageRects.len == 0u64
+  ) {
+    return 317u32
+  }
+
+  // Clicking a navigation item inside the memoized nav pane navigates cleanly with 100% parity
+  val buttonsNavigationBounds = gNamedRect(fastRuntime, "Buttons") ?: return 318u32
+  val navigationClick = gMakeTimedClick(4048u64, buttonsNavigationBounds)
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      navigationClick,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaintSink,
+      fastCommands,
+      fastA11y
+    ) {
+      appView(fastModel)
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveRuntime,
+      navigationClick,
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaintSink,
+      naiveCommands,
+      naiveA11y
+    ) {
+      appView(naiveModel)
+    }
+  }
+  if (
+    !galleryStrEq(fastModel.state.currentPage, "buttons") ||
+      !galleryStrEq(naiveModel.state.currentPage, "buttons")
+  ) {
+    return 319u32
+  }
+  if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) { return 320u32 }
+
+  // Balanced PaintSink across cold + steady-state frames (RetainNode on memoized subtrees)
+  var paintSinkRuntime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+  var paintSinkModel = AppModel(
+    galleryStateInit().copy(
+      currentPage = "toggle-switch",
+      paneOpen = true,
+      showExampleCodeByDefault = true
+    )
+  )
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      firstTick,
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaintSink,
+      fastCommands,
+      fastA11y
+    ) {
+      appView(paintSinkModel)
+    }
+  }
+  if (!gCheckPaintSinkBalanced(fastPaintSink)) { return 321u32 }
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      settleTick,
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaintSink,
+      fastCommands,
+      fastA11y
+    ) {
+      appView(paintSinkModel)
+    }
+  }
+  val galleryPaintSteady = uiStepFast(
+    paintSinkRuntime,
+    steadyTick,
+    RenderMode.PaintSink.discriminant,
+    fastScene,
+    fastPaintSink,
+    fastCommands,
+    fastA11y
+  ) {
+    appView(paintSinkModel)
+  }
+  if (
+    !gCheckPaintSinkBalanced(fastPaintSink) || galleryPaintSteady.memoHits < 20u32 ||
+      galleryPaintSteady.fullRebuilds > 2u32
+  ) {
+    return 322u32
+  }
+
+  0u32
+}
+
+private fun gIsNarrowSamplePage(pageId: &String): Bool =
+  galleryStrEq(pageId, "buttons") ||
+  galleryStrEq(pageId, "tab-view") ||
+  galleryStrEq(pageId, "viewbox") ||
+  galleryStrEq(pageId, "title-bar") ||
+  galleryStrEq(pageId, "file-pickers") ||
+  galleryStrEq(pageId, "semantic-tree")
+
+internal fun gSmokePaintSink(): U32 {
+  // 5. Balanced PaintSink check covering ALL 15 Fuju groups (1 representative page per group)
+  //    staying well within the 1B-instruction interpreter fuel budget; full 67-page sweep runs in
+  //    `allPagesIntegrationSmoke`.
+  var representativeIds = Buf<String>()
+  representativeIds.push("home")           // 0: Overview (full shell + open nav pane + toast + RTL)
+  representativeIds.push("buttons")        // 1: BasicInput
+  representativeIds.push("emoji")          // 2: Text (newly wired)
+  representativeIds.push("list")           // 3: Collections (newly wired)
+  representativeIds.push("tab-view")       // 4: Navigation
+  representativeIds.push("progress")       // 5: Status
+  representativeIds.push("dialog")         // 6: Overlays
+  representativeIds.push("images")         // 7: Media (newly wired)
+  representativeIds.push("viewbox")        // 8: Layout
+  representativeIds.push("themes")         // 9: Styling
+  representativeIds.push("animated")       // 10: Motion
+  representativeIds.push("title-bar")      // 11: Windows
+  representativeIds.push("drag-drop")      // 12: Desktop (newly wired)
+  representativeIds.push("accessibility")  // 13: Accessibility (newly wired)
+  representativeIds.push("settings")       // 14: Settings (full shell + RTL)
+
+  val lastIndex = representativeIds.len -% 1u64
+  var paintSinkRuntime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Dark)
+  var narrowRuntime = uiRuntimeNew(760u32, 840u32, 1.0f32, ThemeMode.Dark)
+  var paintSinkModel = AppModel(
+    galleryStateInit().copy(themeMode = FluentThemeMode.Dark, accent = GalleryAccent.Emerald)
+  )
+  val emptyInput = Bytes()
+  for (i in 0u64 until representativeIds.len) {
+    if (i == 8u64) {
+      paintSinkRuntime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Dark)
+      narrowRuntime = uiRuntimeNew(760u32, 840u32, 1.0f32, ThemeMode.Dark)
+    }
+    val pageId = representativeIds.get(i) ?: "home"
+    val fullShell = i == 0u64 || i == lastIndex
+    val isNarrow = gIsNarrowSamplePage(pageId)
+    var currentState = paintSinkModel.state.share().copy(
+      currentPage = pageId.share(),
+      paneOpen = i == 0u64,
+      rtl = i == 0u64 || i == lastIndex,
+      showExampleCodeByDefault =
+        galleryStrEq(pageId, "buttons") || galleryStrEq(pageId, "title-bar"),
+      buttonLoading = galleryStrEq(pageId, "buttons")
+    )
+    if (i == 0u64) { galleryShowToast(currentState, "PaintSink", "Balanced") }
+    var sceneOutput = Bytes()
+    var paintSinkOutput = Bytes()
+    var commandsOutput = Bytes()
+    var a11yOutput = Bytes()
+    val result = if (fullShell) {
+      var currentModel = AppModel(currentState)
+      val shellResult = uiStepFast(
+        paintSinkRuntime,
+        emptyInput,
+        RenderMode.PaintSink.discriminant,
+        sceneOutput,
+        paintSinkOutput,
+        commandsOutput,
+        a11yOutput
+      ) {
+        appView(currentModel)
+      }
+      paintSinkModel = currentModel
+      shellResult
+    } else if (isNarrow) {
+      val narrowResult = uiStepFast(
+        narrowRuntime,
+        emptyInput,
+        RenderMode.PaintSink.discriminant,
+        sceneOutput,
+        paintSinkOutput,
+        commandsOutput,
+        a11yOutput
+      ) {
+        gRenderPageOnly(this, currentState)
+      }
+      paintSinkModel = AppModel(currentState)
+      narrowResult
+    } else {
+      val wideResult = uiStepFast(
+        paintSinkRuntime,
+        emptyInput,
+        RenderMode.PaintSink.discriminant,
+        sceneOutput,
+        paintSinkOutput,
+        commandsOutput,
+        a11yOutput
+      ) {
+        gRenderPageOnly(this, currentState)
+      }
+      paintSinkModel = AppModel(currentState)
+      wideResult
+    }
+    if (result.header.clearColorRgba8 != 0x2020_20FFu32) { return 70u32 +% i.truncU32() }
+    if (paintSinkOutput.len == 0u64 || !gCheckPaintSinkBalanced(paintSinkOutput)) {
+      return 120u32 +% i.truncU32()
+    }
+  }
+  0u32
+}

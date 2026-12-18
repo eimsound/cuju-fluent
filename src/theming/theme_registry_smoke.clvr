@@ -1,0 +1,965 @@
+package cuju.fluent
+
+import cuju.core.*
+import cuju.headless.*
+
+// Theme registry smoke: multi-frame memo invalidation, scope restore and persistent mutations inside scopes.
+
+private fun tokDarkConfig(): FluentThemeConfig =
+  FluentThemeConfig(
+    mode = FluentThemeMode.Dark,
+    useCustomAccent = false,
+    customAccentRgba8 = 0u32,
+    material = FluentMaterialKind.Mica,
+    compactDensity = false
+  )
+
+/// Memo subtree with a single box node; `runs` counts how often its body executed.
+private fun tokMemoBox(
+  ui: &mut Ui,
+  id: String,
+  propertiesHash: U64,
+  boxTag: String,
+  boxHash: U64,
+  bounds: Rect,
+  runs: &mut U32
+) {
+  ui.memo(id, true, propertiesHash) {
+    runs = runs +% 1u32
+    val _ = pushArenaNode(
+      childId(boxTag),
+      NodeKind.Box,
+      NODE_FLAG_VISIBLE,
+      boxHash,
+      boxHash,
+      bounds,
+      NODE_NONE
+    )
+  }
+}
+
+private fun tokPersistentCard(ui: &mut Ui, runs: &mut U32) {
+  val bounds = Rect(0.0f32, 0.0f32, 80.0f32, 32.0f32)
+  tokMemoBox(ui, "persistent-card", 1001u64, "pbox", 1u64, bounds, runs)
+}
+
+private fun tokScopedCard(ui: &mut Ui, runs: &mut U32) {
+  val bounds = Rect(0.0f32, 40.0f32, 80.0f32, 32.0f32)
+  tokMemoBox(ui, "scoped-card", 2002u64, "sbox", 2u64, bounds, runs)
+}
+
+private fun tokAccentCard(ui: &mut Ui, runs: &mut U32) {
+  val bounds = Rect(0.0f32, 0.0f32, 60.0f32, 24.0f32)
+  tokMemoBox(ui, "accent-card", 3003u64, "abox", 3u64, bounds, runs)
+}
+
+/// Starts from the Light system environment and switches to a persistent Dark Fluent theme.
+private fun tokSeedPersistentDark(ui: &mut Ui, passed: &mut Bool) {
+  val defaultPalette = fluentDefaultAccentPalette()
+  val light = fluentColorsLight(defaultPalette)
+  val dark = fluentColorsDark(defaultPalette)
+  val baseDarkConfiguration = tokDarkConfig()
+  // Initially tracks SystemEnv (Light)
+  val initialTheme = ui.readFluentTheme()
+  if (
+    initialTheme.isDark || initialTheme.mode != ThemeMode.Light ||
+      ui.clearColor() != light.solidBackgroundBase
+  ) {
+    passed = false
+  }
+
+  // Set persistent Dark Fluent theme without overwriting host SystemEnv themeMode
+  ui.setFluentTheme(baseDarkConfiguration)
+  val afterSet = ui.readFluentTheme()
+  val afterSetColors = ui.readFluentColors()
+  if (
+    !afterSet.isDark || afterSet.mode != ThemeMode.Dark ||
+      ui.themeMode() != ThemeMode.Light ||
+      ui.clearColor() != dark.solidBackgroundBase ||
+      afterSet.colors.solidBackgroundBase != 0x2020_20FFu32 ||
+      afterSet.colors.accentFillDefault != dark.accentFillDefault ||
+      afterSetColors.solidBackgroundBase != 0x2020_20FFu32 ||
+      ui.fluentColors().solidBackgroundBase != 0x2020_20FFu32
+  ) {
+    passed = false
+  }
+}
+
+private fun tokCheckUiRecipes(ui: &mut Ui, passed: &mut Bool) {
+  // Check typography, elevation, and material recipes on Ui
+  val bodyStyle = ui.fluentTypeStyle(FluentTypeRamp.BodyStrong)
+  if (
+    bodyStyle.fontSize != 14.0f32 || bodyStyle.lineHeight != 20.0f32 ||
+      bodyStyle.fontWeight != 600u32
+  ) {
+    passed = false
+  }
+  val flyoutShadow = ui.fluentElevation(FluentElevation.Flyout)
+  if (flyoutShadow.offsetY != 8.0f32 || flyoutShadow.blurRadius != 17.0f32) { passed = false }
+  val acrylicMaterial = ui.fluentMaterial(FluentMaterialKind.Acrylic)
+  if (
+    !acrylicMaterial.useBackdropBlur || acrylicMaterial.blurRadius != 30.0f32 ||
+      rgbaA(acrylicMaterial.tintRgba8) != 245u8
+  ) {
+    passed = false
+  }
+}
+
+/// Light mode with a green accent inside the persistent Dark theme; window `clearColor` stays Dark.
+private fun tokCheckScopedOverrides(ui: &mut Ui, scopedRuns: &mut U32, passed: &mut Bool) {
+  val defaultPalette = fluentDefaultAccentPalette()
+  val dark = fluentColorsDark(defaultPalette)
+  val greenAccent = argbToRgba8(0xFF10_7C10u32)
+  // Scoped mode + accent override leaves window clearColor untouched
+  ui.withFluentMode(FluentThemeMode.Light) {
+    val scopedLight = readFluentTheme()
+    if (
+      scopedLight.isDark || clearColor() != dark.solidBackgroundBase ||
+        this.themeMode() != ThemeMode.Light
+    ) {
+      passed = false
+    }
+    withFluentAccent(greenAccent) {
+      val scopedGreen = readFluentTheme()
+      if (
+        scopedGreen.accentPalette.accent != greenAccent ||
+          scopedGreen.colors.accentFillDefault != scopedGreen.accentPalette.dark1 ||
+          clearColor() != dark.solidBackgroundBase
+      ) {
+        passed = false
+      }
+      tokScopedCard(this, scopedRuns)
+    }
+    // Accent restored after inner withFluentAccent exits
+    val backToDefaultAccent = readFluentTheme()
+    if (
+      backToDefaultAccent.accentPalette != defaultPalette ||
+        clearColor() != dark.solidBackgroundBase
+    ) {
+      passed = false
+    }
+  }
+}
+
+// Multi-frame uiStepFast: SlotTable registry, memo hit/invalidation, scope restore & recipes
+internal fun tokCheckRegistryFrames(): I32 {
+  val defaultPalette = fluentDefaultAccentPalette()
+  val light = fluentColorsLight(defaultPalette)
+  val dark = fluentColorsDark(defaultPalette)
+  val highContrast = fluentColorsHighContrast()
+
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var outputScene = Bytes()
+  var outputPaint = Bytes()
+  var outputCommands = Bytes()
+  var outputA11y = Bytes()
+
+  var passed = true
+  var cardRuns = 0u32
+  var scopedRuns = 0u32
+
+  val baseDarkConfiguration = tokDarkConfig()
+  val greenAccent = argbToRgba8(0xFF10_7C10u32)
+  val purpleAccent = argbToRgba8(0xFF88_1798u32)
+
+  // Frame 1: seed persistent setFluentTheme + scoped withFluentMode / withFluentAccent
+  val frame1 = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    tokSeedPersistentDark(this, passed)
+    tokCheckUiRecipes(this, passed)
+    tokPersistentCard(this, cardRuns)
+    tokCheckScopedOverrides(this, scopedRuns, passed)
+
+    // Mode & clearColor restored immediately after outer withFluentMode exits
+    if (clearColor() != dark.solidBackgroundBase) { passed = false }
+    val restored = readFluentTheme()
+    if (
+      !restored.isDark || restored.mode != ThemeMode.Dark ||
+        clearColor() != dark.solidBackgroundBase ||
+        this.themeMode() != ThemeMode.Light
+    ) {
+      passed = false
+    }
+  }
+  if (!passed || frame1.header.clearColorRgba8 != dark.solidBackgroundBase) { return 40i32 }
+  if (cardRuns != 1u32 || scopedRuns != 1u32) { return 41i32 }
+
+  // Frame 2: identical setFluentTheme (no-op!) and identical scoped overrides -> BOTH memos MUST HIT!
+  val settledCardRuns = cardRuns
+  val settledScopedRuns = scopedRuns
+  val frame2 = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    setFluentTheme(baseDarkConfiguration)
+    tokPersistentCard(this, cardRuns)
+    withFluentMode(FluentThemeMode.Light) {
+      withFluentAccent(greenAccent) {
+        tokScopedCard(this, scopedRuns)
+      }
+    }
+  }
+  if (
+    cardRuns != settledCardRuns || scopedRuns != settledScopedRuns ||
+      frame2.header.clearColorRgba8 != dark.solidBackgroundBase
+  ) {
+    return 42i32
+  }
+
+  // Frame 3: change scoped accent (green -> purple) -> persistent-card STILL HITS, scoped-card INVALIDATES!
+  val frame3 = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    setFluentTheme(baseDarkConfiguration)
+    tokPersistentCard(this, cardRuns)
+    withFluentMode(FluentThemeMode.Light) {
+      withFluentAccent(purpleAccent) {
+        val scopedPurple = readFluentTheme()
+        if (scopedPurple.accentPalette.accent != purpleAccent) { passed = false }
+        tokScopedCard(this, scopedRuns)
+      }
+    }
+  }
+  if (!passed || frame3.header.clearColorRgba8 != dark.solidBackgroundBase) { return 43i32 }
+  if (cardRuns != settledCardRuns || scopedRuns != settledScopedRuns +% 1u32) { return 44i32 }
+
+  // Frame 4: switch scoped mode to High Contrast -> invalidates memo + disables shadows/backdrop blur
+  val frame4 = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    val _ = fluentBeginFrameTheme()
+    withFluentMode(FluentThemeMode.HighContrast) {
+      val highContrastTheme = readFluentTheme()
+      val highContrastShadow = fluentElevation(FluentElevation.Dialog)
+      val highContrastMaterial = fluentMaterial(FluentMaterialKind.Acrylic)
+      if (
+        !highContrastTheme.highContrast || clearColor() != dark.solidBackgroundBase ||
+          highContrastShadow.blurRadius != 0.0f32 || highContrastMaterial.useBackdropBlur
+      ) {
+        passed = false
+      }
+      tokScopedCard(this, scopedRuns)
+    }
+    // Restored back to persistent Dark after HC scope exits; host themeMode stays Light
+    val afterHighContrast = readFluentTheme()
+    if (
+      afterHighContrast.highContrast || !afterHighContrast.isDark ||
+        clearColor() != dark.solidBackgroundBase ||
+        themeMode() != ThemeMode.Light
+    ) {
+      passed = false
+    }
+  }
+  if (!passed || frame4.header.clearColorRgba8 != dark.solidBackgroundBase) { return 45i32 }
+  if (scopedRuns != settledScopedRuns +% 2u32) { return 46i32 }
+
+  1i32
+}
+
+/// `FluentThemeMode.System` nested in Dark and High Contrast scopes follows the Light host,
+/// while window `clearColor` remains untouched across local scopes.
+private fun tokCheckNestedSystemMode(ui: &mut Ui, passed: &mut Bool) {
+  val defaultPalette = fluentDefaultAccentPalette()
+  val light = fluentColorsLight(defaultPalette)
+  ui.withFluentMode(FluentThemeMode.Dark) {
+    val outerDark = readFluentTheme()
+    if (
+      outerDark.mode != ThemeMode.Dark || !outerDark.isDark ||
+        clearColor() != light.solidBackgroundBase
+    ) {
+      passed = false
+    }
+    withFluentTheme(fluentThemeConfigDefault()) {
+      val innerSystem = readFluentTheme()
+      if (
+        innerSystem.mode != ThemeMode.Light || innerSystem.isDark ||
+          clearColor() != light.solidBackgroundBase
+      ) {
+        passed = false
+      }
+    }
+    if (clearColor() != light.solidBackgroundBase) { passed = false }
+    val backDark = readFluentTheme()
+    if (
+      backDark.mode != ThemeMode.Dark || !backDark.isDark ||
+        clearColor() != light.solidBackgroundBase
+    ) {
+      passed = false
+    }
+  }
+  if (ui.clearColor() != light.solidBackgroundBase) { passed = false }
+
+  ui.withFluentMode(FluentThemeMode.HighContrast) {
+    if (clearColor() != light.solidBackgroundBase) { passed = false }
+    withFluentTheme(fluentThemeConfigDefault()) {
+      val innerSystemFromHighContrast = readFluentTheme()
+      if (
+        innerSystemFromHighContrast.mode != ThemeMode.Light ||
+          innerSystemFromHighContrast.highContrast ||
+          clearColor() != light.solidBackgroundBase
+      ) {
+        passed = false
+      }
+    }
+    if (clearColor() != light.solidBackgroundBase) { passed = false }
+  }
+  if (ui.clearColor() != light.solidBackgroundBase) { passed = false }
+}
+
+private fun tokCheckSystemRestore(runtime: &mut UiRuntime): I32 {
+  val defaultPalette = fluentDefaultAccentPalette()
+  val light = fluentColorsLight(defaultPalette)
+  val dark = fluentColorsDark(defaultPalette)
+  var outputScene = Bytes()
+  var outputPaint = Bytes()
+  var outputCommands = Bytes()
+  var outputA11y = Bytes()
+  var passed = true
+  val baseDarkConfiguration = tokDarkConfig()
+
+  // Frame 5a: System (Light) -> Dark -> check Dark + nested FluentThemeMode.System inside withFluentMode(Dark) & HC
+  val step1 = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    val startTheme = readFluentTheme()
+    if (
+      startTheme.mode != ThemeMode.Light || startTheme.isDark ||
+        clearColor() != light.solidBackgroundBase
+    ) {
+      passed = false
+    }
+
+    tokCheckNestedSystemMode(this, passed)
+
+    setFluentTheme(baseDarkConfiguration)
+    val darkTheme = readFluentTheme()
+    if (
+      !darkTheme.isDark || clearColor() != dark.solidBackgroundBase ||
+        this.themeMode() != ThemeMode.Light
+    ) {
+      passed = false
+    }
+  }
+  if (
+    !passed || runtime.themeMode != ThemeMode.Light ||
+      step1.header.clearColorRgba8 != dark.solidBackgroundBase
+  ) {
+    return 50i32
+  }
+
+  // Frame 5b: still Dark across frame boundary -> readFluentTheme does NOT mutate clearColor;
+  // fluentBeginFrameTheme syncs clearColor to Dark; setFluentTheme(System) returns to host Light!
+  val step2 = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    val stillDark = readFluentTheme()
+    if (
+      !stillDark.isDark || stillDark.mode != ThemeMode.Dark ||
+        clearColor() != light.solidBackgroundBase
+    ) {
+      passed = false
+    }
+    val _ = syncFluentThemeClearColor()
+    if (clearColor() != dark.solidBackgroundBase) {
+      passed = false
+    }
+    setFluentTheme(fluentThemeConfigDefault())
+    val backLight = readFluentTheme()
+    if (
+      backLight.isDark || backLight.mode != ThemeMode.Light ||
+        clearColor() != light.solidBackgroundBase ||
+        themeMode() != ThemeMode.Light
+    ) {
+      passed = false
+    }
+  }
+  if (
+    !passed || runtime.themeMode != ThemeMode.Light ||
+      step2.header.clearColorRgba8 != light.solidBackgroundBase
+  ) {
+    return 51i32
+  }
+
+  1i32
+}
+
+private fun tokCheckAccentInvalidation(runtime: &mut UiRuntime): I32 {
+  val defaultPalette = fluentDefaultAccentPalette()
+  val light = fluentColorsLight(defaultPalette)
+  val dark = fluentColorsDark(defaultPalette)
+  var outputScene = Bytes()
+  var outputPaint = Bytes()
+  var outputCommands = Bytes()
+  var outputA11y = Bytes()
+  var passed = true
+  val baseDarkConfiguration = tokDarkConfig()
+  var systemCardRuns = 0u32
+  var leafHitPassed = true
+  var leafInvalidationPassed = true
+  val redAccent = argbToRgba8(0xFFD1_3438u32)
+  val lightRedConfiguration = FluentThemeConfig(
+    mode = FluentThemeMode.Light,
+    useCustomAccent = true,
+    customAccentRgba8 = redAccent,
+    material = FluentMaterialKind.Mica,
+    compactDensity = false
+  )
+  val leafBounds = Rect(0.0f32, 80.0f32, 60.0f32, 24.0f32)
+
+  // Frame 5c: remains host Light on next frame, then set custom red accent -> accent palette + clearColor parity
+  val step3 = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    val stillLight = readFluentTheme()
+    if (
+      stillLight.isDark || stillLight.mode != ThemeMode.Light ||
+        clearColor() != light.solidBackgroundBase
+    ) {
+      passed = false
+    }
+
+    setFluentTheme(lightRedConfiguration)
+    val redTheme = readFluentTheme()
+    if (
+      redTheme.accentPalette.accent != redAccent ||
+        redTheme.colors.accentFillDefault != redTheme.accentPalette.dark1 ||
+        clearColor() != light.solidBackgroundBase
+    ) {
+      passed = false
+    }
+    val leafId = childId("accent-leaf")
+    recordMemoEntry(leafId, 77u64, 88u64, leafBounds, primitiveSpanEmpty())
+    tokAccentCard(this, systemCardRuns)
+  }
+  if (!passed || systemCardRuns != 1u32 || step3.header.clearColorRgba8 != light.solidBackgroundBase) {
+    return 52i32
+  }
+
+  // Frame 5d: repeated identical setFluentTheme(lightRedConfiguration) -> no-op, BOTH ui.memo and decideLeafUpdate HIT!
+  val step4 = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    setFluentTheme(lightRedConfiguration)
+    val leafId = childId("accent-leaf")
+    val decision = decideLeafUpdate(leafId, 77u64, 88u64, leafBounds)
+    if (decision != RetainedDecision.ReuseMemo) { leafHitPassed = false }
+    recordMemoEntry(leafId, 77u64, 88u64, leafBounds, primitiveSpanEmpty())
+    tokAccentCard(this, systemCardRuns)
+  }
+  if (
+    !leafHitPassed || systemCardRuns != 1u32 ||
+      step4.header.clearColorRgba8 != light.solidBackgroundBase
+  ) {
+    return 53i32
+  }
+
+  // Frame 5e: change persistent Fluent theme (lightRedConfiguration -> baseDarkConfiguration) -> BOTH ui.memo and decideLeafUpdate INVALIDATE!
+  val step5 = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    setFluentTheme(baseDarkConfiguration)
+    val leafId = childId("accent-leaf")
+    val decision = decideLeafUpdate(leafId, 77u64, 88u64, leafBounds)
+    if (decision != RetainedDecision.FullRebuild) { leafInvalidationPassed = false }
+    recordMemoEntry(leafId, 77u64, 88u64, leafBounds, primitiveSpanEmpty())
+    tokAccentCard(this, systemCardRuns)
+  }
+  if (
+    !leafInvalidationPassed || systemCardRuns != 2u32 ||
+      step5.header.clearColorRgba8 != dark.solidBackgroundBase
+  ) {
+    return 54i32
+  }
+
+  1i32
+}
+
+// MUST_FIX-2: System (Light) -> Dark -> System roundtrip across frames,
+// nested FluentThemeMode.System inside withFluentMode(Dark / HC), and custom accent clearColor + memo/leaf invalidation
+internal fun tokCheckSystemDarkRoundtrip(): I32 {
+  var systemRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val restore = tokCheckSystemRestore(systemRuntime)
+  if (restore != 1i32) { return restore }
+  tokCheckAccentInvalidation(systemRuntime)
+}
+
+// 6a. setSystemEnv(darkEnvironment) inside withFluentAccent(green) persists after scope exit and into the next frame
+private fun tokCheckScopedEnvMutation(): I32 {
+  val defaultPalette = fluentDefaultAccentPalette()
+  val dark = fluentColorsDark(defaultPalette)
+  val darkEnvironment = systemEnvDefault().copy(themeMode = ThemeMode.Dark)
+  val greenAccent = argbToRgba8(0xFF10_7C10u32)
+  var outputScene = Bytes()
+  var outputPaint = Bytes()
+  var outputCommands = Bytes()
+  var outputA11y = Bytes()
+  var passed = true
+  var mutatedEnvironmentRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val mutationStep1 = uiStepFast(
+    mutatedEnvironmentRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    withFluentAccent(greenAccent) {
+      setSystemEnv(darkEnvironment)
+    }
+    // Clear color updated immediately on scope exit to reflect mutated SystemEnv
+    if (clearColor() != dark.solidBackgroundBase) { passed = false }
+    val afterScope = readFluentTheme()
+    if (
+      !afterScope.isDark || afterScope.mode != ThemeMode.Dark ||
+        afterScope.accentPalette != defaultPalette || this.themeMode() != ThemeMode.Dark ||
+        clearColor() != dark.solidBackgroundBase
+    ) {
+      passed = false
+    }
+  }
+  if (
+    !passed || mutatedEnvironmentRuntime.themeMode != ThemeMode.Dark ||
+      mutationStep1.header.clearColorRgba8 != dark.solidBackgroundBase
+  ) {
+    return 60i32
+  }
+  val mutationStep2 = uiStepFast(
+    mutatedEnvironmentRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    val nextFrame = readFluentTheme()
+    val nextEnvironment = readSystemEnv()
+    if (
+      !nextFrame.isDark || nextFrame.mode != ThemeMode.Dark ||
+        nextEnvironment.themeMode != ThemeMode.Dark || clearColor() != dark.solidBackgroundBase
+    ) {
+      passed = false
+    }
+  }
+  if (!passed || mutationStep2.header.clearColorRgba8 != dark.solidBackgroundBase) { return 61i32 }
+
+  1i32
+}
+
+// 6b. setFluentTheme(customInsideScope) inside withFluentMode(FluentThemeMode.Dark) persists after scope exit and into the next frame
+private fun tokCheckScopedThemeMutation(): I32 {
+  val defaultPalette = fluentDefaultAccentPalette()
+  val light = fluentColorsLight(defaultPalette)
+  val dark = fluentColorsDark(defaultPalette)
+  val purpleAccent = argbToRgba8(0xFF88_1798u32)
+  var outputScene = Bytes()
+  var outputPaint = Bytes()
+  var outputCommands = Bytes()
+  var outputA11y = Bytes()
+  var passed = true
+  var mutatedThemeRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val customInsideScope = FluentThemeConfig(
+    mode = FluentThemeMode.Light,
+    useCustomAccent = true,
+    customAccentRgba8 = purpleAccent,
+    material = FluentMaterialKind.Acrylic,
+    compactDensity = true
+  )
+  val mutationStep1 = uiStepFast(
+    mutatedThemeRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    withFluentMode(FluentThemeMode.Dark) {
+      setFluentTheme(customInsideScope)
+      // While still inside withFluentMode(Dark), scoped override remains active while window clearColor reflects persistent Light
+      val insideScope = readFluentTheme()
+      if (
+        !insideScope.isDark || insideScope.mode != ThemeMode.Dark ||
+          clearColor() != light.solidBackgroundBase
+      ) {
+        passed = false
+      }
+    }
+    // After scope exit, persistent customInsideScope & Light clearColor take effect immediately
+    if (clearColor() != light.solidBackgroundBase) { passed = false }
+    val afterScopeConfiguration = readFluentThemeConfig()
+    val afterScopeTheme = readFluentTheme()
+    if (
+      !fluentThemeConfigEq(afterScopeConfiguration, customInsideScope) ||
+        afterScopeTheme.isDark ||
+        afterScopeTheme.accentPalette.accent != purpleAccent || !afterScopeTheme.compactDensity ||
+        clearColor() != light.solidBackgroundBase
+    ) {
+      passed = false
+    }
+  }
+  if (!passed || mutationStep1.header.clearColorRgba8 != light.solidBackgroundBase) { return 62i32 }
+  val mutationStep2 = uiStepFast(
+    mutatedThemeRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    val nextConfiguration = readFluentThemeConfig()
+    val nextTheme = readFluentTheme()
+    if (
+      !fluentThemeConfigEq(nextConfiguration, customInsideScope) || nextTheme.isDark ||
+        nextTheme.accentPalette.accent != purpleAccent || !nextTheme.compactDensity ||
+        clearColor() != light.solidBackgroundBase
+    ) {
+      passed = false
+    }
+  }
+  if (!passed || mutationStep2.header.clearColorRgba8 != light.solidBackgroundBase) { return 63i32 }
+
+  1i32
+}
+
+// 6c. Scoped overrides NEVER mutate an explicit custom clearColor;
+// persistent Dark setFluentTheme inside scoped Light updates window clearColor immediately and stays Dark on exit.
+private fun tokCheckScopedClearColor(): I32 {
+  val defaultPalette = fluentDefaultAccentPalette()
+  val dark = fluentColorsDark(defaultPalette)
+  var outputScene = Bytes()
+  var outputPaint = Bytes()
+  var outputCommands = Bytes()
+  var outputA11y = Bytes()
+  var passed = true
+  val baseDarkConfiguration = tokDarkConfig()
+  var clearColorRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val customClear = 0x1122_33FFu32
+  val clearStep1 = uiStepFast(
+    clearColorRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    setClearColor(customClear)
+    withFluentMode(FluentThemeMode.Dark) {
+      if (!readFluentTheme().isDark || clearColor() != customClear) { passed = false }
+    }
+    if (clearColor() != customClear) { passed = false }
+  }
+  if (!passed || clearStep1.header.clearColorRgba8 != customClear) { return 64i32 }
+
+  val clearStep2 = uiStepFast(
+    clearColorRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      setFluentTheme(baseDarkConfiguration)
+      if (readFluentTheme().isDark || clearColor() != dark.solidBackgroundBase) { passed = false }
+    }
+    if (!readFluentTheme().isDark || clearColor() != dark.solidBackgroundBase) { passed = false }
+  }
+  if (!passed || clearStep2.header.clearColorRgba8 != dark.solidBackgroundBase) { return 65i32 }
+
+  1i32
+}
+
+// 6d. Regression: `readFluentTheme()`, `readFluentColors()`, `withFluentTheme()`, `withFluentMode()`,
+// and `withFluentColors()` MUST NOT mutate window `clearColor()`, whereas `setFluentTheme` and
+// `fluentBeginFrameTheme` do.
+private fun tokCheckReadOnlyClearColor(): I32 {
+  val defaultPalette = fluentDefaultAccentPalette()
+  val light = fluentColorsLight(defaultPalette)
+  val dark = fluentColorsDark(defaultPalette)
+  val customClear = 0x2244_66FFu32
+  var outputScene = Bytes()
+  var outputPaint = Bytes()
+  var outputCommands = Bytes()
+  var outputA11y = Bytes()
+  var passed = true
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+
+  val frame1 = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    setFluentTheme(tokDarkConfig())
+    if (clearColor() != dark.solidBackgroundBase) { passed = false }
+    setClearColor(customClear)
+    val theme = readFluentTheme()
+    val colors = readFluentColors()
+    if (
+      !theme.isDark || colors.solidBackgroundBase != dark.solidBackgroundBase ||
+        clearColor() != customClear
+    ) {
+      passed = false
+    }
+    withFluentMode(FluentThemeMode.Light) {
+      if (readFluentTheme().isDark || clearColor() != customClear) { passed = false }
+    }
+    withFluentColors(light) {
+      if (readFluentColors() != light || clearColor() != customClear) { passed = false }
+    }
+    if (clearColor() != customClear) { passed = false }
+  }
+  if (!passed || frame1.header.clearColorRgba8 != customClear) { return 66i32 }
+
+  val frame2 = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    // Persistent theme is Dark on a Light host; readFluentTheme() leaves host clearColor untouched.
+    val theme = readFluentTheme()
+    if (!theme.isDark || clearColor() != light.solidBackgroundBase) { passed = false }
+    // Explicit begin-frame sync aligns clearColor with the persistent Dark theme.
+    val beginTheme = fluentBeginFrameTheme()
+    if (!beginTheme.isDark || clearColor() != dark.solidBackgroundBase) { passed = false }
+  }
+  if (!passed || frame2.header.clearColorRgba8 != dark.solidBackgroundBase) { return 67i32 }
+
+  // Idle steady-state frame with `withFluentMode(Dark)` on a Light host MUST NOT force `FRAME_FLAG_HAS_CHANGES`.
+  var idleRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var idleRuns = 0u32
+  val _ = uiStepFast(
+    idleRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    withFluentMode(FluentThemeMode.Dark) {
+      tokScopedCard(this, idleRuns)
+    }
+  }
+  val idleFrame = uiStepFast(
+    idleRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    withFluentMode(FluentThemeMode.Dark) {
+      tokScopedCard(this, idleRuns)
+    }
+  }
+  if (
+    idleRuns != 1u32 || idleFrame.header.clearColorRgba8 != light.solidBackgroundBase ||
+      (idleFrame.header.flags & FRAME_FLAG_HAS_CHANGES) != 0u32
+  ) {
+    return 68i32
+  }
+  1i32
+}
+
+// 6e. Foreground restore on scope exit & persistent clearColor isolation inside local scopes:
+// (a) `foregroundColor() == null` before scope -> `null` after `withFluentMode` / `withFluentColors`;
+// (b) custom `setForegroundColors(Some(...))` before scope -> preserved identically on exit;
+// (c) persistent `setFluentTheme(...)` / `setSystemEnv(...)` inside scope -> foreground updates cleanly on exit;
+// (d) `syncFluentThemeClearColor()` / `fluentBeginFrameTheme()` inside local scopes never leak scoped `clearColor`.
+private fun tokCheckScopedForegroundAndClearSync(): I32 {
+  val defaultPalette = fluentDefaultAccentPalette()
+  val light = fluentColorsLight(defaultPalette)
+  val dark = fluentColorsDark(defaultPalette)
+  val customColors = light.copy(
+    solidBackgroundBase = 0x1020_30FFu32,
+    textPrimary = 0x1234_56FFu32
+  )
+  val customForeground = ForegroundColors(
+    light = 0x1122_33FFu32,
+    dark = 0x4455_66FFu32,
+    highContrast = 0x7788_99FFu32
+  )
+  val darkEnvironment = systemEnvDefault().copy(themeMode = ThemeMode.Dark)
+  var outputScene = Bytes()
+  var outputPaint = Bytes()
+  var outputCommands = Bytes()
+  var outputA11y = Bytes()
+
+  // (a) & (b) & (d): no prior foreground -> null on exit; custom foreground -> preserved verbatim;
+  // syncFluentThemeClearColor / fluentBeginFrameTheme inside local scopes use persistent theme clearColor.
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var status = 1i32
+  val frame1 = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    if (foregroundColor() != null) { status = 100i32 }
+    withFluentMode(FluentThemeMode.Dark) {
+      if (foregroundColor() != Some(dark.textPrimary)) { status = 101i32 }
+      val _ = syncFluentThemeClearColor()
+      if (clearColor() != light.solidBackgroundBase) { status = 102i32 }
+      val beginInsideDark = fluentBeginFrameTheme()
+      if (!beginInsideDark.isDark || clearColor() != light.solidBackgroundBase) { status = 103i32 }
+    }
+    if (foregroundColor() != null || clearColor() != light.solidBackgroundBase) { status = 104i32 }
+
+    withFluentColors(customColors) {
+      if (foregroundColor() != Some(customColors.textPrimary)) { status = 105i32 }
+      val _ = syncFluentThemeClearColor()
+      if (clearColor() != light.solidBackgroundBase) { status = 106i32 }
+      val beginInsideColors = fluentBeginFrameTheme()
+      if (
+        beginInsideColors.colors.solidBackgroundBase != customColors.solidBackgroundBase ||
+          clearColor() != light.solidBackgroundBase
+      ) {
+        status = 107i32
+      }
+    }
+    if (foregroundColor() != null || clearColor() != light.solidBackgroundBase) { status = 108i32 }
+
+    // Custom ForegroundColors preserved verbatim across both `withFluentMode` and `withFluentColors`.
+    val previousBeforeCustom = setForegroundColors(Some(customForeground))
+    if (previousBeforeCustom != null || foregroundColor() != Some(customForeground.light)) {
+      status = 109i32
+    }
+    withFluentMode(FluentThemeMode.Dark) {
+      if (foregroundColor() != Some(dark.textPrimary)) { status = 110i32 }
+    }
+    val restoredAfterTheme = setForegroundColors(Some(customForeground))
+    if (restoredAfterTheme != Some(customForeground)) { status = 111i32 }
+
+    withFluentColors(customColors) {
+      if (foregroundColor() != Some(customColors.textPrimary)) { status = 112i32 }
+    }
+    val restoredAfterColors = setForegroundColors(null)
+    if (restoredAfterColors != Some(customForeground) || foregroundColor() != null) {
+      status = 113i32
+    }
+  }
+  if (status != 1i32 || frame1.header.clearColorRgba8 != light.solidBackgroundBase) {
+    return if (status != 1i32) { status } else { 114i32 }
+  }
+
+  // (c): persistent `setFluentTheme` / `setSystemEnv` inside scope updates foreground cleanly on exit.
+  var mutationRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var mutationStatus = 1i32
+  val frame2 = uiStepFast(
+    mutationRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    outputScene,
+    outputPaint,
+    outputCommands,
+    outputA11y
+  ) {
+    if (foregroundColor() != null) { mutationStatus = 115i32 }
+    withFluentMode(FluentThemeMode.Light) {
+      setFluentTheme(tokDarkConfig())
+      if (foregroundColor() != Some(light.textPrimary)) { mutationStatus = 116i32 }
+    }
+    if (foregroundColor() != Some(dark.textPrimary)) { mutationStatus = 117i32 }
+
+    withFluentColors(customColors) {
+      setFluentTheme(fluentThemeConfigDefault().copy(mode = FluentThemeMode.Light))
+      if (foregroundColor() != Some(customColors.textPrimary)) { mutationStatus = 118i32 }
+    }
+    if (foregroundColor() != Some(light.textPrimary)) { mutationStatus = 119i32 }
+
+    setFluentTheme(fluentThemeConfigDefault())
+    withFluentMode(FluentThemeMode.Light) {
+      setSystemEnv(darkEnvironment)
+      if (foregroundColor() != Some(light.textPrimary)) { mutationStatus = 120i32 }
+    }
+    if (foregroundColor() != Some(dark.textPrimary)) { mutationStatus = 121i32 }
+  }
+  if (mutationStatus != 1i32 || frame2.header.clearColorRgba8 != dark.solidBackgroundBase) {
+    return if (mutationStatus != 1i32) { mutationStatus } else { 122i32 }
+  }
+  1i32
+}
+
+// MUST_FIX-1: Persistent setSystemEnv & setFluentTheme mutations inside scoped withFluent* survive scope exit & uiEndFrame
+internal fun tokCheckScopedPersistence(): I32 {
+  val environmentResult = tokCheckScopedEnvMutation()
+  if (environmentResult != 1i32) { return environmentResult }
+  val themeResult = tokCheckScopedThemeMutation()
+  if (themeResult != 1i32) { return themeResult }
+  val clearColorResult = tokCheckScopedClearColor()
+  if (clearColorResult != 1i32) { return clearColorResult }
+  val readOnlyClearResult = tokCheckReadOnlyClearColor()
+  if (readOnlyClearResult != 1i32) { return readOnlyClearResult }
+  tokCheckScopedForegroundAndClearSync()
+}

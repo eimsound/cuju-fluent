@@ -1,0 +1,7 @@
+.cuju/
+dist/
+*.proofs.json
+*.receipt.json
+*.so
+*.a
+*.wasm

@@ -1,0 +1,590 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Accessibility smoke: pointer page.
+
+/// Paint-sink rectangles of the interactive targets found in the first frame.
+private data A11yPointerTargets(
+  val grabBox: Rect,
+  val puckBox: Rect,
+  val scrollBox: Rect,
+  val doubleClickBox: Rect,
+  val contextBox: Rect
+)
+
+internal fun a11ySmokePointerCheck(): U32 {
+  val page = a11ySmokePageMeta("pointer", "Pointer and cursors", "Cursors, drag, scroll")
+  var runtime = uiRuntimeNew(1100u32, 1600u32, 1.0f32, ThemeMode.Light)
+  var state = galleryA11yStateDefault()
+  var sceneOutput = Bytes()
+  var paintSinkOutput = Bytes()
+  var commandOutput = Bytes()
+  var a11yOutput = Bytes()
+
+  // Frame 1: Initial layout to locate cursor box, drag puck, scroll area, double/context targets
+  a11ySmokeFrame(
+    runtime,
+    a11ySmokeTick(1000u64),
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (!a11ySmokePaintSinkBalanced(paintSinkOutput)) { return 40u32 }
+  val grabBox = a11ySmokeFindPaintRect(paintSinkOutput, b"pointer-cursor:Grab") ?: return 41u32
+  val puckBox = a11ySmokeFindPaintRect(paintSinkOutput, b"pointer-drag-box") ?: return 42u32
+  val scrollBox = a11ySmokeFindPaintRect(paintSinkOutput, b"pointer-scroll-area") ?: return 43u32
+  val doubleClickBox = a11ySmokeFindPaintRect(paintSinkOutput, b"pointer-double-target")
+    ?: return 44u32
+  val contextBox = a11ySmokeFindPaintRect(paintSinkOutput, b"pointer-context-target")
+    ?: return 45u32
+
+  val targets = A11yPointerTargets(grabBox, puckBox, scrollBox, doubleClickBox, contextBox)
+  val cursor = a11ySmokePointerCursor(runtime, state, page, targets)
+  if (cursor != 0u32) { return cursor }
+  val drag = a11ySmokePointerDrag(runtime, state, page, targets)
+  if (drag != 0u32) { return drag }
+  val requests = a11ySmokePointerScrollAndContext(runtime, state, page, targets)
+  if (requests != 0u32) { return requests }
+  a11ySmokePointerNestedScroll(page)
+}
+
+/// Hovering a cursor box requests that cursor; leaving clears it.
+private fun a11ySmokePointerCursor(
+  runtime: &mut UiRuntime,
+  state: &mut GalleryA11yState,
+  page: &GalleryPageMeta,
+  targets: &A11yPointerTargets
+): U32 {
+  val grabBox = targets.grabBox
+  var sceneOutput = Bytes()
+  var paintSinkOutput = Bytes()
+  var commandOutput = Bytes()
+  var a11yOutput = Bytes()
+
+  // Frame 2: Hover "Grab" cursor box -> must emit PlatformCmd.SetCursor(CursorShape.Grab)
+  var hoverEvents = Bytes()
+  encodeInputEvent(hoverEvents, InputEvent.Tick(1016u64))
+  encodeInputEvent(
+    hoverEvents,
+    InputEvent.PointerMove(
+      grabBox.x + grabBox.width * 0.5f32,
+      grabBox.y + grabBox.height * 0.5f32,
+      0u32
+    )
+  )
+  a11ySmokeFrame(
+    runtime,
+    hoverEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (!a11ySmokeHasCursorCmd(commandOutput, CursorShape.Grab)) { return 46u32 }
+
+  // Frame 2b: PointerLeave must clear hover & stop emitting Grab cursor
+  var leaveCursorEvents = Bytes()
+  encodeInputEvent(leaveCursorEvents, InputEvent.Tick(1024u64))
+  encodeInputEvent(leaveCursorEvents, InputEvent.PointerLeave)
+  a11ySmokeFrame(
+    runtime,
+    leaveCursorEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (a11ySmokeHasCursorCmd(commandOutput, CursorShape.Grab)) { return 109u32 }
+  if (state.pointerHoveredCursor.utf8 != b"None (hover a box)") { return 110u32 }
+  0u32
+}
+
+/// Dragging the puck, including non-primary release, leave and cancel.
+private fun a11ySmokePointerDrag(
+  runtime: &mut UiRuntime,
+  state: &mut GalleryA11yState,
+  page: &GalleryPageMeta,
+  targets: &A11yPointerTargets
+): U32 {
+  val puckBox = targets.puckBox
+  var sceneOutput = Bytes()
+  var paintSinkOutput = Bytes()
+  var commandOutput = Bytes()
+  var a11yOutput = Bytes()
+
+  // Frame 3: Drag puck right by +60px and down by +30px
+  val startX = puckBox.x + puckBox.width * 0.5f32
+  val startY = puckBox.y + puckBox.height * 0.5f32
+  val previousDragX = state.dragX
+  val previousDragY = state.dragY
+  var pointerDownEvents = Bytes()
+  encodeInputEvent(pointerDownEvents, InputEvent.Tick(1032u64))
+  encodeInputEvent(pointerDownEvents, InputEvent.PointerMove(startX, startY, 0u32))
+  encodeInputEvent(
+    pointerDownEvents,
+    InputEvent.PointerDown(startX, startY, PointerButton.Primary, 1u32, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    pointerDownEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (!state.dragActive || !a11ySmokeHasCursorCmd(commandOutput, CursorShape.Grabbing)) {
+    return 47u32
+  }
+
+  // Non-primary PointerUp must NOT drop the primary drag
+  var secondaryUpEvents = Bytes()
+  encodeInputEvent(secondaryUpEvents, InputEvent.Tick(1040u64))
+  encodeInputEvent(
+    secondaryUpEvents,
+    InputEvent.PointerUp(startX + 20.0f32, startY + 10.0f32, PointerButton.Secondary, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    secondaryUpEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (!state.dragActive || state.dragDrops != 0u32) { return 111u32 }
+
+  var moveUpEvents = Bytes()
+  encodeInputEvent(moveUpEvents, InputEvent.Tick(1048u64))
+  encodeInputEvent(moveUpEvents, InputEvent.PointerMove(startX + 60.0f32, startY + 30.0f32, 0u32))
+  encodeInputEvent(
+    moveUpEvents,
+    InputEvent.PointerUp(startX + 60.0f32, startY + 30.0f32, PointerButton.Primary, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    moveUpEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.dragActive || state.dragDrops != 1u32) { return 48u32 }
+  if ((state.dragX - (previousDragX + 60.0f32)).abs() > 2.0f32) { return 49u32 }
+  if ((state.dragY - (previousDragY + 30.0f32)).abs() > 2.0f32) { return 50u32 }
+
+  // Frame 3c: PointerLeave during active drag cancels drag and restores start position
+  val secondPuckBox = a11ySmokeFindPaintRect(paintSinkOutput, b"pointer-drag-box") ?: return 112u32
+  val secondPuckCenterX = secondPuckBox.x + secondPuckBox.width * 0.5f32
+  val secondPuckCenterY = secondPuckBox.y + secondPuckBox.height * 0.5f32
+  val savedSecondDragX = state.dragX
+  var secondDragStartEvents = Bytes()
+  encodeInputEvent(secondDragStartEvents, InputEvent.Tick(1052u64))
+  encodeInputEvent(
+    secondDragStartEvents,
+    InputEvent.PointerMove(secondPuckCenterX, secondPuckCenterY, 0u32)
+  )
+  encodeInputEvent(
+    secondDragStartEvents,
+    InputEvent.PointerDown(secondPuckCenterX, secondPuckCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    secondDragStartEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (!state.dragActive) { return 113u32 }
+  var dragLeaveEvents = Bytes()
+  encodeInputEvent(dragLeaveEvents, InputEvent.Tick(1056u64))
+  encodeInputEvent(dragLeaveEvents, InputEvent.PointerLeave)
+  a11ySmokeFrame(
+    runtime,
+    dragLeaveEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.dragActive || state.dragDrops != 1u32 || (state.dragX - savedSecondDragX).abs() > 1.0f32) {
+    return 114u32
+  }
+
+  // Frame 3d: PointerCancel during active drag cancels drag and restores start position
+  var thirdDragStartEvents = Bytes()
+  encodeInputEvent(thirdDragStartEvents, InputEvent.Tick(1058u64))
+  encodeInputEvent(
+    thirdDragStartEvents,
+    InputEvent.PointerMove(secondPuckCenterX, secondPuckCenterY, 0u32)
+  )
+  encodeInputEvent(
+    thirdDragStartEvents,
+    InputEvent.PointerDown(secondPuckCenterX, secondPuckCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    thirdDragStartEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (!state.dragActive) { return 115u32 }
+  var dragCancelEvents = Bytes()
+  encodeInputEvent(dragCancelEvents, InputEvent.Tick(1060u64))
+  encodeInputEvent(dragCancelEvents, InputEvent.PointerCancel)
+  a11ySmokeFrame(
+    runtime,
+    dragCancelEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.dragActive || state.dragDrops != 1u32 || (state.dragX - savedSecondDragX).abs() > 1.0f32) {
+    return 116u32
+  }
+  0u32
+}
+
+/// Scroll monitor, double click and every context-request route.
+private fun a11ySmokePointerScrollAndContext(
+  runtime: &mut UiRuntime,
+  state: &mut GalleryA11yState,
+  page: &GalleryPageMeta,
+  targets: &A11yPointerTargets
+): U32 {
+  val scrollBox = targets.scrollBox
+  val doubleClickBox = targets.doubleClickBox
+  val contextBox = targets.contextBox
+  var sceneOutput = Bytes()
+  var paintSinkOutput = Bytes()
+  var commandOutput = Bytes()
+  var a11yOutput = Bytes()
+
+  // Frame 4: Scroll event over scroll monitor
+  var scrollEvents = Bytes()
+  encodeInputEvent(scrollEvents, InputEvent.Tick(1064u64))
+  encodeInputEvent(
+    scrollEvents,
+    InputEvent.Scroll(
+      scrollBox.x + scrollBox.width * 0.5f32,
+      scrollBox.y + scrollBox.height * 0.5f32,
+      10.0f32,
+      -42.0f32,
+      0u32
+    )
+  )
+  a11ySmokeFrame(
+    runtime,
+    scrollEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.scrollEventCount != 1u32 || (state.scrollTotalDeltaY + 42.0f32).abs() > 0.5f32) {
+    return 51u32
+  }
+
+  // Frame 5: Double-click & Right-click context request
+  var doubleClickEvents = Bytes()
+  encodeInputEvent(doubleClickEvents, InputEvent.Tick(1080u64))
+  val doubleClickCenterX = doubleClickBox.x + doubleClickBox.width * 0.5f32
+  val doubleClickCenterY = doubleClickBox.y + doubleClickBox.height * 0.5f32
+  encodeInputEvent(
+    doubleClickEvents,
+    InputEvent.PointerMove(doubleClickCenterX, doubleClickCenterY, 0u32)
+  )
+  encodeInputEvent(
+    doubleClickEvents,
+    InputEvent.PointerDown(
+      doubleClickCenterX,
+      doubleClickCenterY,
+      PointerButton.Primary,
+      2u32,
+      0u32
+    )
+  )
+  a11ySmokeFrame(
+    runtime,
+    doubleClickEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.pointerDoubleClicks != 1u32 || state.pointerLastClickCount != 2u32) { return 52u32 }
+
+  var contextClickEvents = Bytes()
+  encodeInputEvent(contextClickEvents, InputEvent.Tick(1096u64))
+  val contextCenterX = contextBox.x + contextBox.width * 0.5f32
+  val contextCenterY = contextBox.y + contextBox.height * 0.5f32
+  encodeInputEvent(
+    contextClickEvents,
+    InputEvent.PointerMove(contextCenterX, contextCenterY, 0u32)
+  )
+  encodeInputEvent(
+    contextClickEvents,
+    InputEvent.PointerDown(contextCenterX, contextCenterY, PointerButton.Secondary, 1u32, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    contextClickEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.pointerContextCount != 1u32) { return 53u32 }
+
+  // Frame 6: Primary click focuses `ptr.ctx.target`, then Shift+F10 triggers context request
+  var contextFocusEvents = Bytes()
+  encodeInputEvent(contextFocusEvents, InputEvent.Tick(1112u64))
+  encodeInputEvent(
+    contextFocusEvents,
+    InputEvent.PointerMove(contextCenterX, contextCenterY, 0u32)
+  )
+  encodeInputEvent(
+    contextFocusEvents,
+    InputEvent.PointerDown(contextCenterX, contextCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    contextFocusEvents,
+    InputEvent.PointerUp(contextCenterX, contextCenterY, PointerButton.Primary, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    contextFocusEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  var shiftF10Events = Bytes()
+  encodeInputEvent(shiftF10Events, InputEvent.Tick(1128u64))
+  encodeInputEvent(shiftF10Events, InputEvent.KeyDown(KEY_F10, MOD_SHIFT, 0u32))
+  a11ySmokeFrame(
+    runtime,
+    shiftF10Events,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.pointerContextCount != 2u32 || state.pointerContextLast.utf8 != b"From the keyboard") {
+    return 117u32
+  }
+
+  // Frame 7: InputEvent.A11yAction(ShowContextMenu) on `ptr.ctx.target`
+  var contextNodeId = 0u64
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val nodeOption = runtime.prevA11y.nodes.get(i)
+    if (nodeOption != null && nodeOption.label.utf8 == b"Context request target") {
+      contextNodeId = nodeOption.nodeId
+      break
+    }
+  }
+  if (contextNodeId == 0u64) { return 118u32 }
+  var contextA11yEvents = Bytes()
+  encodeInputEvent(contextA11yEvents, InputEvent.Tick(1144u64))
+  encodeInputEvent(
+    contextA11yEvents,
+    InputEvent.A11yAction(contextNodeId, A11yAction.ShowContextMenu, Bytes())
+  )
+  a11ySmokeFrame(
+    runtime,
+    contextA11yEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (
+    state.pointerContextCount != 3u32 ||
+      state.pointerContextLast.utf8 != b"From assistive technology"
+  ) {
+    return 119u32
+  }
+  if (!a11ySmokePaintSinkBalanced(paintSinkOutput)) { return 54u32 }
+  0u32
+}
+
+/// The inner scroll monitor consumes the wheel before the outer page does.
+private fun a11ySmokePointerNestedScroll(page: &GalleryPageMeta): U32 {
+  var sceneOutput = Bytes()
+  var paintSinkOutput = Bytes()
+  var commandOutput = Bytes()
+  var a11yOutput = Bytes()
+
+  // Nested scroll test: `ptr.scroll.area` inside outer `scrollView`
+  var nestedRuntime = uiRuntimeNew(1100u32, 900u32, 1.0f32, ThemeMode.Light)
+  var nestedState = galleryA11yStateDefault()
+  var outerScrollY = a11ySmokeOuterScrollFrame(
+    nestedRuntime,
+    a11ySmokeTick(2000u64),
+    nestedState,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  var nestedBoxOption = a11ySmokeFindPaintRect(paintSinkOutput, b"pointer-scroll-area")
+  // Scroll the outer page down if `ptr.scroll.area` starts below the 868px viewport
+  var nestedTick = 2016u64
+  val initialNestedBox = nestedBoxOption
+  if (initialNestedBox != null && initialNestedBox.y + initialNestedBox.height > 840.0f32) {
+    val neededScrollDeltaY = (initialNestedBox.y - 300.0f32)
+    var outerScrollEvents = Bytes()
+    encodeInputEvent(outerScrollEvents, InputEvent.Tick(nestedTick))
+    encodeInputEvent(
+      outerScrollEvents,
+      InputEvent.Scroll(120.0f32, 120.0f32, 0.0f32, neededScrollDeltaY, 0u32)
+    )
+    outerScrollY = a11ySmokeOuterScrollFrame(
+      nestedRuntime,
+      outerScrollEvents,
+      nestedState,
+      page,
+      sceneOutput,
+      paintSinkOutput,
+      commandOutput,
+      a11yOutput
+    )
+    nestedTick = nestedTick +% 16u64
+    nestedBoxOption = a11ySmokeFindPaintRect(paintSinkOutput, b"pointer-scroll-area")
+  }
+  val nestedBox = nestedBoxOption ?: return 120u32
+  val outerBefore = outerScrollY
+  var innerScrollEvents = Bytes()
+  encodeInputEvent(innerScrollEvents, InputEvent.Tick(nestedTick))
+  encodeInputEvent(
+    innerScrollEvents,
+    InputEvent.Scroll(
+      nestedBox.x + nestedBox.width * 0.5f32,
+      nestedBox.y + nestedBox.height * 0.5f32,
+      8.0f32,
+      48.0f32,
+      0u32
+    )
+  )
+  outerScrollY = a11ySmokeOuterScrollFrame(
+    nestedRuntime,
+    innerScrollEvents,
+    nestedState,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (
+    nestedState.scrollEventCount != 1u32 || (nestedState.scrollTotalDeltaY - 48.0f32).abs() > 0.5f32
+  ) {
+    return 121u32
+  }
+  if ((outerScrollY - outerBefore).abs() > 0.5f32) { return 122u32 }
+  0u32
+}
+
+/// One frame of the pointer page inside an outer scroll view; returns the outer scroll offset.
+private fun a11ySmokeOuterScrollFrame(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  state: &mut GalleryA11yState,
+  page: &GalleryPageMeta,
+  sceneOutput: &mut Buf<U8>,
+  paintSinkOutput: &mut Buf<U8>,
+  commandOutput: &mut Buf<U8>,
+  a11yOutput: &mut Buf<U8>
+): F32 {
+  var outerScrollY = 0.0f32
+  val _ = uiStepFast(
+    runtime,
+    events,
+    RenderMode.PaintSink.discriminant,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  ) {
+    setFluentTheme(
+      FluentThemeConfig(
+        mode = FluentThemeMode.Light,
+        useCustomAccent = false,
+        customAccentRgba8 = 0u32,
+        material = FluentMaterialKind.Solid,
+        compactDensity = false
+      )
+    )
+    val scrollbar = galleryScrollbar(this)
+    outerScrollY = scrollView(
+      "a11y.smoke.outer.scroll",
+      1068.0f32,
+      868.0f32,
+      16.0f32,
+      16.0f32,
+      true,
+      Style(),
+      scrollbar
+    ) {
+      renderAccessibilityPage(this, false, false, state, page)
+    }
+  }
+  outerScrollY
+}

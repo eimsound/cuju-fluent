@@ -1,0 +1,30 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Advanced text page dispatch.
+
+fun renderTextAdvancedPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textAdvanced: &mut GalleryTextAdvState,
+  page: &GalleryPageMeta
+) {
+  val idBytes = page.id.utf8
+  if (idBytes == b"text-area") {
+    renderTextAreaPage(ui, compact, showCodeByDefault, textAdvanced, page)
+  } else if (idBytes == b"selection-area") {
+    renderSelectionAreaPage(ui, compact, showCodeByDefault, textAdvanced, page)
+  } else if (idBytes == b"inline-content") {
+    renderInlineContentPage(ui, compact, showCodeByDefault, textAdvanced, page)
+  } else if (idBytes == b"emoji") {
+    renderEmojiPage(ui, compact, showCodeByDefault, textAdvanced, page)
+  } else if (idBytes == b"streaming-text") {
+    renderStreamingTextPage(ui, compact, showCodeByDefault, textAdvanced, page)
+  } else if (idBytes == b"text-reveal") {
+    renderTextRevealPage(ui, compact, showCodeByDefault, textAdvanced, page)
+  }
+}

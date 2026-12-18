@@ -1,0 +1,924 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.shared.*
+
+// Selection and range controls smoke.
+
+private data SelSmokeModel(
+  val checked: Bool,
+  val triState: FluentCheckState,
+  val switchOn: Bool,
+  val radioIndex: U32,
+  val sliderValue: F32
+)
+
+private fun selSmokeBuild(
+  ui: &mut Ui,
+  model: &mut SelSmokeModel,
+  themeMode: FluentThemeMode,
+  rtl: Bool
+) {
+  ui.withFluentMode(themeMode) {
+    withDirection(rtl) {
+      column(Style(id = "sel_root", gap = 8.0f32, pad = 12.0f32)) {
+        var checked = model.checked
+        { val _ = fluentCheckBox("chk", "Accept terms", checked, true) }
+        model = model.copy(checked = checked)
+
+        var triState = model.triState
+        { val _ = fluentTriStateCheckBox("tri", "Select all", triState, true) }
+        model = model.copy(triState = triState)
+
+        var switchOn = model.switchOn
+        { val _ = fluentToggleSwitch("sw", "Wi-Fi", switchOn, "On", "Off", true) }
+        model = model.copy(switchOn = switchOn)
+
+        {
+          val _ = fluentRadioButton("r0", "Option A", model.radioIndex == 0u32) {
+            model = model.copy(radioIndex = 0u32)
+          }
+        }
+        {
+          val _ = fluentRadioButton("r1", "Option B", model.radioIndex == 1u32) {
+            model = model.copy(radioIndex = 1u32)
+          }
+        }
+
+        var sliderValue = model.sliderValue
+        val _ = fluentSlider("vol", sliderValue, 0.0f32, 100.0f32, 5.0f32, true)
+        model = model.copy(sliderValue = sliderValue)
+      }
+    }
+  }
+}
+
+/// One frame in both runtimes.
+private fun selStep(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut SelSmokeModel,
+  naiveModel: &mut SelSmokeModel,
+  events: &Bytes,
+  themeMode: FluentThemeMode,
+  rtl: Bool
+) {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      selSmokeBuild(this, fastModel, themeMode, rtl)
+    }
+  }
+  val _ = uiStepNaive(
+    naiveRuntime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    naiveScene,
+    naivePaint,
+    naiveCommands,
+    naiveA11y
+  ) {
+    selSmokeBuild(this, naiveModel, themeMode, rtl)
+  }
+}
+
+/// Press and release frames at `(x, y)`.
+private fun selClickAt(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut SelSmokeModel,
+  naiveModel: &mut SelSmokeModel,
+  x: F32,
+  y: F32
+) {
+  selStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    flInpSmokePress(x, y),
+    FluentThemeMode.Light,
+    false
+  )
+  selStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    flInpSmokeRelease(x, y),
+    FluentThemeMode.Light,
+    false
+  )
+}
+
+private fun selCheckToggles(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut SelSmokeModel,
+  naiveModel: &mut SelSmokeModel
+): I32 {
+  // Click CheckBox at (24, 24) -> checked = true
+  selClickAt(fastRuntime, naiveRuntime, fastModel, naiveModel, 24.0f32, 24.0f32)
+  if (
+    !fastModel.checked || !naiveModel.checked ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 11i32
+  }
+
+  // Click TriStateCheckBox twice at (24, 64) -> Unchecked -> Checked -> Indeterminate
+  for (k in 0u32 until 2u32) {
+    selClickAt(fastRuntime, naiveRuntime, fastModel, naiveModel, 24.0f32, 64.0f32)
+  }
+  if (
+    fastModel.triState != FluentCheckState.Indeterminate ||
+      naiveModel.triState != FluentCheckState.Indeterminate ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 12i32
+  }
+
+  // Click ToggleSwitch at (30, 120) -> switchOn = true
+  selClickAt(fastRuntime, naiveRuntime, fastModel, naiveModel, 30.0f32, 120.0f32)
+  if (!fastModel.switchOn || !naiveModel.switchOn) { return 13i32 }
+  1i32
+}
+
+private fun selSliderNear(
+  fastModel: &SelSmokeModel,
+  naiveModel: &SelSmokeModel,
+  expected: F32
+): Bool =
+  !((fastModel.sliderValue - expected).abs() > 0.1f32) &&
+  !((naiveModel.sliderValue - expected).abs() > 0.1f32)
+
+private fun selCheckRadioAndSlider(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut SelSmokeModel,
+  naiveModel: &mut SelSmokeModel
+): I32 {
+  // Find radio r1 & slider rects dynamically from arena so test is layout-exact
+  var secondRadioBounds = rectZero()
+  var sliderBounds = rectZero()
+  selStep(fastRuntime, naiveRuntime, fastModel, naiveModel, Bytes(), FluentThemeMode.Light, false)
+  // Find r1 (2nd radio) and slider (NodeKind.Custom) in prevArena
+  var radioSeen = 0u32
+  for (i in 0u64 until fastRuntime.prevArena.nodes.len) {
+    val node = fastRuntime.prevArena.nodes[i]
+    if (node.kind == NodeKind.Custom) {
+      sliderBounds = rectFromBits(node.boundsBits)
+    }
+  }
+  for (i in 0u64 until fastRuntime.prevA11y.nodes.len) {
+    val node = fastRuntime.prevA11y.nodes[i].share()
+    if (node.role == A11yRole.RadioButton) {
+      if (radioSeen == 1u32) {
+        secondRadioBounds = rectFromBits(node.boundsBits)
+      }
+      radioSeen = radioSeen +% 1u32
+    }
+  }
+  if (secondRadioBounds.width <= 0.0f32 || sliderBounds.width <= 0.0f32) { return 14i32 }
+
+  // Click RadioButton B -> radioIndex == 1
+  selClickAt(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    secondRadioBounds.x + 12.0f32,
+    secondRadioBounds.y + 12.0f32
+  )
+  if (fastModel.radioIndex != 1u32 || naiveModel.radioIndex != 1u32) { return 15i32 }
+
+  // Click slider at 75% to focus + drag -> ~75.0, then Right arrow (+5 -> 80.0)
+  selClickAt(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    sliderBounds.x + sliderBounds.width * 0.75f32,
+    sliderBounds.y + sliderBounds.height * 0.5f32
+  )
+  if (!selSliderNear(fastModel, naiveModel, 75.0f32)) { return 16i32 }
+  val rightArrowEvent = flInpSmokeKey(KEY_ARROW_RIGHT)
+  selStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    rightArrowEvent,
+    FluentThemeMode.Light,
+    false
+  )
+  if (!selSliderNear(fastModel, naiveModel, 80.0f32)) { return 17i32 }
+
+  // RTL mode: Right arrow decrements slider (80 -> 75) & Dark/HC/RTL fast == naive
+  selStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    rightArrowEvent,
+    FluentThemeMode.Dark,
+    true
+  )
+  if (!selSliderNear(
+    fastModel,
+    naiveModel,
+    75.0f32
+  ) || !flInpSmokeSame(fastRuntime, naiveRuntime)) {
+    return 18i32
+  }
+  1i32
+}
+
+private fun selCheckInteractions(): I32 {
+  var fastRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var fastModel = SelSmokeModel(false, FluentCheckState.Unchecked, false, 0u32, 50.0f32)
+  var naiveModel = SelSmokeModel(false, FluentCheckState.Unchecked, false, 0u32, 50.0f32)
+
+  selStep(fastRuntime, naiveRuntime, fastModel, naiveModel, Bytes(), FluentThemeMode.Light, false)
+  if (!flInpSmokeSame(fastRuntime, naiveRuntime)) { return 10i32 }
+  val toggles = selCheckToggles(fastRuntime, naiveRuntime, fastModel, naiveModel)
+  if (toggles != 1i32) { return toggles }
+  val slider = selCheckRadioAndSlider(fastRuntime, naiveRuntime, fastModel, naiveModel)
+  if (slider != 1i32) { return slider }
+
+  // HighContrast + RTL parity
+  selStep(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    Bytes(),
+    FluentThemeMode.HighContrast,
+    true
+  )
+  if (!flInpSmokeSame(fastRuntime, naiveRuntime)) { return 19i32 }
+  1i32
+}
+
+/// Slider values by key: degenerate 50..50, 1e9 offset, off-step fraction, 0..1 and a range whose max changes.
+private data SelRangeModel(
+  val degenerate: F32,
+  val highOffset: F32,
+  val fractional: F32,
+  val unit: F32,
+  val dynamic: F32
+)
+
+private data SelRangeChanged(val degenerate: Bool, val fractional: Bool)
+
+private fun selRangePage(
+  ui: &mut Ui,
+  model: &mut SelRangeModel,
+  dynamicMaximum: F32
+): SelRangeChanged {
+  var degenerate = model.degenerate
+  var highOffset = model.highOffset
+  var fractional = model.fractional
+  var unit = model.unit
+  var dynamic = model.dynamic
+  var degenerateChanged = false
+  var fractionalChanged = false
+  ui.withFluentMode(FluentThemeMode.Light) {
+    column(Style(id = "sl_edge", gap = 8.0f32, pad = 12.0f32)) {
+      degenerateChanged = fluentSlider("deg", degenerate, 50.0f32, 50.0f32, 1.0f32, true)
+      {
+        val _ =
+          fluentSlider("hi", highOffset, 1_000_000_000.0f32, 1_000_000_100.0f32, 64.0f32, true)
+      }
+      fractionalChanged = fluentSlider("frac", fractional, 0.0f32, 100.0f32, 5.0f32, true)
+      { val _ = fluentSlider("unit", unit, 0.0f32, 1.0f32, 0.05f32, true) }
+      val _ = fluentSlider("dyn", dynamic, 0.0f32, dynamicMaximum, 1.0f32, true)
+    }
+  }
+  model = SelRangeModel(degenerate, highOffset, fractional, unit, dynamic)
+  SelRangeChanged(degenerateChanged, fractionalChanged)
+}
+
+/// One frame in both runtimes; returns what the fast one reported as changed.
+private fun selRangeStep(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut SelRangeModel,
+  naiveModel: &mut SelRangeModel,
+  events: &Bytes,
+  dynamicMaximum: F32
+): SelRangeChanged {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  var changed = SelRangeChanged(false, false)
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      changed = selRangePage(this, fastModel, dynamicMaximum)
+    }
+  }
+  val _ = uiStepNaive(
+    naiveRuntime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    naiveScene,
+    naivePaint,
+    naiveCommands,
+    naiveA11y
+  ) {
+    val _ = selRangePage(this, naiveModel, dynamicMaximum)
+  }
+  changed
+}
+
+private fun selUnitSliderA11yOk(runtime: &UiRuntime): Bool {
+  var matches = false
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == A11yRole.Slider && node.label.utf8 == b"unit") {
+      matches = node.value.utf8 == b"0.25"
+    }
+  }
+  matches
+}
+
+// Regression MUST_FIX-5 & NIT-2: degenerate range (50..50), high-offset range (1e9..1e9+100),
+// idle fractional value (50.005 -> changed == false), fractional A11y value, and maxValue change parity.
+private fun selCheckSliderRanges(): I32 {
+  var fastRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var fastModel = SelRangeModel(75.0f32, 1_000_000_000.0f32, 50.005f32, 0.25f32, 50.0f32)
+  var naiveModel = SelRangeModel(75.0f32, 1_000_000_000.0f32, 50.005f32, 0.25f32, 50.0f32)
+  val first = selRangeStep(fastRuntime, naiveRuntime, fastModel, naiveModel, Bytes(), 100.0f32)
+  // Degenerate range locks 75 -> 50 (changed == true); idle fractional 50.005 returns changed == false & preserves value
+  if (
+    !first.degenerate || (fastModel.degenerate - 50.0f32).abs() > 0.001f32 ||
+      (naiveModel.degenerate - 50.0f32).abs() > 0.001f32
+  ) {
+    return 20i32
+  }
+  if (first.fractional || (fastModel.fractional - 50.005f32).abs() > 0.0001f32) { return 21i32 }
+
+  // Locate degenerate & high-offset slider rects and check unit slider A11y value == "0.25"
+  val degenerateBounds = flInpSmokeA11yRect(fastRuntime, A11yRole.Slider, b"deg")
+  val highOffsetBounds = flInpSmokeA11yRect(fastRuntime, A11yRole.Slider, b"hi")
+  if (
+    !selUnitSliderA11yOk(fastRuntime) || degenerateBounds.width <= 0.0f32 ||
+      highOffsetBounds.width <= 0.0f32
+  ) {
+    return 22i32
+  }
+
+  // Drag degenerate slider -> must remain locked at 50 with changed == false
+  val degenerateDragEvent =
+    flInpSmokePress(
+      degenerateBounds.x + degenerateBounds.width * 0.9f32,
+      degenerateBounds.y + 12.0f32
+    )
+  val drag =
+    selRangeStep(fastRuntime, naiveRuntime, fastModel, naiveModel, degenerateDragEvent, 100.0f32)
+  if (drag.degenerate || (fastModel.degenerate - 50.0f32).abs() > 0.001f32) { return 23i32 }
+
+  // Drag high-offset slider (1e9..1e9+100) to 50% -> must move above 1e9 without I32 overflow!
+  val degenerateReleaseEvent =
+    flInpSmokeRelease(degenerateBounds.x + 10.0f32, degenerateBounds.y + 12.0f32)
+  {
+    val _ = selRangeStep(
+      fastRuntime,
+      naiveRuntime,
+      fastModel,
+      naiveModel,
+      degenerateReleaseEvent,
+      100.0f32
+    )
+  }
+  val highOffsetX = highOffsetBounds.x + highOffsetBounds.width * 0.5f32
+  val highOffsetY = highOffsetBounds.y + 12.0f32
+  {
+    val _ = selRangeStep(
+      fastRuntime,
+      naiveRuntime,
+      fastModel,
+      naiveModel,
+      flInpSmokePress(highOffsetX, highOffsetY),
+      100.0f32
+    )
+  }
+  if (!(fastModel.highOffset > 1_000_000_000.0f32) || fastModel.highOffset != naiveModel.highOffset) {
+    return 24i32
+  }
+
+  // Change maxValue (100 -> 200) while dynamic stays 50 -> norm changes (0.5 -> 0.25) & fast == naive!
+  {
+    val _ = selRangeStep(
+      fastRuntime,
+      naiveRuntime,
+      fastModel,
+      naiveModel,
+      flInpSmokeRelease(highOffsetX, highOffsetY),
+      200.0f32
+    )
+  }
+  if (!flInpSmokeSame(fastRuntime, naiveRuntime)) { return 25i32 }
+
+  1i32
+}
+
+private data SelLayoutIds(
+  val checkBox: U64,
+  val toggle: U64,
+  val radio: U64,
+  val slider: U64
+)
+
+private fun selLayoutIds(ui: &Ui): SelLayoutIds =
+  SelLayoutIds(ui.childId("chkL"), ui.childId("swL"), ui.childId("radL"), ui.childId("slL"))
+
+/// Every selection control with explicit width, height or density overrides.
+private fun selLayoutPage(ui: &mut Ui) {
+  var checked = false
+  var on = true
+  var value = 40.0f32
+  {
+    val _ = ui.fluentCheckBox(
+      "chkL",
+      "Ok",
+      checked,
+      width = 220.0f32,
+      height = 38.0f32,
+      testId = "tid.sel.chk"
+    )
+  }
+  {
+    val _ = ui.fluentToggleSwitch(
+      "swL",
+      "",
+      on,
+      minWidth = 180.0f32,
+      compact = true,
+      testId = "tid.sel.sw"
+    )
+  }
+  {
+    val _ = ui.fluentRadioButton(
+      "radL",
+      "Opt",
+      true,
+      width = 190.0f32,
+      compact = true,
+      testId = "tid.sel.rad"
+    ) {}
+  }
+  val _ = ui.fluentSlider(
+    "slL",
+    value,
+    width = 340.0f32,
+    height = 40.0f32,
+    testId = "tid.sel.sl"
+  )
+}
+
+/// Same controls with width overrides at most.
+private fun selLayoutWidthPage(ui: &mut Ui) {
+  var checked = false
+  var on = true
+  var value = 40.0f32
+  { val _ = ui.fluentCheckBox("chkL", "Ok", checked, width = 220.0f32, testId = "tid.sel.chk") }
+  { val _ = ui.fluentToggleSwitch("swL", "", on, testId = "tid.sel.sw") }
+  {
+    val _ = ui.fluentRadioButton(
+      "radL",
+      "Opt",
+      true,
+      width = 190.0f32,
+      testId = "tid.sel.rad"
+    ) {}
+  }
+  val _ = ui.fluentSlider("slL", value, width = 340.0f32, testId = "tid.sel.sl")
+}
+
+// Phase C: custom width/minWidth/height/compact overrides + parity
+private fun selCheckLayoutSizes(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+
+  var fastLayoutRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  var naiveLayoutRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  var ids = SelLayoutIds(0u64, 0u64, 0u64, 0u64)
+  {
+    val _ = uiStepFast(
+      fastLayoutRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "sel.lay", gap = 6.0f32)) {
+        ids = selLayoutIds(this)
+        selLayoutPage(this)
+      }
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveLayoutRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      column(Style(id = "sel.lay", gap = 6.0f32)) {
+        selLayoutPage(this)
+      }
+    }
+  }
+  if (!flInpSmokeSame(fastLayoutRuntime, naiveLayoutRuntime)) { return 26i32 }
+  val checkBoxIndex = arenaFindByNodeId(fastLayoutRuntime.prevArena, ids.checkBox)
+  val switchIndex = arenaFindByNodeId(fastLayoutRuntime.prevArena, ids.toggle)
+  val radioIndex = arenaFindByNodeId(fastLayoutRuntime.prevArena, ids.radio)
+  val sliderIndex = arenaFindByNodeId(fastLayoutRuntime.prevArena, ids.slider)
+  if (
+    checkBoxIndex == NODE_NONE || switchIndex == NODE_NONE || radioIndex == NODE_NONE ||
+      sliderIndex == NODE_NONE
+  ) {
+    return 27i32
+  }
+  val checkBoxBounds =
+    rectFromBits(fastLayoutRuntime.prevArena.nodes[checkBoxIndex.toU64()].boundsBits)
+  val switchBounds = rectFromBits(fastLayoutRuntime.prevArena.nodes[switchIndex.toU64()].boundsBits)
+  val radioBounds = rectFromBits(fastLayoutRuntime.prevArena.nodes[radioIndex.toU64()].boundsBits)
+  val sliderBounds = rectFromBits(fastLayoutRuntime.prevArena.nodes[sliderIndex.toU64()].boundsBits)
+  if (
+    (checkBoxBounds.width - 220.0f32).abs() > 1.0f32 ||
+      (checkBoxBounds.height - 38.0f32).abs() > 1.0f32 ||
+      switchBounds.width < 179.5f32 || (switchBounds.height - 24.0f32).abs() > 1.0f32 ||
+      (radioBounds.width - 190.0f32).abs() > 1.0f32 ||
+      (radioBounds.height - 28.0f32).abs() > 1.0f32 ||
+      (sliderBounds.width - 340.0f32).abs() > 1.0f32 ||
+      (sliderBounds.height - 40.0f32).abs() > 1.0f32
+  ) {
+    return 28i32
+  }
+
+  1i32
+}
+
+// testId overrides + PaintSink balance
+private fun selCheckLayoutTestIds(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var paintLayoutRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  val _ = uiStepFast(
+    paintLayoutRuntime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    column(Style(id = "sel.lay", gap = 6.0f32)) {
+      selLayoutWidthPage(this)
+    }
+  }
+  if (
+    !fluentPaintSinkBalanced(fastPaint) || !fluentPaintSinkHasTestId(fastPaint, "tid.sel.chk") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.sel.sw") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.sel.rad") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.sel.sl")
+  ) {
+    return 29i32
+  }
+
+  1i32
+}
+
+private fun selCheckLayoutOverrides(): I32 {
+  val sizes = selCheckLayoutSizes()
+  if (sizes != 1i32) { return sizes }
+  selCheckLayoutTestIds()
+}
+
+private fun selNearF32(first: F32, second: F32, epsilon: F32 = 0.5f32): Bool =
+  (first - second).abs() <= epsilon
+
+private fun selColorMatches(
+  redBits: U32,
+  greenBits: U32,
+  blueBits: U32,
+  alphaBits: U32,
+  rgba8: U32
+): Bool {
+  val color = rgba8ToF32x4(rgba8)
+  (bitsToF32(redBits) - color.r).abs() <= 0.01f32 &&
+    (bitsToF32(greenBits) - color.g).abs() <= 0.01f32 &&
+    (bitsToF32(blueBits) - color.b).abs() <= 0.01f32 &&
+    (bitsToF32(alphaBits) - color.a).abs() <= 0.01f32
+}
+
+private fun selSceneHasQuadSizeColor(
+  scene: &GpuScene,
+  expectedWidth: F32,
+  expectedHeight: F32,
+  backgroundRgba8: U32
+): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    if (
+      selNearF32(bitsToF32(quad.boundsWidth), expectedWidth) &&
+        selNearF32(bitsToF32(quad.boundsHeight), expectedHeight) &&
+        selColorMatches(
+          quad.backgroundRed,
+          quad.backgroundGreen,
+          quad.backgroundBlue,
+          quad.backgroundAlpha,
+          backgroundRgba8
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun selSceneHasPathColor(scene: &GpuScene, rgba8: U32): Bool {
+  for (i in 0u64 until scene.pathFills.len) {
+    val pathFill = scene.pathFills[i]
+    if (
+      selColorMatches(
+        pathFill.colorRed,
+        pathFill.colorGreen,
+        pathFill.colorBlue,
+        pathFill.colorAlpha,
+        rgba8
+      )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun selCheckPresetIndicatorColors(
+  accentRgba8: U32,
+  mode: FluentThemeMode,
+  expectedBackground: U32,
+  expectedIndicator: U32
+): I32 {
+  var checkRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var indeterminateRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var radioRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var switchRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  // 1. Checked CheckBox: 20x20 accent box + white checkmark path
+  {
+    val _ = uiStepFast(
+      checkRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      withFluentMode(mode) {
+        withFluentAccent(accentRgba8) {
+          column(Style(id = "c_col", pad = 8.0f32)) {
+            var checked = true
+            val _ = fluentCheckBox("c", "Checked", checked, true)
+          }
+        }
+      }
+    }
+  }
+  if (!selSceneHasQuadSizeColor(checkRuntime.prevScene, 20.0f32, 20.0f32, expectedBackground)) {
+    return 40i32
+  }
+  if (!selSceneHasPathColor(checkRuntime.prevScene, expectedIndicator)) {
+    return 44i32
+  }
+
+  // 2. Indeterminate CheckBox: 20x20 accent box + 10x2 white dash quad
+  {
+    val _ = uiStepFast(
+      indeterminateRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      withFluentMode(mode) {
+        withFluentAccent(accentRgba8) {
+          column(Style(id = "t_col", pad = 8.0f32)) {
+            var state = FluentCheckState.Indeterminate
+            val _ = fluentTriStateCheckBox("t", "Partial", state, true)
+          }
+        }
+      }
+    }
+  }
+  if (
+    !selSceneHasQuadSizeColor(indeterminateRuntime.prevScene, 20.0f32, 20.0f32, expectedBackground)
+  ) {
+    return 41i32
+  }
+  if (
+    !selSceneHasQuadSizeColor(indeterminateRuntime.prevScene, 10.0f32, 2.0f32, expectedIndicator)
+  ) {
+    return 45i32
+  }
+
+  // 3. Selected RadioButton: 20x20 accent circle + 12x12 white inner dot quad
+  {
+    val _ = uiStepFast(
+      radioRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      withFluentMode(mode) {
+        withFluentAccent(accentRgba8) {
+          column(Style(id = "r_col", pad = 8.0f32)) {
+            val _ = fluentRadioButton("r", "Selected", true, true) {}
+          }
+        }
+      }
+    }
+  }
+  if (!selSceneHasQuadSizeColor(radioRuntime.prevScene, 20.0f32, 20.0f32, expectedBackground)) {
+    return 42i32
+  }
+  if (!selSceneHasQuadSizeColor(radioRuntime.prevScene, 12.0f32, 12.0f32, expectedIndicator)) {
+    return 46i32
+  }
+
+  // 4. Checked ToggleSwitch: 40x20 accent track + 12x12 white thumb quad
+  {
+    val _ = uiStepFast(
+      switchRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      withFluentMode(mode) {
+        withFluentAccent(accentRgba8) {
+          column(Style(id = "sw_col", pad = 8.0f32)) {
+            var on = true
+            val _ = fluentToggleSwitch("sw", "Power", on, "On", "Off", true)
+          }
+        }
+      }
+    }
+  }
+  if (!selSceneHasQuadSizeColor(switchRuntime.prevScene, 40.0f32, 20.0f32, expectedBackground)) {
+    return 43i32
+  }
+  if (!selSceneHasQuadSizeColor(switchRuntime.prevScene, 12.0f32, 12.0f32, expectedIndicator)) {
+    return 47i32
+  }
+  1i32
+}
+
+private fun selCheckFluentIndicatorColors(): I32 {
+  val white = 0xffff_ffffu32
+  var presets = Buf<U32>()
+  presets.push(0x0078_D4FFu32) // Blue (default)
+  presets.push(0x107C_10FFu32) // Emerald
+  presets.push(0xC42B_1CFFu32) // Crimson
+  presets.push(0x8764_B8FFu32) // Violet
+  presets.push(0xCA50_10FFu32) // Orange
+  for (i in 0u64 until presets.len) {
+    val accent = presets[i]
+    val palette = deriveAccentPalette(accent)
+    val light = fluentColorsLight(palette)
+    val dark = fluentColorsDark(palette)
+    if (
+      colorContrastRatioX100(white, light.brandFillDefault) < 450u32 ||
+        colorContrastRatioX100(white, light.brandFillSecondary) < 450u32 ||
+        colorContrastRatioX100(white, light.brandFillTertiary) < 450u32 ||
+        colorContrastRatioX100(white, dark.brandFillDefault) < 450u32 ||
+        colorContrastRatioX100(white, dark.brandFillSecondary) < 450u32 ||
+        colorContrastRatioX100(white, dark.brandFillTertiary) < 450u32 ||
+        colorContrastRatioX100(dark.accentFillDefault, dark.solidBackgroundBase) < 300u32
+    ) {
+      return 39i32
+    }
+    val lightResult =
+      selCheckPresetIndicatorColors(accent, FluentThemeMode.Light, light.brandFillDefault, white)
+    if (lightResult != 1i32) { return lightResult }
+    val darkResult =
+      selCheckPresetIndicatorColors(accent, FluentThemeMode.Dark, dark.brandFillDefault, white)
+    if (darkResult != 1i32) { return darkResult }
+  }
+
+  // Dark Slider uses bright indicator `accentFillDefault` (high contrast on `#202020`)
+  val darkDefault = fluentColorsDark(fluentDefaultAccentPalette())
+  var sliderRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Dark)
+  var sliderScene = Bytes()
+  var sliderPaint = Bytes()
+  var sliderCommands = Bytes()
+  var sliderA11y = Bytes()
+  val _ = uiStepFast(
+    sliderRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    sliderScene,
+    sliderPaint,
+    sliderCommands,
+    sliderA11y
+  ) {
+    withFluentMode(FluentThemeMode.Dark) {
+      column(Style(id = "sl_col", pad = 8.0f32)) {
+        var value = 50.0f32
+        val _ = fluentSlider("sl", value, 0.0f32, 100.0f32, width = 200.0f32)
+      }
+    }
+  }
+  if (
+    !selSceneHasQuadSizeColor(
+      sliderRuntime.prevScene,
+      10.0f32,
+      10.0f32,
+      darkDefault.accentFillDefault
+    )
+  ) {
+    return 48i32
+  }
+
+  // High Contrast keeps FLUENT_HC_HIGHLIGHT + FLUENT_HC_HIGHLIGHT_TEXT
+  val highContrast = fluentColorsHighContrast()
+  selCheckPresetIndicatorColors(
+    0x0078_D4FFu32,
+    FluentThemeMode.HighContrast,
+    highContrast.brandFillDefault,
+    highContrast.textOnBrandPrimary
+  )
+}
+
+export fun selectionSmoke(): I32 {
+  val interactionsResult = selCheckInteractions()
+  if (interactionsResult != 1i32) { return interactionsResult }
+  val rangesResult = selCheckSliderRanges()
+  if (rangesResult != 1i32) { return rangesResult }
+  val layoutResult = selCheckLayoutOverrides()
+  if (layoutResult != 1i32) { return layoutResult }
+  val colorsResult = selCheckFluentIndicatorColors()
+  if (colorsResult != 1i32) { return colorsResult }
+  val radioGroupResult = radioGroupSmoke()
+  if (radioGroupResult != 1i32) { return radioGroupResult }
+  sliderSmoke()
+}

@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: strings, typed, placeholder/disabled, and long-list card titles, descriptions, and
+// sample items are adapted from `ComboBoxPage` in
+// `samples/Gallery/Gallery/Pages/Overlays/ComboBoxPage.cs` (and city list from `TableViewPage.cs`)
+// of Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// ComboBox page.
+// Mirrors Fuju `ComboBoxPage.cs`.
+
+private fun soColourOptions(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Blue")
+  items.push("Green")
+  items.push("Red")
+  items.push("Yellow")
+  items
+}
+
+private fun soFontOptions(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Caption")
+  items.push("Body")
+  items.push("Subtitle")
+  items.push("Title")
+  items
+}
+
+private fun soChoiceOptions(): Buf<String> {
+  var items = Buf<String>()
+  items.push("One")
+  items.push("Two")
+  items.push("Three")
+  items
+}
+
+private fun soDisabledOptions(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Disabled")
+  items
+}
+
+private const SO_CITY_LISBON: I32 = 20i32
+
+private fun soCities(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Amsterdam")
+  items.push("Athens")
+  items.push("Auckland")
+  items.push("Bangkok")
+  items.push("Barcelona")
+  items.push("Beijing")
+  items.push("Berlin")
+  items.push("Bogotá")
+  items.push("Brussels")
+  items.push("Cairo")
+  items.push("Cape Town")
+  items.push("Chicago")
+  items.push("Copenhagen")
+  items.push("Dublin")
+  items.push("Hanoi")
+  items.push("Helsinki")
+  items.push("Istanbul")
+  items.push("Jakarta")
+  items.push("Lagos")
+  items.push("Lima")
+  items.push("Lisbon")
+  items.push("London")
+  items.push("Madrid")
+  items.push("Melbourne")
+  items.push("Mexico City")
+  items.push("Montreal")
+  items.push("Mumbai")
+  items.push("Nairobi")
+  items.push("New York")
+  items.push("Oslo")
+  items.push("Paris")
+  items.push("Prague")
+  items.push("Rome")
+  items.push("San Francisco")
+  items.push("Santiago")
+  items.push("Seoul")
+  items.push("Singapore")
+  items.push("Stockholm")
+  items.push("Sydney")
+  items.push("Tokyo")
+  items.push("Toronto")
+  items.push("Vienna")
+  items.push("Warsaw")
+  items.push("Zurich")
+  items
+}
+
+/// Fuju's font sizes 12 / 14 / 20 / 28 are exactly the Caption / Body / Subtitle / Title ramps.
+private fun soRampFromIdx(index: I32): FluentTypeRamp =
+  if (index == 0i32) {
+    FluentTypeRamp.Caption
+  } else if (index == 2i32) {
+    FluentTypeRamp.Subtitle
+  } else if (index == 3i32) {
+    FluentTypeRamp.Title
+  } else {
+    FluentTypeRamp.Body
+  }
+
+private fun soItemAt(items: &Buf<String>, index: I32): String? =
+  if (index >= 0i32 && index.truncU32().toU64() < items.len) {
+    items.get(index.truncU32().toU64())
+  } else {
+    null
+  }
+
+internal fun renderComboBoxPage(ui: &mut Ui, state: &mut GalleryState) {
+  comboStringsCard(ui, state)
+  comboTypedCard(ui, state)
+  comboStatesCard(ui, state)
+  comboLongCard(ui, state)
+}
+
+// 1. Strings
+private fun comboStringsCard(ui: &mut Ui, state: &mut GalleryState) {
+  val colours = soColourOptions()
+  val code =
+    "val innerWidth = availableWidth()\nwrap(Style(id = \"cb.str.row\", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n  var colours = Buf<String>()\n  colours.push(\"Blue\")\n  colours.push(\"Green\")\n  colours.push(\"Red\")\n  colours.push(\"Yellow\")\n  var colourIndex = rememberI32(\"cb.colour.idx\", 1i32)\n  val _ = fluentComboBox(\"cb.colour\", colours, colourIndex, width = f32Min(200.0f32, innerWidth))\n  val chosen = colours.get(colourIndex.truncU32().toU64()) ?: \"\"\n  fluentTextBlock(\"cb.colour.t\", \"You chose \${chosen}\")\n  saveI32(\"cb.colour.idx\", colourIndex)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "combo-strings",
+    "Strings",
+    "A list of strings and the index of the selected one.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var index = state.comboBoxIndex
+    val innerWidth = soInnerWidth(this)
+    wrap(
+      Style(
+        id = "cb.str.row",
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      val _ = fluentComboBox(
+        "cb.colour",
+        colours,
+        index,
+        width = f32Min(200.0f32, innerWidth),
+        testId = "combo-strings-box"
+      )
+      val chosen = soItemAt(colours, index) ?: ""
+      fluentTextBlock("cb.colour.t", "You chose ${chosen}")
+    }
+    if (index != state.comboBoxIndex) {
+      state = state.copy(comboBoxIndex = index)
+    }
+  }
+}
+
+// 2. Looking up the selected item
+private fun comboTypedCard(ui: &mut Ui, state: &mut GalleryState) {
+  val fonts = soFontOptions()
+  val code =
+    "column(Style(id = \"cb.typed.col\", gap = 12.0f32)) {\n  var names = Buf<String>()\n  names.push(\"Caption\")\n  names.push(\"Body\")\n  names.push(\"Subtitle\")\n  names.push(\"Title\")\n  var ramps = Buf<FluentTypeRamp>()\n  ramps.push(FluentTypeRamp.Caption)\n  ramps.push(FluentTypeRamp.Body)\n  ramps.push(FluentTypeRamp.Subtitle)\n  ramps.push(FluentTypeRamp.Title)\n  var sizeIndex = rememberI32(\"cb.size.idx\", -1i32)\n  val _ = fluentComboBox(\"cb.size\", names, sizeIndex, \"Pick a size\", width = 200.0f32)\n  if (sizeIndex < 0i32) {\n    fluentTextBlock(\"cb.size.t\", \"No size selected\", width = availableWidth(), wrap = true)\n  } else {\n    val ramp = ramps.get(sizeIndex.truncU32().toU64()) ?: FluentTypeRamp.Body\n    fluentTextBlock(\"cb.size.t\", \"The quick brown fox\", ramp, width = availableWidth(), wrap = true)\n  }\n  saveI32(\"cb.size.idx\", sizeIndex)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "combo-typed",
+    "Using the selected item",
+    "The box lists names; the selected index picks the type ramp of the text below.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var index = state.comboBoxEditableIndex
+    val innerWidth = soInnerWidth(this)
+    column(Style(id = "cb.typed.col", gap = 12.0f32)) {
+      val _ = fluentComboBox(
+        "cb.size",
+        fonts,
+        index,
+        "Pick a size",
+        width = f32Min(200.0f32, innerWidth),
+        testId = "combo-typed-box"
+      )
+      if (index < 0i32) {
+        fluentTextBlock("cb.size.t", "No size selected", width = innerWidth, wrap = true)
+      } else {
+        fluentTextBlock(
+          "cb.size.t",
+          "The quick brown fox",
+          soRampFromIdx(index),
+          width = innerWidth,
+          wrap = true
+        )
+      }
+    }
+    if (index != state.comboBoxEditableIndex) {
+      state = state.copy(comboBoxEditableIndex = index)
+    }
+  }
+}
+
+// 3. Placeholder and disabled
+private fun comboStatesCard(ui: &mut Ui, state: &mut GalleryState) {
+  val choices = soChoiceOptions()
+  val disabledOptions = soDisabledOptions()
+  val code =
+    "wrap(Style(id = \"cb.states.row\", gap = 12.0f32, rowGap = 8.0f32, width = availableWidth())) {\n  var choices = Buf<String>()\n  choices.push(\"One\")\n  choices.push(\"Two\")\n  choices.push(\"Three\")\n  var disabledItems = Buf<String>()\n  disabledItems.push(\"Disabled\")\n  var choiceIndex = rememberI32(\"cb.choice.idx\", -1i32)\n  var disabledIndex = 0i32\n  { val _ = fluentComboBox(\"cb.choice\", choices, choiceIndex, \"Choose one\", width = 160.0f32) }\n  {\n    val _ = fluentComboBox(\"cb.disabled\", disabledItems, disabledIndex,\n      enabled = false, width = 160.0f32)\n  }\n  saveI32(\"cb.choice.idx\", choiceIndex)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "combo-states",
+    "Placeholder and disabled",
+    "A placeholder while nothing is selected; a disabled box does not open.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val slot = "cb.choice.state"
+    var choiceIndex = rememberI32(slot, -1i32)
+    var disabledIndex = 0i32
+    wrap(Style(id = "cb.states.row", gap = 12.0f32, rowGap = 8.0f32, width = soInnerWidth(this))) {
+      {
+        val _ = fluentComboBox(
+          "cb.choice",
+          choices,
+          choiceIndex,
+          "Choose one",
+          width = 160.0f32,
+          testId = "combo-states-choice"
+        )
+      }
+      {
+        val _ = fluentComboBox(
+          "cb.disabled",
+          disabledOptions,
+          disabledIndex,
+          "",
+          false,
+          width = 160.0f32,
+          testId = "combo-states-disabled"
+        )
+      }
+    }
+    saveI32(slot, choiceIndex)
+  }
+}
+
+// 4. A long list
+private fun comboLongCard(ui: &mut Ui, state: &mut GalleryState) {
+  val items = soCities()
+  val code =
+    "row(Style(id = \"cb.long.row\")) {\n  var cities = Buf<String>()\n  cities.push(\"Amsterdam\")\n  cities.push(\"Athens\")\n  // ... more cities, to \"Zurich\"\n  cities.push(\"Lisbon\")\n  cities.push(\"Zurich\")\n  var cityIndex = rememberI32(\"cb.long.idx\", 2i32)\n  val _ = fluentComboBox(\"cb.long\", cities, cityIndex, width = 200.0f32)\n  saveI32(\"cb.long.idx\", cityIndex)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "combo-long",
+    "A long list",
+    "The list shows ten items at a time and scrolls. Type the start of a name to jump to it; Home and End go to the ends.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val slot = "cb.long.state"
+    var cityIndex = rememberI32(slot, SO_CITY_LISBON)
+    val _ = fluentComboBox(
+      "cb.long",
+      items,
+      cityIndex,
+      width = 200.0f32,
+      testId = "combo-long-box"
+    )
+    saveI32(slot, cityIndex)
+  }
+}

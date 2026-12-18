@@ -1,0 +1,360 @@
+import cuju.*
+import cuju.fluent.*
+
+// Keyboard focus and selection in ListView and TreeView, between two buttons.
+
+private data Page(
+  val runtime: UiRuntime,
+  val list: SelectionModel,
+  val items: Buf<String>,
+  val nodes: Buf<TreeNode>,
+  val expanded: Buf<U64>,
+  val tree: U64,
+  val memo: Bool = false,
+  val changed: Bool = false
+)
+
+private fun items(count: U32): Buf<String> {
+  var output = Buf<String>()
+  output.push("Banana")
+  output.push("Blueberry")
+  output.push("Cherry")
+  for (i in 3u32 until count) { output.push("Item $i") }
+  output
+}
+
+// "Docs" holds "Deep", which holds "Leaf".
+private fun treeNodes(): Buf<TreeNode> {
+  var output = Buf<TreeNode>()
+  output.push(treeNode(1u64, "Docs", hasChildren = true))
+  output.push(treeNode(2u64, "Deep", 0u32, 1u32, true))
+  output.push(treeNode(3u64, "Leaf", 1u32, 2u32))
+  for (i in 4u64 until 40u64) { output.push(treeNode(i, "Folder $i")) }
+  output
+}
+
+private fun startPage(mode: SelectionMode, memo: Bool = false): Page {
+  val runtime = uiRuntimeNew(500u32, 500u32, 1.0f32, ThemeMode.Light)
+  var expanded = Buf<U64>()
+  expanded.push(1u64)
+  val list = selectionModelNew(mode, 30u32)
+  var page = Page(runtime, list, items(30u32), treeNodes(), expanded, 5u64, memo)
+  step(page, Bytes())
+  page
+}
+
+// Returns whether the frame asked for another one at once.
+private fun frame(page: &mut Page, events: &Bytes): Bool {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var runtime = page.runtime.share()
+  val rows = page.items.share()
+  val nodes = page.nodes.share()
+  val memoized = page.memo
+  var selection = page.list.share()
+  var expanded = page.expanded.share()
+  var tree = page.tree
+  var changed = false
+  val frameResult =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      column(Style(id = "root", gap = 8.0f32, pad = 8.0f32, width = 320.0f32)) {
+        { val _ = fluentButton("before", "Before") {} }
+        memo("memo", memoized, 1u64) {
+          changed = fluentListView("list", rows, selection, 36.0f32, 180.0f32, width = 300.0f32)
+          val _ = fluentTreeView("tree", nodes, expanded, tree, 32.0f32, 160.0f32)
+        }
+        { val _ = fluentButton("after", "After") {} }
+      }
+    }
+  page = page.copy(
+    runtime = runtime,
+    list = selection,
+    expanded = expanded,
+    tree = tree,
+    changed = changed
+  )
+  frameResult.header.nextFrameDelayMs == 0u64
+}
+
+/// A frame with `events` and one without.
+private fun step(page: &mut Page, events: &Bytes) {
+  { val _ = frame(page, events) }
+  val changed = page.changed
+  { val _ = frame(page, Bytes()) }
+  page = page.copy(runtime = page.runtime.share(), list = page.list.share(), changed = changed)
+}
+
+private fun press(page: &mut Page, code: U32, modifiers: U32 = 0u32) {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.KeyDown(code, modifiers, 0u32))
+  step(page, bytes)
+}
+
+private fun type(page: &mut Page, text: String) {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.KeyDown(0u32, 0u32, 0u32))
+  encodeInputEvent(bytes, InputEvent.TextInput(text.utf8))
+  step(page, bytes)
+}
+
+private fun click(at: Point, modifiers: U32 = 0u32): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.PointerMove(at.x, at.y, modifiers))
+  encodeInputEvent(
+    bytes,
+    InputEvent.PointerDown(at.x, at.y, PointerButton.Primary, 1u32, modifiers)
+  )
+  encodeInputEvent(bytes, InputEvent.PointerUp(at.x, at.y, PointerButton.Primary, modifiers))
+  bytes
+}
+
+private fun wheel(page: &mut Page, list: &String, dy: F32) {
+  val at = center(nodeRect(page, A11yRole.List, list))
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.Scroll(at.x, at.y, 0.0f32, dy, 0u32))
+  step(page, bytes)
+}
+
+private fun center(bounds: Rect): Point =
+  Point(bounds.x + bounds.width * 0.5f32, bounds.y + bounds.height * 0.5f32)
+
+private fun nodeRect(page: &Page, role: A11yRole, label: &String): Rect {
+  val nodes = page.runtime.prevA11y.nodes.share()
+  for (node in nodes) {
+    if (node.role == role && node.label == label) { return rectFromBits(node.boundsBits) }
+  }
+  Rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
+}
+
+private fun rowRect(page: &Page, label: &String): Rect = nodeRect(page, A11yRole.ListItem, label)
+
+private fun clickRow(page: &mut Page, label: &String, modifiers: U32 = 0u32) {
+  step(page, click(center(rowRect(page, label)), modifiers))
+}
+
+/// Label of the focused node, with "!" while it is scrolled out of view.
+private fun focus(page: &Page): String {
+  val nodes = page.runtime.prevA11y.nodes.share()
+  for (node in nodes) {
+    if (node.nodeId == page.runtime.focusedId) {
+      val shows = rectFromBits(node.boundsBits).height > 0.0f32
+      return if (shows) { node.label.share() } else { "${node.label}!" }
+    }
+  }
+  "none"
+}
+
+private fun selected(page: &Page): U32 = selectionModelCount(page.list)
+
+private fun extendedKeys(): I32 {
+  var page = startPage(SelectionMode.Extended)
+  clickRow(page, "Blueberry")
+  press(page, KEY_ENTER)
+  if (!page.changed || selected(page) != 1u32 || page.list.activeIndex != 1u32) { return 2i32 }
+  press(page, KEY_ENTER, MOD_CONTROL)
+  press(page, KEY_SPACE, MOD_ALT)
+  if (page.changed) { return 3i32 }
+  press(page, KEY_SPACE)
+  if (!page.changed || !selectionModelIsSelected(page.list, 1u32)) { return 4i32 }
+  press(page, KEY_SPACE, MOD_CONTROL)
+  if (!page.changed || selected(page) != 0u32) { return 5i32 }
+  press(page, KEY_SPACE, MOD_CONTROL)
+  press(page, KEY_ARROW_DOWN, MOD_CONTROL)
+  press(page, KEY_ARROW_DOWN, MOD_CONTROL)
+  if (page.changed || selected(page) != 1u32 || page.list.activeIndex != 3u32) { return 6i32 }
+  press(page, KEY_SPACE, MOD_SHIFT)
+  if (selected(page) != 3u32) { return 7i32 }
+  clickRow(page, "Cherry", MOD_CONTROL)
+  if (selected(page) != 2u32 || selectionModelIsSelected(page.list, 2u32)) { return 8i32 }
+  press(page, KEY_ARROW_UP)
+  if (selected(page) != 1u32 || !selectionModelIsSelected(page.list, 1u32)) { return 9i32 }
+  1i32
+}
+
+private fun multiKeys(): I32 {
+  var page = startPage(SelectionMode.Multi)
+  clickRow(page, "Banana")
+  clickRow(page, "Cherry")
+  if (selected(page) != 2u32) { return 2i32 }
+  clickRow(page, "Cherry")
+  if (selected(page) != 1u32) { return 3i32 }
+  press(page, KEY_ARROW_UP)
+  if (selected(page) != 1u32 || page.list.activeIndex != 1u32) { return 4i32 }
+  press(page, KEY_SPACE)
+  if (selected(page) != 2u32) { return 5i32 }
+  press(page, KEY_SPACE)
+  press(page, KEY_ENTER)
+  if (selected(page) != 1u32) { return 6i32 }
+  1i32
+}
+
+// A key or a click ends what was typed.
+private fun typingEnds(): I32 {
+  var page = startPage(SelectionMode.Extended)
+  clickRow(page, "Banana")
+  type(page, "b")
+  if (page.list.activeIndex != 1u32) { return 2i32 }
+  press(page, KEY_HOME)
+  type(page, "c")
+  if (page.list.activeIndex != 2u32) { return 3i32 }
+  clickRow(page, "Banana")
+  type(page, "b")
+  if (page.list.activeIndex != 1u32) { return 4i32 }
+
+  clickRow(page, "Docs")
+  type(page, "f")
+  if (page.tree != 4u64) { return 5i32 }
+  press(page, KEY_HOME)
+  type(page, "d")
+  if (page.tree != 2u64) { return 6i32 }
+  clickRow(page, "Folder 4")
+  type(page, "d")
+  if (page.tree != 1u64) { return 7i32 }
+  1i32
+}
+
+private fun tabs(page: &mut Page, count: U32, modifiers: U32 = 0u32) {
+  for (i in 0u32 until count) { press(page, KEY_TAB, modifiers) }
+}
+
+// A row that is scrolled away keeps its place in the Tab order, and the keys.
+private fun scrolledAway(memo: Bool): I32 {
+  var page = startPage(SelectionMode.Extended, memo = memo)
+  clickRow(page, "Blueberry")
+  wheel(page, "list", 900.0f32)
+  if (focus(page) != "Blueberry!") { return 2i32 }
+  press(page, KEY_TAB)
+  if (focus(page) != "Folder 5") { return 3i32 }
+  wheel(page, "list", 900.0f32)
+  press(page, KEY_TAB, MOD_SHIFT)
+  if (focus(page) != "Blueberry") { return 4i32 }
+  wheel(page, "list", 900.0f32)
+  press(page, KEY_ARROW_DOWN)
+  if (focus(page) != "Cherry") { return 5i32 }
+  wheel(page, "list", 900.0f32)
+  type(page, "b")
+  if (focus(page) != "Banana") { return 6i32 }
+
+  // The chevron focuses a node that is not selected.
+  step(page, click(center(nodeRect(page, A11yRole.Button, "Collapse"))))
+  if (focus(page) != "Docs" || page.tree != 5u64) { return 7i32 }
+  wheel(page, "tree", 900.0f32)
+  if (focus(page) != "Docs!") { return 8i32 }
+  press(page, KEY_TAB)
+  if (focus(page) != "After") { return 9i32 }
+  press(page, KEY_TAB, MOD_SHIFT)
+  if (focus(page) != "Folder 5") { return 10i32 }
+  1i32
+}
+
+private fun memoTabIn(): I32 {
+  var page = startPage(SelectionMode.Extended, memo = true)
+  wheel(page, "list", 900.0f32)
+  wheel(page, "tree", 900.0f32)
+  tabs(page, 2u32)
+  if (focus(page) != "Banana") { return 2i32 }
+  press(page, KEY_TAB)
+  if (focus(page) != "Folder 5") { return 3i32 }
+  wheel(page, "tree", 900.0f32)
+  press(page, KEY_ARROW_DOWN)
+  if (focus(page) != "Folder 6") { return 4i32 }
+  1i32
+}
+
+private fun listRowGone(): I32 {
+  var page = startPage(SelectionMode.Extended)
+  clickRow(page, "Banana")
+  press(page, KEY_END)
+  page = page.copy(runtime = page.runtime.share(), list = page.list.share(), items = items(29u32))
+  step(page, Bytes())
+  if (focus(page) != "Item 28") { return 2i32 }
+  press(page, KEY_ARROW_UP)
+  if (focus(page) != "Item 27") { return 3i32 }
+  page = page.copy(runtime = page.runtime.share(), list = page.list.share(), items = Buf<String>())
+  step(page, Bytes())
+  if (focus(page) != "list") { return 4i32 }
+  press(page, KEY_TAB)
+  if (focus(page) != "Folder 5") { return 5i32 }
+  tabs(page, 2u32, MOD_SHIFT)
+  if (focus(page) != "After") { return 6i32 }
+
+  page = startPage(SelectionMode.Extended)
+  clickRow(page, "Banana")
+  page = page.copy(runtime = page.runtime.share(), list = page.list.share(), items = Buf<String>())
+  step(page, Bytes())
+  page = page.copy(runtime = page.runtime.share(), list = page.list.share(), items = items(3u32))
+  step(page, Bytes())
+  if (focus(page) != "Banana") { return 7i32 }
+  1i32
+}
+
+private fun treeRowGone(): I32 {
+  var page = startPage(SelectionMode.Extended)
+  step(page, click(center(nodeRect(page, A11yRole.Button, "Expand"))))
+  if (focus(page) != "Deep" || page.expanded.len != 2u64 || page.tree != 5u64) { return 2i32 }
+  page = page.copy(runtime = page.runtime.share(), list = page.list.share(), expanded = Buf<U64>())
+  step(page, Bytes())
+  if (focus(page) != "Docs") { return 3i32 }
+  var rest = Buf<TreeNode>()
+  for (i in 4u64 until 40u64) { rest.push(treeNode(i, "Folder $i")) }
+  page = page.copy(runtime = page.runtime.share(), list = page.list.share(), nodes = rest)
+  step(page, Bytes())
+  if (focus(page) != "Folder 5") { return 4i32 }
+  press(page, KEY_ARROW_DOWN)
+  if (focus(page) != "Folder 6") { return 5i32 }
+  1i32
+}
+
+// Collapsing a node at the end of the tree draws the rows below it in place, then in the next frame without it.
+private fun collapse(): I32 {
+  var page = startPage(SelectionMode.Extended)
+  var nodes = Buf<TreeNode>()
+  for (i in 1u64 until 10u64) { nodes.push(treeNode(i, "Folder $i")) }
+  nodes.push(treeNode(20u64, "Docs", hasChildren = true))
+  nodes.push(treeNode(21u64, "Deep", 9u32, 1u32))
+  nodes.push(treeNode(22u64, "Last"))
+  var expanded = Buf<U64>()
+  expanded.push(20u64)
+  page = page.copy(
+    runtime = page.runtime.share(),
+    list = page.list.share(),
+    nodes = nodes,
+    expanded = expanded
+  )
+  step(page, Bytes())
+  wheel(page, "tree", 900.0f32)
+  val before = rowRect(page, "Last")
+  val soon = frame(page, click(center(nodeRect(page, A11yRole.Button, "Collapse"))))
+  if (page.expanded.len != 0u64 || !soon) { return 2i32 }
+  if (rowRect(page, "Last").y != before.y) { return 3i32 }
+  step(page, Bytes())
+  if (rowRect(page, "Last").y != before.y || rowRect(page, "Deep").height > 0.0f32) { return 4i32 }
+  1i32
+}
+
+private fun failed(base: I32, result: I32): I32 =
+  if (result == 1i32) { 0i32 } else { base + result }
+
+export fun listFocusSmoke(): I32 {
+  val extended = failed(100i32, extendedKeys())
+  if (extended != 0i32) { return extended }
+  val multipleKeys = failed(200i32, multiKeys())
+  if (multipleKeys != 0i32) { return multipleKeys }
+  val typing = failed(300i32, typingEnds())
+  if (typing != 0i32) { return typing }
+  val away = failed(400i32, scrolledAway(false))
+  if (away != 0i32) { return away }
+  val awayMemo = failed(500i32, scrolledAway(true))
+  if (awayMemo != 0i32) { return awayMemo }
+  val tabIn = failed(600i32, memoTabIn())
+  if (tabIn != 0i32) { return tabIn }
+  val list = failed(700i32, listRowGone())
+  if (list != 0i32) { return list }
+  val tree = failed(800i32, treeRowGone())
+  if (tree != 0i32) { return tree }
+  val end = failed(900i32, collapse())
+  if (end != 0i32) { return end }
+  1i32
+}

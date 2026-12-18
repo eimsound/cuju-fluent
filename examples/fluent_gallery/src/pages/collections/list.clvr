@@ -1,0 +1,62 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// List page: lays out the cards of Fuju `ListPage.cs` in its order
+// (list-many, list-changes, list-hierarchy, list-fixed), then the cuju-only GridView card.
+
+internal fun renderListPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  mediaListState: &mut GalleryMediaListState,
+  page: &GalleryPageMeta
+) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(240.0f32, contentWidth - 32.0f32)
+
+  var lazyList = mlShareLazy(mediaListState.lazyState)
+  var count = mediaListState.lazyItemCount
+  var insertedCount = mediaListState.lazyInsertedAbove
+  var removedCount = mediaListState.lazyRemovedAbove
+  var currentAlignment = mediaListState.lazyScrollAlignment
+  var nodes = mediaListState.hierarchyNodes.share()
+  var hierarchyState = mediaListState.hierarchyState
+  var selection = mlShareSel(mediaListState.gridSelection)
+  var lastInvoked = mediaListState.gridLastInvoked
+
+  galleryPageHeader(ui, page)
+
+  renderListLazyCard(
+    ui,
+    compact,
+    showCodeByDefault,
+    innerWidth,
+    lazyList,
+    count,
+    insertedCount,
+    removedCount,
+    currentAlignment
+  )
+  renderListChangesCard(ui, compact, showCodeByDefault, innerWidth)
+  renderListHierCard(ui, compact, showCodeByDefault, innerWidth, nodes, hierarchyState)
+  renderListFixedCard(ui, compact, showCodeByDefault, innerWidth)
+  // Cuju-only: GridView card.
+  renderListGridCard(ui, compact, showCodeByDefault, innerWidth, selection, lastInvoked)
+
+  mediaListState = mediaListState.copy(
+    lazyState = lazyList,
+    lazyItemCount = count,
+    lazyInsertedAbove = insertedCount,
+    lazyRemovedAbove = removedCount,
+    lazyScrollAlignment = currentAlignment,
+    hierarchyNodes = nodes,
+    hierarchyState = hierarchyState,
+    gridSelection = selection,
+    gridLastInvoked = lastInvoked
+  )
+}

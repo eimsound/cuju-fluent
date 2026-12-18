@@ -1,0 +1,214 @@
+package cuju.fluent
+
+import cuju.*
+
+// HSV color value type, HSV <-> RGBA8 conversion and hex parsing/formatting.
+
+data FluentHsv(
+  val hue: F32,
+  val saturation: F32,
+  val value: F32
+)
+
+// ---- HSV <-> RGBA8 & Hex Color Math ----
+
+@noabort
+internal fun pkPackRgba8(r: U8, g: U8, b: U8, a: U8): U32 =
+  (r.toU32() << 24u32) | (g.toU32() << 16u32) | (b.toU32() << 8u32) | a.toU32()
+
+/// Converts HSV (`hue` in degrees, `saturation` in `0..1`, `value` in `0..1`) + `alpha` (`0..255`)
+/// into Cuju RGBA8 (`0xRRGGBBAA`).
+fun fluentHsvToRgba8(hue: F32, saturation: F32, value: F32, alpha: U8 = 255u8): U32 {
+  val safeHue = if (f32IsFinite(hue)) { hue } else { 0.0f32 }
+  var wrappedHue = safeHue - f32Floor(safeHue / 360.0f32) * 360.0f32
+  if (!f32IsFinite(wrappedHue)) { wrappedHue = 0.0f32 }
+  if (wrappedHue < 0.0f32) { wrappedHue = wrappedHue + 360.0f32 }
+  if (wrappedHue >= 360.0f32) { wrappedHue = 0.0f32 }
+  val clampedSaturation =
+    if (f32IsFinite(saturation)) { clampF32(saturation, 0.0f32, 1.0f32) } else { 0.0f32 }
+  val clampedValue = if (f32IsFinite(value)) { clampF32(value, 0.0f32, 1.0f32) } else { 0.0f32 }
+
+  val chroma = clampedValue * clampedSaturation
+  val sector = wrappedHue / 60.0f32
+  val sectorModulo2 = sector - f32Floor(sector * 0.5f32) * 2.0f32
+  val secondaryComponent = chroma * (1.0f32 - (sectorModulo2 - 1.0f32).abs())
+  val matchOffset = clampedValue - chroma
+
+  val sectorIndex = f32Floor(sector).truncI32()
+  var redComponent = 0.0f32
+  var greenComponent = 0.0f32
+  var blueComponent = 0.0f32
+  if (sectorIndex == 0i32) {
+    redComponent = chroma
+    greenComponent = secondaryComponent
+    blueComponent = 0.0f32
+  } else if (sectorIndex == 1i32) {
+    redComponent = secondaryComponent
+    greenComponent = chroma
+    blueComponent = 0.0f32
+  } else if (sectorIndex == 2i32) {
+    redComponent = 0.0f32
+    greenComponent = chroma
+    blueComponent = secondaryComponent
+  } else if (sectorIndex == 3i32) {
+    redComponent = 0.0f32
+    greenComponent = secondaryComponent
+    blueComponent = chroma
+  } else if (sectorIndex == 4i32) {
+    redComponent = secondaryComponent
+    greenComponent = 0.0f32
+    blueComponent = chroma
+  } else {
+    redComponent = chroma
+    greenComponent = 0.0f32
+    blueComponent = secondaryComponent
+  }
+
+  val r =
+    clampF32(
+      f32Round((redComponent + matchOffset) * 255.0f32),
+      0.0f32,
+      255.0f32
+    ).truncU32().truncU8()
+  val g =
+    clampF32(
+      f32Round((greenComponent + matchOffset) * 255.0f32),
+      0.0f32,
+      255.0f32
+    ).truncU32().truncU8()
+  val b =
+    clampF32(
+      f32Round((blueComponent + matchOffset) * 255.0f32),
+      0.0f32,
+      255.0f32
+    ).truncU32().truncU8()
+  pkPackRgba8(r, g, b, alpha)
+}
+
+/// Converts a Cuju RGBA8 (`0xRRGGBBAA`) color into `FluentHsv(hue in 0..360, saturation in 0..1, value in 0..1)`.
+fun fluentRgba8ToHsv(rgba8: U32): FluentHsv {
+  val r = rgbaR(rgba8).toF32() / 255.0f32
+  val g = rgbaG(rgba8).toF32() / 255.0f32
+  val b = rgbaB(rgba8).toF32() / 255.0f32
+
+  val maxChannel = f32Max(r, f32Max(g, b))
+  val minChannel = f32Min(r, f32Min(g, b))
+  val delta = maxChannel - minChannel
+
+  val value = maxChannel
+  if (maxChannel <= 0.0f32) {
+    return FluentHsv(0.0f32, 0.0f32, 0.0f32)
+  }
+  val saturation = delta / maxChannel
+  if (delta <= 1.0e-6f32) {
+    return FluentHsv(0.0f32, 0.0f32, value)
+  }
+  var hue = if (maxChannel == r) {
+    val segment = (g - b) / delta
+    val wrapped = segment - f32Floor(segment / 6.0f32) * 6.0f32
+    60.0f32 * wrapped
+  } else if (maxChannel == g) {
+    60.0f32 * (((b - r) / delta) + 2.0f32)
+  } else {
+    60.0f32 * (((r - g) / delta) + 4.0f32)
+  }
+  if (hue < 0.0f32) { hue = hue + 360.0f32 }
+  if (hue >= 360.0f32) { hue = hue - 360.0f32 }
+  FluentHsv(hue, saturation, value)
+}
+
+@noabort
+private fun pkHexDigitUpper(nibble: U8): U8 {
+  val lowNibble = nibble & 0x0fu8
+  if (lowNibble < 10u8) { 48u8 +% lowNibble } else { 55u8 +% lowNibble }
+}
+
+private fun pkAppendHexByte(output: &mut Buf<U8>, byteValue: U8) {
+  output.push(pkHexDigitUpper(byteValue >> 4u8))
+  output.push(pkHexDigitUpper(byteValue & 0x0fu8))
+}
+
+@noabort
+private fun pkParseHexNibble(character: U8): I32 {
+  if (character >= 48u8 && character <= 57u8) {
+    (character -% 48u8).toI32()
+  } else if (character >= 65u8 && character <= 70u8) {
+    (character -% 55u8).toI32()
+  } else if (character >= 97u8 && character <= 102u8) {
+    (character -% 87u8).toI32()
+  } else {
+    -1i32
+  }
+}
+
+/// Formats `rgba8` (`0xRRGGBBAA`) as `#RRGGBB` or `#RRGGBBAA`.
+fun fluentRgba8ToHex(rgba8: U32, includeAlpha: Bool = false): String {
+  var output = Bytes.withCapacity(9u64)
+  output.push(35u8) // '#'
+  pkAppendHexByte(output, rgbaR(rgba8))
+  pkAppendHexByte(output, rgbaG(rgba8))
+  pkAppendHexByte(output, rgbaB(rgba8))
+  if (includeAlpha) {
+    pkAppendHexByte(output, rgbaA(rgba8))
+  }
+  String.fromUtf8(output) ?: "#000000"
+}
+
+/// Parses `#RRGGBB`, `RRGGBB`, `#RRGGBBAA`, `RRGGBBAA`, `#RGB`, or `#RGBA` into `0xRRGGBBAA`.
+fun fluentHexToRgba8(hex: &String): U32? {
+  val raw = hex.utf8
+  var start = 0u64
+  var end = raw.len
+  while (start < end && (raw[start] == 32u8 || raw[start] == 9u8)) decreases (end -% start) {
+    start = start +% 1u64
+  }
+  while (end > start && (raw[end -% 1u64] == 32u8 || raw[end -% 1u64] == 9u8)) decreases (end) {
+    end = end -% 1u64
+  }
+  if (start < end && raw[start] == 35u8) {
+    start = start +% 1u64
+  }
+  val hexLength = end -% start
+  if (hexLength == 6u64 || hexLength == 8u64) {
+    val redHigh = pkParseHexNibble(raw[start])
+    val redLow = pkParseHexNibble(raw[start +% 1u64])
+    val greenHigh = pkParseHexNibble(raw[start +% 2u64])
+    val greenLow = pkParseHexNibble(raw[start +% 3u64])
+    val blueHigh = pkParseHexNibble(raw[start +% 4u64])
+    val blueLow = pkParseHexNibble(raw[start +% 5u64])
+    if (
+      redHigh < 0i32 || redLow < 0i32 || greenHigh < 0i32 || greenLow < 0i32 ||
+        blueHigh < 0i32 || blueLow < 0i32
+    ) {
+      return null
+    }
+    val r = ((redHigh.truncU32() << 4u32) | redLow.truncU32()).truncU8()
+    val g = ((greenHigh.truncU32() << 4u32) | greenLow.truncU32()).truncU8()
+    val b = ((blueHigh.truncU32() << 4u32) | blueLow.truncU32()).truncU8()
+    var a = 255u8
+    if (hexLength == 8u64) {
+      val alphaHigh = pkParseHexNibble(raw[start +% 6u64])
+      val alphaLow = pkParseHexNibble(raw[start +% 7u64])
+      if (alphaHigh < 0i32 || alphaLow < 0i32) { return null }
+      a = ((alphaHigh.truncU32() << 4u32) | alphaLow.truncU32()).truncU8()
+    }
+    return Some(pkPackRgba8(r, g, b, a))
+  }
+  if (hexLength == 3u64 || hexLength == 4u64) {
+    val redNibble = pkParseHexNibble(raw[start])
+    val greenNibble = pkParseHexNibble(raw[start +% 1u64])
+    val blueNibble = pkParseHexNibble(raw[start +% 2u64])
+    if (redNibble < 0i32 || greenNibble < 0i32 || blueNibble < 0i32) { return null }
+    val r = (redNibble *% 17i32).truncU8()
+    val g = (greenNibble *% 17i32).truncU8()
+    val b = (blueNibble *% 17i32).truncU8()
+    var a = 255u8
+    if (hexLength == 4u64) {
+      val alphaNibble = pkParseHexNibble(raw[start +% 3u64])
+      if (alphaNibble < 0i32) { return null }
+      a = (alphaNibble *% 17i32).truncU8()
+    }
+    return Some(pkPackRgba8(r, g, b, a))
+  }
+  null
+}

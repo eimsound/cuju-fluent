@@ -1,0 +1,520 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// SemanticZoom group model, sticky group headers and the zoomed-out group tile grid.
+
+@derive(Eq)
+data FluentSemanticZoomGroup(
+  val id: String,
+  val title: String,
+  val subtitle: String = "",
+  val count: U32 = 0u32,
+  val enabled: Bool = true
+)
+
+private fun semColFormatU32(value: U32): String {
+  var buffer = Bytes()
+  appendI32(buffer, value.truncI32())
+  String.fromUtf8(buffer) ?: "0"
+}
+
+private fun szFindNextEnabledGroup(
+  groups: &Buf<FluentSemanticZoomGroup>,
+  startIndex: I32,
+  delta: I32
+): I32 {
+  val groupCount = groups.len.truncI32()
+  val groupCountU32 = groups.len.truncU32()
+  if (groupCount <= 0i32 || delta == 0i32) { return -1i32 }
+  var currentIndex = startIndex +% delta
+  var steps = 0u32
+  while (currentIndex >= 0i32 && currentIndex < groupCount && steps < groupCountU32) decreases (
+    groupCountU32 -% steps
+  ) {
+    val groupOption = groups.get(currentIndex.truncU32().toU64())
+    if (groupOption != null && groupOption.enabled) {
+      return currentIndex
+    }
+    currentIndex = currentIndex +% delta
+    steps = steps +% 1u32
+  }
+  -1i32
+}
+
+private fun szFindFirstEnabledGroup(groups: &Buf<FluentSemanticZoomGroup>): I32 {
+  for (i in 0u64 until groups.len) {
+    val groupOption = groups.get(i)
+    if (groupOption != null && groupOption.enabled) {
+      return i.truncI32()
+    }
+  }
+  -1i32
+}
+
+private fun szFindLastEnabledGroup(groups: &Buf<FluentSemanticZoomGroup>): I32 {
+  var found = -1i32
+  for (i in 0u64 until groups.len) {
+    val groupOption = groups.get(i)
+    if (groupOption != null && groupOption.enabled) {
+      found = i.truncI32()
+    }
+  }
+  found
+}
+
+private fun szIsHot(state: InteractionState): Bool =
+  state == InteractionState.Hovered || state == InteractionState.Pressed
+
+/// Header fill and start-aligned title with an optional subtitle below it.
+private fun szPaintGroupHeader(
+  ui: &mut Ui,
+  bounds: Rect,
+  title: &String,
+  subtitle: &String,
+  state: InteractionState,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val rtl = ui.isRtl()
+  val titleSize = fluentTypographyStyle(FluentTypeRamp.BodyStrong, theme.compactDensity).fontSize
+  val background = if (!szIsHot(state)) {
+    0u32
+  } else if (theme.highContrast) {
+    colors.accentFillDefault
+  } else if (state == InteractionState.Pressed) {
+    colors.subtleFillTertiary
+  } else {
+    colors.subtleFillSecondary
+  }
+  if (rgbaA(background) != 0u8) {
+    val _ = ui.paintQuad(bounds, background, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  val onAccent = theme.highContrast && szIsHot(state)
+  val foreground = if (onAccent) { colors.textOnAccentPrimary } else { colors.accentTextPrimary }
+  val x = bounds.x + 10.0f32
+  val maxWidth = f32Max(1.0f32, bounds.width - 10.0f32 * 2.0f32)
+  if (subtitle.len == 0u64) {
+    val y = bounds.y + (bounds.height - titleSize) * 0.5f32
+    val maxHeight = f32Max(1.0f32, bounds.y + bounds.height - y)
+    semColPaintTextAligned(ui, x, y, maxWidth, maxHeight, title, titleSize, foreground, true, rtl)
+    return
+  }
+  val titleY = bounds.y + 5.0f32
+  val titleHeight = titleSize + 4.0f32
+  semColPaintTextAligned(
+    ui,
+    x,
+    titleY,
+    maxWidth,
+    titleHeight,
+    title,
+    titleSize,
+    foreground,
+    true,
+    rtl
+  )
+  val subtitleSize = fluentTypographyStyle(FluentTypeRamp.Caption, theme.compactDensity).fontSize
+  val subtitleForeground =
+    if (onAccent) { colors.textOnAccentPrimary } else { colors.textSecondary }
+  val subtitleY = titleY + titleSize + 3.0f32
+  val subtitleHeight = subtitleSize + 4.0f32
+  semColPaintTextAligned(
+    ui,
+    x,
+    subtitleY,
+    maxWidth,
+    subtitleHeight,
+    subtitle,
+    subtitleSize,
+    subtitleForeground,
+    false,
+    rtl
+  )
+}
+
+private const SZ_TILE_GAP: F32 = 8.0f32
+private const SZ_TILE_GRID_PAD: F32 = 12.0f32
+private const SZ_TILE_PAD_X: F32 = 12.0f32
+private const SZ_TILE_PAD_Y: F32 = 10.0f32
+
+private data SzTileGrid(
+  val bounds: Rect,
+  val gridWidth: F32,
+  val columns: U32,
+  val tileWidth: F32,
+  val tileHeight: F32
+)
+
+private fun szAllocTileGrid(
+  ui: &mut Ui,
+  count: U32,
+  columns: U32,
+  tileHeight: F32,
+  width: F32
+): SzTileGrid {
+  val columnCount = maxU32(1u32, columns)
+  val clampedTileHeight = semColFiniteClamp(tileHeight, 72.0f32, 36.0f32, ASB_MAX_DIM)
+  val autoWidth = semColFiniteClamp(ui.availableWidth(), 300.0f32, 120.0f32, ASB_MAX_DIM)
+  val gridWidth = semColFiniteClamp(
+    fluentResolveWidth(width, 0.0f32, autoWidth),
+    300.0f32,
+    80.0f32,
+    ASB_MAX_DIM
+  )
+  val rows = if (count == 0u32) { 0u32 } else { (count +% columnCount -% 1u32) / columnCount }
+  val gridHeight = if (rows == 0u32) {
+    SZ_TILE_GRID_PAD * 2.0f32 + 32.0f32
+  } else {
+    SZ_TILE_GRID_PAD * 2.0f32 + rows.toF32() * clampedTileHeight +
+      (rows -% 1u32).toF32() * SZ_TILE_GAP
+  }
+  val tileWidth = f32Max(
+    24.0f32,
+    (gridWidth - SZ_TILE_GRID_PAD * 2.0f32 - (columnCount -% 1u32).toF32() * SZ_TILE_GAP) /
+      columnCount.toF32()
+  )
+  SzTileGrid(
+    ui.allocRect(gridWidth, gridHeight),
+    gridWidth,
+    columnCount,
+    tileWidth,
+    clampedTileHeight
+  )
+}
+
+private fun szTileRect(ui: &Ui, grid: SzTileGrid, index: U32): Rect {
+  val row = index / grid.columns
+  val column = index % grid.columns
+  val bounds = grid.bounds
+  val x = if (ui.isRtl()) {
+    bounds.x + grid.gridWidth - SZ_TILE_GRID_PAD - (column +% 1u32).toF32() * grid.tileWidth -
+      column.toF32() * SZ_TILE_GAP
+  } else {
+    bounds.x + SZ_TILE_GRID_PAD + column.toF32() * (grid.tileWidth + SZ_TILE_GAP)
+  }
+  val y = bounds.y + SZ_TILE_GRID_PAD + row.toF32() * (grid.tileHeight + SZ_TILE_GAP)
+  fluentSnapRect(ui, Rect(x, y, grid.tileWidth, grid.tileHeight))
+}
+
+/// Moves focus between enabled tiles with the arrow keys, Home and End.
+private fun szTileKeys(
+  ui: &mut Ui,
+  id: &String,
+  groups: &Buf<FluentSemanticZoomGroup>,
+  columns: U32
+) {
+  var focused = -1i32
+  for (i in 0u32 until groups.len.truncU32()) {
+    if (ui.isFocused(ui.childId(semColIndexedId(id, ".tile.", i)))) {
+      focused = i.truncI32()
+    }
+  }
+  if (focused < 0i32 || !ui.input.keyDown || ui.keyConsumed()) { return }
+  if ((ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META)) != 0u32) { return }
+  val keyCode = ui.input.keyDownCode
+  val forward = if (ui.isRtl()) { -1i32 } else { 1i32 }
+  val next = if (keyCode == KEY_ARROW_RIGHT) {
+    szFindNextEnabledGroup(groups, focused, forward)
+  } else if (keyCode == KEY_ARROW_LEFT) {
+    szFindNextEnabledGroup(groups, focused, 0i32 -% forward)
+  } else if (keyCode == KEY_ARROW_DOWN) {
+    szFindNextEnabledGroup(groups, focused, columns.truncI32())
+  } else if (keyCode == KEY_ARROW_UP) {
+    szFindNextEnabledGroup(groups, focused, 0i32 -% columns.truncI32())
+  } else if (keyCode == KEY_HOME) {
+    szFindFirstEnabledGroup(groups)
+  } else if (keyCode == KEY_END) {
+    szFindLastEnabledGroup(groups)
+  } else {
+    return
+  }
+  if (next >= 0i32) {
+    ui.requestFocusVisible(ui.childId(semColIndexedId(id, ".tile.", next.truncU32())))
+  }
+  ui.markKeyConsumed()
+}
+
+private fun szPaintTileSurface(
+  ui: &mut Ui,
+  bounds: Rect,
+  state: InteractionState,
+  enabled: Bool,
+  isActive: Bool,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val background = if (!enabled) {
+    colors.controlFillDisabled
+  } else if (!szIsHot(state)) {
+    colors.cardBackgroundDefault
+  } else if (theme.highContrast) {
+    colors.accentFillDefault
+  } else if (state == InteractionState.Pressed) {
+    colors.controlFillTertiary
+  } else {
+    colors.controlFillSecondary
+  }
+  val border =
+    if (enabled && (isActive || (theme.highContrast && state == InteractionState.Hovered))) {
+      colors.accentFillDefault
+    } else {
+      colors.cardStrokeDefault
+    }
+  val borderWidth = if (isActive) { 2.0f32 } else { fluentStrokeWidth(theme.highContrast) }
+  val _ = fluentPaintElevationSurface(
+    ui,
+    bounds,
+    background,
+    border,
+    0u32,
+    FluentStrokeEdge.None,
+    borderWidth,
+    borderWidth,
+    cornerRadiiUniform(FLUENT_RADIUS_CONTROL),
+    true
+  )
+}
+
+/// Count pill in the top end corner. Returns the width to keep free for it beside the title.
+private fun szPaintTileBadge(
+  ui: &mut Ui,
+  tile: Rect,
+  count: U32,
+  enabled: Bool,
+  isActive: Bool,
+  fontSize: F32,
+  colors: &FluentColors
+): F32 {
+  val text = semColFormatU32(count)
+  val textWidth = ui.measureText(text, fontSize, bold = isActive).width
+  val width = f32Max(20.0f32, textWidth + 10.0f32)
+  val height = 18.0f32
+  val x = if (ui.isRtl()) {
+    tile.x + SZ_TILE_PAD_X
+  } else {
+    f32Max(tile.x + 4.0f32, tile.x + tile.width - SZ_TILE_PAD_X - width)
+  }
+  val bounds = fluentSnapRect(ui, Rect(x, tile.y + SZ_TILE_PAD_Y, width, height))
+  val background = if (!enabled) {
+    colors.subtleFillDisabled
+  } else if (isActive) {
+    colors.accentFillDefault
+  } else {
+    colors.subtleFillSecondary
+  }
+  val foreground = if (!enabled) {
+    colors.textDisabled
+  } else if (isActive) {
+    colors.textOnAccentPrimary
+  } else {
+    colors.textSecondary
+  }
+  if (rgbaA(background) != 0u8) {
+    val _ = ui.paintQuad(bounds, background, 0u32, 0.0f32, height * 0.5f32)
+  }
+  ui.paintTextClipped(
+    bounds.x + (bounds.width - textWidth) * 0.5f32,
+    bounds.y + (bounds.height - fontSize) * 0.5f32,
+    f32Max(1.0f32, bounds.width - 4.0f32),
+    f32Max(1.0f32, bounds.height),
+    text,
+    fontSize,
+    foreground,
+    isActive
+  )
+  width + 6.0f32
+}
+
+/// Tile text colors for the title and the subtitle.
+private data SzTileText(val title: U32, val subtitle: U32)
+
+private fun szTileTextColors(
+  state: InteractionState,
+  enabled: Bool,
+  theme: &FluentTheme
+): SzTileText {
+  val colors = theme.colors
+  if (!enabled) { return SzTileText(colors.textDisabled, colors.textDisabled) }
+  if (theme.highContrast && szIsHot(state)) {
+    return SzTileText(colors.textOnAccentPrimary, colors.textOnAccentPrimary)
+  }
+  SzTileText(
+    if (state == InteractionState.Pressed) { colors.textSecondary } else { colors.textPrimary },
+    colors.textSecondary
+  )
+}
+
+private fun szPaintTileLabels(
+  ui: &mut Ui,
+  tile: Rect,
+  group: &FluentSemanticZoomGroup,
+  badgeWidth: F32,
+  titleSize: F32,
+  captionSize: F32,
+  text: SzTileText
+) {
+  val rtl = ui.isRtl()
+  val paddingX = SZ_TILE_PAD_X
+  val titleX = if (rtl) { tile.x + paddingX + badgeWidth } else { tile.x + paddingX }
+  val titleWidth = f32Max(1.0f32, tile.width - paddingX * 2.0f32 - badgeWidth)
+  val hasSubtitle = group.subtitle.len > 0u64
+  val titleY = if (hasSubtitle) {
+    tile.y + SZ_TILE_PAD_Y
+  } else {
+    tile.y + (tile.height - titleSize) * 0.5f32
+  }
+  val titleHeight =
+    if (hasSubtitle) { titleSize + 4.0f32 } else { f32Max(1.0f32, tile.y + tile.height - titleY) }
+  semColPaintTextAligned(
+    ui,
+    titleX,
+    titleY,
+    titleWidth,
+    titleHeight,
+    group.title,
+    titleSize,
+    text.title,
+    true,
+    rtl
+  )
+  if (!hasSubtitle) { return }
+  val subtitleY = titleY + titleSize + 4.0f32
+  semColPaintTextAligned(
+    ui,
+    tile.x + paddingX,
+    subtitleY,
+    f32Max(1.0f32, tile.width - paddingX * 2.0f32),
+    f32Max(1.0f32, tile.y + tile.height - subtitleY - 4.0f32),
+    group.subtitle,
+    captionSize,
+    text.subtitle,
+    false,
+    rtl
+  )
+}
+
+/// Returns `true` when the enabled tile was clicked.
+private fun szTile(
+  ui: &mut Ui,
+  key: String,
+  bounds: Rect,
+  tileHeight: F32,
+  group: &FluentSemanticZoomGroup,
+  isActive: Bool,
+  theme: &FluentTheme
+): Bool {
+  val enabled = group.enabled
+  val click = ui.headlessClickable(key, bounds, !enabled, A11yRole.Button, group.title.share())
+  szPaintTileSurface(ui, bounds, click.state, enabled, isActive, theme)
+  val captionSize = fluentTypographyStyle(FluentTypeRamp.Caption, theme.compactDensity).fontSize
+  val badgeWidth = if (group.count > 0u32) {
+    szPaintTileBadge(ui, bounds, group.count, enabled, isActive, captionSize, theme.colors)
+  } else {
+    0.0f32
+  }
+  val titleSize = if (tileHeight >= 64.0f32 && !theme.compactDensity) { 16.0f32 } else { 14.0f32 }
+  val text = szTileTextColors(click.state, enabled, theme)
+  szPaintTileLabels(ui, bounds, group, badgeWidth, titleSize, captionSize, text)
+  if (enabled && ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+  enabled && click.clicked
+}
+
+impl Ui {
+  /// Clickable Accent-tinted group header for use inside a `SemanticZoom`
+  /// zoomed-in view; returns `true` when clicked so the caller can zoom out.
+  fun fluentSemanticZoomGroupHeader(
+    &mut this,
+    id: String,
+    title: String,
+    subtitle: String = "",
+    width: F32 = 0.0f32
+  ): Bool {
+    val theme = readFluentTheme()
+    val autoWidth = semColFiniteClamp(availableWidth(), 240.0f32, 80.0f32, ASB_MAX_DIM)
+    val headerWidth = semColFiniteClamp(
+      fluentResolveWidth(width, 0.0f32, autoWidth),
+      240.0f32,
+      64.0f32,
+      ASB_MAX_DIM
+    )
+    val hasSubtitle = subtitle.len > 0u64
+    val baseHeight = if (hasSubtitle) {
+      if (theme.compactDensity) { 40.0f32 } else { 44.0f32 }
+    } else {
+      if (theme.compactDensity) { 28.0f32 } else { 32.0f32 }
+    }
+    val rawBounds = allocRect(headerWidth, baseHeight)
+    val bounds = fluentSnapRect(this, rawBounds)
+    val click = headlessClickable(id.share(), bounds, false, A11yRole.Button, title.share())
+
+    val spanStart = beginSpan()
+    val opened = beginPaintNode(click.nodeId, bounds, fluentTestIdBytes(id, ""))
+
+    szPaintGroupHeader(this, bounds, title, subtitle, click.state, theme)
+    if (isFocusVisible(click.nodeId)) {
+      fluentPaintFocusRing(this, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+    }
+
+    if (opened) { endPaintNode() }
+    val finalSpan = endSpan(spanStart)
+    val arenaIndex = lastArenaIndex()
+    markFullRebuild()
+    recordChildMeta(arenaIndex, finalSpan)
+    click.clicked
+  }
+
+  /// Renders a Fluent 2 zoomed-out group index tile grid with hover/pressed/disabled
+  /// states, optional count pill badge, active group highlight, RTL ordering, and
+  /// keyboard arrow/Home/End roving navigation. Returns clicked enabled group index
+  /// or `-1i32`.
+  fun fluentSemanticZoomGroupTiles(
+    &mut this,
+    id: String,
+    groups: &Buf<FluentSemanticZoomGroup>,
+    activeGroupIndex: I32 = -1i32,
+    columns: U32 = 3u32,
+    tileHeight: F32 = 72.0f32,
+    width: F32 = 0.0f32
+  ): I32 {
+    val theme = readFluentTheme()
+    val count = groups.len.truncU32()
+    val grid = szAllocTileGrid(this, count, columns, tileHeight, width)
+    val bounds = grid.bounds
+    val nodeId = childId(id)
+    val spanStart = beginSpan()
+    val opened = beginPaintNode(nodeId, bounds, fluentTestIdBytes(id, ""))
+    val arenaIndex = pushArenaNode(
+      nodeId,
+      NodeKind.Container,
+      NODE_FLAG_VISIBLE,
+      nodeId,
+      count.toU64(),
+      bounds,
+      NODE_NONE
+    )
+    pushA11yNode(nodeId, A11yRole.List, 0u32, bounds, id.share(), "")
+    val scope = fluentEnterNodeScope(this, nodeId, arenaIndex, bounds, opened)
+    szTileKeys(this, id, groups, grid.columns)
+
+    var clickedIndex = -1i32
+    for (i in 0u32 until count) {
+      val groupOption = groups.get(i.toU64())
+      if (groupOption != null) {
+        val group = groupOption
+        val key = semColIndexedId(id, ".tile.", i)
+        val tileBounds = szTileRect(this, grid, i)
+        val isActive = group.enabled && i.truncI32() == activeGroupIndex
+        val clicked = szTile(this, key, tileBounds, grid.tileHeight, group, isActive, theme)
+        if (clicked && clickedIndex < 0i32) {
+          clickedIndex = i.truncI32()
+        }
+      }
+    }
+    fluentCloseInlineNode(this, scope, spanStart)
+    clickedIndex
+  }
+}

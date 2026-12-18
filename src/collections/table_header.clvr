@@ -1,0 +1,204 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// TableView sticky header with sort indicators.
+
+private const COL_TABLE_CHEVRON_W: F32 = 18.0f32
+
+/// Column title and, on the sorted column, the sort chevron behind it. Numeric columns end at the
+/// end edge, where the chevron comes first.
+private fun colTablePaintTitle(
+  ui: &mut Ui,
+  bounds: Rect,
+  column: &TableColumn,
+  sortDirection: TableSortDir,
+  fontSize: F32,
+  colors: &FluentColors
+) {
+  val isSorted = sortDirection != TableSortDir.None
+  val reserved = if (isSorted) { COL_TABLE_CHEVRON_W } else { 0.0f32 }
+  val alignRight = ui.isRtl() != column.numeric
+  val textBounds = Rect(
+    if (alignRight) { bounds.x + reserved } else { bounds.x },
+    bounds.y,
+    f32Max(1.0f32, bounds.width - reserved),
+    bounds.height
+  )
+  val maxWidth = f32Max(1.0f32, textBounds.width - COL_TABLE_CELL_PAD * 2.0f32)
+  val shown = ui.truncateText(column.title, fontSize, maxWidth, bold = true)
+  colTablePaintText(
+    ui,
+    textBounds,
+    shown,
+    fontSize,
+    colors.textPrimary,
+    true,
+    column.numeric
+  )
+  if (!isSorted) { return }
+  val shownWidth = ui.measureText(shown, fontSize, bold = true).width
+  val iconX = if (alignRight) {
+    bounds.x + bounds.width - COL_TABLE_CELL_PAD - shownWidth - COL_TABLE_CHEVRON_W
+  } else {
+    bounds.x + COL_TABLE_CELL_PAD + shownWidth + 6.0f32
+  }
+  fluentSystemIconPaintAt(
+    ui,
+    if (sortDirection == TableSortDir.Asc) {
+    fluentIconChevronUp12Regular()
+  } else {
+    fluentIconChevronDown12Regular()
+  },
+    Rect(iconX, bounds.y + (bounds.height - 12.0f32) * 0.5f32, 12.0f32, 12.0f32),
+    colors.accentTextPrimary
+  )
+}
+
+private fun colTableHeaderValue(
+  columnIndex: U32,
+  count: U32,
+  sortDirection: TableSortDir
+): String {
+  val position = "column ${columnIndex +% 1u32} of ${count}"
+  when (sortDirection) {
+    TableSortDir.Asc -> "${position}, sorted ascending"
+    TableSortDir.Desc -> "${position}, sorted descending"
+    TableSortDir.None -> position
+  }
+}
+
+/// Header of column `columnIndex`, of which `hitBounds` shows. A click cycles its sort direction and
+/// returns `true`. The pointer does not highlight it while it is on a resize grip (`onGrip`).
+private fun colTableHeaderCell(
+  ui: &mut Ui,
+  id: &String,
+  columns: &Buf<TableColumn>,
+  columnIndex: U32,
+  bounds: Rect,
+  hitBounds: Rect,
+  onGrip: Bool,
+  sort: &mut TableSortState,
+  fontSize: F32,
+  theme: &FluentTheme
+): Bool {
+  val colors = theme.colors
+  val column = columns[columnIndex.toU64()].share()
+  val count = columns.len.truncU32()
+  val key = colIndexedId(id, ".hdr.", columnIndex)
+  if (!column.sortable) {
+    val nodeId = ui.childId(key)
+    val _ =
+      ui.pushArenaNode(
+        nodeId,
+        NodeKind.Custom,
+        NODE_FLAG_VISIBLE,
+        nodeId,
+        0u64,
+        hitBounds,
+        NODE_NONE
+      )
+    colTablePaintTitle(ui, bounds, column, TableSortDir.None, fontSize, colors)
+    val value = colTableHeaderValue(columnIndex, count, TableSortDir.None)
+    ui.pushA11yNode(nodeId, A11yRole.Label, 0u32, hitBounds, column.title.share(), value)
+    return false
+  }
+  val click = ui.headlessClickable(key, hitBounds, false, A11yRole.Button, column.title.share())
+  if (click.clicked) {
+    sort = tableSortToggleColumn(sort, columnIndex, true)
+  }
+  val state = if (onGrip) { InteractionState.Idle } else { click.state }
+  val fill = colRowFill(colors, state, false, theme.highContrast, false)
+  if (fill != 0u32) {
+    val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  val sortDirection =
+    if (sort.sortColumnIndex == columnIndex) { sort.sortDirection } else { TableSortDir.None }
+  colTablePaintTitle(ui, bounds, column, sortDirection, fontSize, colors)
+  if (ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+  ui.pushA11yNode(
+    click.nodeId,
+    A11yRole.Button,
+    A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE,
+    hitBounds,
+    column.title.share(),
+    colTableHeaderValue(columnIndex, count, sortDirection)
+  )
+  click.clicked
+}
+
+/// Sticky header bar; `grip` is the column being resized. Returns `true` when the sort changed.
+internal fun colTableHeader(
+  ui: &mut Ui,
+  id: &String,
+  columns: &Buf<TableColumn>,
+  layout: &ColTableColumns,
+  bounds: Rect,
+  headerHeight: F32,
+  grip: U32,
+  sort: &mut TableSortState,
+  fontSize: F32,
+  theme: &FluentTheme
+): Bool {
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val barBounds = fluentSnapRect(
+    ui,
+    Rect(
+      bounds.x + borderWidth,
+      bounds.y + borderWidth,
+      f32Max(1.0f32, bounds.width - borderWidth * 2.0f32),
+      headerHeight - borderWidth
+    )
+  )
+  {
+    val _ = ui.paintQuad(
+      barBounds,
+      colors.cardBackgroundSecondary,
+      0u32,
+      0.0f32,
+      FLUENT_RADIUS_CONTROL - 1.0f32
+    )
+  }
+  val divider =
+    fluentSnapRect(ui, Rect(bounds.x, bounds.y + headerHeight - 1.0f32, bounds.width, 1.0f32))
+  { val _ = ui.paintQuad(divider, colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32) }
+
+  val clip = fluentPushClip(ui, barBounds, 0.0f32)
+  var changed = false
+  for (columnIndex in 0u32 until columns.len.truncU32()) {
+    val cellBounds = fluentSnapRect(
+      ui,
+      Rect(
+        layout.xPositions[columnIndex.toU64()],
+        bounds.y + 2.0f32,
+        layout.widths[columnIndex.toU64()],
+        headerHeight - 4.0f32
+      )
+    )
+    val hitBounds = colVisiblePart(cellBounds, barBounds)
+    if (
+      colTableHeaderCell(
+        ui,
+        id,
+        columns,
+        columnIndex,
+        cellBounds,
+        hitBounds,
+        grip != INDEX_NONE,
+        sort,
+        fontSize,
+        theme
+      )
+    ) {
+      changed = true
+    }
+  }
+  colTableResizeHandles(ui, id, layout, barBounds, grip, colors)
+  fluentPopClip(ui, clip)
+  changed
+}

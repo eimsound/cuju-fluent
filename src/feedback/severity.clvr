@@ -1,0 +1,67 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import cuju.icons.fluent.*
+
+// Severity levels (Informational / Success / Warning / Error), their colors, icons, and subtle button fill.
+
+@derive(Eq, Show)
+enum FluentSeverity: U8 {
+  Informational = 0,
+  Success = 1,
+  Warning = 2,
+  Error = 3,
+}
+
+@noabort
+fun fluentSeverityCode(severity: FluentSeverity): U32 = when (severity) {
+  FluentSeverity.Informational -> 0u32
+  FluentSeverity.Success -> 1u32
+  FluentSeverity.Warning -> 2u32
+  FluentSeverity.Error -> 3u32
+}
+
+@noabort
+fun fluentSeverityFromCode(code: U32): FluentSeverity =
+  if (code == 1u32) {
+    FluentSeverity.Success
+  } else if (code == 2u32) {
+    FluentSeverity.Warning
+  } else if (code == 3u32) {
+    FluentSeverity.Error
+  } else {
+    FluentSeverity.Informational
+  }
+
+@noabort
+fun fluentSeverityAccentColor(colors: &FluentColors, severity: FluentSeverity): U32 =
+  when (severity) {
+    FluentSeverity.Informational -> colors.systemAttention
+    FluentSeverity.Success -> colors.systemSuccess
+    FluentSeverity.Warning -> colors.systemCaution
+    FluentSeverity.Error -> colors.systemCritical
+  }
+
+@noabort
+fun fluentSeverityBackgroundColor(colors: &FluentColors, severity: FluentSeverity): U32 =
+  when (severity) {
+    FluentSeverity.Informational -> colors.systemAttentionBackground
+    FluentSeverity.Success -> colors.systemSuccessBackground
+    FluentSeverity.Warning -> colors.systemCautionBackground
+    FluentSeverity.Error -> colors.systemCriticalBackground
+  }
+
+fun fluentSeverityIcon(severity: FluentSeverity): FluentSystemIcon = when (severity) {
+  FluentSeverity.Informational -> fluentIconInfo16Filled()
+  FluentSeverity.Success -> fluentIconCheckmarkCircle16Filled()
+  FluentSeverity.Warning -> fluentIconWarning16Filled()
+  FluentSeverity.Error -> fluentIconErrorCircle16Filled()
+}
+
+internal fun fbSubtleFill(
+  colors: &FluentColors,
+  state: InteractionState,
+  highContrast: Bool = false
+): U32 = fluentSubtleFill(colors, state, false, highContrast)

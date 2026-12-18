@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: `fluentPersonExtractInitials` is ported from `PersonPictureNode.ExtractInitials`
+// in `src/Fuju.Fluent/Controls/PersonPicture.cs` of Fuju (https://github.com/eimsound/Fuju; Fuju's
+// NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (translated from C# UTF-16 to Clever
+// UTF-8 byte scanning by the cuju-fluent contributors) and remaining under the Apache License,
+// Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT
+// License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.navigation.shared.*
+
+// WinUI 3 `PersonPicture`: initials, deterministic avatar color, fallback glyph and presence badge.
+
+internal const NAV_EX_PATH_ID_PERSON: U32 = 0x464e_5001u32
+
+@derive(Eq, Show)
+enum FluentPresenceKind: U8 {
+  None = 0,
+  Available = 1,
+  Away = 2,
+  Busy = 3,
+  Offline = 4,
+}
+
+@noabort
+private fun navExIsAsciiSpace(byte: U8): Bool =
+  byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8 || byte == 11u8 || byte == 12u8
+
+@noabort
+private fun navExUtf8CharLen(lead: U8): U64 =
+  if ((lead & 0x80u8) == 0u8) {
+    1u64
+  } else if ((lead & 0xe0u8) == 0xc0u8) {
+    2u64
+  } else if ((lead & 0xf0u8) == 0xe0u8) {
+    3u64
+  } else if ((lead & 0xf8u8) == 0xf0u8) {
+    4u64
+  } else {
+    1u64
+  }
+
+private fun navExAppendUpperFirstChar(output: &mut Buf<U8>, source: &Bytes, start: U64, end: U64) {
+  if (start >= end || start >= source.len) { return }
+  val firstByte = source[start]
+  if ((firstByte & 0x80u8) == 0u8) {
+    val upper =
+      if (firstByte >= 97u8 && firstByte <= 122u8) { firstByte -% 32u8 } else { firstByte }
+    output.push(upper)
+  } else {
+    val characterLength = navExUtf8CharLen(firstByte)
+    val available = end -% start
+    val take = if (characterLength <= available) { characterLength } else { available }
+    for (k in 0u64 until take) {
+      val index = start +% k
+      if (index < source.len) {
+        output.push(source[index])
+      }
+    }
+  }
+}
+
+/// Extracts up to two uppercase initials from the first and last whitespace-delimited
+/// words of `displayName` (matching WinUI 3 / Fuju `PersonPicture.ExtractInitials`).
+fun fluentPersonExtractInitials(displayName: &String): String {
+  val source = displayName.utf8
+  val length = source.len
+  if (length == 0u64) { return "" }
+
+  var start = 0u64
+  while (start < length && navExIsAsciiSpace(source[start])) decreases (length -% start) {
+    start = start +% 1u64
+  }
+  if (start >= length) { return "" }
+
+  var end = length
+  while (end > start && navExIsAsciiSpace(source[end -% 1u64])) decreases (end) {
+    end = end -% 1u64
+  }
+  if (start >= end) { return "" }
+
+  var firstSpace = end
+  var current = start
+  while (current < end) decreases (end -% current) {
+    if (navExIsAsciiSpace(source[current])) {
+      firstSpace = current
+      break
+    }
+    current = current +% 1u64
+  }
+
+  var output = Bytes.withCapacity(8u64)
+  navExAppendUpperFirstChar(output, source, start, firstSpace)
+  if (firstSpace < end) {
+    var lastStart = end -% 1u64
+    while (lastStart > firstSpace && !navExIsAsciiSpace(source[lastStart -% 1u64])) decreases (lastStart) {
+      lastStart = lastStart -% 1u64
+    }
+    navExAppendUpperFirstChar(output, source, lastStart, end)
+  }
+  String.fromUtf8(output) ?: ""
+}
+
+/// Deterministically derives an avatar background tint for `key` under the active
+/// `FluentTheme` (high-contrast safe).
+fun fluentPersonAvatarColor(key: &String, theme: &FluentTheme): U32 {
+  if (theme.highContrast) {
+    return theme.colors.controlFillDefault
+  }
+  if (key.len == 0u64) {
+    return theme.colors.controlFillSecondary
+  }
+  val hash = widgetIdMixTag(FNV1A_OFFSET_64, key)
+  val bucket = (hash % 8u64).truncU32()
+  val base = if (bucket == 0u32) {
+    argbToRgba8(0xFF00_78D4u32)
+  } else if (bucket == 1u32) {
+    argbToRgba8(0xFF03_8387u32)
+  } else if (bucket == 2u32) {
+    argbToRgba8(0xFF10_7C10u32)
+  } else if (bucket == 3u32) {
+    argbToRgba8(0xFF87_64B8u32)
+  } else if (bucket == 4u32) {
+    argbToRgba8(0xFFC2_39B3u32)
+  } else if (bucket == 5u32) {
+    argbToRgba8(0xFFD1_3438u32)
+  } else if (bucket == 6u32) {
+    argbToRgba8(0xFFCA_5010u32)
+  } else {
+    argbToRgba8(0xFF4A_5459u32)
+  }
+  if (theme.isDark) {
+    tintLightRgba8(base, 46u32)
+  } else {
+    base
+  }
+}
+
+private fun navExPaintPersonGlyph(ui: &mut Ui, bounds: Rect, colorRgba8: U32) {
+  val size = f32Max(1.0f32, f32Min(bounds.width, bounds.height))
+  val strokeWidth = f32Max(1.1f32, size * 0.085f32)
+  val svg = "M8 2.8 A2.6 2.6 0 1 0 8 8 A2.6 2.6 0 1 0 8 2.8 M3 13.5 Q8 8.2 13 13.5"
+  val viewbox = Rect(0.0f32, 0.0f32, 16.0f32, 16.0f32)
+  val drawBounds = Rect(
+    bounds.x + (bounds.width - size) * 0.5f32,
+    bounds.y + (bounds.height - size) * 0.5f32,
+    size,
+    size
+  )
+  ui.paintSvgStroke(
+    NAV_EX_PATH_ID_PERSON,
+    svg,
+    drawBounds,
+    strokeWidth,
+    colorRgba8,
+    viewbox = Some(viewbox),
+    lineCap = Some(LineCap.Round),
+    lineJoin = Some(LineJoin.Round),
+    miterLimit = 4.0f32
+  )
+}
+
+private fun navExPaintPersonRing(
+  ui: &mut Ui,
+  bounds: Rect,
+  ringColor: U32,
+  colors: &FluentColors
+) {
+  val color = if (ringColor != 0u32) { ringColor } else { colors.accentFillDefault }
+  val padding = 2.0f32
+  val ringBounds = fluentSnapRect(
+    ui,
+    Rect(
+      bounds.x - padding,
+      bounds.y - padding,
+      bounds.width + padding * 2.0f32,
+      bounds.height + padding * 2.0f32
+    )
+  )
+  val _ = ui.paintQuad(ringBounds, 0u32, color, 2.0f32, ringBounds.width * 0.5f32)
+}
+
+/// Initials, or the person glyph without any, clipped to the avatar circle.
+private fun navExPaintPersonFace(
+  ui: &mut Ui,
+  bounds: Rect,
+  size: F32,
+  initials: &String,
+  foreground: U32
+) {
+  val clip = fluentPushClip(ui, bounds, bounds.width * 0.5f32)
+  if (initials.len > 0u64) {
+    val fontSize = f32Max(10.0f32, size * 0.4f32)
+    val textWidth = ui.measureText(initials, fontSize, bold = true).width
+    val x = bounds.x + (bounds.width - textWidth) * 0.5f32
+    val y = bounds.y + (bounds.height - fontSize) * 0.5f32
+    ui.paintText(x, y, initials, fontSize, foreground, true)
+  } else {
+    val iconSize = size * 0.55f32
+    val iconBounds = Rect(
+      bounds.x + (bounds.width - iconSize) * 0.5f32,
+      bounds.y + (bounds.height - iconSize) * 0.5f32,
+      iconSize,
+      iconSize
+    )
+    navExPaintPersonGlyph(ui, iconBounds, foreground)
+  }
+  fluentPopClip(ui, clip)
+}
+
+/// Square or pill of the given size at the bottom end corner.
+private fun navExPersonCornerRect(ui: &Ui, bounds: Rect, width: F32, height: F32): Rect {
+  val x = if (ui.isRtl()) { bounds.x } else { bounds.x + bounds.width - width }
+  fluentSnapRect(ui, Rect(x, bounds.y + bounds.height - height, width, height))
+}
+
+private fun navExPaintPersonBadge(
+  ui: &mut Ui,
+  bounds: Rect,
+  count: U32,
+  colors: &FluentColors
+) {
+  val text = navFormatCountCap99(count)
+  val fontSize = 10.0f32
+  val textWidth = ui.measureText(text, fontSize, bold = true).width
+  val badgeHeight = 16.0f32
+  val badge = navExPersonCornerRect(ui, bounds, f32Max(16.0f32, textWidth + 8.0f32), badgeHeight)
+  val _ = ui.paintQuad(
+    badge,
+    colors.accentFillDefault,
+    colors.solidBackgroundBase,
+    1.5f32,
+    badgeHeight * 0.5f32
+  )
+  ui.paintText(
+    badge.x + (badge.width - textWidth) * 0.5f32,
+    badge.y + (badge.height - fontSize) * 0.5f32,
+    text,
+    fontSize,
+    colors.textOnAccentPrimary,
+    true
+  )
+}
+
+private fun navExPaintPresenceDot(
+  ui: &mut Ui,
+  bounds: Rect,
+  size: F32,
+  presence: FluentPresenceKind,
+  colors: &FluentColors
+) {
+  val dotSize = clampF32(size * 0.25f32, 8.0f32, 16.0f32)
+  val dot = navExPersonCornerRect(ui, bounds, dotSize, dotSize)
+  val color = when (presence) {
+    FluentPresenceKind.Available -> colors.systemSuccess
+    FluentPresenceKind.Away -> colors.systemCaution
+    FluentPresenceKind.Busy -> colors.systemCritical
+    FluentPresenceKind.Offline -> colors.textTertiary
+    FluentPresenceKind.None -> 0u32
+  }
+  val _ = ui.paintQuad(dot, color, colors.solidBackgroundBase, 1.5f32, dotSize * 0.5f32)
+}
+
+impl Ui {
+  /// WinUI 3 `PersonPicture`: circular avatar with deterministic tinted background,
+  /// auto-derived initials or Person vector silhouette fallback, optional outer ring,
+  /// and optional bottom-end presence dot or numeric badge pill. Returns avatar bounds.
+  fun fluentPersonPicture(
+    &mut this,
+    id: String,
+    displayName: String = "",
+    initials: String = "",
+    size: F32 = 48.0f32,
+    showRing: Bool = false,
+    ringColor: U32 = 0u32,
+    backgroundColor: U32 = 0u32,
+    presence: FluentPresenceKind? = null,
+    badgeCount: U32 = 0u32,
+    testId: String = ""
+  ): Rect {
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val resolvedSize =
+      if (f32IsFinite(size) && size > 0.0f32) { f32Max(16.0f32, size) } else { 48.0f32 }
+    val bounds = allocRect(resolvedSize, resolvedSize)
+    val snapped = fluentSnapRect(this, bounds)
+    val nodeId = childId(id)
+    val spanStart = beginSpan()
+    val opened = beginPaintNode(nodeId, snapped, fluentTestIdBytes(id, testId))
+
+    val resolvedInitials = if (initials.len > 0u64) {
+      initials.share()
+    } else {
+      fluentPersonExtractInitials(displayName)
+    }
+    val colorKey = if (displayName.len > 0u64) {
+      displayName.share()
+    } else {
+      resolvedInitials.share()
+    }
+    val background = if (backgroundColor != 0u32) {
+      backgroundColor
+    } else {
+      fluentPersonAvatarColor(colorKey, theme)
+    }
+    val foreground = if (theme.highContrast) {
+      colors.textPrimary
+    } else if (colorKey.len == 0u64 && backgroundColor == 0u32) {
+      colors.textPrimary
+    } else {
+      pickReadableForeground(background, FLUENT_WHITE_RGBA8, FLUENT_BLACK_RGBA8)
+    }
+
+    if (showRing) {
+      navExPaintPersonRing(this, snapped, ringColor, colors)
+    }
+    val _ = paintQuad(
+      snapped,
+      background,
+      colors.controlStrokeDefault,
+      fluentStrokeWidth(theme.highContrast),
+      snapped.width * 0.5f32
+    )
+    navExPaintPersonFace(this, snapped, resolvedSize, resolvedInitials, foreground)
+    // The count pill takes priority over the presence dot
+    val effectivePresence = presence ?: FluentPresenceKind.None
+    if (badgeCount > 0u32) {
+      navExPaintPersonBadge(this, snapped, badgeCount, colors)
+    } else if (effectivePresence != FluentPresenceKind.None) {
+      navExPaintPresenceDot(this, snapped, resolvedSize, effectivePresence, colors)
+    }
+
+    if (opened) { endPaintNode() }
+    val finalSpan = endSpan(spanStart)
+    markFullRebuild()
+    val arenaIndex = pushArenaNode(
+      nodeId,
+      NodeKind.Box,
+      NODE_FLAG_VISIBLE,
+      nodeId,
+      background.toU64(),
+      snapped,
+      NODE_NONE
+    )
+    recordChildMeta(arenaIndex, finalSpan)
+
+    val a11yName = if (displayName.len > 0u64) {
+      displayName.share()
+    } else if (resolvedInitials.len > 0u64) {
+      resolvedInitials.share()
+    } else {
+      "Person"
+    }
+    pushA11yNode(nodeId, A11yRole.Image, 0u32, snapped, a11yName, resolvedInitials)
+    snapped
+  }
+}

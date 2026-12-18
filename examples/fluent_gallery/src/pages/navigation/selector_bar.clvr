@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: switching-views and icons/disabled-state card titles, descriptions, and item
+// labels are adapted from `SelectorBarPage` in
+// `samples/Gallery/Gallery/Pages/Navigation/SelectorBarPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// SelectorBar page.
+
+private fun navSelectorBarLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("All")
+  items.push("Recent")
+  items.push("Shared")
+  items.push("Favorites")
+  items
+}
+
+private fun navSelectorBarIconItems(allowArchive: Bool): Buf<FluentSelectorBarItem> {
+  var items = Buf<FluentSelectorBarItem>()
+  items.push(FluentSelectorBarItem("Recent", icon = fluentIconClock20Regular()))
+  items.push(FluentSelectorBarItem("Contacts", icon = fluentIconPeople20Regular()))
+  items.push(
+    FluentSelectorBarItem("Archive", icon = fluentIconArchive20Regular(), enabled = allowArchive)
+  )
+  items
+}
+
+private fun navSegmentedLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Day")
+  items.push("Week")
+  items.push("Month")
+  items.push("Year")
+  items
+}
+
+private fun navSelectorViewName(index: U32): String =
+  if (index == 0u32) {
+    "All items"
+  } else if (index == 1u32) {
+    "Recent"
+  } else if (index == 2u32) {
+    "Shared with me"
+  } else {
+    "Favorites"
+  }
+
+private fun navSegmentedSummary(index: U32): String =
+  if (index == 0u32) {
+    "Hourly breakdown for the current 24-hour window."
+  } else if (index == 1u32) {
+    "Rolling 7-day activity summary across all channels."
+  } else if (index == 2u32) {
+    "Calendar month rollup with weekly milestones."
+  } else {
+    "12-month trend comparison across quarterly releases."
+  }
+
+internal fun renderSelectorBarPage(ui: &mut Ui, state: &mut GalleryState) {
+  val innerWidth = navInnerWidth(ui)
+  val selectorLabels = navSelectorBarLabels()
+  val segmentedLabels = navSegmentedLabels()
+
+  val codeSelectorBar =
+    "column(Style(id = \"sb.basic.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var labels = Buf<String>()\n  labels.push(\"All\")\n  labels.push(\"Recent\")\n  labels.push(\"Shared\")\n  labels.push(\"Favorites\")\n  var selectedIndex = rememberI32(\"sb.idx\", 0i32).truncU32()\n  fluentSelectorBar(\"sb.bar\", labels, selectedIndex, width = width)\n  saveI32(\"sb.idx\", selectedIndex.truncI32())\n  val name = labels.get(selectedIndex.toU64()) ?: \"All\"\n  fluentTextBlock(\"sb.showing\", \"Showing: \${name}\", FluentTypeRamp.Body)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "selector-bar-basic",
+    "Switching views",
+    "Click an item, or use the arrow keys, Home and End, to switch; the indicator slides to the selected item.",
+    codeSelectorBar,
+    state.showExampleCodeByDefault
+  ) {
+    var selectedIndex = state.selectorBarIndex
+    fluentSelectorBar(
+      "sb.bar",
+      selectorLabels,
+      selectedIndex,
+      width = innerWidth,
+      testId = "selector-bar-ctrl"
+    )
+    if (selectedIndex != state.selectorBarIndex) {
+      state = state.copy(selectorBarIndex = selectedIndex)
+    }
+    fluentTextBlock(
+      "sb.showing",
+      "Showing: ${navSelectorViewName(state.selectorBarIndex)}",
+      FluentTypeRamp.Body
+    )
+  }
+
+  val codeIcons =
+    "column(Style(id = \"sb.icons.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var allowArchive = rememberBool(\"sb.ic.allow.v\", false)\n  var selectedIndex = rememberI32(\"sb.ic.sel\", 0i32).truncU32()\n  val _ = fluentCheckBox(\"sb.ic.allow\", \"Enable Archive item\", allowArchive)\n  var items = Buf<FluentSelectorBarItem>()\n  items.push(FluentSelectorBarItem(\"Recent\", icon = fluentIconClock20Regular()))\n  items.push(FluentSelectorBarItem(\"Contacts\", icon = fluentIconPeople20Regular()))\n  items.push(FluentSelectorBarItem(\"Archive\", icon = fluentIconArchive20Regular(), enabled = allowArchive))\n  if (selectedIndex == 2u32 && !allowArchive) { selectedIndex = 0u32 }\n  fluentSelectorBarItems(\"sb.ic.bar\", items, selectedIndex, width = width)\n  saveBool(\"sb.ic.allow.v\", allowArchive)\n  saveI32(\"sb.ic.sel\", selectedIndex.truncI32())\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "selector-bar-icons",
+    "Items with icons and disabled state",
+    "An item can have an icon. A disabled one cannot be clicked, and the arrow keys pass over it.",
+    codeIcons,
+    state.showExampleCodeByDefault
+  ) {
+    val allowSlot = navSlot(this, "sb.ic.allow")
+    val selectionSlot = navSlot(this, "sb.ic.sel")
+    var allowArchive = rememberBoolById(allowSlot, false)
+    val _ = fluentCheckBox(
+      "sb.ic.allow",
+      "Enable Archive item",
+      allowArchive,
+      testId = "selector-bar-archive-toggle"
+    )
+    val stored = rememberI32ById(selectionSlot, 0i32)
+    var selectedIndex = if (stored >= 0i32 && stored < 3i32) { stored.truncU32() } else { 0u32 }
+    if (selectedIndex == 2u32 && !allowArchive) {
+      selectedIndex = 0u32
+    }
+    fluentSelectorBarItems(
+      "sb.ic.bar",
+      navSelectorBarIconItems(allowArchive),
+      selectedIndex,
+      width = innerWidth,
+      testId = "selector-bar-icons-ctrl"
+    )
+    saveBoolById(allowSlot, allowArchive)
+    saveI32ById(selectionSlot, selectedIndex.truncI32())
+  }
+
+  // Cuju-only: Segmented control.
+  val codeSegmented =
+    "column(Style(id = \"sb.seg.demo\", gap = 8.0f32)) {\n  val width = availableWidth()\n  var labels = Buf<String>()\n  labels.push(\"Day\")\n  labels.push(\"Week\")\n  labels.push(\"Month\")\n  labels.push(\"Year\")\n  var segmentedIndex = rememberI32(\"sb.seg.idx\", 0i32).truncU32()\n  fluentSegmented(\"sb.seg\", labels, segmentedIndex, width = f32Min(width, 360.0f32))\n  saveI32(\"sb.seg.idx\", segmentedIndex.truncI32())\n  val name = labels.get(segmentedIndex.toU64()) ?: \"Day\"\n  val summary = if (segmentedIndex == 0u32) {\n    \"Hourly breakdown for the current 24-hour window.\"\n  } else if (segmentedIndex == 1u32) {\n    \"Rolling 7-day activity summary across all channels.\"\n  } else if (segmentedIndex == 2u32) {\n    \"Calendar month rollup with weekly milestones.\"\n  } else {\n    \"12-month trend comparison across quarterly releases.\"\n  }\n  wrap(Style(id = \"sb.seg.status\", gap = 10.0f32, rowGap = 8.0f32, width = width)) {\n    fluentTextBlock(\"sb.seg.sel\", \"Selected: \${name}\", FluentTypeRamp.BodyStrong)\n    fluentTextBlock(\"sb.seg.desc\", summary, FluentTypeRamp.Body, true, width = width, wrap = true)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "selector-bar-segmented",
+    "Segmented",
+    "A compact row of choices, of which one is selected.",
+    codeSegmented,
+    state.showExampleCodeByDefault
+  ) {
+    var segmentedIndex = state.segmentedIndex
+    fluentSegmented(
+      "sb.seg",
+      segmentedLabels,
+      segmentedIndex,
+      width = f32Min(innerWidth, 360.0f32),
+      testId = "segmented-ctrl"
+    )
+    if (segmentedIndex != state.segmentedIndex) {
+      state = state.copy(segmentedIndex = segmentedIndex)
+    }
+
+    val segmentedName = segmentedLabels.get(state.segmentedIndex.toU64()) ?: "Day"
+    wrap(Style(id = "sb.seg.status", gap = 10.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      galleryStatusPill(this, "Selected: ${segmentedName}")
+      fluentTextBlock(
+        "sb.seg.desc",
+        navSegmentedSummary(state.segmentedIndex),
+        FluentTypeRamp.Body,
+        true,
+        width = innerWidth,
+        wrap = true
+      )
+    }
+  }
+}

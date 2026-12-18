@@ -1,0 +1,123 @@
+package cuju.fluent
+
+import cuju.*
+
+// Begin / end of the `fluentSurface` container delegated onto `cuju`'s controlled
+// `Ui.beginSurface` / `Ui.endSurface` / `SurfaceStyle` primitive.
+
+/// Resolved paint of one surface.
+internal data FluentSurfaceLook(
+  val background: U32,
+  val border: U32,
+  val borderWidth: F32,
+  val radius: F32,
+  val shadow: FluentShadowRecipe,
+  val hasBackground: Bool,
+  val hasShadow: Bool
+)
+
+internal fun fluentResolveSurfaceLook(
+  theme: &FluentTheme,
+  variant: FluentSurfaceKind,
+  elevation: FluentElevation,
+  radius: F32?,
+  backgroundOverride: U32?,
+  borderOverride: U32?
+): FluentSurfaceLook {
+  val resolved = fluentSurfaceColors(theme, variant)
+  val background = backgroundOverride ?: resolved.backgroundRgba8
+  val border = borderOverride ?: resolved.borderRgba8
+  val borderWidth = if (border != 0u32) { fluentStrokeWidth(theme.highContrast) } else { 0.0f32 }
+  val shadow = fluentShadowRecipe(elevation, theme.isDark, theme.highContrast)
+  val effectiveRadius = if (radius != null && f32IsFinite(radius) && radius >= 0.0f32) {
+    radius
+  } else {
+    resolved.defaultRadius
+  }
+  FluentSurfaceLook(
+    background = background,
+    border = border,
+    borderWidth = borderWidth,
+    radius = effectiveRadius,
+    shadow = shadow,
+    hasBackground = background != 0u32 || (border != 0u32 && borderWidth > 0.0f32),
+    hasShadow = shadow.blurRadius > 0.0f32 && shadow.colorRgba8 != 0u32
+  )
+}
+
+/// Sanitized layout of one surface. `explicitWidth` / `explicitHeight` are `0` when content-sized.
+internal data FluentSurfaceLayout(
+  val padding: F32,
+  val gap: F32,
+  val minWidth: F32,
+  val minHeight: F32,
+  val explicitWidth: F32,
+  val explicitHeight: F32,
+  val clip: Bool
+)
+
+internal fun fluentResolveSurfaceLayout(
+  padding: F32,
+  gap: F32,
+  width: F32,
+  height: F32,
+  minWidth: F32,
+  minHeight: F32,
+  clip: Bool
+): FluentSurfaceLayout {
+  val safeMinimumWidth = fluentSanitizeDim(minWidth)
+  val safeMinimumHeight = fluentSanitizeDim(minHeight)
+  val rawWidth = fluentSanitizeDim(width)
+  val rawHeight = fluentSanitizeDim(height)
+  FluentSurfaceLayout(
+    padding = fluentSanitizeDim(padding),
+    gap = fluentSanitizeDim(gap),
+    minWidth = safeMinimumWidth,
+    minHeight = safeMinimumHeight,
+    explicitWidth = if (rawWidth > 0.0f32) { f32Max(rawWidth, safeMinimumWidth) } else { 0.0f32 },
+    explicitHeight = if (rawHeight > 0.0f32) {
+    f32Max(rawHeight, safeMinimumHeight)
+  } else {
+    0.0f32
+  },
+    clip = clip
+  )
+}
+
+internal fun fluentSurfaceStyle(
+  look: &FluentSurfaceLook,
+  layout: &FluentSurfaceLayout,
+  testId: String
+): SurfaceStyle = SurfaceStyle(
+  background = look.background,
+  borderColor = look.border,
+  borderWidth = look.borderWidth,
+  cornerRadius = look.radius,
+  shadowColor = look.shadow.colorRgba8,
+  shadowBlur = look.shadow.blurRadius,
+  shadowOffsetY = look.shadow.offsetY,
+  clipChildren = layout.clip,
+  padding = layout.padding,
+  gap = layout.gap,
+  width = layout.explicitWidth,
+  height = layout.explicitHeight,
+  minWidth = layout.minWidth,
+  minHeight = layout.minHeight,
+  testId = testId,
+  pushId = true,
+  a11yRole = A11yRole.Group
+)
+
+/// Opens a Fluent surface container via `Ui.beginSurface`.
+internal fun fluentBeginSurface(
+  ui: &mut Ui,
+  id: String,
+  look: &FluentSurfaceLook,
+  layout: &FluentSurfaceLayout,
+  testId: String
+): SurfaceFrame = ui.beginSurface(id, fluentSurfaceStyle(look, layout, testId))
+
+/// Closes a Fluent surface container previously opened by `fluentBeginSurface`.
+internal fun fluentEndSurface(ui: &mut Ui, frame: &SurfaceFrame) {
+  val _ = ui.endSurface(frame)
+}

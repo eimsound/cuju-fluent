@@ -1,0 +1,101 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.navigation.shared.*
+
+// Previous / next button icons, chrome and visibility for PipsPager and PagerControl.
+
+internal fun navExPagerShouldShowButton(
+  visibility: FluentPagerControlButtonVisibility,
+  canNavigate: Bool
+): Bool = when (visibility) {
+  FluentPagerControlButtonVisibility.Visible -> true
+  FluentPagerControlButtonVisibility.HiddenOnEdge -> canNavigate
+  FluentPagerControlButtonVisibility.Hidden -> false
+}
+
+private fun navExPaintPagerNavIcon(
+  ui: &mut Ui,
+  buttonBounds: Rect,
+  glyphKind: U32,
+  rtl: Bool,
+  foreground: U32
+) {
+  // glyphKind: 0 = First, 1 = Prev, 2 = Next, 3 = Last
+  val glyphSize = 12.0f32
+  val glyphX = buttonBounds.x + (buttonBounds.width - glyphSize) * 0.5f32
+  val glyphY = buttonBounds.y + (buttonBounds.height - glyphSize) * 0.5f32
+  if (glyphKind == 0u32) {
+    // First: bar + ChevronLeft (mirrored in RTL: ChevronRight + bar)
+    val barX = if (rtl) { glyphX + glyphSize - 2.0f32 } else { glyphX + 1.0f32 }
+    val barBounds = fluentSnapRect(ui, Rect(barX, glyphY + 2.0f32, 1.5f32, glyphSize - 4.0f32))
+    val _ = ui.paintQuad(barBounds, foreground, 0u32, 0.0f32, 0.5f32)
+    val chevronX = if (rtl) { glyphX - 1.0f32 } else { glyphX + 2.0f32 }
+    val icon =
+      if (rtl) { fluentIconChevronRight12Regular() } else { fluentIconChevronLeft12Regular() }
+    fluentSystemIconPaintAt(ui, icon, Rect(chevronX, glyphY, glyphSize, glyphSize), foreground)
+  } else if (glyphKind == 1u32) {
+    val icon =
+      if (rtl) { fluentIconChevronRight12Regular() } else { fluentIconChevronLeft12Regular() }
+    fluentSystemIconPaintAt(ui, icon, Rect(glyphX, glyphY, glyphSize, glyphSize), foreground)
+  } else if (glyphKind == 2u32) {
+    val icon =
+      if (rtl) { fluentIconChevronLeft12Regular() } else { fluentIconChevronRight12Regular() }
+    fluentSystemIconPaintAt(ui, icon, Rect(glyphX, glyphY, glyphSize, glyphSize), foreground)
+  } else {
+    // Last: ChevronRight + bar (mirrored in RTL: bar + ChevronLeft)
+    val barX = if (rtl) { glyphX + 1.0f32 } else { glyphX + glyphSize - 2.0f32 }
+    val barBounds = fluentSnapRect(ui, Rect(barX, glyphY + 2.0f32, 1.5f32, glyphSize - 4.0f32))
+    val _ = ui.paintQuad(barBounds, foreground, 0u32, 0.0f32, 0.5f32)
+    val chevronX = if (rtl) { glyphX + 2.0f32 } else { glyphX - 1.0f32 }
+    val icon =
+      if (rtl) { fluentIconChevronLeft12Regular() } else { fluentIconChevronRight12Regular() }
+    fluentSystemIconPaintAt(ui, icon, Rect(chevronX, glyphY, glyphSize, glyphSize), foreground)
+  }
+}
+
+internal fun navExPaintPagerNavButton(
+  ui: &mut Ui,
+  colors: &FluentColors,
+  highContrast: Bool,
+  buttonKey: String,
+  bounds: Rect,
+  glyphKind: U32,
+  label: String,
+  canNavigate: Bool,
+  rtl: Bool
+): Bool {
+  val click =
+    ui.headlessClickable(buttonKey.share(), bounds, !canNavigate, A11yRole.Button, label.share())
+  val targetBackground = navSubtleFill(colors, click.state, false)
+  val background =
+    ui.useAnimatedColor(
+      "${buttonKey}.bg",
+      targetBackground,
+      FLUENT_DURATION_FASTER_MS,
+      EaseCurve.Linear
+    )
+  val borderWidth = if (highContrast && (click.hovered || click.pressed)) {
+    fluentStrokeWidth(highContrast)
+  } else {
+    0.0f32
+  }
+  val border = if (borderWidth > 0.0f32) { colors.controlStrokeDefault } else { 0u32 }
+  if (background != 0u32 || border != 0u32) {
+    val _ = ui.paintQuad(bounds, background, border, borderWidth, FLUENT_RADIUS_CONTROL)
+  }
+  val foreground = if (!canNavigate) {
+    colors.textDisabled
+  } else if (click.pressed) {
+    colors.textSecondary
+  } else {
+    colors.textPrimary
+  }
+  navExPaintPagerNavIcon(ui, bounds, glyphKind, rtl, foreground)
+  if (canNavigate && ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+  click.clicked && canNavigate
+}

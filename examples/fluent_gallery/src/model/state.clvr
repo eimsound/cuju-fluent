@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: initial gallery sample strings (`textReadOnly`, `homeLastCommand`,
+// `menuLastCommand`) and default expanded tree state (`galleryDefaultTreeExpanded`) are adapted
+// from `TextFieldPage.cs`, `HomePage.cs`, `MenusPage.cs`, and `TreeViewPage.cs` in
+// `samples/Gallery/Gallery/Pages/` of Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads
+// "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the cuju-fluent
+// contributors) and remaining under the Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`).
+// Other code in this file is offered under the MIT License. See `NOTICE` and section 1.1 of
+// `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Gallery state: the typed record, its initial value and selection accessors.
+
+// Front-most card selector for the Absolute layout z-index demo
+@derive(Eq, Show)
+enum GalleryAbsFrontCard: U8 {
+  Alpha = 0,
+  Beta = 1,
+  Gamma = 2
+}
+
+data GalleryState(
+  // Shell & Settings
+  val currentPage: String,
+  val history: Buf<String>,
+  val searchQuery: String,
+  val paneOpen: Bool,
+  val themeMode: FluentThemeMode,
+  val accent: GalleryAccent,
+  val compact: Bool,
+  val rtl: Bool,
+  val motion: GalleryMotion,
+  val alwaysShowScrollBars: Bool,
+  val showExampleCodeByDefault: Bool,
+  val fontFamily: String,
+  val monospaceFontFamily: String,
+  val fontScale: F32,
+  val globalScale: F32,
+  val toasts: Buf<FluentToastItem>,
+  val toastNextId: U32,
+  val toastPressedId: U32,
+  val toastFilesDeleted: U32,
+  val toastUndoIds: Buf<U32>,
+  // Home page (1:1 Fuju HomePage.cs)
+  val homeClicks: U32,
+  val homeByTen: Bool,
+  val homeEmail: Bool,
+  val homeTexts: Bool,
+  val homeSize: U32,
+  val homeWifi: Bool,
+  val homeVolume: F32,
+  val homeName: String,
+  val homePassword: String,
+  val homeFlavourIndex: I32,
+  val homeDate: FluentDate,
+  val homeViewIndex: U32,
+  val homeSelectedTracks: Buf<U64>,
+  val homeSelectedActive: U32,
+  val homeDetailsOpen: Bool,
+  val homeUpdateShown: Bool,
+  val homeLastCommand: String,
+  val homeDropdownOpen: Bool,
+  val homeSplitOpen: Bool,
+  // Basic input & Pickers
+  val buttonClicks: U32,
+  val buttonToggle: Bool,
+  val buttonRepeatCount: I32,
+  val buttonSplitLast: String,
+  val buttonToggleSplitChecked: Bool,
+  val buttonToggleSplitLast: String,
+  val buttonDropdownOpen: Bool,
+  val buttonSplitOpen: Bool,
+  val buttonToggleSplitOpen: Bool,
+  val buttonLoading: Bool,
+  val buttonLoadingClicks: U32,
+  val buttonLoadingToggle: Bool,
+  val buttonLoadingDropdownOpen: Bool,
+  val buttonLoadingSplitOpen: Bool,
+  val buttonLoadingLast: String,
+  val checkboxOptionA: Bool,
+  val checkboxOptionB: Bool,
+  val checkboxOptionC: Bool,
+  val radioSize: U32,
+  val radioColour: U32,
+  val toggleWifi: Bool,
+  val sliderVolume: F32,
+  val sliderStep: F32,
+  val sliderTemperature: F32,
+  val pickerCalendarDate: FluentDate,
+  val pickerDate: FluentDate,
+  val pickerCalendarPickerDate: FluentDate,
+  val pickerTime: FluentTime,
+  val pickerColorRgba8: U32,
+  val pickerAlphaEnabled: Bool,
+  // Text & Collections
+  val textBasic: String,
+  val textHeadered: String,
+  val textReadOnly: String,
+  val textMaximumLength: String,
+  val textPassword: String,
+  val textNumberValue: F32,
+  val textAutoSuggest: String,
+  val listSingleSelection: U32,
+  val listMultipleSelection: Buf<U64>,
+  val listMultipleActive: U32,
+  val listMultipleAnchor: U32,
+  val listMode: SelectionMode,
+  val tableSortColumn: U32,
+  val tableSortAscending: Bool,
+  val tableSelectedRow: I32,
+  val treeSelectedId: U64,
+  val treeExpandedIds: Buf<U64>,
+  val annotatedScrollBarScrollOffset: F32,
+  val annotatedScrollBarShowCallout: Bool,
+  val annotatedScrollBarDemonstrationRtl: Bool,
+  val semanticZoomZoomedIn: Bool,
+  val semanticZoomActiveGroupIndex: U32,
+  val semanticZoomScrollOffset: F32,
+  val semanticZoomShowToggle: Bool,
+  // Navigation
+  val tabActiveIndex: U32,
+  val menuLastCommand: String,
+  val menuBarOpenIndex: I32,
+  val menuFlyoutOpen: Bool,
+  val commandBarCompact: Bool,
+  val breadcrumbIndex: U32,
+  val settingsExpanderOpen: Bool,
+  val splitPanelHorizontal: F32,
+  val splitPanelVertical: F32,
+  val selectorBarIndex: U32,
+  val segmentedIndex: U32,
+  val splitViewOpen: Bool,
+  val splitViewMode: U32,
+  val pagerIndex: U32,
+  val pagerMode: U32,
+  val pipsIndex: U32,
+  // Status & Overlays
+  val progressValue: F32,
+  val progressPaused: Bool,
+  val progressError: Bool,
+  val comboBoxIndex: I32,
+  val comboBoxEditableIndex: I32,
+  val flyoutOpen: Bool,
+  val teachingTipOpen: Bool,
+  val dialogOpen: Bool,
+  val dialogResult: FluentDialogResult,
+  val popupOpen: Bool,
+  val commandBarFlyoutOpen: Bool,
+  val commandBarFlyoutLast: String,
+  // Media, Layout, Styling & Motion
+  val iconSearch: String,
+  val iconSizeIndex: U32,
+  val iconStyleFilterIndex: U32,
+  val iconSelectedIndex: U32,
+  val pathStyleIndex: U32,
+  val stackGap: F32,
+  val stackAlignment: U32,
+  val gridColumns: U32,
+  val wrapWidth: F32,
+  val sizingBoxWidth: F32,
+  val sizingBoxHeight: F32,
+  val directionDemonstrationRtl: Bool,
+  val absoluteStretchBanner: Bool,
+  val absoluteFrontCard: GalleryAbsFrontCard,
+  val absoluteInset: F32,
+  val absoluteDemonstrationRtl: Bool,
+  val relativeGap: F32,
+  val relativePadding: F32,
+  val relativeDemonstrationRtl: Bool,
+  val viewboxStretch: StretchMode,
+  val viewboxDirection: StretchDirection,
+  val viewboxContainerWidth: F32,
+  val viewboxContainerHeight: F32,
+  val viewboxInnerClicks: U32,
+  val familyAccent: GalleryAccent,
+  val transitionTarget: Bool,
+  val enterShown: Bool,
+  val springTarget: F32,
+  val loopRunning: Bool,
+  // Windows group (`title-bar`, `windows`) — encoded `GalleryWindowsState`
+  val windowsState: Bytes,
+  // Advanced Text (`text-area`, `selection-area`, `inline-content`, `emoji`, `streaming-text`, `text-reveal`) — encoded `GalleryTextAdvState`
+  val textAdvancedState: Bytes,
+  // Media & List (`list`, `images`) — encoded `GalleryMediaListState`
+  val mediaListState: Bytes,
+  // Desktop & Async (`file-pickers`, `drag-drop`, `notifications`, `async`) — encoded `GalleryDesktopAsyncState`
+  val desktopAsynchronousState: Bytes,
+  // Accessibility (`accessibility`, `semantic-tree`, `keyboard`, `pointer`) — encoded `GalleryA11yState`
+  val a11yState: Bytes
+)
+
+private fun galleryDefaultTreeExpanded(): Buf<U64> {
+  var ids = Buf<U64>()
+  ids.push(1u64) // TreeView "tree-expansion": Fuju opens only `src`
+  ids
+}
+
+fun galleryStateInit(): GalleryState {
+  var homeSelection = selectionModelNew(SelectionMode.Multi, 4u32)
+  selectionModelSelectIndex(homeSelection, 1u32, false, false)
+
+  var listMultiple = selectionModelNew(SelectionMode.Extended, 12u32)
+  selectionModelSelectIndex(listMultiple, 1u32, false, false)
+
+  val today = FluentDate(2026i32, 12i32, 8i32)
+
+  GalleryState(
+    currentPage = "home",
+    history = Buf<String>(),
+    searchQuery = "",
+    paneOpen = true,
+    themeMode = FluentThemeMode.System,
+    accent = GalleryAccent.System,
+    compact = false,
+    rtl = false,
+    motion = GalleryMotion.System,
+    alwaysShowScrollBars = false,
+    showExampleCodeByDefault = true,
+    fontFamily = "",
+    monospaceFontFamily = "",
+    fontScale = 1.0f32,
+    globalScale = 1.0f32,
+    toasts = Buf<FluentToastItem>(),
+    toastNextId = 1u32,
+    toastPressedId = 0u32,
+    toastFilesDeleted = 0u32,
+    toastUndoIds = Buf<U32>(),
+    homeClicks = 0u32,
+    homeByTen = false,
+    homeEmail = true,
+    homeTexts = false,
+    homeSize = 1u32,
+    homeWifi = true,
+    homeVolume = 60.0f32,
+    homeName = "",
+    homePassword = "",
+    homeFlavourIndex = 3i32,
+    homeDate = today,
+    homeViewIndex = 0u32,
+    homeSelectedTracks = homeSelection.selectedWords.share(),
+    homeSelectedActive = homeSelection.activeIndex,
+    homeDetailsOpen = true,
+    homeUpdateShown = true,
+    homeLastCommand = "Nothing chosen yet.",
+    homeDropdownOpen = false,
+    homeSplitOpen = false,
+    buttonClicks = 0u32,
+    buttonToggle = false,
+    buttonRepeatCount = 0i32,
+    buttonSplitLast = "nothing yet",
+    buttonToggleSplitChecked = true,
+    buttonToggleSplitLast = "List bullets",
+    buttonDropdownOpen = false,
+    buttonSplitOpen = false,
+    buttonToggleSplitOpen = false,
+    buttonLoading = false,
+    buttonLoadingClicks = 0u32,
+    buttonLoadingToggle = true,
+    buttonLoadingDropdownOpen = false,
+    buttonLoadingSplitOpen = false,
+    buttonLoadingLast = "Ready",
+    checkboxOptionA = false,
+    checkboxOptionB = false,
+    checkboxOptionC = false,
+    radioSize = 1u32,
+    radioColour = 1u32,
+    toggleWifi = false,
+    sliderVolume = 40.0f32,
+    sliderStep = 50.0f32,
+    sliderTemperature = 21.5f32,
+    pickerCalendarDate = today,
+    pickerDate = today,
+    pickerCalendarPickerDate = today,
+    pickerTime = FluentTime(9i32, 30i32),
+    pickerColorRgba8 = ACCENT_RGBA_BLUE,
+    pickerAlphaEnabled = true,
+    textBasic = "",
+    textHeadered = "",
+    textReadOnly = "You can select and copy this, not change it",
+    textMaximumLength = "",
+    textPassword = "",
+    textNumberValue = 42.0f32,
+    textAutoSuggest = "Flu",
+    listSingleSelection = 0u32,
+    listMultipleSelection = listMultiple.selectedWords.share(),
+    listMultipleActive = listMultiple.activeIndex,
+    listMultipleAnchor = listMultiple.anchorIndex,
+    listMode = SelectionMode.Extended,
+    tableSortColumn = 0u32,
+    tableSortAscending = true,
+    tableSelectedRow = 0i32,
+    treeSelectedId = 0u64,
+    treeExpandedIds = galleryDefaultTreeExpanded(),
+    annotatedScrollBarScrollOffset = 0.0f32,
+    annotatedScrollBarShowCallout = true,
+    annotatedScrollBarDemonstrationRtl = false,
+    semanticZoomZoomedIn = true,
+    semanticZoomActiveGroupIndex = 0u32,
+    semanticZoomScrollOffset = 0.0f32,
+    semanticZoomShowToggle = true,
+    tabActiveIndex = 0u32,
+    menuLastCommand = "Nothing chosen yet.",
+    menuBarOpenIndex = -1i32,
+    menuFlyoutOpen = false,
+    commandBarCompact = false,
+    breadcrumbIndex = 3u32,
+    settingsExpanderOpen = true,
+    splitPanelHorizontal = 0.35f32,
+    splitPanelVertical = 0.50f32,
+    selectorBarIndex = 0u32,
+    segmentedIndex = 1u32,
+    splitViewOpen = true,
+    splitViewMode = FluentPaneDisplayMode.Inline.discriminant.toU32(),
+    pagerIndex = 0u32,
+    pagerMode = 0u32,
+    pipsIndex = 0u32,
+    progressValue = 0.40f32,
+    progressPaused = false,
+    progressError = false,
+    comboBoxIndex = 1i32,
+    comboBoxEditableIndex = -1i32,
+    flyoutOpen = false,
+    teachingTipOpen = false,
+    dialogOpen = false,
+    dialogResult = FluentDialogResult.None,
+    popupOpen = false,
+    commandBarFlyoutOpen = false,
+    commandBarFlyoutLast = "None",
+    iconSearch = "",
+    iconSizeIndex = 1u32,
+    iconStyleFilterIndex = 0u32,
+    iconSelectedIndex = 0u32,
+    pathStyleIndex = 0u32,
+    stackGap = 8.0f32,
+    stackAlignment = 1u32,
+    gridColumns = 3u32,
+    wrapWidth = 360.0f32,
+    sizingBoxWidth = 220.0f32,
+    sizingBoxHeight = 88.0f32,
+    directionDemonstrationRtl = false,
+    absoluteStretchBanner = true,
+    absoluteFrontCard = GalleryAbsFrontCard.Gamma,
+    absoluteInset = 12.0f32,
+    absoluteDemonstrationRtl = false,
+    relativeGap = 12.0f32,
+    relativePadding = 14.0f32,
+    relativeDemonstrationRtl = false,
+    viewboxStretch = StretchMode.Uniform,
+    viewboxDirection = StretchDirection.Both,
+    viewboxContainerWidth = 340.0f32,
+    viewboxContainerHeight = 180.0f32,
+    viewboxInnerClicks = 0u32,
+    familyAccent = GalleryAccent.Emerald,
+    transitionTarget = false,
+    enterShown = false,
+    springTarget = 0.5f32,
+    loopRunning = true,
+    windowsState = galleryWindowsStateBytesInit(),
+    textAdvancedState = galleryTextAdvStateBytesInit(),
+    mediaListState = galleryMediaListStateBytesInit(),
+    desktopAsynchronousState = galleryDesktopAsyncStateBytesInit(),
+    a11yState = galleryA11yStateBytesInit()
+  )
+}
+
+fun galleryHomeSelection(state: &GalleryState): SelectionModel = SelectionModel(
+  SelectionMode.Multi,
+  4u32,
+  state.homeSelectedActive,
+  state.homeSelectedActive,
+  state.homeSelectedTracks.share()
+)
+
+fun galleryListSingleSelection(state: &GalleryState, itemCount: U32): SelectionModel {
+  var selection = selectionModelNew(SelectionMode.Single, itemCount)
+  if (state.listSingleSelection < itemCount) {
+    selectionModelSelectIndex(selection, state.listSingleSelection, false, false)
+  }
+  selection
+}
+
+fun galleryListMultiSelection(state: &GalleryState, itemCount: U32): SelectionModel =
+  SelectionModel(
+    state.listMode,
+    itemCount,
+    state.listMultipleActive,
+    state.listMultipleAnchor,
+    state.listMultipleSelection.share()
+  )
+
+fun galleryStrEq(first: &String, second: &String): Bool = first.utf8 == second.utf8

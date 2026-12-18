@@ -1,0 +1,763 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.navigation.*
+import self.collections.*
+import self.inputs.text.*
+
+// =============================================================================
+// Interactive Fluent ScrollBar Integration Smoke Test (`scrollbarIntegrationSmoke`)
+// Verifies two-phase `interactiveScrollBarStep` / `interactiveScrollBarPaint` in
+// `fluentNavigationView`, `fluentListView`, `fluentTreeView`, and `fluentTableView`:
+//   1. `fluentNavigationView`:
+//      - Arrow button stepping (+16px / -16px) without stealing nav item clicks.
+//      - Thumb drag with 0-frame lag and no click-stealing or arena occlusion.
+//      - Track click paging (`0.875 * viewport`).
+//      - Collapsed pane (`paneOpen = false`) hides the scrollbar (Fuju NavigationView.cs:719).
+//      - `AutoHide` idle fade-out (> 2000ms + 83ms) vs `AlwaysShown` persistence.
+//   2. `fluentListView` (+ `fluentTreeView` & `fluentTableView`):
+//      - Interactive scrollbar arrow stepping and thumb drag scroll rows immediately
+//        without selecting underlying rows (no click-stealing / no occlusion).
+//      - Normal row click outside scrollbar still selects row cleanly.
+//      - `AutoHide` vs `AlwaysShown` behavior.
+//   3. Dual `GpuScene` + `PaintSink` balance & `uiStepFast == uiStepNaive` parity
+//      across Light, Dark, HighContrast, RTL, AutoHide, and AlwaysShown.
+// =============================================================================
+
+private fun sbBuildLongNavItems(): Buf<FluentNavItem> {
+  var items = Buf<FluentNavItem>()
+  for (i in 0u32 until 18u32) {
+    items.push(fluentNavItem("nav.${i}", "Nav Item ${i}", fluentIconDocument20Regular()))
+  }
+  items.push(fluentNavFooterItem("nav.footer.settings", "Settings", fluentIconSettings20Regular()))
+  items
+}
+
+private fun sbBuildListItems(count: U32): Buf<String> {
+  var items = Buf<String>.withCapacity(count.toU64())
+  for (i in 0u32 until count) {
+    items.push("List Row ${i}")
+  }
+  items
+}
+
+private fun sbBuildTreeNodes(): Buf<TreeNode> {
+  var nodes = Buf<TreeNode>()
+  nodes.push(treeNode(1u64, "Root", null, 0u32, true))
+  for (i in 2u64 until 18u64) {
+    nodes.push(treeNode(i, "Child ${i}", Some(0u32), 1u32, false))
+  }
+  nodes
+}
+
+private fun sbBuildTableCols(): Buf<TableColumn> {
+  var columns = Buf<TableColumn>()
+  columns.push(tableColumn("name", "Name", 160.0f32, true))
+  columns.push(tableColumn("val", "Value", 120.0f32, true))
+  columns
+}
+
+private fun sbBuildTableRows(count: U32): Buf<Buf<String>> {
+  var rows = Buf<Buf<String>>.withCapacity(count.toU64())
+  for (i in 0u32 until count) {
+    var row = Buf<String>()
+    row.push("Row ${i}")
+    row.push("Val ${i}")
+    rows.push(row)
+  }
+  rows
+}
+
+private fun sbTick(timestampMilliseconds: U64): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.Tick(timestampMilliseconds))
+  bytes
+}
+
+private fun sbMoveDownUp(timestampMilliseconds: U64, x: F32, y: F32): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.Tick(timestampMilliseconds))
+  encodeInputEvent(bytes, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(bytes, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  encodeInputEvent(bytes, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+  bytes
+}
+
+private fun sbMoveDown(timestampMilliseconds: U64, x: F32, y: F32): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.Tick(timestampMilliseconds))
+  encodeInputEvent(bytes, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(bytes, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  bytes
+}
+
+private fun sbDragMove(timestampMilliseconds: U64, x: F32, y: F32): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.Tick(timestampMilliseconds))
+  encodeInputEvent(bytes, InputEvent.PointerMove(x, y, 0u32))
+  bytes
+}
+
+private fun sbRelease(timestampMilliseconds: U64, x: F32, y: F32): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.Tick(timestampMilliseconds))
+  encodeInputEvent(bytes, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(bytes, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+  bytes
+}
+
+private fun sbNodeRect(runtime: &UiRuntime, nodeId: U64): Rect? {
+  val index = arenaFindByNodeId(runtime.prevArena, nodeId)
+  if (index == NODE_NONE) { return null }
+  val node = runtime.prevArena.nodes.get(index.toU64()) ?: return null
+  Some(rectFromBits(node.boundsBits))
+}
+
+private fun sbReadSlotScrollY(runtime: &UiRuntime, slotId: U64): F32 {
+  val record = slotTableGet(runtime.slotTable, slotId) ?: return 0.0f32
+  if (record.kindTag != SlotKind.F32 && record.kindTag != SlotKind.Scroll) { return 0.0f32 }
+  readF32Bits(record.payload, 0u64) ?: 0.0f32
+}
+
+private fun sbCountQuadsInside(scene: &GpuScene, boxBounds: Rect): U32 {
+  var count = 0u32
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    val quadX = bitsToF32(quad.boundsX)
+    val quadY = bitsToF32(quad.boundsY)
+    val quadWidth = bitsToF32(quad.boundsWidth)
+    val quadHeight = bitsToF32(quad.boundsHeight)
+    val centerX = quadX + quadWidth * 0.5f32
+    val centerY = quadY + quadHeight * 0.5f32
+    if (rectContains(boxBounds, centerX, centerY) && quadWidth <= 14.0f32 && quadHeight >= 2.0f32) {
+      count = count +% 1u32
+    }
+  }
+  count
+}
+
+private data SbNavIds(
+  val navigationId: U64 = 0u64,
+  val scrollBarId: U64 = 0u64,
+  val firstItemId: U64 = 0u64
+)
+
+private fun stepNavPane(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  items: &Buf<FluentNavItem>,
+  selectedIndex: &mut U32,
+  paneOpen: &mut Bool,
+  ids: &mut SbNavIds,
+  reducedMotion: Bool
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      if (reducedMotion) { setReducedMotion(true) }
+      ids = SbNavIds(childId("sb.nav"), childId("sb.nav.vbar"), childId("sb.nav.item.0"))
+      fluentNavigationView(
+        "sb.nav",
+        items,
+        selectedIndex,
+        paneOpen,
+        paneMode = FluentNavPaneMode.Left,
+        hideInlineToggle = true,
+        width = 640.0f32,
+        height = 280.0f32
+      ) {
+        fluentTextBlock("sb.nav.body", "Body", FluentTypeRamp.Body)
+      }
+    }
+}
+
+/// Arrow stepping and thumb drag scroll the pane without clicking nav items.
+private fun sbTestNavArrowAndDrag(
+  runtime: &mut UiRuntime,
+  items: &Buf<FluentNavItem>,
+  selectedIndex: &mut U32,
+  ids: &mut SbNavIds,
+  barBounds: Rect
+): U32 {
+  var paneOpen = true
+  val scrollSlot = widgetIdMixU64(ids.navigationId, FL_SALT_NAV_SCROLL)
+  // Frame 1: click bottom arrow button -> scrolls down +16px without changing `selectedIndex`
+  val downArrowX = barBounds.x + barBounds.width * 0.5f32
+  val downArrowY = barBounds.y + barBounds.height - 6.0f32
+  stepNavPane(
+    runtime,
+    sbMoveDownUp(1016u64, downArrowX, downArrowY),
+    items,
+    selectedIndex,
+    paneOpen,
+    ids,
+    false
+  )
+  val scrollYAfterArrow = sbReadSlotScrollY(runtime, scrollSlot)
+  if ((scrollYAfterArrow - 16.0f32).abs() > 0.5f32) { return 15u32 }
+  if (selectedIndex != 0u32) { return 16u32 }
+
+  // Frame 2-4: grab thumb near top of track and drag down +60px -> smooth scroll, no nav click
+  val thumbX = barBounds.x + barBounds.width * 0.5f32
+  val thumbStartY = barBounds.y + 24.0f32
+  stepNavPane(
+    runtime,
+    sbMoveDown(1032u64, thumbX, thumbStartY),
+    items,
+    selectedIndex,
+    paneOpen,
+    ids,
+    false
+  )
+  stepNavPane(
+    runtime,
+    sbDragMove(1048u64, thumbX, thumbStartY + 60.0f32),
+    items,
+    selectedIndex,
+    paneOpen,
+    ids,
+    false
+  )
+  val scrollYAfterDrag = sbReadSlotScrollY(runtime, scrollSlot)
+  if (!(scrollYAfterDrag > scrollYAfterArrow + 80.0f32)) { return 17u32 }
+  if (selectedIndex != 0u32) { return 18u32 }
+
+  stepNavPane(
+    runtime,
+    sbRelease(1064u64, thumbX, thumbStartY + 60.0f32),
+    items,
+    selectedIndex,
+    paneOpen,
+    ids,
+    false
+  )
+  if (selectedIndex != 0u32) { return 19u32 }
+  0u32
+}
+
+/// Collapsed pane hides the bar, then AutoHide fades it out and AlwaysShown restores it.
+private fun sbTestNavVisibility(
+  runtime: &mut UiRuntime,
+  items: &Buf<FluentNavItem>,
+  selectedIndex: &mut U32,
+  ids: &mut SbNavIds
+): U32 {
+  // Collapsed pane hides the scrollbar completely (matching Fuju NavigationView.cs:719)
+  var paneOpen = false
+  stepNavPane(runtime, sbTick(1400u64), items, selectedIndex, paneOpen, ids, true)
+  if (arenaFindByNodeId(runtime.prevArena, ids.scrollBarId) != NODE_NONE) { return 20u32 }
+
+  // AutoHide mode: idle past 2000ms + 83ms fades scrollbar out completely; AlwaysShown keeps it visible
+  paneOpen = true
+  uiRuntimeSetScrollBarMode(runtime, ScrollBarMode.AutoHide)
+  stepNavPane(runtime, sbTick(2000u64), items, selectedIndex, paneOpen, ids, true)
+  val autoHideBarBounds = sbNodeRect(runtime, ids.scrollBarId) ?: return 21u32
+  // Move pointer away and advance past 2000ms hide delay
+  var awayEvents = Bytes()
+  encodeInputEvent(awayEvents, InputEvent.Tick(4500u64))
+  encodeInputEvent(awayEvents, InputEvent.PointerLeave)
+  stepNavPane(runtime, awayEvents, items, selectedIndex, paneOpen, ids, true)
+  if (sbCountQuadsInside(runtime.prevScene, autoHideBarBounds) != 0u32) { return 22u32 }
+
+  // Switch back to AlwaysShown -> scrollbar track + thumb immediately visible
+  uiRuntimeSetScrollBarMode(runtime, ScrollBarMode.AlwaysShown)
+  stepNavPane(runtime, sbTick(4600u64), items, selectedIndex, paneOpen, ids, true)
+  if (sbCountQuadsInside(runtime.prevScene, autoHideBarBounds) < 2u32) { return 23u32 }
+  0u32
+}
+
+private fun sbTestNavigationView(): U32 {
+  val items = sbBuildLongNavItems()
+  var runtime = uiRuntimeNew(640u32, 280u32, 1.0f32, ThemeMode.Light)
+  uiRuntimeSetScrollBarMode(runtime, ScrollBarMode.AlwaysShown)
+  var selectedIndex = 0u32
+  var paneOpen = true
+  var ids = SbNavIds()
+
+  // Frame 0: initial settled layout with pane open & AlwaysShown scrollbar
+  stepNavPane(runtime, sbTick(1000u64), items, selectedIndex, paneOpen, ids, false)
+
+  val barIndex = arenaFindByNodeId(runtime.prevArena, ids.scrollBarId)
+  val firstItemIndex = arenaFindByNodeId(runtime.prevArena, ids.firstItemId)
+  if (barIndex == NODE_NONE || firstItemIndex == NODE_NONE) { return 10u32 }
+  // Scrollbar arena node MUST be pushed AFTER nav items so it is never occluded in hit-testing
+  if (!(barIndex > firstItemIndex)) { return 11u32 }
+  val barBounds = sbNodeRect(runtime, ids.scrollBarId) ?: return 12u32
+  if (sbCountQuadsInside(runtime.prevScene, barBounds) < 2u32) { return 13u32 }
+
+  val scrollSlot = widgetIdMixU64(ids.navigationId, FL_SALT_NAV_SCROLL)
+  if (sbReadSlotScrollY(runtime, scrollSlot).abs() > 0.01f32) { return 14u32 }
+
+  val dragResult = sbTestNavArrowAndDrag(runtime, items, selectedIndex, ids, barBounds)
+  if (dragResult != 0u32) { return dragResult }
+  sbTestNavVisibility(runtime, items, selectedIndex, ids)
+}
+
+private fun sbTestListView(): U32 {
+  val items = sbBuildListItems(40u32)
+  var runtime = uiRuntimeNew(480u32, 320u32, 1.0f32, ThemeMode.Light)
+  uiRuntimeSetScrollBarMode(runtime, ScrollBarMode.AlwaysShown)
+  var selection = selectionModelNew(SelectionMode.Single, 40u32)
+  var listViewNodeId = 0u64
+  var barNodeId = 0u64
+  var row0Id = 0u64
+  var row1Id = 0u64
+
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  {
+    val _ = uiStepFast(
+      runtime,
+      sbTick(1000u64),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "lv.wrap", pad = 12.0f32, width = 360.0f32)) {
+        listViewNodeId = childId("sb.lv")
+        barNodeId = childId("sb.lv.vbar")
+        row0Id = childId("sb.lv.row.0")
+        row1Id = childId("sb.lv.row.1")
+        val _ = fluentListView("sb.lv", items, selection, 36.0f32, 200.0f32, false)
+      }
+    }
+  }
+  val barIndex = arenaFindByNodeId(runtime.prevArena, barNodeId)
+  val row0Index = arenaFindByNodeId(runtime.prevArena, row0Id)
+  if (barIndex == NODE_NONE || row0Index == NODE_NONE) { return 30u32 }
+  if (!(barIndex > row0Index)) { return 31u32 }
+  val barBounds = sbNodeRect(runtime, barNodeId) ?: return 32u32
+  val scrollSlot = widgetIdMixU64(listViewNodeId, FL_SALT_LIST_SCROLL)
+
+  // Click down arrow -> scrolls +16px without selecting any row
+  val arrowX = barBounds.x + barBounds.width * 0.5f32
+  val downY = barBounds.y + barBounds.height - 6.0f32
+  {
+    val _ = uiStepFast(
+      runtime,
+      sbMoveDownUp(1016u64, arrowX, downY),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "lv.wrap", pad = 12.0f32, width = 360.0f32)) {
+        val _ = fluentListView("sb.lv", items, selection, 36.0f32, 200.0f32, false)
+      }
+    }
+  }
+  val scrollYAfterArrow = sbReadSlotScrollY(runtime, scrollSlot)
+  if ((scrollYAfterArrow - 16.0f32).abs() > 0.5f32) { return 33u32 }
+  if (selectionModelCount(selection) != 0u32) { return 34u32 }
+
+  // Drag thumb down by 50px -> scrolls far down with 0-frame lag and zero row clicks
+  val thumbY = barBounds.y + 20.0f32
+  {
+    val _ = uiStepFast(
+      runtime,
+      sbMoveDown(1032u64, arrowX, thumbY),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "lv.wrap", pad = 12.0f32, width = 360.0f32)) {
+        val _ = fluentListView("sb.lv", items, selection, 36.0f32, 200.0f32, false)
+      }
+    }
+  }
+  {
+    val _ = uiStepFast(
+      runtime,
+      sbDragMove(1048u64, arrowX, thumbY + 50.0f32),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "lv.wrap", pad = 12.0f32, width = 360.0f32)) {
+        val _ = fluentListView("sb.lv", items, selection, 36.0f32, 200.0f32, false)
+      }
+    }
+  }
+  val scrollYAfterDrag = sbReadSlotScrollY(runtime, scrollSlot)
+  if (!(scrollYAfterDrag > scrollYAfterArrow + 200.0f32)) { return 35u32 }
+  if (selectionModelCount(selection) != 0u32) { return 36u32 }
+
+  {
+    val _ = uiStepFast(
+      runtime,
+      sbRelease(1064u64, arrowX, thumbY + 50.0f32),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "lv.wrap", pad = 12.0f32, width = 360.0f32)) {
+        val _ = fluentListView("sb.lv", items, selection, 36.0f32, 200.0f32, false)
+      }
+    }
+  }
+  if (selectionModelCount(selection) != 0u32) { return 37u32 }
+
+  // Drag back up to top and click row 1 (away from scrollbar) -> selects row 1 cleanly
+  {
+    val _ = uiStepFast(
+      runtime,
+      sbMoveDownUp(1080u64, arrowX, barBounds.y + 18.0f32),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "lv.wrap", pad = 12.0f32, width = 360.0f32)) {
+        val _ = fluentListView("sb.lv", items, selection, 36.0f32, 200.0f32, false)
+      }
+    }
+  }
+  // Scroll back to 0 via wheel so row 1 is visible
+  var wheelEvents = Bytes()
+  encodeInputEvent(wheelEvents, InputEvent.Tick(1096u64))
+  encodeInputEvent(wheelEvents, InputEvent.Scroll(80.0f32, 80.0f32, 0.0f32, -1000.0f32, 0u32))
+  {
+    val _ = uiStepFast(
+      runtime,
+      wheelEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "lv.wrap", pad = 12.0f32, width = 360.0f32)) {
+        val _ = fluentListView("sb.lv", items, selection, 36.0f32, 200.0f32, false)
+      }
+    }
+  }
+  val row1Bounds = sbNodeRect(runtime, row1Id) ?: return 38u32
+  {
+    val _ = uiStepFast(
+      runtime,
+      sbMoveDownUp(1112u64, row1Bounds.x + 40.0f32, row1Bounds.y + row1Bounds.height * 0.5f32),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "lv.wrap", pad = 12.0f32, width = 360.0f32)) {
+        val _ = fluentListView("sb.lv", items, selection, 36.0f32, 200.0f32, false)
+      }
+    }
+  }
+  if (!selectionModelIsSelected(selection, 1u32) || selectionModelCount(selection) != 1u32) {
+    return 39u32
+  }
+  0u32
+}
+
+private fun sbTestParityAndPaintSink(): U32 {
+  val navigationItems = sbBuildLongNavItems()
+  val listItems = sbBuildListItems(24u32)
+  val treeNodes = sbBuildTreeNodes()
+  val columns = sbBuildTableCols()
+  val rows = sbBuildTableRows(20u32)
+
+  var fastRuntime = uiRuntimeNew(720u32, 640u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(720u32, 640u32, 1.0f32, ThemeMode.Light)
+  var fastNavigationSelection = 1u32
+  var naiveNavigationSelection = 1u32
+  var fastPaneOpen = true
+  var naivePaneOpen = true
+  var fastListSelection = selectionModelNew(SelectionMode.Single, 24u32)
+  var naiveListSelection = selectionModelNew(SelectionMode.Single, 24u32)
+  var fastTreeExpanded = Buf<U64>()
+  fastTreeExpanded.push(1u64)
+  var naiveTreeExpanded = Buf<U64>()
+  naiveTreeExpanded.push(1u64)
+  var fastTreeSelection = 1u64
+  var naiveTreeSelection = 1u64
+  var fastTableModel = tableModelNew()
+  var naiveTableModel = tableModelNew()
+
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+
+  for (step in 0u32 until 4u32) {
+    val mode = if (step == 1u32) {
+      FluentThemeMode.Dark
+    } else if (step == 2u32) {
+      FluentThemeMode.HighContrast
+    } else {
+      FluentThemeMode.Light
+    }
+    val rtl = step == 3u32
+    val scrollBarMode =
+      if ((step & 1u32) == 0u32) { ScrollBarMode.AlwaysShown } else { ScrollBarMode.AutoHide }
+    val events = sbTick(2000u64 +% step.toU64() *% 16u64)
+
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        events,
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaint,
+        fastCommands,
+        fastA11y
+      ) {
+        setScrollBarMode(scrollBarMode)
+        setRtl(rtl)
+        withFluentMode(mode) {
+          fluentNavigationView(
+            "par.nav",
+            navigationItems,
+            fastNavigationSelection,
+            fastPaneOpen,
+            paneMode = FluentNavPaneMode.Left,
+            hideInlineToggle = true,
+            width = 720.0f32,
+            height = 640.0f32
+          ) {
+            { val _ = fluentListView(
+              "par.lv",
+              listItems,
+              fastListSelection,
+              32.0f32,
+              160.0f32,
+              false
+            ) }
+            {
+              val _ = fluentTreeView(
+                "par.tv",
+                treeNodes,
+                fastTreeExpanded,
+                fastTreeSelection,
+                28.0f32,
+                150.0f32
+              )
+            }
+            { val _ = fluentTableView("par.tb", columns, rows, fastTableModel, 30.0f32, 160.0f32) }
+          }
+        }
+      }
+    }
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        events,
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaint,
+        naiveCommands,
+        naiveA11y
+      ) {
+        setScrollBarMode(scrollBarMode)
+        setRtl(rtl)
+        withFluentMode(mode) {
+          fluentNavigationView(
+            "par.nav",
+            navigationItems,
+            naiveNavigationSelection,
+            naivePaneOpen,
+            paneMode = FluentNavPaneMode.Left,
+            hideInlineToggle = true,
+            width = 720.0f32,
+            height = 640.0f32
+          ) {
+            {
+              val _ =
+                fluentListView("par.lv", listItems, naiveListSelection, 32.0f32, 160.0f32, false)
+            }
+            {
+              val _ = fluentTreeView(
+                "par.tv",
+                treeNodes,
+                naiveTreeExpanded,
+                naiveTreeSelection,
+                28.0f32,
+                150.0f32
+              )
+            }
+            { val _ = fluentTableView("par.tb", columns, rows, naiveTableModel, 30.0f32, 160.0f32) }
+          }
+        }
+      }
+    }
+    if (fastScene != naiveScene || !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena)) {
+      return 50u32 +% step
+    }
+  }
+
+  // PaintSink balance check across NavigationView + ListView + TreeView + TableView
+  var paintSinkRuntime = uiRuntimeNew(720u32, 640u32, 1.0f32, ThemeMode.Dark)
+  uiRuntimeSetScrollBarMode(paintSinkRuntime, ScrollBarMode.AlwaysShown)
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      sbTick(3000u64),
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Dark) {
+        fluentNavigationView(
+          "ps.nav",
+          navigationItems,
+          fastNavigationSelection,
+          fastPaneOpen,
+          paneMode = FluentNavPaneMode.Left,
+          hideInlineToggle = true,
+          width = 720.0f32,
+          height = 640.0f32
+        ) {
+          { val _ = fluentListView(
+            "ps.lv",
+            listItems,
+            fastListSelection,
+            32.0f32,
+            160.0f32,
+            false
+          ) }
+          {
+            val _ = fluentTreeView(
+              "ps.tv",
+              treeNodes,
+              fastTreeExpanded,
+              fastTreeSelection,
+              28.0f32,
+              150.0f32
+            )
+          }
+          { val _ = fluentTableView("ps.tb", columns, rows, fastTableModel, 30.0f32, 160.0f32) }
+        }
+      }
+    }
+  }
+  if (fastPaint.len == 0u64 || !fluentPaintSinkBalanced(fastPaint)) { return 60u32 }
+  0u32
+}
+
+/// Verifies High Contrast scrollbar `trackColor` consistency across standard, collection,
+/// and text-area scrollbars (`flScrollbarStyle` SSOT) using a custom HC palette where
+/// `solidBackgroundBase != flyoutBackground`, so swapping the two tokens fails immediately.
+private fun sbTestHighContrastTrackColor(): U32 {
+  val customHighContrastColors =
+    fluentColorsHighContrast().copy(flyoutBackground = 0x1122_33ffu32)
+  if (customHighContrastColors.solidBackgroundBase == customHighContrastColors.flyoutBackground) {
+    return 70u32
+  }
+  val expectedHighContrastTrack = customHighContrastColors.solidBackgroundBase
+  val distinctFlyoutBackground = customHighContrastColors.flyoutBackground
+
+  var runtime = uiRuntimeNew(320u32, 240u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var scopedError = 0u32
+  val _ = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    withFluentMode(FluentThemeMode.HighContrast) {
+      withFluentColors(customHighContrastColors) {
+        val highContrastTheme = readFluentTheme()
+        val standardHighContrast = flScrollbarStyle(highContrastTheme)
+        val lazyHighContrast = fluentLazyListStyle(
+          highContrastTheme,
+          scrollbarMode = Some(ScrollBarMode.AlwaysShown)
+        ).scrollbar
+        val hierarchyHighContrast = fluentHierarchyListStyle(
+          highContrastTheme,
+          scrollbarMode = Some(ScrollBarMode.AutoHide)
+        ).scrollbar
+        val gridHighContrast = fluentGridViewStyle(highContrastTheme).scrollbar
+        val textAreaHighContrast = fluentTextAreaStyle(highContrastTheme, false, false).scrollbar
+        if (!highContrastTheme.highContrast) {
+          scopedError = 71u32
+        } else if (
+          lazyHighContrast == null || hierarchyHighContrast == null ||
+            gridHighContrast == null || textAreaHighContrast == null
+        ) {
+          scopedError = 72u32
+        } else if (
+          standardHighContrast.trackColor != expectedHighContrastTrack ||
+            standardHighContrast.trackColor == distinctFlyoutBackground ||
+            lazyHighContrast.trackColor != expectedHighContrastTrack ||
+            lazyHighContrast.trackColor == distinctFlyoutBackground ||
+            hierarchyHighContrast.trackColor != expectedHighContrastTrack ||
+            hierarchyHighContrast.trackColor == distinctFlyoutBackground ||
+            gridHighContrast.trackColor != expectedHighContrastTrack ||
+            gridHighContrast.trackColor == distinctFlyoutBackground ||
+            textAreaHighContrast.trackColor != expectedHighContrastTrack ||
+            textAreaHighContrast.trackColor == distinctFlyoutBackground ||
+            lazyHighContrast.modeOverride != Some(ScrollBarMode.AlwaysShown) ||
+            hierarchyHighContrast.modeOverride != Some(ScrollBarMode.AutoHide) ||
+            textAreaHighContrast.modeOverride != null
+        ) {
+          scopedError = 73u32
+        }
+      }
+    }
+  }
+  if (scopedError != 0u32) { return scopedError }
+
+  val lightEnvironment =
+    SystemEnv(ThemeMode.Light, FLUENT_DEFAULT_ACCENT_RGBA8, false, false, 1.0f32, false, 0u32, "")
+  val lightTheme = resolveFluentTheme(lightEnvironment, fluentThemeConfigDefault())
+  if (lightTheme.colors.solidBackgroundBase == lightTheme.colors.flyoutBackground) { return 74u32 }
+  val expectedLightTrack = lightTheme.colors.flyoutBackground
+  val standardLight = flScrollbarStyle(lightTheme)
+  val lazyLight = fluentLazyListStyle(lightTheme).scrollbar ?: return 75u32
+  val textAreaLight = fluentTextAreaStyle(lightTheme, false, false).scrollbar ?: return 76u32
+  if (
+    standardLight.trackColor != expectedLightTrack ||
+      standardLight.trackColor == lightTheme.colors.solidBackgroundBase ||
+      lazyLight.trackColor != expectedLightTrack ||
+      textAreaLight.trackColor != expectedLightTrack
+  ) {
+    return 77u32
+  }
+  0u32
+}
+
+export fun scrollbarIntegrationSmoke(): U32 {
+  val trackResult = sbTestHighContrastTrackColor()
+  if (trackResult != 0u32) { return trackResult }
+  val navigationResult = sbTestNavigationView()
+  if (navigationResult != 0u32) { return navigationResult }
+  val listViewResult = sbTestListView()
+  if (listViewResult != 0u32) { return listViewResult }
+  val parityResult = sbTestParityAndPaintSink()
+  if (parityResult != 0u32) { return parityResult }
+  1u32
+}

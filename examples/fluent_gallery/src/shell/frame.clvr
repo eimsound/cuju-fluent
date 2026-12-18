@@ -1,0 +1,322 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+import self.pages.*
+
+// Gallery window frame, mirroring Fuju `GalleryShell.cs` and `NavigationPane.cs`:
+// 48px title bar (back, pane toggle, search box, caption buttons), collapsible navigation view
+// with a pinned Settings footer, and the scrollable page host (24px padding, 1040px max width).
+
+internal fun galleryRenderPageHost(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  effects: &mut EffectQueue
+) {
+  val page = galleryFindPage(state.currentPage) ?: GalleryPageMeta(
+    id = "home",
+    title = "Cuju Gallery",
+    groupId = GalleryGroup.Overview,
+    groupTitle = "Overview",
+    description = "",
+    keywords = "",
+    icon = fluentIconHome20Regular()
+  )
+  val pageId = page.id.share()
+  val viewWidth = f32Max(280.0f32, ui.availableWidth())
+  val viewHeight = f32Max(200.0f32, ui.availableHeight())
+  val contentWidth = f32Min(GALLERY_CONTENT_MAX_WIDTH, f32Max(240.0f32, viewWidth - 48.0f32))
+  val scrollbar = galleryScrollbar(ui)
+
+  val _ = ui.scrollView(
+    "pg.scroll.${pageId}",
+    viewWidth,
+    viewHeight,
+    16.0f32,
+    24.0f32,
+    true,
+    Style(),
+    scrollbar
+  ) {
+    column(Style(id = "pg.host.${pageId}", gap = 16.0f32, width = contentWidth)) {
+      galleryDispatchPage(this, state, effects, page)
+    }
+  }
+}
+
+private fun galleryFirstSelectableNavIdx(items: &Buf<FluentNavItem>): U32 {
+  for (i in 0u64 until items.len) {
+    val itemOption = items.get(i)
+    if (itemOption != null && !itemOption.isHeader) {
+      return i.truncU32()
+    }
+  }
+  0u32
+}
+
+// 1. Custom 48px CSD TitleBar Shell (memoized so page interactions skip rebuilding the title bar)
+private fun galleryFrameTitleBar(ui: &mut Ui, state: &mut GalleryState, viewportWidth: F32) {
+  var backClicked = false
+  var togglePaneClicked = false
+  var query = state.searchQuery.share()
+  var searchSubmit = false
+  var searchClear = false
+  val canGoBack = state.canGoBack()
+  val theme = ui.readFluentTheme()
+  val titleBarFlags =
+    (if (canGoBack) { 1u64 } else { 0u64 }) |
+    (if (theme.compactDensity) { 2u64 } else { 0u64 }) |
+    (if (theme.isDark) { 4u64 } else { 0u64 }) |
+    (if (theme.highContrast) { 8u64 } else { 0u64 })
+  var titleBarHash = widgetIdMixU64(
+    FNV1A_OFFSET_64,
+    f32ToBits(viewportWidth).toU64() | (titleBarFlags << 32u64)
+  )
+  titleBarHash = widgetIdMixU64(
+    titleBarHash,
+    theme.colors.solidBackgroundBase.toU64() | (theme.colors.accentFillDefault.toU64() << 32u64)
+  )
+  titleBarHash = widgetIdMixBytes(titleBarHash, query.utf8)
+
+  val searchWidth = f32Min(360.0f32, f32Max(160.0f32, viewportWidth - 440.0f32))
+  ui.memo("gallery.titlebar.memo", true, titleBarHash) {
+    fluentTitleBarShell(
+      "gallery.titlebar",
+      "Cuju Gallery",
+      canGoBack = canGoBack,
+      width = viewportWidth,
+      testId = "title-bar",
+      onBack = { backClicked = true },
+      onTogglePane = { togglePaneClicked = true }
+    ) {
+      val _ = fluentTextBox(
+        "gallery.search",
+        query,
+        "Search controls and features",
+        width = searchWidth,
+        compact = false,
+        testId = "search"
+      )
+      val searchNodeId = childId("gallery.search")
+      if (isFocused(searchNodeId) && this.input.keyDown && !keyConsumed()) {
+        if (this.input.keyDownCode == KEY_ENTER && galleryQueryHasNonSpace(query)) {
+          searchSubmit = true
+          markKeyConsumed()
+        } else if (this.input.keyDownCode == KEY_ESCAPE && query.len > 0u64) {
+          searchClear = true
+          markKeyConsumed()
+        }
+      }
+    }
+  }
+
+  if (searchClear) {
+    state = state.copy(searchQuery = "")
+  } else if (query.utf8 != state.searchQuery.utf8) {
+    state = state.copy(searchQuery = query)
+  }
+  if (backClicked) {
+    state.goBack()
+  }
+  if (togglePaneClicked) {
+    state = state.copy(paneOpen = !state.paneOpen)
+  }
+  if (searchSubmit) {
+    val matchedNavigation = galleryBuildNavModel(state.searchQuery)
+    if (matchedNavigation.firstMatchPageId.len > 0u64) {
+      state.navigate(matchedNavigation.firstMatchPageId.share())
+      state = state.copy(searchQuery = "")
+    }
+  }
+}
+
+private fun galleryFrameNavigation(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  effects: &mut EffectQueue,
+  viewportWidth: F32
+) {
+  // 2. NavigationView Shell (All 14 content groups or filtered Results + pinned Settings footer)
+  //    The side pane is memoized separately from the page host so clicking switches/sliders inside
+  //    a page skips rebuilding all 67+ gallery page metadata rows, icons, and nav items.
+  val theme = ui.readFluentTheme()
+  val availableHeight = f32Max(220.0f32, ui.remainingHeight())
+  val expandedWidth = ui.fluentNavPaneExpandedWidth(viewportWidth)
+  val paneWidth = ui.fluentNavPaneWidth("gallery.nav", viewportWidth, state.paneOpen)
+  val contentWidth = f32Max(40.0f32, viewportWidth - paneWidth)
+
+  val paneFlags =
+    (if (state.paneOpen) { 1u64 } else { 0u64 }) |
+    (if (theme.compactDensity) { 2u64 } else { 0u64 }) |
+    (if (theme.isDark) { 4u64 } else { 0u64 }) |
+    (if (theme.highContrast) { 8u64 } else { 0u64 })
+  var paneHash = widgetIdMixU64(FNV1A_OFFSET_64, paneFlags)
+  paneHash = widgetIdMixU64(
+    paneHash,
+    f32ToBits(paneWidth).toU64() | (f32ToBits(availableHeight).toU64() << 32u64)
+  )
+  paneHash = widgetIdMixU64(
+    paneHash,
+    f32ToBits(expandedWidth).toU64() | (f32ToBits(ui.fontScale()).toU64() << 32u64)
+  )
+  paneHash = widgetIdMixU64(
+    paneHash,
+    theme.colors.solidBackgroundBase.toU64() | (theme.colors.accentFillDefault.toU64() << 32u64)
+  )
+  paneHash = widgetIdMixBytes(
+    widgetIdMixBytes(paneHash, state.searchQuery.utf8),
+    state.currentPage.utf8
+  )
+
+  val queryCopy = state.searchQuery.share()
+  val pageCopy = state.currentPage.share()
+  var paneOpen = state.paneOpen
+  var navigationTargetPageId = ""
+
+  ui.row(
+    Style(id = "gallery.nav.row", width = viewportWidth, height = availableHeight, gap = 0.0f32)
+  ) {
+    memo("gallery.nav.pane.memo", true, paneHash) {
+      val navigationModel = galleryBuildNavModel(queryCopy)
+      val activeNavigationIndex = galleryFindNavIndexForPage(navigationModel.pageIds, pageCopy)
+      val navigationHasActive = activeNavigationIndex != NAV_IDX_NONE
+      val initialNavigationIndex = if (navigationHasActive) {
+        activeNavigationIndex
+      } else if (navigationModel.firstMatchIndex != NAV_IDX_NONE) {
+        navigationModel.firstMatchIndex
+      } else {
+        galleryFirstSelectableNavIdx(navigationModel.items)
+      }
+
+      var navigationIndex = initialNavigationIndex
+      val activatedIndex = fluentNavSidePane(
+        "gallery.nav",
+        navigationModel.items,
+        navigationIndex,
+        paneOpen,
+        paneWidth,
+        expandedWidth,
+        availableHeight,
+        hideInlineToggle = true,
+        testId = "navigation"
+      )
+      navigationTargetPageId = galleryResolveNavSelection(
+        queryCopy,
+        navigationModel,
+        initialNavigationIndex,
+        navigationHasActive,
+        activatedIndex
+      )
+    }
+
+    fluentSurface(
+      "gallery.nav.content",
+      variant = FluentSurfaceKind.Layer,
+      radius = FLUENT_RADIUS_CARD,
+      padding = 12.0f32,
+      gap = 8.0f32,
+      width = contentWidth,
+      height = availableHeight,
+      clip = true
+    ) {
+      galleryRenderPageHost(this, state, effects)
+    }
+  }
+
+  if (paneOpen != state.paneOpen) {
+    state = state.copy(paneOpen = paneOpen)
+  }
+  if (navigationTargetPageId.len > 0u64) {
+    state.navigate(navigationTargetPageId)
+    if (state.searchQuery.len > 0u64) {
+      state = state.copy(searchQuery = "")
+    }
+  }
+}
+
+/// Resolves the page slug chosen in the navigation pane (including re-activating the highlighted
+/// search result), or `""` when no navigation occurred.
+private fun galleryResolveNavSelection(
+  searchQuery: &String,
+  navigationModel: &GalleryNavModel,
+  initialNavigationIndex: U32,
+  navigationHasActive: Bool,
+  activatedIndex: U32?
+): String {
+  val chosenIndex = activatedIndex ?: return ""
+  if (chosenIndex != initialNavigationIndex || !navigationHasActive || searchQuery.len > 0u64) {
+    return navigationModel.pageIds.get(chosenIndex.toU64()) ?: ""
+  }
+  ""
+}
+
+// Actual Cuju keycodes emitted by Web/Wayland/native hosts (`+`, `-`, `0`, `=`).
+// Note: Cuju's platform mapping maps both `-` and `Insert` to `45u32`.
+private const GALLERY_KEY_PLUS: U32 = 43u32
+private const GALLERY_KEY_MINUS: U32 = 45u32
+private const GALLERY_KEY_ZERO: U32 = 48u32
+private const GALLERY_KEY_EQUAL: U32 = 61u32
+
+private fun galleryHandleGlobalZoomShortcut(ui: &mut Ui, state: &mut GalleryState) {
+  if (ui.keyConsumed() || !ui.input.keyDown) { return }
+  val modifiers = ui.input.keyDownModifiers
+  val hasPrimary = (modifiers & (MOD_CONTROL | MOD_META)) != 0u32
+  val hasAlternative = (modifiers & MOD_ALT) != 0u32
+  if (!hasPrimary || hasAlternative) { return }
+  val keyCode = ui.input.keyDownCode
+  if (keyCode == GALLERY_KEY_EQUAL || keyCode == GALLERY_KEY_PLUS) {
+    state = state.copy(globalScale = galleryStepGlobalScaleUp(state.globalScale))
+    ui.markKeyConsumed()
+  } else if (keyCode == GALLERY_KEY_MINUS) {
+    state = state.copy(globalScale = galleryStepGlobalScaleDown(state.globalScale))
+    ui.markKeyConsumed()
+  } else if (keyCode == GALLERY_KEY_ZERO) {
+    state = state.copy(globalScale = 1.0f32)
+    ui.markKeyConsumed()
+  }
+}
+
+private fun gallerySyncFontAndScale(ui: &mut Ui, state: &GalleryState) {
+  ui.setFontConfig(
+    state.fontFamily.share(),
+    state.monospaceFontFamily.share(),
+    gallerySanitizeFontScale(state.fontScale)
+  )
+  ui.setGlobalScale(gallerySanitizeGlobalScale(state.globalScale))
+}
+
+/// `galleryFrameWithEffects` where nothing runs effects: what the pages queue is dropped.
+fun galleryFrame(ui: &mut Ui, state: &mut GalleryState) {
+  var effects = effectQueueNew()
+  galleryFrameWithEffects(ui, state, effects)
+}
+
+/// Core gallery shell frame renderer.
+fun galleryFrameWithEffects(ui: &mut Ui, state: &mut GalleryState, effects: &mut EffectQueue) {
+  galleryHandleGlobalZoomShortcut(ui, state)
+  galleryTakeFileDialogs(ui, state, effects)
+  gallerySyncFontAndScale(ui, state)
+  ui.setScrollBarMode(
+    if (state.alwaysShowScrollBars) { ScrollBarMode.AlwaysShown } else { ScrollBarMode.AutoHide }
+  )
+  galleryApplyAppearance(ui, state)
+  val viewportWidth = f32Max(640.0f32, ui.availableWidth())
+  val viewportHeight = f32Max(480.0f32, ui.availableHeight())
+
+  ui.withDirection(state.rtl) {
+    fluentSurface(
+      "gallery.root",
+      variant = FluentSurfaceKind.Base,
+      width = viewportWidth,
+      height = viewportHeight
+    ) {
+      galleryFrameTitleBar(this, state, viewportWidth)
+      galleryFrameNavigation(this, state, effects, viewportWidth)
+
+      galleryRenderToasts(this, state)
+    }
+  }
+  gallerySyncFontAndScale(ui, state)
+}

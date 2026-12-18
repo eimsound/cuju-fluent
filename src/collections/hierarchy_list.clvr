@@ -1,0 +1,138 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Fluent styling and `Ui` wrappers for the `HierarchyList`.
+
+/// Builds a Fluent Design 2 `HierarchyListStyle` mapped from the active `FluentTheme`,
+/// mapping subtle hover/selected fills, leading accent indicator pill, chevron color,
+/// compact density row height, High Contrast tokens, and Fluent scrollbar colors.
+fun fluentHierarchyListStyle(
+  theme: &FluentTheme,
+  rowHeight: F32 = 0.0f32,
+  indentPerDepth: F32 = 20.0f32,
+  basePaddingStart: F32 = 12.0f32,
+  chevronSize: F32 = 12.0f32,
+  rowGap: F32 = 0.0f32,
+  disabled: Bool = false,
+  compact: Bool = false,
+  bordered: Bool = false,
+  overscanRows: U32 = 2u32,
+  scrollbarMode: ScrollBarMode? = null
+): HierarchyListStyle {
+  val effectiveCompact = theme.compactDensity || compact
+  val colors = theme.colors
+  val effectiveRowHeight = fluentResolveHeight(
+    rowHeight,
+    HIERARCHY_DEFAULT_ROW_HEIGHT,
+    28.0f32,
+    effectiveCompact,
+    24.0f32
+  )
+  val rowHover = if (theme.highContrast) {
+    colors.controlFillSecondary
+  } else {
+    colors.subtleFillSecondary
+  }
+  val rowSelected = if (theme.highContrast) {
+    colors.accentFillDefault
+  } else {
+    colors.subtleFillSecondary
+  }
+  val indicatorColor = if (disabled) {
+    if (theme.highContrast) { colors.textDisabled } else { colors.accentFillDisabled }
+  } else if (theme.highContrast) {
+    colors.textOnAccentPrimary
+  } else {
+    colors.accentFillDefault
+  }
+  val chevronColor = if (disabled) {
+    colors.textDisabled
+  } else if (theme.highContrast) {
+    colors.textPrimary
+  } else {
+    colors.textSecondary
+  }
+  val containerBackground = if (bordered) { colors.layerFillDefault } else { 0u32 }
+  val containerBorder = if (bordered) { colors.cardStrokeDefault } else { 0u32 }
+  val containerBorderWidth = if (bordered) { fluentStrokeWidth(theme.highContrast) } else { 0.0f32 }
+  val containerRadius = if (bordered) { FLUENT_RADIUS_CONTROL } else { 0.0f32 }
+  HierarchyListStyle(
+    rowHeight = effectiveRowHeight,
+    indentPerDepth = indentPerDepth,
+    basePaddingStart = basePaddingStart,
+    chevronSize = chevronSize,
+    rowGap = rowGap,
+    rowRadius = FLUENT_RADIUS_CONTROL,
+    rowHoverBackground = rowHover,
+    rowSelectedBackground = rowSelected,
+    accentIndicatorColor = indicatorColor,
+    chevronColor = chevronColor,
+    focusRingColor = colors.focusStrokeOuter,
+    containerBackground = containerBackground,
+    containerBorder = containerBorder,
+    containerBorderWidth = containerBorderWidth,
+    containerRadius = containerRadius,
+    disabled = disabled,
+    overscanRows = overscanRows,
+    scrollbar = Some(flScrollbarStyle(theme, scrollbarMode))
+  )
+}
+
+impl Ui {
+  /// Fluent Design 2 styled virtualized `HierarchyList` delegating to
+  /// `hierarchyList` with active `FluentTheme` semantic tokens and Fluent scrollbar styling.
+  /// Pass an explicit `style` to override the generated `fluentHierarchyListStyle`, and `nodeLabels` (one per
+  /// node) to name the rows and let typing find them.
+  fun fluentHierarchyList(
+    &mut this,
+    id: String,
+    nodes: &mut Buf<TreeNodeSpec>,
+    viewportWidth: F32,
+    viewportHeight: F32,
+    state: &mut HierarchyListState,
+    rowHeight: F32 = 0.0f32,
+    indentPerDepth: F32 = 20.0f32,
+    basePaddingStart: F32 = 12.0f32,
+    chevronSize: F32 = 12.0f32,
+    rowGap: F32 = 0.0f32,
+    enabled: Bool = true,
+    compact: Bool = false,
+    bordered: Bool = false,
+    overscanRows: U32 = 2u32,
+    scrollbarMode: ScrollBarMode? = null,
+    style: HierarchyListStyle? = null,
+    nodeLabels: Buf<String>? = null,
+    rowBuilder: (&mut Ui).(HierarchyRowEntry, Rect) -> Unit
+  ): HierarchyListResult {
+    val effectiveStyle = if (style != null) {
+      style
+    } else {
+      val theme = readFluentTheme()
+      fluentHierarchyListStyle(
+        theme,
+        rowHeight,
+        indentPerDepth,
+        basePaddingStart,
+        chevronSize,
+        rowGap,
+        !enabled,
+        compact,
+        bordered,
+        overscanRows,
+        scrollbarMode
+      )
+    }
+    hierarchyList(
+      id,
+      nodes,
+      viewportWidth,
+      viewportHeight,
+      state,
+      effectiveStyle,
+      nodeLabels,
+      rowBuilder
+    )
+  }
+}

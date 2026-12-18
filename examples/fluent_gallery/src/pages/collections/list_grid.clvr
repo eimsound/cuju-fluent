@@ -1,0 +1,298 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// List page: grid and selection-mode card.
+
+private fun mlSelectionModeName(mode: SelectionMode): String = when (mode) {
+  SelectionMode.Single -> "Single"
+  SelectionMode.Multi -> "Multiple"
+  SelectionMode.Extended -> "Extended"
+}
+
+private fun mlGridModeLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Single")
+  items.push("Multiple")
+  items.push("Extended")
+  items
+}
+
+private fun mlGridTileTitle(index: U32): String =
+  when (index % 12u32) {
+    0u32 -> "Aurora"
+    1u32 -> "Glacier"
+    2u32 -> "Canyon"
+    3u32 -> "Timber"
+    4u32 -> "Horizon"
+    5u32 -> "Cascade"
+    6u32 -> "Summit"
+    7u32 -> "Meadow"
+    8u32 -> "Lagoon"
+    9u32 -> "Obsidian"
+    10u32 -> "Saffron"
+    else -> "Cobalt"
+  }
+
+private fun mlGridTileLabel(index: U32): String = "${mlGridTileTitle(index)} #${index +% 1u32}"
+
+private fun mlGridTileLabels(): Buf<String> {
+  var labels = Buf<String>()
+  for (i in 0u32 until ML_GRID_ITEM_COUNT) { labels.push(mlGridTileLabel(i)) }
+  labels
+}
+
+private fun mlGridTileCategory(index: U32): String =
+  when (index % 4u32) {
+    0u32 -> "Photography"
+    1u32 -> "Vector Art"
+    2u32 -> "Fluent Theme"
+    else -> "Motion Study"
+  }
+
+private fun mlGridTileSwatchColor(index: U32): U32 =
+  when (index % 6u32) {
+    0u32 -> 0x0078_d4ffu32
+    1u32 -> 0x107c_10ffu32
+    2u32 -> 0x8764_b8ffu32
+    3u32 -> 0xd83b_01ffu32
+    4u32 -> 0x0082_72ffu32
+    else -> 0x005a_9effu32
+  }
+
+private fun mlGridTileIcon(index: U32): FluentSystemIcon =
+  when (index % 6u32) {
+    0u32 -> fluentIconStar20Regular()
+    1u32 -> fluentIconFolder20Regular()
+    2u32 -> fluentIconDocumentText20Regular()
+    3u32 -> fluentIconImage20Regular()
+    4u32 -> fluentIconAlert20Regular()
+    else -> fluentIconSparkle20Regular()
+  }
+
+internal fun mlSwitchSelectionMode(selection: &mut SelectionModel, nextMode: SelectionMode) {
+  if (selection.mode == nextMode) { return }
+  var next = SelectionModel(
+    nextMode,
+    selection.itemCount,
+    selection.activeIndex,
+    selection.anchorIndex,
+    selection.selectedWords.share()
+  )
+  if (nextMode == SelectionMode.Single && selectionModelCount(next) > 1u32) {
+    val keepIndex = if (next.activeIndex < next.itemCount) { next.activeIndex } else { 0u32 }
+    selectionModelSelectIndex(next, keepIndex, false, false)
+  }
+  selection = next
+}
+
+internal fun renderListGridCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  innerWidth: F32,
+  selection: &mut SelectionModel,
+  lastInvoked: &mut U32
+) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val rtl = ui.isRtl()
+  val bodyTypography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity || compact)
+  val captionTypography =
+    fluentTypographyStyle(FluentTypeRamp.Caption, theme.compactDensity || compact)
+  val gridModeLabels = mlGridModeLabels()
+  val codeGrid =
+    "column(Style(id = \"gv.demo.wrap\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var titles = Buf<String>()\n  for (i in 0u32 until 24u32) { titles.push(\"Tile #\${i +% 1u32}\") }\n  var modeLabels = Buf<String>()\n  modeLabels.push(\"Single\")\n  modeLabels.push(\"Multiple\")\n  modeLabels.push(\"Extended\")\n  var modeIndex = rememberI32(\"gv.mode\", 2i32).truncU32()\n  val mode = if (modeIndex == 0u32) { SelectionMode.Single } else if (modeIndex == 1u32) { SelectionMode.Multi } else { SelectionMode.Extended }\n  val selectionActive = rememberI32(\"gv.sel.active\", 0i32).truncU32()\n  val selectionAnchor = rememberI32(\"gv.sel.anchor\", 0i32).truncU32()\n  val selectionRaw = rememberBytes(\"gv.sel.words\", Bytes())\n  var selection = selectionModelNew(mode, 24u32)\n  if (selectionRaw.len == selection.selectedWords.len *% 8u64) {\n    var words = Buf<U64>()\n    for (i in 0u64 until selection.selectedWords.len) { words.push(readU64Le(selectionRaw, i *% 8u64) ?: 0u64) }\n    selection = selection.copy(activeIndex = selectionActive, anchorIndex = selectionAnchor, selectedWords = words)\n  }\n  wrap(Style(id = \"gv.ctrl\", gap = 10.0f32, rowGap = 8.0f32, width = width)) {\n    fluentSegmented(\"gv.mode.seg\", modeLabels, modeIndex, compact = true)\n    val _ = fluentButton(\"gv.clr\", \"Clear selection\",\n      enabled = selectionModelCount(selection) > 0u32, compact = true) {\n      selectionModelClear(selection)\n    }\n  }\n  val result = fluentGridView(\n    \"gv.demo\", 24u32, width, 276.0f32, selection,\n    itemWidth = 160.0f32, itemHeight = 120.0f32, spacing = 8.0f32,\n    bordered = true, itemLabels = Some(titles.share())\n  ) { index, cellRectangle, _ ->\n    paintTextClipped(cellRectangle.x + 8.0f32, cellRectangle.y + 12.0f32, cellRectangle.width - 16.0f32, 20.0f32, titles[index.toU64()], 14.0f32, colors.textPrimary, true)\n  }\n  var invoked = rememberI32(\"gv.invoked\", -1i32)\n  if (result.invokedIndex != INDEX_NONE) { invoked = result.invokedIndex.truncI32() }\n  var selectionOutput = Bytes()\n  for (i in 0u64 until selection.selectedWords.len) { writeU64Le(selectionOutput, selection.selectedWords[i]) }\n  saveBytes(\"gv.sel.words\", selectionOutput)\n  saveI32(\"gv.mode\", modeIndex.truncI32())\n  saveI32(\"gv.sel.active\", selection.activeIndex.truncI32())\n  saveI32(\"gv.sel.anchor\", selection.anchorIndex.truncI32())\n  saveI32(\"gv.invoked\", invoked)\n  val invokedText = if (invoked >= 0i32) { \" · Invoked: Tile #\${invoked +% 1i32}\" } else { \"\" }\n  fluentTextBlock(\"gv.stats\", \"Columns: \${result.columnCount} · Selected: \${selectionModelCount(selection)}\${invokedText}\", FluentTypeRamp.Caption)\n}"
+
+  galleryExampleCardWithCode(
+    ui,
+    "list-grid-view",
+    "Responsive GridView & selection modes",
+    "Virtualized 160×120 px card tile grid with 8 px spacing, 2 px accent selection border, 18×18 px top-end checkmark badge, and Single / Multiple / Extended selection. Arrow keys or typing a title move between tiles, and Enter or a double click invokes one.",
+    codeGrid,
+    showCodeByDefault
+  ) {
+    column(Style(id = "gv.card.col", gap = 10.0f32, width = innerWidth)) {
+      var modeIndex = mlSelModeToU8(selection.mode).toU32()
+      var shouldClear = false
+      val currentSelectedCount = selectionModelCount(selection)
+      listGridControls(
+        this,
+        innerWidth,
+        gridModeLabels,
+        modeIndex,
+        shouldClear,
+        currentSelectedCount
+      )
+      val nextMode = mlSelModeFromU8(modeIndex.truncU8()) ?: SelectionMode.Extended
+      mlSwitchSelectionMode(selection, nextMode)
+      if (shouldClear) {
+        selectionModelClear(selection)
+      }
+
+      val gridViewResult = fluentGridView(
+        "gv.demo",
+        ML_GRID_ITEM_COUNT,
+        innerWidth,
+        276.0f32,
+        selection,
+        itemWidth = 160.0f32,
+        itemHeight = 120.0f32,
+        spacing = 8.0f32,
+        compact = compact,
+        bordered = true,
+        itemLabels = Some(mlGridTileLabels())
+      ) { index, cellRectangle, isSelected ->
+          listGridTile(
+            this,
+            index,
+            cellRectangle,
+            isSelected,
+            theme,
+            colors,
+            borderWidth,
+            rtl,
+            bodyTypography,
+            captionTypography
+          )
+      }
+
+      if (gridViewResult.invokedIndex != INDEX_NONE) {
+        lastInvoked = gridViewResult.invokedIndex
+      }
+
+      listGridStats(this, innerWidth, selection, lastInvoked, gridViewResult)
+    }
+  }
+}
+
+private fun listGridControls(
+  ui: &mut Ui,
+  innerWidth: F32,
+  gridModeLabels: &Buf<String>,
+  modeIndex: &mut U32,
+  shouldClear: &mut Bool,
+  currentSelectedCount: U32
+) {
+  ui.wrap(Style(id = "gv.ctrl.bar", gap = 10.0f32, rowGap = 8.0f32, width = innerWidth)) {
+    fluentSegmented(
+      "gv.mode.seg",
+      gridModeLabels,
+      modeIndex,
+      compact = true,
+      testId = "grid-selection-mode"
+    )
+    val _ = fluentButton(
+      "gv.clear.btn",
+      "Clear selection",
+      enabled = currentSelectedCount > 0u32,
+      compact = true,
+      testId = "grid-clear-selection"
+    ) {
+      shouldClear = true
+    }
+    galleryStatusPill(this, "Selected: ${currentSelectedCount} / ${ML_GRID_ITEM_COUNT}")
+  }
+}
+
+private fun listGridTile(
+  ui: &mut Ui,
+  index: U32,
+  cellRectangle: Rect,
+  isSelected: Bool,
+  theme: &FluentTheme,
+  colors: &FluentColors,
+  borderWidth: F32,
+  rtl: Bool,
+  bodyTypography: &FluentTypographyStyle,
+  captionTypography: &FluentTypographyStyle
+) {
+  val swatch = mlGridTileSwatchColor(index)
+  val title = mlGridTileLabel(index)
+  val category = mlGridTileCategory(index)
+  val icon = mlGridTileIcon(index)
+  val padding = 8.0f32
+  val innerTileWidth = f32Max(40.0f32, cellRectangle.width - padding * 2.0f32)
+  val bannerHeight = 54.0f32
+
+  if (!isSelected) {
+    val _ = ui.paintQuad(
+      cellRectangle,
+      0u32,
+      colors.controlStrokeDefault,
+      borderWidth,
+      FLUENT_RADIUS_CONTROL
+    )
+  }
+  val bannerRectangle =
+    Rect(cellRectangle.x + padding, cellRectangle.y + padding, innerTileWidth, bannerHeight)
+  val bannerBackground =
+    if (theme.highContrast) { colors.controlFillSecondary } else { rgbaWithAlpha(swatch, 48u8) }
+  val _ = ui.paintQuad(bannerRectangle, bannerBackground, 0u32, 0.0f32, 4.0f32)
+
+  val iconColor = if (theme.highContrast) { colors.textPrimary } else { swatch }
+  val iconX = if (rtl) {
+    bannerRectangle.x + f32Max(8.0f32, innerTileWidth - 34.0f32)
+  } else {
+    bannerRectangle.x + 12.0f32
+  }
+  fluentSystemIconPaintAt(
+    ui,
+    icon,
+    Rect(iconX, bannerRectangle.y + (bannerHeight - 22.0f32) * 0.5f32, 22.0f32, 22.0f32),
+    iconColor
+  )
+
+  val textY = cellRectangle.y + padding + bannerHeight + 8.0f32
+  ui.paintTextClipped(
+    cellRectangle.x + padding,
+    textY,
+    innerTileWidth,
+    18.0f32,
+    title,
+    bodyTypography.fontSize,
+    colors.textPrimary,
+    true
+  )
+  ui.paintTextClipped(
+    cellRectangle.x + padding,
+    textY + 19.0f32,
+    innerTileWidth,
+    16.0f32,
+    category,
+    captionTypography.fontSize,
+    colors.textSecondary,
+    false
+  )
+  ui.markFullRebuild()
+}
+
+private fun listGridStats(
+  ui: &mut Ui,
+  innerWidth: F32,
+  selection: &mut SelectionModel,
+  lastInvoked: &U32,
+  gridViewResult: &GridViewResult
+) {
+  val snapshotModeName = mlSelectionModeName(selection.mode)
+  val snapshotSelectedCount = selectionModelCount(selection)
+  val snapshotInvoked = lastInvoked
+  ui.wrap(Style(id = "gv.stats", gap = 8.0f32, rowGap = 6.0f32, width = innerWidth)) {
+    galleryStatusPill(
+      this,
+      "Columns: ${gridViewResult.columnCount} · Rows: ${gridViewResult.rowCount}"
+    )
+    galleryStatusPill(this, "Mode: ${snapshotModeName} · Selected: ${snapshotSelectedCount}")
+    if (snapshotInvoked != INDEX_NONE) {
+      galleryStatusPill(
+        this,
+        "Invoked: ${mlGridTileLabel(snapshotInvoked)}"
+      )
+    }
+  }
+}

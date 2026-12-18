@@ -1,0 +1,412 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Accessibility state encoder/decoder.
+
+fun galleryA11yStateToBytes(state: &GalleryA11yState): Bytes {
+  var output = Bytes()
+  galleryEncodeA11yState(output, state)
+  output
+}
+
+fun galleryA11yStateBytesInit(): Bytes {
+  val initial = galleryA11yStateDefault()
+  galleryA11yStateToBytes(initial)
+}
+
+fun galleryA11yStateFromBytes(raw: &Bytes): GalleryA11yState? {
+  var sliceCursor = 0u64
+  val state = galleryDecodeA11yState(raw, sliceCursor) ?: return null
+  if (sliceCursor != raw.len) { return null }
+  Some(state)
+}
+
+fun galleryA11yStateOrDefault(raw: &Bytes): GalleryA11yState =
+  galleryA11yStateFromBytes(raw) ?: galleryA11yStateDefault()
+
+fun galleryEncodeA11yStateBytes(raw: &Bytes, output: &mut Buf<U8>) {
+  writeBytesPrefixed(output, raw)
+}
+
+fun galleryDecodeA11yStateBytes(bytes: &Bytes, cursor: &mut U64): Bytes? {
+  val raw = gTakeBytesPrefixed(bytes, cursor) ?: return null
+  if (galleryA11yStateFromBytes(raw) == null) { return null }
+  Some(raw)
+}
+
+internal const A11Y_STATE_MAGIC: U32 = 0x4131_3159u32
+
+internal const A11Y_STATE_VERSION: U32 = 2u32
+
+// Codec primitives (self-contained so zero coupling to the `model/` codec internals)
+
+private fun a11yWriteBool(output: &mut Buf<U8>, value: Bool) {
+  writeU8(output, if (value) { 1u8 } else { 0u8 })
+}
+
+private fun a11yWriteStr(output: &mut Buf<U8>, text: &String) {
+  val utf8Bytes = text.utf8
+  writeU32Le(output, utf8Bytes.len.truncU32())
+  output.append(utf8Bytes)
+}
+
+private fun a11yWriteStrBuf(output: &mut Buf<U8>, items: &Buf<String>) {
+  writeU32Le(output, items.len.truncU32())
+  for (i in 0u64 until items.len) {
+    val item = items.get(i) ?: ""
+    a11yWriteStr(output, item)
+  }
+}
+
+private fun a11yTakeU8(bytes: &Bytes, cursor: &mut U64): U8? {
+  if (cursor >= bytes.len) { return null }
+  val value = readU8(bytes, cursor) ?: return null
+  cursor = cursor +% 1u64
+  value
+}
+
+private fun a11yTakeBool(bytes: &Bytes, cursor: &mut U64): Bool? {
+  val value = a11yTakeU8(bytes, cursor) ?: return null
+  if (value > 1u8) { return null }
+  value != 0u8
+}
+
+private fun a11yTakeU32(bytes: &Bytes, cursor: &mut U64): U32? {
+  if (cursor > bytes.len || 4u64 > bytes.len -% cursor) { return null }
+  val value = readU32Le(bytes, cursor) ?: return null
+  cursor = cursor +% 4u64
+  value
+}
+
+private fun a11yTakeI32(bytes: &Bytes, cursor: &mut U64): I32? {
+  val bits = a11yTakeU32(bytes, cursor) ?: return null
+  bitsToI32(bits)
+}
+
+private fun a11yTakeU64(bytes: &Bytes, cursor: &mut U64): U64? {
+  if (cursor > bytes.len || 8u64 > bytes.len -% cursor) { return null }
+  val value = readU64Le(bytes, cursor) ?: return null
+  cursor = cursor +% 8u64
+  value
+}
+
+private fun a11yTakeF32(bytes: &Bytes, cursor: &mut U64): F32? {
+  val bits = a11yTakeU32(bytes, cursor) ?: return null
+  bitsToF32(bits)
+}
+
+private fun a11yTakeStr(bytes: &Bytes, cursor: &mut U64): String? {
+  val lengthU32 = a11yTakeU32(bytes, cursor) ?: return null
+  val length = lengthU32.toU64()
+  if (cursor > bytes.len || length > bytes.len -% cursor) { return null }
+  var raw = Bytes.withCapacity(length)
+  for (i in 0u64 until length) {
+    val byteValue = readU8(bytes, cursor +% i) ?: return null
+    raw.push(byteValue)
+  }
+  cursor = cursor +% length
+  String.fromUtf8(raw)
+}
+
+private fun a11yTakeStrBuf(bytes: &Bytes, cursor: &mut U64, maxCount: U64): Buf<String>? {
+  val count = (a11yTakeU32(bytes, cursor) ?: return null).toU64()
+  if (count > maxCount || cursor > bytes.len || count > ((bytes.len -% cursor) >> 2u64)) {
+    return null
+  }
+  var output = Buf<String>.withCapacity(count)
+  for (_ in 0u64 until count) {
+    val item = a11yTakeStr(bytes, cursor) ?: return null
+    output.push(item)
+  }
+  output
+}
+
+fun galleryEncodeA11yState(output: &mut Buf<U8>, state: &GalleryA11yState) {
+  writeU32Le(output, A11Y_STATE_MAGIC)
+  writeU32Le(output, A11Y_STATE_VERSION)
+  // Page 1
+  writeU32Le(output, state.deleteCount)
+  a11yWriteStr(output, state.email)
+  writeU32Le(output, state.liveResults)
+  a11yWriteBool(output, state.liveOffline)
+  writeI32Le(output, state.rating)
+  // Page 2
+  a11yWriteBool(output, state.treeCaptured)
+  writeU32Le(output, state.treeSnapshotNodes.len.truncU32())
+  for (i in 0u64 until state.treeSnapshotNodes.len) {
+    val nodeOption = state.treeSnapshotNodes.get(i)
+    if (nodeOption != null) {
+      val node = nodeOption
+      writeU64Le(output, node.nodeId)
+      writeU64Le(output, node.parentId)
+      writeU32Le(output, node.role.discriminant)
+      writeU32Le(output, node.flags)
+      writeF32Bits(output, node.x)
+      writeF32Bits(output, node.y)
+      writeF32Bits(output, node.width)
+      writeF32Bits(output, node.height)
+      a11yWriteStr(output, node.label)
+      a11yWriteStr(output, node.value)
+      writeU32Le(output, node.childCount)
+    }
+  }
+  a11yWriteStr(output, state.treeFilter)
+  writeU64Le(output, state.treeSelectedId)
+  writeF32Bits(output, state.treeScrollY)
+  // Page 3
+  a11yWriteBool(output, state.keyboardFocusChecked)
+  writeF32Bits(output, state.keyboardFocusVolume)
+  writeU32Le(output, state.keyboardFocusCustomClicks)
+  writeU32Le(output, state.keyboardOrderClicks)
+  a11yWriteBool(output, state.keyboardScopeOpen)
+  a11yWriteBool(output, state.keyboardScopeTrap)
+  a11yWriteStr(output, state.keyboardScopeName)
+  writeU32Le(output, state.keyboardScopeWraps)
+  writeU32Le(output, state.shortcutBold)
+  writeU32Le(output, state.shortcutRefresh)
+  writeU32Le(output, state.shortcutAlt1)
+  a11yWriteStr(output, state.shortcutLast)
+  a11yWriteStr(output, state.keyLastKind)
+  writeU32Le(output, state.keyLastCode)
+  writeU32Le(output, state.keyLastModifiers)
+  writeU32Le(output, state.keyRepeatCount)
+  writeU32Le(output, state.keyEventCount)
+  a11yWriteStrBuf(output, state.keyLog)
+  // Page 4
+  a11yWriteStr(output, state.pointerHoveredCursor)
+  a11yWriteBool(output, state.dragActive)
+  writeF32Bits(output, state.dragX)
+  writeF32Bits(output, state.dragY)
+  writeF32Bits(output, state.dragGrabOffsetX)
+  writeF32Bits(output, state.dragGrabOffsetY)
+  writeF32Bits(output, state.dragStartX)
+  writeF32Bits(output, state.dragStartY)
+  writeF32Bits(output, state.dragDeltaX)
+  writeF32Bits(output, state.dragDeltaY)
+  writeU32Le(output, state.dragDrops)
+  a11yWriteStr(output, state.dragStatus)
+  writeF32Bits(output, state.pointerLastX)
+  writeF32Bits(output, state.pointerLastY)
+  writeU32Le(output, state.pointerLastButton.discriminant)
+  a11yWriteStr(output, state.pointerLastEvent)
+  writeU32Le(output, state.scrollEventCount)
+  writeF32Bits(output, state.scrollLastDeltaX)
+  writeF32Bits(output, state.scrollLastDeltaY)
+  writeF32Bits(output, state.scrollTotalDeltaX)
+  writeF32Bits(output, state.scrollTotalDeltaY)
+  writeU32Le(output, state.pointerClickCount)
+  writeU32Le(output, state.pointerDoubleClicks)
+  writeU32Le(output, state.pointerLastClickCount)
+  writeU32Le(output, state.pointerContextCount)
+  a11yWriteStr(output, state.pointerContextLast)
+}
+
+fun galleryDecodeA11yState(bytes: &Bytes, cursor: &mut U64): GalleryA11yState? {
+  val magic = a11yTakeU32(bytes, cursor) ?: return null
+  val version = a11yTakeU32(bytes, cursor) ?: return null
+  if (magic != A11Y_STATE_MAGIC || version != A11Y_STATE_VERSION) { return null }
+  // every field of the default state is overwritten by one of the page readers
+  var state = galleryA11yStateDefault()
+  if (!a11yDecodeBasicsFields(bytes, cursor, state)) { return null }
+  if (!a11yDecodeTreeFields(bytes, cursor, state)) { return null }
+  if (!a11yDecodeKeyboardFields(bytes, cursor, state)) { return null }
+  if (!a11yDecodePointerFields(bytes, cursor, state)) { return null }
+  Some(state)
+}
+
+private fun a11yDecodeBasicsFields(
+  bytes: &Bytes,
+  cursor: &mut U64,
+  state: &mut GalleryA11yState
+): Bool {
+  // Page 1
+  val deleteCount = a11yTakeU32(bytes, cursor) ?: return false
+  val email = a11yTakeStr(bytes, cursor) ?: return false
+  val liveResults = a11yTakeU32(bytes, cursor) ?: return false
+  val liveOffline = a11yTakeBool(bytes, cursor) ?: return false
+  val rating = a11yTakeI32(bytes, cursor) ?: return false
+  state = state.copy(
+    deleteCount = deleteCount,
+    email = email,
+    liveResults = liveResults,
+    liveOffline = liveOffline,
+    rating = rating
+  )
+  true
+}
+
+private fun a11yDecodeSnapNodes(bytes: &Bytes, cursor: &mut U64): Buf<GalleryA11ySnapNode>? {
+  val snapshotCount = (a11yTakeU32(bytes, cursor) ?: return null).toU64()
+  if (
+    snapshotCount > A11Y_MAX_SNAP_NODES || cursor > bytes.len ||
+      snapshotCount > (bytes.len -% cursor) / 52u64
+  ) {
+    return null
+  }
+  var treeSnapshotNodes = Buf<GalleryA11ySnapNode>.withCapacity(snapshotCount)
+  for (_ in 0u64 until snapshotCount) {
+    val nodeId = a11yTakeU64(bytes, cursor) ?: return null
+    val parentId = a11yTakeU64(bytes, cursor) ?: return null
+    val roleRaw = a11yTakeU32(bytes, cursor) ?: return null
+    val role = A11yRole.fromDiscriminant(roleRaw) ?: return null
+    val flags = a11yTakeU32(bytes, cursor) ?: return null
+    val x = a11yTakeF32(bytes, cursor) ?: return null
+    val y = a11yTakeF32(bytes, cursor) ?: return null
+    val width = a11yTakeF32(bytes, cursor) ?: return null
+    val height = a11yTakeF32(bytes, cursor) ?: return null
+    val label = a11yTakeStr(bytes, cursor) ?: return null
+    val value = a11yTakeStr(bytes, cursor) ?: return null
+    val childCount = a11yTakeU32(bytes, cursor) ?: return null
+    treeSnapshotNodes.push(
+      GalleryA11ySnapNode(
+        nodeId,
+        parentId,
+        role,
+        flags,
+        x,
+        y,
+        width,
+        height,
+        label,
+        value,
+        childCount
+      )
+    )
+  }
+  Some(treeSnapshotNodes)
+}
+
+private fun a11yDecodeTreeFields(
+  bytes: &Bytes,
+  cursor: &mut U64,
+  state: &mut GalleryA11yState
+): Bool {
+  // Page 2
+  val treeCaptured = a11yTakeBool(bytes, cursor) ?: return false
+  val treeSnapshotNodes = a11yDecodeSnapNodes(bytes, cursor) ?: return false
+  val treeFilter = a11yTakeStr(bytes, cursor) ?: return false
+  val treeSelectedId = a11yTakeU64(bytes, cursor) ?: return false
+  val treeScrollY = a11yTakeF32(bytes, cursor) ?: return false
+  state = state.copy(
+    treeCaptured = treeCaptured,
+    treeSnapshotNodes = treeSnapshotNodes,
+    treeFilter = treeFilter,
+    treeSelectedId = treeSelectedId,
+    treeScrollY = treeScrollY
+  )
+  true
+}
+
+private fun a11yDecodeKeyboardFields(
+  bytes: &Bytes,
+  cursor: &mut U64,
+  state: &mut GalleryA11yState
+): Bool {
+  // Page 3
+  val keyboardFocusChecked = a11yTakeBool(bytes, cursor) ?: return false
+  val keyboardFocusVolume = a11yTakeF32(bytes, cursor) ?: return false
+  val keyboardFocusCustomClicks = a11yTakeU32(bytes, cursor) ?: return false
+  val keyboardOrderClicks = a11yTakeU32(bytes, cursor) ?: return false
+  val keyboardScopeOpen = a11yTakeBool(bytes, cursor) ?: return false
+  val keyboardScopeTrap = a11yTakeBool(bytes, cursor) ?: return false
+  val keyboardScopeName = a11yTakeStr(bytes, cursor) ?: return false
+  val keyboardScopeWraps = a11yTakeU32(bytes, cursor) ?: return false
+  val shortcutBold = a11yTakeU32(bytes, cursor) ?: return false
+  val shortcutRefresh = a11yTakeU32(bytes, cursor) ?: return false
+  val shortcutAlt1 = a11yTakeU32(bytes, cursor) ?: return false
+  val shortcutLast = a11yTakeStr(bytes, cursor) ?: return false
+  val keyLastKind = a11yTakeStr(bytes, cursor) ?: return false
+  val keyLastCode = a11yTakeU32(bytes, cursor) ?: return false
+  val keyLastModifiers = a11yTakeU32(bytes, cursor) ?: return false
+  val keyRepeatCount = a11yTakeU32(bytes, cursor) ?: return false
+  val keyEventCount = a11yTakeU32(bytes, cursor) ?: return false
+  val keyLog = a11yTakeStrBuf(bytes, cursor, 32u64) ?: return false
+  state = state.copy(
+    keyboardFocusChecked = keyboardFocusChecked,
+    keyboardFocusVolume = keyboardFocusVolume,
+    keyboardFocusCustomClicks = keyboardFocusCustomClicks,
+    keyboardOrderClicks = keyboardOrderClicks,
+    keyboardScopeOpen = keyboardScopeOpen,
+    keyboardScopeTrap = keyboardScopeTrap,
+    keyboardScopeName = keyboardScopeName,
+    keyboardScopeWraps = keyboardScopeWraps,
+    shortcutBold = shortcutBold,
+    shortcutRefresh = shortcutRefresh,
+    shortcutAlt1 = shortcutAlt1,
+    shortcutLast = shortcutLast,
+    keyLastKind = keyLastKind,
+    keyLastCode = keyLastCode,
+    keyLastModifiers = keyLastModifiers,
+    keyRepeatCount = keyRepeatCount,
+    keyEventCount = keyEventCount,
+    keyLog = keyLog
+  )
+  true
+}
+
+private fun a11yDecodePointerFields(
+  bytes: &Bytes,
+  cursor: &mut U64,
+  state: &mut GalleryA11yState
+): Bool {
+  // Page 4
+  val pointerHoveredCursor = a11yTakeStr(bytes, cursor) ?: return false
+  val dragActive = a11yTakeBool(bytes, cursor) ?: return false
+  val dragX = a11yTakeF32(bytes, cursor) ?: return false
+  val dragY = a11yTakeF32(bytes, cursor) ?: return false
+  val dragGrabOffsetX = a11yTakeF32(bytes, cursor) ?: return false
+  val dragGrabOffsetY = a11yTakeF32(bytes, cursor) ?: return false
+  val dragStartX = a11yTakeF32(bytes, cursor) ?: return false
+  val dragStartY = a11yTakeF32(bytes, cursor) ?: return false
+  val dragDeltaX = a11yTakeF32(bytes, cursor) ?: return false
+  val dragDeltaY = a11yTakeF32(bytes, cursor) ?: return false
+  val dragDrops = a11yTakeU32(bytes, cursor) ?: return false
+  val dragStatus = a11yTakeStr(bytes, cursor) ?: return false
+  val pointerLastX = a11yTakeF32(bytes, cursor) ?: return false
+  val pointerLastY = a11yTakeF32(bytes, cursor) ?: return false
+  val pointerButtonRaw = a11yTakeU32(bytes, cursor) ?: return false
+  val pointerLastButton = PointerButton.fromDiscriminant(pointerButtonRaw) ?: return false
+  val pointerLastEvent = a11yTakeStr(bytes, cursor) ?: return false
+  val scrollEventCount = a11yTakeU32(bytes, cursor) ?: return false
+  val scrollLastDeltaX = a11yTakeF32(bytes, cursor) ?: return false
+  val scrollLastDeltaY = a11yTakeF32(bytes, cursor) ?: return false
+  val scrollTotalDeltaX = a11yTakeF32(bytes, cursor) ?: return false
+  val scrollTotalDeltaY = a11yTakeF32(bytes, cursor) ?: return false
+  val pointerClickCount = a11yTakeU32(bytes, cursor) ?: return false
+  val pointerDoubleClicks = a11yTakeU32(bytes, cursor) ?: return false
+  val pointerLastClickCount = a11yTakeU32(bytes, cursor) ?: return false
+  val pointerContextCount = a11yTakeU32(bytes, cursor) ?: return false
+  val pointerContextLast = a11yTakeStr(bytes, cursor) ?: return false
+  state = state.copy(
+    pointerHoveredCursor = pointerHoveredCursor,
+    dragActive = dragActive,
+    dragX = dragX,
+    dragY = dragY,
+    dragGrabOffsetX = dragGrabOffsetX,
+    dragGrabOffsetY = dragGrabOffsetY,
+    dragStartX = dragStartX,
+    dragStartY = dragStartY,
+    dragDeltaX = dragDeltaX,
+    dragDeltaY = dragDeltaY,
+    dragDrops = dragDrops,
+    dragStatus = dragStatus,
+    pointerLastX = pointerLastX,
+    pointerLastY = pointerLastY,
+    pointerLastButton = pointerLastButton,
+    pointerLastEvent = pointerLastEvent,
+    scrollEventCount = scrollEventCount,
+    scrollLastDeltaX = scrollLastDeltaX,
+    scrollLastDeltaY = scrollLastDeltaY,
+    scrollTotalDeltaX = scrollTotalDeltaX,
+    scrollTotalDeltaY = scrollTotalDeltaY,
+    pointerClickCount = pointerClickCount,
+    pointerDoubleClicks = pointerDoubleClicks,
+    pointerLastClickCount = pointerLastClickCount,
+    pointerContextCount = pointerContextCount,
+    pointerContextLast = pointerContextLast
+  )
+  true
+}

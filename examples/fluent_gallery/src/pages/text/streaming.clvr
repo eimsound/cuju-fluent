@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: streamed-answer card title, descriptions, and controls are adapted from
+// `StreamingTextPage` in `samples/Gallery/Gallery/Pages/Text/StreamingTextPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Streaming text page.
+
+private const STREAM_STEP_MILLISECONDS: U64 = 70u64
+
+internal fun renderStreamingTextPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState,
+  page: &GalleryPageMeta
+) {
+  galleryPageHeader(ui, page)
+  galleryMutedNote(
+    ui,
+    "A StreamingTextDoc can grow after it is made: streamingTextAppend adds to the last plain span's text and streamingTextAppendSpan adds a span. The view stays the same node and streamingTextLayoutIncremental lays out only the new tail, keeping completed lines and any selection."
+  )
+
+  streamingAnswerCard(ui, compact, showCodeByDefault, textState)
+}
+
+private fun streamingAnswerCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  val codeStream =
+    "column(Style(id = \"st.stream.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  val nowMilliseconds = timestampMs()\n  var running = rememberBool(\"st.running\", false)\n  var wordIndex = rememberI32(\"st.wordIdx\", 0i32)\n  var runCount = rememberI32(\"st.runCount\", 0i32)\n  var lastStep = readU64Le(rememberBytes(\"st.lastStep\", Bytes()), 0u64) ?: 0u64\n  // Keep document in your app model across frames; initialized here so the example compiles standalone\n  var document = streamingTextNew()\n  // Every 70 ms one word arrives; an emphasised one is a bold span of its own\n  if (running) {\n    if (wordIndex >= 7i32) {\n      running = false\n    } else if (lastStep == 0u64 || nowMilliseconds < lastStep || nowMilliseconds -% lastStep >= 70u64) {\n      when (wordIndex) {\n        0i32 -> streamingTextAppend(document, \"Days \")\n        1i32 -> streamingTextAppend(document, \"shorten \")\n        2i32 -> streamingTextAppend(document, \"and \")\n        3i32 -> streamingTextAppendSpan(document, richSpan(\"chlorophyll\", bold = true))\n        4i32 -> streamingTextAppend(document, \" breaks \")\n        5i32 -> streamingTextAppend(document, \"down. \")\n        else -> streamingTextAppendSpan(document, richHyperlinkSpan(\"Ask again\", \"ask-again\"))\n      }\n      wordIndex = wordIndex +% 1i32\n      lastStep = nowMilliseconds\n      if (wordIndex >= 7i32) { running = false } else { requestNextFrame(70u64) }\n    } else {\n      requestNextFrame(70u64 -% (nowMilliseconds -% lastStep))\n    }\n  }\n  var doAsk = false\n  val _ = fluentButton(\"st.ask\", \"Ask\") { doAsk = true }\n  if (doAsk) {\n    document = streamingTextNew()\n    streamingTextAppendSpan(document, richSpan(\"Why do leaves change colour in autumn?\\n\", bold = true))\n    wordIndex = 0i32\n    running = true\n    runCount = runCount +% 1i32\n    lastStep = nowMilliseconds\n    requestNextFrame(70u64)\n  }\n  var lineCount = 0u32\n  if (runCount > 0i32) {\n    val result = streamingText(\n      \"st.answer\", document, maxWidth = innerWidth, fontSize = 14.0f32,\n      textColor = colors.textPrimary, linkColor = colors.accentTextPrimary,\n      lineHeightRatio = 1.45f32, selectable = true\n    )\n    lineCount = result.lineCount\n    if (result.clickedLinkId.utf8 == b\"ask-again\") {\n      document = streamingTextNew()\n      streamingTextAppendSpan(document, richSpan(\"Why do leaves change colour in autumn?\\n\", bold = true))\n      wordIndex = 0i32\n      running = true\n      runCount = runCount +% 1i32\n      lastStep = nowMilliseconds\n      requestNextFrame(70u64)\n    }\n  }\n  wrap(Style(id = \"st.ctrl.row\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    { val _ = fluentButton(\"st.step\", \"Step word\", kind = Some(FluentButtonKind.Subtle), enabled = wordIndex < 7i32) {\n      if (runCount == 0i32) { runCount = 1i32 }\n      streamingTextAppend(document, \"word \")\n      wordIndex = wordIndex +% 1i32\n    } }\n    var doResume = false\n    { val _ = fluentButton(\"st.pause\", if (running) { \"Pause\" } else { \"Resume\" }, kind = Some(FluentButtonKind.Subtle)) {\n      if (running) {\n        running = false\n      } else {\n        doResume = true\n      }\n    } }\n    if (doResume) {\n      running = true\n      lastStep = 0u64\n      requestNextFrame(70u64)\n    }\n    { val _ = fluentButton(\"st.reset\", \"Reset\", kind = Some(FluentButtonKind.Subtle)) {\n      document = streamingTextNew()\n      wordIndex = 0i32\n      running = false\n      lastStep = 0u64\n    } }\n    { val _ = fluentButton(\"st.selhdr\", \"Select question\", kind = Some(FluentButtonKind.Subtle), enabled = runCount > 0i32) {\n      streamingTextSetSelection(document, 0u64, 38u64)\n    } }\n  }\n  fluentTextBlock(\"st.stats\", \"Tokens: \${wordIndex} / 7 · Lines: \${lineCount} · Run #\${runCount}\", FluentTypeRamp.Caption, true, width = innerWidth, wrap = true)\n  fluentTextBlock(\"st.sel.preview\", \"Preserved selection: \${streamingTextSelectedText(document)}\", FluentTypeRamp.Caption, true, width = innerWidth, wrap = true)\n  saveBool(\"st.running\", running)\n  saveI32(\"st.wordIdx\", wordIndex)\n  saveI32(\"st.runCount\", runCount)\n  var stepOutput = Buf<U8>()\n  writeU64Le(stepOutput, lastStep)\n  saveBytes(\"st.lastStep\", stepOutput)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "streaming-answer",
+    "A streamed answer",
+    "Press Ask: words arrive one by one, the emphasised ones as bold spans of their own. Select some of the answer while it grows: the selection stays. The link at the end asks again.",
+    codeStream,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    val totalTokens = taStreamTokenCount()
+    val nowMilliseconds = timestampMs()
+
+    var document = textState.streamDocument.share()
+    var tokenIndex = textState.streamTokenIndex
+    var running = textState.streamRunning
+    var lastStep = textState.streamLastStepMilliseconds
+    var linkClicks = textState.streamLinkClicks
+    var runCount = textState.streamRunCount
+
+    streamingAdvance(
+      this,
+      totalTokens,
+      nowMilliseconds,
+      document,
+      tokenIndex,
+      running,
+      lastStep
+    )
+
+    var doAsk = false
+    val _ = fluentButton("st.ask", "Ask", compact = compact, testId = "streaming-ask") {
+      doAsk = true
+    }
+    if (doAsk) {
+      document = taStreamInitDoc()
+      tokenIndex = 0u32
+      running = true
+      lastStep = nowMilliseconds
+      runCount = runCount +% 1u32
+      requestNextFrame(STREAM_STEP_MILLISECONDS)
+    }
+
+    var lineCount = 0u32
+    if (runCount > 0u32) {
+      lineCount = streamingSurface(
+        this,
+        innerWidth,
+        colors,
+        nowMilliseconds,
+        document,
+        tokenIndex,
+        running,
+        lastStep,
+        linkClicks,
+        runCount
+      )
+    }
+
+    // Cuju-only: step through the stream and inspect the incremental layout.
+    fluentSeparator("st.extra.sep", false, width = innerWidth)
+    streamingControls(
+      this,
+      compact,
+      innerWidth,
+      totalTokens,
+      document,
+      tokenIndex,
+      running,
+      lastStep,
+      runCount
+    )
+    val selectionPreview = streamingStats(
+      this,
+      innerWidth,
+      totalTokens,
+      document,
+      tokenIndex,
+      linkClicks,
+      runCount,
+      lineCount
+    )
+    fluentTextBlock(
+      "st.sel.preview",
+      "Preserved selection: ${taPreviewSingleLine(selectionPreview, 96u64)}",
+      FluentTypeRamp.Caption,
+      true,
+      width = innerWidth,
+      wrap = true
+    )
+
+    textState = taWithStreaming(
+      textState,
+      document,
+      tokenIndex,
+      running,
+      lastStep,
+      linkClicks,
+      runCount
+    )
+  }
+}
+
+// Advance stream deterministically on timer ticks when running
+private fun streamingAdvance(
+  ui: &mut Ui,
+  totalTokens: U32,
+  nowMilliseconds: U64,
+  document: &mut StreamingTextDoc,
+  tokenIndex: &mut U32,
+  running: &mut Bool,
+  lastStep: &mut U64
+) {
+  if (running) {
+    if (tokenIndex >= totalTokens) {
+      running = false
+    } else if (
+      lastStep == 0u64 ||
+        nowMilliseconds < lastStep ||
+        nowMilliseconds -% lastStep >= STREAM_STEP_MILLISECONDS
+    ) {
+      taStreamAppendToken(document, tokenIndex)
+      tokenIndex = tokenIndex +% 1u32
+      lastStep = nowMilliseconds
+      if (tokenIndex >= totalTokens) {
+        running = false
+      } else {
+        ui.requestNextFrame(STREAM_STEP_MILLISECONDS)
+      }
+    } else {
+      val elapsed = if (nowMilliseconds >= lastStep) { nowMilliseconds -% lastStep } else { 0u64 }
+      val remaining = if (elapsed < STREAM_STEP_MILLISECONDS) {
+        STREAM_STEP_MILLISECONDS -% elapsed
+      } else {
+        16u64
+      }
+      ui.requestNextFrame(remaining)
+    }
+  }
+}
+
+// Cuju-only transport controls: step, pause/resume, reset, select the question.
+private fun streamingControls(
+  ui: &mut Ui,
+  compact: Bool,
+  innerWidth: F32,
+  totalTokens: U32,
+  document: &mut StreamingTextDoc,
+  tokenIndex: &mut U32,
+  running: &mut Bool,
+  lastStep: &mut U64,
+  runCount: &mut U32
+) {
+  ui.wrap(
+    Style(
+      id = "st.ctrl.row",
+      gap = 8.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    {
+      val _ = fluentButton(
+        "st.step",
+        "Step word",
+        kind = Some(FluentButtonKind.Subtle),
+        enabled = tokenIndex < totalTokens,
+        compact = compact,
+        testId = "streaming-step"
+      ) {
+        if (runCount == 0u32) {
+          runCount = 1u32
+        }
+        taStreamAppendToken(document, tokenIndex)
+        tokenIndex = tokenIndex +% 1u32
+        if (tokenIndex >= totalTokens) {
+          running = false
+        }
+      }
+    }
+    var doResume = false
+    {
+      val _ = fluentButton(
+        "st.pause",
+        if (running) { "Pause" } else { "Resume" },
+        kind = Some(FluentButtonKind.Subtle),
+        enabled = running || (runCount > 0u32 && tokenIndex < totalTokens),
+        compact = compact,
+        testId = "streaming-pause"
+      ) {
+        if (running) {
+          running = false
+        } else {
+          doResume = true
+        }
+      }
+    }
+    if (doResume) {
+      running = true
+      lastStep = 0u64
+      requestNextFrame(STREAM_STEP_MILLISECONDS)
+    }
+    {
+      val _ = fluentButton(
+        "st.reset",
+        "Reset",
+        kind = Some(FluentButtonKind.Subtle),
+        compact = compact,
+        testId = "streaming-reset"
+      ) {
+        document = taStreamInitDoc()
+        tokenIndex = 0u32
+        running = false
+        lastStep = 0u64
+      }
+    }
+    {
+      val _ = fluentButton(
+        "st.selhdr",
+        "Select question",
+        kind = Some(FluentButtonKind.Subtle),
+        enabled = runCount > 0u32,
+        compact = compact
+      ) {
+        streamingTextSetSelection(document, 0u64, 38u64)
+      }
+    }
+  }
+}
+
+// Streamed rich-text surface
+private fun streamingSurface(
+  ui: &mut Ui,
+  innerWidth: F32,
+  colors: &FluentColors,
+  nowMilliseconds: U64,
+  document: &mut StreamingTextDoc,
+  tokenIndex: &mut U32,
+  running: &mut Bool,
+  lastStep: &mut U64,
+  linkClicks: &mut U32,
+  runCount: &mut U32
+): U32 {
+  var clickedLink = ""
+  var lineCount = 0u32
+  ui.column(Style(id = "st.surface", width = innerWidth)) {
+    val streamResult = streamingText(
+      "st.doc.view",
+      document,
+      maxWidth = innerWidth,
+      fontSize = 14.0f32,
+      textColor = colors.textPrimary,
+      linkColor = colors.accentTextPrimary,
+      lineHeightRatio = 1.45f32,
+      selectable = true
+    )
+    clickedLink = streamResult.clickedLinkId.share()
+    lineCount = streamResult.lineCount
+  }
+
+  if (clickedLink.len > 0u64) {
+    linkClicks = linkClicks +% 1u32
+    if (clickedLink.utf8 == b"ask-again") {
+      document = taStreamInitDoc()
+      tokenIndex = 0u32
+      running = true
+      lastStep = nowMilliseconds
+      runCount = runCount +% 1u32
+      ui.requestNextFrame(STREAM_STEP_MILLISECONDS)
+    }
+  }
+  lineCount
+}
+
+private fun streamingStats(
+  ui: &mut Ui,
+  innerWidth: F32,
+  totalTokens: U32,
+  document: &mut StreamingTextDoc,
+  tokenIndex: U32,
+  linkClicks: U32,
+  runCount: U32,
+  lineCount: U32
+): String {
+  val selectionPreview = streamingTextSelectedText(document)
+  val incrementalLayouts = document.incrementalLayoutCount
+  val preservedLines = document.lastPreservedLines
+  ui.wrap(
+    Style(
+      id = "st.stats.row",
+      gap = 8.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    galleryStatusPill(this, "Tokens: ${tokenIndex} / ${totalTokens}")
+    galleryStatusPill(this, "Lines: ${lineCount}")
+    galleryStatusPill(this, "Incremental updates: ${incrementalLayouts}")
+    galleryStatusPill(this, "Preserved lines: ${preservedLines}")
+    galleryStatusPill(this, "Run #${runCount} · Link clicks: ${linkClicks}")
+  }
+  selectionPreview
+}

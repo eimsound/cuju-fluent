@@ -1,0 +1,74 @@
+package cuju.fluent
+
+import cuju.*
+
+// `FluentLayoutProps` size constraints, width / height resolution and test-id encoding shared by every control.
+
+@derive(Eq, Show)
+enum FluentOrientation: U8 {
+  Horizontal = 0,
+  Vertical = 1,
+}
+
+/// Shared layout & sizing constraint props for Fluent 2 controls and containers.
+/// - `width`: `0.0f32` = auto / intrinsic / sensible default; `> 0` = explicit width.
+/// - `minWidth`: optional minimum width floor (`> 0`).
+/// - `height`: `0.0f32` = auto / density-driven default; `> 0` = explicit height.
+/// - `compact`: forces compact density (`th.compactDensity || props.compact`).
+/// - `testId`: custom PaintSink node test identifier (falls back to `id` when empty).
+internal data FluentLayoutProps(
+  val width: F32 = 0.0f32,
+  val minWidth: F32 = 0.0f32,
+  val height: F32 = 0.0f32,
+  val compact: Bool = false,
+  val testId: String = ""
+)
+
+/// Returns `value` when finite and strictly positive, otherwise `0.0f32`.
+fun fluentSanitizeDim(value: F32): F32 =
+  if (f32IsFinite(value) && value > 0.0f32) { value } else { 0.0f32 }
+
+/// Resolves a control width given an explicit `width` (`> 0` overrides auto),
+/// optional `minWidth` floor, and the control's computed `autoWidth`.
+fun fluentResolveWidth(width: F32, minWidth: F32, autoWidth: F32): F32 {
+  val effectiveMinimum = fluentSanitizeDim(minWidth)
+  val effectiveWidth = fluentSanitizeDim(width)
+  val safeAutoWidth = fluentSanitizeDim(autoWidth)
+  if (effectiveWidth > 0.0f32) {
+    f32Max(effectiveWidth, effectiveMinimum)
+  } else {
+    f32Max(safeAutoWidth, effectiveMinimum)
+  }
+}
+
+/// Resolves a control height given an explicit `height` (`> 0` overrides default),
+/// standard density `defaultHeight`, compact density `compactHeight`, effective
+/// `compact` flag, and a hard minimum `minFloor`.
+fun fluentResolveHeight(
+  height: F32,
+  defaultHeight: F32,
+  compactHeight: F32,
+  compact: Bool,
+  minFloor: F32 = 1.0f32
+): F32 {
+  val effectiveHeight = fluentSanitizeDim(height)
+  val effectiveDefault = fluentSanitizeDim(defaultHeight)
+  val effectiveCompact = fluentSanitizeDim(compactHeight)
+  val effectiveFloor = fluentSanitizeDim(minFloor)
+  val base = if (effectiveHeight > 0.0f32) {
+    effectiveHeight
+  } else if (compact) {
+    effectiveCompact
+  } else {
+    effectiveDefault
+  }
+  f32Max(effectiveFloor, base)
+}
+
+/// Resolves the PaintSink node testId bytes: uses `testId` when non-empty, else `id`.
+internal fun fluentTestIdBytes(id: &String, testId: &String): Bytes {
+  val source = if (testId.len > 0u64) { testId.utf8 } else { id.utf8 }
+  var output = Bytes.withCapacity(source.len)
+  output.append(source)
+  output
+}

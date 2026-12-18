@@ -1,0 +1,89 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.shared.*
+
+// WinUI 3 `TextBox`.
+
+/// Press on the hovered inline clear button: empties `text` and restarts the editor.
+private fun flTextBoxHandleClear(ui: &mut Ui, nodeId: U64, text: &mut String): Bool {
+  if (!flTxtPrimaryPressed(ui)) { return false }
+  ui.markPointerConsumed()
+  text = ""
+  flTxtResetEditor(ui, nodeId, text)
+  ui.markChanged()
+  true
+}
+
+impl Ui {
+  /// Fluent 2 TextBox (WinUI 3 surface, 1px->2px accent focus underline, undo/redo via headless editor).
+  /// `invalid` draws the border in the critical colour while the field does not have focus.
+  fun fluentTextBox(
+    &mut this,
+    id: String,
+    text: &mut String,
+    placeholder: String = "",
+    enabled: Bool = true,
+    readOnly: Bool = false,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    invalid: Bool = false
+  ): Bool {
+    val theme = readFluentTheme()
+    val layout = FlInpLayout(width, minWidth, height, compact)
+    val metrics = flTxtAllocField(this, theme, layout, 120.0f32, 260.0f32)
+
+    val nodeId = childId(id)
+    val idBytes = fluentTestIdBytes(id, testId)
+    val editable = enabled && !readOnly
+    flTxtSyncBeforeEdit(this, nodeId, text)
+    val clearBounds = flTxtTrailingButtonRect(this, metrics.bounds)
+    val pointerInClear = rectContains(clearBounds, this.pointerX(), this.pointerY())
+    val hadClear = editable && prevFocusedId() == nodeId && text.len > 0u64
+    val cleared = hadClear && pointerInClear && flTextBoxHandleClear(this, nodeId, text)
+    val trailingWidth = if (hadClear && !cleared) { 28.0f32 } else { 0.0f32 }
+    val previousScrollX = flTxtReadScrollX(this, nodeId)
+
+    val editor = headlessTextEditorWithUndo(
+      id,
+      metrics.bounds,
+      text.share(),
+      64u32,
+      !enabled,
+      readOnly,
+      placeholder.share(),
+      fontSize = metrics.fontSize,
+      textOriginX = flTxtTextStartX(this, metrics.bounds, trailingWidth) - previousScrollX,
+      maskCodepoint = 0u32,
+      hitBounds = Some(flTxtHitRect(this, metrics.bounds, trailingWidth)),
+      allowClipboardCopy = true
+    )
+    val arenaIndex = flInpLastArenaIdx(this)
+    val changed = editor.changed || cleared
+    if (editor.text.utf8 != text.utf8) {
+      text = editor.text.share()
+    }
+    flTxtSyncAfterEdit(this, nodeId, text)
+
+    val isEmpty = text.len == 0u64
+    val clearHovered = editable && isFocused(nodeId) && !isEmpty && pointerInClear
+    val baseField =
+      flTxtEditorField(this, editor, arenaIndex, metrics.bounds, metrics.fontSize, enabled, isEmpty)
+      .copy(readOnly = readOnly, trailingHovered = clearHovered, invalid = invalid)
+    val display = if (isEmpty) { placeholder.share() } else { text.share() }
+    val trailingAction = if (baseField.focused && editable && !isEmpty) {
+      FlTxtTrailingAction.Clear
+    } else {
+      FlTxtTrailingAction.None
+    }
+    val scrollX =
+      flTxtUpdateScrollX(this, baseField, text.utf8, trailingAction, previousScrollX, changed)
+    val field = baseField.copy(scrollX = scrollX)
+    flTxtPaintFieldSurface(this, field, display, text.utf8, trailingAction, idBytes, theme)
+    changed
+  }
+}

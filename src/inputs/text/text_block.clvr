@@ -1,0 +1,117 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// WinUI 3 `TextBlock` over the Fluent type ramp.
+
+@noabort
+private fun flTxtIsHeadingRamp(ramp: FluentTypeRamp): Bool = when (ramp) {
+  FluentTypeRamp.Subtitle -> true
+  FluentTypeRamp.Title -> true
+  FluentTypeRamp.TitleLarge -> true
+  FluentTypeRamp.Display -> true
+  FluentTypeRamp.Caption -> false
+  FluentTypeRamp.Body -> false
+  FluentTypeRamp.BodyStrong -> false
+  FluentTypeRamp.BodyLarge -> false
+}
+
+impl Ui {
+  /// Fluent 2 TextBlock using `FluentTypeRamp` typography metrics & semantic text colors. `wrap` breaks
+  /// the text into lines of `width`, or of the available width when none is given.
+  fun fluentTextBlock(
+    &mut this,
+    id: String,
+    text: String,
+    ramp: FluentTypeRamp? = null,
+    muted: Bool = false,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    wrap: Bool = false
+  ) {
+    val theme = readFluentTheme()
+    val effectiveRamp = ramp ?: FluentTypeRamp.Body
+    val effectiveCompact = theme.compactDensity || compact
+    val typography = fluentTypographyStyle(effectiveRamp, effectiveCompact)
+    val color = if (muted) { theme.colors.textSecondary } else { theme.colors.textPrimary }
+    val bold = typography.fontWeight >= 600u32
+    val measured = measureText(text, typography.fontSize, bold = bold)
+    val autoWidth = if (wrap) { availableWidth() } else { measured.width }
+    val resolvedWidth = fluentResolveWidth(width, minWidth, f32Max(1.0f32, autoWidth))
+    val scaledSize = scaledFontSize(typography.fontSize)
+    val lines = if (wrap) {
+      fluentWrapLines(text, resolvedWidth, scaledSize, textFace(bold))
+    } else {
+      Buf<String>()
+    }
+    val scale = fontScale()
+    val scaledLineHeight =
+      if (scale == 1.0f32) { typography.lineHeight } else { typography.lineHeight * scale }
+    val lineCount = if (wrap) { lines.len } else { 1u64 }
+    val autoHeight = f32Max(scaledLineHeight * lineCount.toF32(), measured.height)
+    val resolvedHeight =
+      fluentResolveHeight(height, autoHeight, autoHeight, effectiveCompact, 1.0f32)
+    val bounds = allocRect(resolvedWidth, resolvedHeight)
+    val nodeId = childId(id)
+    val idBytes = fluentTestIdBytes(id, testId)
+
+    val propertiesHash = widgetIdMixBytes(
+      flInpHashStr(
+        flInpHash2(
+          nodeId,
+          fluentTypeRampCode(effectiveRamp).toU64() | (if (muted) { 16u64 } else { 0u64 }) |
+            (if (effectiveCompact) { 32u64 } else { 0u64 }) | (if (wrap) { 64u64 } else { 0u64 }) |
+            (if (isRtl()) { 128u64 } else { 0u64 })
+        ),
+        text
+      ),
+      idBytes
+    )
+    val appearanceHash = flInpHash2(FNV1A_OFFSET_64, color.toU64())
+    val leaf = FluentLeaf(nodeId, propertiesHash, appearanceHash, bounds)
+    val finalSpan = fluentPaintLeaf(this, leaf, idBytes) {
+      if (wrap) {
+        val lineY = bounds.y + f32Max(0.0f32, (scaledLineHeight - scaledSize) * 0.5f32)
+        for (i in 0u64 until lines.len) {
+          val line = lines[i].share()
+          val x = if (isRtl()) {
+            bounds.x +
+              f32Max(
+                0.0f32,
+                bounds.width - measureText(line, typography.fontSize, bold = bold).width
+              )
+          } else {
+            bounds.x
+          }
+          paintText(x, lineY + i.toF32() * scaledLineHeight, line, typography.fontSize, color, bold)
+        }
+      } else {
+        val textY = bounds.y + f32Max(0.0f32, (bounds.height - scaledSize) * 0.5f32)
+        val x = if (isRtl()) {
+          bounds.x + f32Max(0.0f32, bounds.width - measured.width)
+        } else {
+          bounds.x
+        }
+        paintText(x, textY, text, typography.fontSize, color, bold)
+      }
+    }
+    val arenaIndex = pushArenaNode(
+      nodeId,
+      NodeKind.Text,
+      NODE_FLAG_VISIBLE,
+      propertiesHash,
+      appearanceHash,
+      bounds,
+      NODE_NONE
+    )
+    recordChildMeta(arenaIndex, finalSpan)
+    val role = if (flTxtIsHeadingRamp(effectiveRamp)) { A11yRole.Heading } else { A11yRole.Label }
+    pushA11yNode(nodeId, role, 0u32, bounds, text, "")
+  }
+}

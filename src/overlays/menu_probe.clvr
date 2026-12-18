@@ -1,0 +1,186 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Sample menus and frame stepping shared by the menu smokes.
+
+internal data OvProbe(
+  val runtime: UiRuntime,
+  val paintSink: Bytes,
+  val open: Bool,
+  val clicked: I32,
+  val overlayId: U64,
+  val clock: U64,
+  val delayMilliseconds: U64
+)
+
+internal fun ovProbeNew(): OvProbe =
+  OvProbe(
+    uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light),
+    Bytes(),
+    true,
+    -1i32,
+    0u64,
+    1000u64,
+    CUJU_NO_NEXT_FRAME
+  )
+
+// 0 Open | 1 Share > (2 Mail, 3 Nearby > (4 Phone, 5 Laptop)) | 6 header | 7 Small, 8 Large | 9 sep | 10 Off | 11 Exit
+internal fun ovCascadeItems(): Buf<FluentMenuItem> {
+  var nearby = Buf<FluentMenuItem>()
+  nearby.push(fluentMenuItem("phone", "Phone"))
+  nearby.push(fluentMenuItem("laptop", "Laptop"))
+  var share = Buf<FluentMenuItem>()
+  share.push(fluentMenuItem("mail", "Mail"))
+  fluentMenuAddSubmenu(share, "nearby", "Nearby", nearby)
+  var items = Buf<FluentMenuItem>()
+  items.push(fluentMenuItem("open", "Open"))
+  fluentMenuAddSubmenu(items, "share", "Share", share, fluentIconShare20Regular())
+  items.push(fluentMenuHeader("size", "Size"))
+  items.push(fluentMenuRadioItem("small", "Small", true))
+  items.push(fluentMenuRadioItem("large", "Large", false))
+  items.push(fluentMenuSeparator("sep"))
+  items.push(fluentMenuItem("off", "Off", enabled = false))
+  items.push(fluentMenuItem("exit", "Exit"))
+  items
+}
+
+internal fun ovProbeReopen(probe: &mut OvProbe) {
+  probe = OvProbe(
+    probe.runtime.share(),
+    Bytes(),
+    true,
+    -1i32,
+    probe.overlayId,
+    probe.clock,
+    probe.delayMilliseconds
+  )
+}
+
+/// One frame of `menu`, else of the cascade menu, at `anchor`, `milliseconds` after the last one.
+internal fun ovProbeStep(
+  probe: &mut OvProbe,
+  events: &Bytes,
+  anchor: Rect,
+  rtl: Bool = false,
+  milliseconds: U64 = 16u64,
+  mode: RenderMode? = null,
+  menu: Buf<FluentMenuItem>? = null
+) {
+  val clock = probe.clock +% milliseconds
+  var input = Bytes()
+  encodeInputEvent(input, InputEvent.Tick(clock))
+  input.append(events)
+  var runtime = probe.runtime.share()
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var open = probe.open
+  var clicked = -1i32
+  var overlayId = 0u64
+  val effectiveMode = mode ?: RenderMode.GpuScene
+  val items = menu ?: ovCascadeItems()
+  val frame =
+    uiStepFast(runtime, input, effectiveMode.discriminant, scene, paintSink, commands, a11y) {
+      setRtl(rtl)
+      overlayId = childId("m")
+      fluentMenuFlyout("m", anchor, items, open, clicked)
+    }
+  probe = OvProbe(
+    runtime,
+    paintSink,
+    open,
+    clicked,
+    overlayId,
+    clock,
+    frame.header.nextFrameDelayMs
+  )
+}
+
+internal fun ovKey(code: U32, modifiers: U32 = 0u32): Bytes {
+  var output = Bytes()
+  encodeInputEvent(output, InputEvent.KeyDown(code, modifiers, 0u32))
+  output
+}
+
+internal fun ovTyped(text: String): Bytes {
+  var output = Bytes()
+  encodeInputEvent(output, InputEvent.KeyDown(0u32, 0u32, 0u32))
+  encodeInputEvent(output, InputEvent.TextInput(text.utf8))
+  output
+}
+
+internal fun ovMoveTo(point: Point): Bytes {
+  var output = Bytes()
+  encodeInputEvent(output, InputEvent.PointerMove(point.x, point.y, 0u32))
+  output
+}
+
+internal fun ovRowCenter(probe: &OvProbe, index: I32): Point? =
+  ovClickCenter(probe.runtime, ovMenuRowId(probe.overlayId, index))
+
+internal fun ovOnRow(probe: &OvProbe, index: I32): Bool =
+  probe.runtime.focusedId == ovMenuRowId(probe.overlayId, index)
+
+internal fun ovRowShows(probe: &OvProbe, index: I32): Bool = ovRowCenter(probe, index) != null
+
+internal fun ovPanelRect(probe: &OvProbe, submenu: U32): Rect? =
+  ovNodeRect(probe.runtime, widgetIdMixTag(probe.overlayId, ovIndexedId("menu", ".", submenu)))
+
+internal const OV_PROBE_ANCHOR_X: F32 = 40.0f32
+
+internal fun ovProbeAnchor(x: F32): Rect = Rect(x, 40.0f32, 100.0f32, 32.0f32)
+
+internal fun ovContextStep(runtime: &mut UiRuntime, events: &Bytes, picked: &mut I32): U64 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var menuId = 0u64
+  val items = ovMakeSampleMenu()
+  val _ = uiStepFast(
+    runtime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    column(Style(id = "area", width = 300.0f32, pad = 20.0f32)) {
+      val _ = fluentButton("inside", "Inside") {}
+    }
+    val _ = fluentButton("outside", "Outside") {}
+    menuId = childId("ctx")
+    fluentContextMenuFor("ctx", childId("area"), items, picked)
+  }
+  menuId
+}
+
+internal fun ovButtonCenter(runtime: &UiRuntime, label: &Bytes): Point? {
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == A11yRole.Button && node.label.utf8 == label) {
+      val bounds = rectFromBits(node.boundsBits)
+      return Some(Point(bounds.x + bounds.width * 0.5f32, bounds.y + bounds.height * 0.5f32))
+    }
+  }
+  null
+}
+
+internal fun ovContextMenuRect(runtime: &UiRuntime, menuId: U64): Rect? =
+  ovNodeRect(runtime, widgetIdMixTag(menuId, "menu"))
+
+internal fun ovToggleCommands(): Buf<FluentCommandItem> {
+  var output = Buf<FluentCommandItem>()
+  output.push(fluentCommandToggle("bold", "Bold", true, fluentIconTextBold20Regular()))
+  output.push(fluentCommandSeparator("s1"))
+  output.push(fluentCommandItem("copy", "Copy", fluentIconCopy16Regular()))
+  output.push(fluentCommandSeparator("s2"))
+  output.push(fluentCommandToggle("pin", "Pin", true, primary = false))
+  output.push(fluentCommandItem("rename", "Rename", primary = false))
+  output
+}

@@ -1,0 +1,359 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Images page.
+
+// The sample files, as far as the host has decoded them.
+private data GalleryImages(
+  val lake: ImageSource,
+  val balloon: ImageSource,
+  val flower: ImageSource,
+  val face: ImageSource,
+  val torn: ImageSource
+)
+
+private fun imagesLoad(ui: &mut Ui): GalleryImages =
+  GalleryImages(
+    lake = ui.loadImage("lake.jpg") { imageFileLake() },
+    balloon = ui.loadImage("balloon.png") { imageFileBalloon() },
+    flower = ui.loadImage("flower.webp") { imageFileFlower() },
+    face = ui.loadImage("face.png") { imageFileFace() },
+    torn = ui.loadImage("torn.png") { imageFileTorn() }
+  )
+
+internal fun renderImagesPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  mediaListState: &mut GalleryMediaListState,
+  page: &GalleryPageMeta
+) {
+  val innerWidth = f32Max(240.0f32, galleryContentWidth(ui) - 32.0f32)
+  val colors = ui.readFluentTheme().colors
+  val files = imagesLoad(ui)
+
+  galleryPageHeader(ui, page)
+  imagesFormatsCard(ui, showCodeByDefault, innerWidth, files)
+  imagesFitCard(ui, showCodeByDefault, innerWidth, files.lake, colors)
+  imagesAlignmentCard(ui, showCodeByDefault, innerWidth, files.lake, colors)
+  imagesScalingCard(ui, showCodeByDefault, innerWidth, files.face)
+
+  var radius = mediaListState.imageCornerRadius
+  var circular = mediaListState.imageCircular
+  var opacity = mediaListState.imageOpacity
+  imagesClipCard(
+    ui,
+    compact,
+    showCodeByDefault,
+    innerWidth,
+    files.flower,
+    radius,
+    circular,
+    opacity
+  )
+  mediaListState = mediaListState.copy(
+    imageCornerRadius = radius,
+    imageCircular = circular,
+    imageOpacity = opacity,
+    lazyState = mlShareLazy(mediaListState.lazyState),
+    gridSelection = mlShareSel(mediaListState.gridSelection)
+  )
+
+  imagesFailureCard(ui, showCodeByDefault, innerWidth, files)
+}
+
+private fun imagesFormatColumn(
+  ui: &mut Ui,
+  id: String,
+  format: String,
+  source: &ImageSource,
+  alternativeText: String
+) {
+  ui.column(Style(id = "img.fm.${id}", gap = 6.0f32, align = Align.Center)) {
+    image(
+      "img.fm.${id}.i",
+      source,
+      180.0f32,
+      120.0f32,
+      ImageFit.Contain,
+      radius = FLUENT_RADIUS_CONTROL,
+      alternativeText = alternativeText
+    )
+    val state = when (source.status) {
+      ImageStatus.Loading -> "loading"
+      ImageStatus.Failed -> "cannot be decoded"
+      ImageStatus.Ready ->
+        "${mlRoundU32(source.size.width)} × ${mlRoundU32(source.size.height)} pixels"
+    }
+    fluentTextBlock("img.fm.${id}.l", "${format}, ${state}", FluentTypeRamp.Caption, true)
+  }
+}
+
+private fun imagesFormatsCard(
+  ui: &mut Ui,
+  showCode: Bool,
+  innerWidth: F32,
+  files: &GalleryImages
+) {
+  val code =
+    "wrap(Style(id = \"img.fmt\", gap = 16.0f32, rowGap = 12.0f32, width = availableWidth())) {\n  val lake = loadImage(\"lake.jpg\") { Bytes() } // encoded JPEG bytes\n  val balloon = loadImage(\"balloon.png\") { Bytes() } // encoded PNG bytes\n  val flower = loadImage(\"flower.webp\") { Bytes() } // encoded WebP bytes\n  column(Style(id = \"fmt.jpg\", gap = 6.0f32, align = Align.Center)) {\n    image(\"lake\", lake, 180.0f32, 120.0f32, ImageFit.Contain, radius = FLUENT_RADIUS_CONTROL, alternativeText = \"A lake at sunset\")\n    val statusText = when (lake.status) {\n      ImageStatus.Loading -> \"loading\"\n      ImageStatus.Failed -> \"cannot be decoded\"\n      ImageStatus.Ready -> \"\${f32Round(lake.size.width).truncI32()} × \${f32Round(lake.size.height).truncI32()} pixels\"\n    }\n    fluentTextBlock(\"lake.l\", \"JPEG, \${statusText}\", FluentTypeRamp.Caption, true)\n  }\n  column(Style(id = \"fmt.png\", gap = 6.0f32, align = Align.Center)) {\n    image(\"balloon\", balloon, 180.0f32, 120.0f32, ImageFit.Contain, radius = FLUENT_RADIUS_CONTROL, alternativeText = \"A hot-air balloon\")\n    val statusText = when (balloon.status) {\n      ImageStatus.Loading -> \"loading\"\n      ImageStatus.Failed -> \"cannot be decoded\"\n      ImageStatus.Ready -> \"\${f32Round(balloon.size.width).truncI32()} × \${f32Round(balloon.size.height).truncI32()} pixels\"\n    }\n    fluentTextBlock(\"balloon.l\", \"PNG, \${statusText}\", FluentTypeRamp.Caption, true)\n  }\n  column(Style(id = \"fmt.webp\", gap = 6.0f32, align = Align.Center)) {\n    image(\"flower\", flower, 180.0f32, 120.0f32, ImageFit.Contain, radius = FLUENT_RADIUS_CONTROL, alternativeText = \"A pink flower\")\n    val statusText = when (flower.status) {\n      ImageStatus.Loading -> \"loading\"\n      ImageStatus.Failed -> \"cannot be decoded\"\n      ImageStatus.Ready -> \"\${f32Round(flower.size.width).truncI32()} × \${f32Round(flower.size.height).truncI32()} pixels\"\n    }\n    fluentTextBlock(\"flower.l\", \"WebP, \${statusText}\", FluentTypeRamp.Caption, true)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "images-formats",
+    "JPEG, PNG and WebP",
+    "ui.loadImage hands the bytes of a file to the host once and keeps the decoded picture. The host works out the format and reports the size.",
+    code,
+    showCode
+  ) {
+    wrap(Style(id = "img.fm", gap = 16.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      imagesFormatColumn(this, "jpeg", "JPEG", files.lake, "A lake at sunset")
+      imagesFormatColumn(this, "png", "PNG", files.balloon, "A hot-air balloon")
+      imagesFormatColumn(this, "webp", "WebP", files.flower, "A pink flower")
+    }
+  }
+}
+
+// An image in a box of its own colour, so that the space it leaves shows.
+private fun imagesFramed(
+  ui: &mut Ui,
+  id: String,
+  source: &ImageSource,
+  width: F32,
+  height: F32,
+  fit: ImageFit,
+  alignment: F32,
+  colors: &FluentColors,
+  alternativeText: String
+) {
+  ui.box("${id}.box", Style(width = width, height = height, bg = colors.controlStrokeDefault)) {
+    image(
+      id,
+      source,
+      width,
+      height,
+      fit,
+      alignment,
+      alignment,
+      alternativeText = alternativeText
+    )
+  }
+}
+
+private fun imagesFitColumn(
+  ui: &mut Ui,
+  id: String,
+  fit: ImageFit,
+  label: String,
+  lake: &ImageSource,
+  colors: &FluentColors
+) {
+  ui.column(Style(id = "img.fit.${id}", gap = 6.0f32, width = 200.0f32)) {
+    row(Style(id = "img.fit.${id}.r", gap = 8.0f32)) {
+      imagesFramed(
+        this,
+        "img.fit.${id}.w",
+        lake,
+        144.0f32,
+        64.0f32,
+        fit,
+        0.5f32,
+        colors,
+        "${label}, wide box"
+      )
+      imagesFramed(
+        this,
+        "img.fit.${id}.t",
+        lake,
+        48.0f32,
+        64.0f32,
+        fit,
+        0.5f32,
+        colors,
+        "${label}, tall box"
+      )
+    }
+    fluentTextBlock("img.fit.${id}.l", label, FluentTypeRamp.Caption, true)
+  }
+}
+
+private fun imagesFitCard(
+  ui: &mut Ui,
+  showCode: Bool,
+  innerWidth: F32,
+  lake: &ImageSource,
+  colors: &FluentColors
+) {
+  val code =
+    "wrap(Style(id = \"img.fit\", gap = 24.0f32, rowGap = 16.0f32, width = availableWidth())) {\n  val colors = readFluentColors()\n  val photo = loadImage(\"lake.jpg\") { Bytes() }\n  for (i in 0u32 until 4u32) {\n    val fit = if (i == 0u32) { ImageFit.Fill } else if (i == 1u32) { ImageFit.Contain }\n      else if (i == 2u32) { ImageFit.Cover } else { ImageFit.None }\n    val label = if (i == 0u32) { \"Fill\" } else if (i == 1u32) { \"Contain\" }\n      else if (i == 2u32) { \"Cover\" } else { \"None\" }\n    column(Style(id = \"fit.\${i}\", gap = 6.0f32, width = 200.0f32)) {\n      row(Style(id = \"fit.\${i}.r\", gap = 8.0f32)) {\n        box(\"fit.\${i}.wb\", Style(width = 144.0f32, height = 64.0f32, bg = colors.controlStrokeDefault)) {\n          image(\"fit.\${i}.w\", photo, 144.0f32, 64.0f32, fit)\n        }\n        box(\"fit.\${i}.tb\", Style(width = 48.0f32, height = 64.0f32, bg = colors.controlStrokeDefault)) {\n          image(\"fit.\${i}.t\", photo, 48.0f32, 64.0f32, fit)\n        }\n      }\n      fluentTextBlock(\"fit.\${i}.l\", label, FluentTypeRamp.Caption, true)\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "images-fit",
+    "Fit",
+    "Fill stretches the picture, Contain shows all of it, Cover fills the box and cuts the rest, None keeps its own size.",
+    code,
+    showCode
+  ) {
+    wrap(Style(id = "img.fit", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {
+      imagesFitColumn(this, "fill", ImageFit.Fill, "Fill", lake, colors)
+      imagesFitColumn(this, "contain", ImageFit.Contain, "Contain", lake, colors)
+      imagesFitColumn(this, "cover", ImageFit.Cover, "Cover", lake, colors)
+      imagesFitColumn(this, "none", ImageFit.None, "None", lake, colors)
+    }
+  }
+}
+
+private fun imagesAlignColumn(
+  ui: &mut Ui,
+  id: String,
+  alignment: F32,
+  label: String,
+  lake: &ImageSource,
+  colors: &FluentColors
+) {
+  ui.column(Style(id = "img.al.${id}", gap = 6.0f32)) {
+    imagesFramed(
+      this,
+      "img.al.${id}.i",
+      lake,
+      96.0f32,
+      96.0f32,
+      ImageFit.Cover,
+      alignment,
+      colors,
+      "The ${label} of the lake"
+    )
+    fluentTextBlock("img.al.${id}.l", label, FluentTypeRamp.Caption, true)
+  }
+}
+
+private fun imagesAlignmentCard(
+  ui: &mut Ui,
+  showCode: Bool,
+  innerWidth: F32,
+  lake: &ImageSource,
+  colors: &FluentColors
+) {
+  val code =
+    "wrap(Style(id = \"img.align\", gap = 24.0f32, rowGap = 16.0f32, width = availableWidth())) {\n  val colors = readFluentColors()\n  val photo = loadImage(\"lake.jpg\") { Bytes() }\n  for (i in 0u32 until 3u32) {\n    val alignment = if (i == 0u32) { 0.0f32 } else if (i == 1u32) { 0.5f32 } else { 1.0f32 }\n    val label = if (i == 0u32) { \"start\" } else if (i == 1u32) { \"centre\" } else { \"end\" }\n    column(Style(id = \"al.\${i}\", gap = 6.0f32)) {\n      box(\"al.\${i}.b\", Style(width = 96.0f32, height = 96.0f32, bg = colors.controlStrokeDefault)) {\n        image(\"al.\${i}.i\", photo, 96.0f32, 96.0f32, ImageFit.Cover, alignX = alignment, alignY = alignment)\n      }\n      fluentTextBlock(\"al.\${i}.l\", label, FluentTypeRamp.Caption, true)\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "images-alignment",
+    "Alignment",
+    "alignX and alignY say which part of a cut picture shows. Start and end swap sides in right-to-left layout.",
+    code,
+    showCode
+  ) {
+    wrap(Style(id = "img.al", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {
+      imagesAlignColumn(this, "start", 0.0f32, "start", lake, colors)
+      imagesAlignColumn(this, "centre", 0.5f32, "centre", lake, colors)
+      imagesAlignColumn(this, "end", 1.0f32, "end", lake, colors)
+    }
+  }
+}
+
+private fun imagesScalingCard(ui: &mut Ui, showCode: Bool, innerWidth: F32, face: &ImageSource) {
+  val code =
+    "wrap(Style(id = \"img.scale\", gap = 24.0f32, rowGap = 16.0f32, width = availableWidth())) {\n  val sprite = loadImage(\"face.png\") { Bytes() }\n  column(Style(id = \"sc.0\", gap = 6.0f32)) {\n    image(\"smooth\", sprite, 96.0f32, 96.0f32, ImageFit.Contain, alternativeText = \"A smiling face, smooth\")\n    fluentTextBlock(\"sc.0.l\", \"Smooth\", FluentTypeRamp.Caption, true)\n  }\n  column(Style(id = \"sc.1\", gap = 6.0f32)) {\n    image(\"sharp\", sprite, 96.0f32, 96.0f32, ImageFit.Contain, nearest = true, alternativeText = \"A smiling face, sharp\")\n    fluentTextBlock(\"sc.1.l\", \"nearest = true\", FluentTypeRamp.Caption, true)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "images-scaling",
+    "Smooth or sharp scaling",
+    "A 12 × 12 picture drawn eight times larger. nearest = true keeps its pixels square.",
+    code,
+    showCode
+  ) {
+    wrap(Style(id = "img.sc", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {
+      column(Style(id = "img.sc.0", gap = 6.0f32)) {
+        image(
+          "img.sc.smooth",
+          face,
+          96.0f32,
+          96.0f32,
+          ImageFit.Contain,
+          alternativeText = "A smiling face, smooth"
+        )
+        fluentTextBlock("img.sc.0.l", "Smooth", FluentTypeRamp.Caption, true)
+      }
+      column(Style(id = "img.sc.1", gap = 6.0f32)) {
+        image(
+          "img.sc.sharp",
+          face,
+          96.0f32,
+          96.0f32,
+          ImageFit.Contain,
+          nearest = true,
+          alternativeText = "A smiling face, sharp"
+        )
+        fluentTextBlock("img.sc.1.l", "nearest = true", FluentTypeRamp.Caption, true)
+      }
+    }
+  }
+}
+
+// What the app shows for each state of an image.
+private fun imagesWithFallback(
+  ui: &mut Ui,
+  id: String,
+  source: &ImageSource,
+  alternativeText: String
+) {
+  when (source.status) {
+    ImageStatus.Ready ->
+      ui.image(id, source, 96.0f32, 96.0f32, ImageFit.Contain, alternativeText = alternativeText)
+    ImageStatus.Loading -> ui.fluentProgressRing("${id}.busy", indeterminate = true)
+    ImageStatus.Failed -> {
+      ui.fluentSystemIcon(
+        "${id}.off",
+        fluentIconImageOff20Regular(),
+        48.0f32,
+        ui.fluentColors().textSecondary
+      )
+    }
+  }
+}
+
+private fun imagesFailureCard(
+  ui: &mut Ui,
+  showCode: Bool,
+  innerWidth: F32,
+  files: &GalleryImages
+) {
+  val code =
+    "wrap(Style(id = \"img.er\", gap = 24.0f32, rowGap = 12.0f32, width = availableWidth(), align = Align.End)) {\n  val colors = readFluentColors()\n  val balloon = loadImage(\"balloon.png\") { Bytes() }\n  val torn = loadImage(\"torn.png\") { Bytes() }\n  column(Style(id = \"er.0\", gap = 6.0f32, align = Align.Center)) {\n    when (balloon.status) {\n      ImageStatus.Ready -> image(\"good\", balloon, 96.0f32, 96.0f32, ImageFit.Contain, alternativeText = \"A hot-air balloon\")\n      ImageStatus.Loading -> fluentProgressRing(\"good.busy\", indeterminate = true)\n      ImageStatus.Failed -> fluentSystemIcon(\"good.off\", fluentIconImageOff20Regular(), 48.0f32, colors.textSecondary)\n    }\n    fluentTextBlock(\"er.0.l\", \"balloon.png\", FluentTypeRamp.Caption, true)\n  }\n  column(Style(id = \"er.1\", gap = 6.0f32, align = Align.Center)) {\n    when (torn.status) {\n      ImageStatus.Ready -> image(\"torn\", torn, 96.0f32, 96.0f32, ImageFit.Contain)\n      ImageStatus.Loading -> fluentProgressRing(\"torn.busy\", indeterminate = true)\n      ImageStatus.Failed -> fluentSystemIcon(\"torn.off\", fluentIconImageOff20Regular(), 48.0f32, colors.textSecondary)\n    }\n    fluentTextBlock(\"er.1.l\",\n      if (torn.status == ImageStatus.Failed) { \"torn.png cannot be decoded\" } else { \"torn.png\" },\n      FluentTypeRamp.Caption, true)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "images-failure",
+    "A file that cannot be decoded",
+    "The second file is the first one with half its bytes missing. The host reports the failure and the app shows something else.",
+    code,
+    showCode
+  ) {
+    wrap(
+      Style(id = "img.er", gap = 24.0f32, rowGap = 12.0f32, width = innerWidth, align = Align.End)
+    ) {
+      column(Style(id = "img.er.0", gap = 6.0f32, align = Align.Center)) {
+        imagesWithFallback(this, "img.er.good", files.balloon, "A hot-air balloon")
+        fluentTextBlock("img.er.0.l", "balloon.png", FluentTypeRamp.Caption, true)
+      }
+      column(Style(id = "img.er.1", gap = 6.0f32, align = Align.Center)) {
+        imagesWithFallback(this, "img.er.torn", files.torn, "")
+        fluentTextBlock(
+          "img.er.1.l",
+          if (files.torn.status == ImageStatus.Failed) {
+          "torn.png cannot be decoded"
+        } else {
+          "torn.png"
+        },
+          FluentTypeRamp.Caption,
+          true,
+          testId = "images-torn"
+        )
+      }
+    }
+  }
+}

@@ -1,0 +1,267 @@
+import cuju.*
+import cuju.fluent.*
+
+// Keyboard in ListView, TreeView and ComboBox: typing a label, one Tab stop, and the scrolling drop-down.
+
+private const ITEMS: U32 = 100u32
+
+private data Page(
+  val list: SelectionModel,
+  val tree: U64,
+  val comboBox: I32,
+  val listChanged: Bool = false,
+  val comboBoxChanged: Bool = false,
+  val ids: Buf<U64>
+)
+
+private fun labels(first: String): Buf<String> {
+  var output = Buf<String>()
+  output.push(first)
+  output.push("Cherry")
+  output.push("Big banana")
+  output.push("Blueberry")
+  for (i in 4u32 until 99u32) {
+    output.push("Item $i")
+  }
+  output.push("Zebra")
+  output
+}
+
+private fun treeNodes(): Buf<TreeNode> {
+  var output = Buf<TreeNode>()
+  output.push(treeNode(1u64, "Docs", hasChildren = true))
+  output.push(treeNode(2u64, "Hidden", 0u32, 1u32))
+  output.push(treeNode(3u64, "Music"))
+  for (i in 4u64 until 60u64) {
+    output.push(treeNode(i, "Folder $i"))
+  }
+  output.push(treeNode(60u64, "Videos"))
+  output
+}
+
+private fun startPage(mode: SelectionMode): Page =
+  Page(selectionModelNew(mode, ITEMS), 3u64, -1i32, ids = Buf<U64>())
+
+private fun step(
+  uiRuntime: &mut UiRuntime,
+  page: &mut Page,
+  events: &Bytes,
+  items: &Buf<String>,
+  focus: String = ""
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val nodes = treeNodes()
+  var selection = page.list.share()
+  var expanded = Buf<U64>()
+  var tree = page.tree
+  var comboBox = page.comboBox
+  var listChanged = false
+  var comboBoxChanged = false
+  var ids = Buf<U64>()
+  val _ =
+    uiStepNaive(uiRuntime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      column(Style(id = "root", gap = 8.0f32, pad = 8.0f32, width = 320.0f32)) {
+        ids.push(childId("list.row.0"))
+        ids.push(childId("list.row.99"))
+        ids.push(childId("tree.node.3"))
+        ids.push(childId("tree.chev.1"))
+        ids.push(childId("combo"))
+        if (focus.len > 0u64) { requestFocus(childId(focus)) }
+        listChanged =
+          fluentListView("list", items, selection, 36.0f32, 160.0f32, width = 300.0f32)
+        val _ = fluentTreeView("tree", nodes, expanded, tree, viewportHeight = 140.0f32)
+        comboBoxChanged = fluentComboBox("combo", items, comboBox, "Pick", width = 200.0f32)
+      }
+    }
+  page = Page(selection, tree, comboBox, listChanged, comboBoxChanged, ids)
+}
+
+private fun typed(text: String, modifiers: U32 = 0u32): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(
+    bytes,
+    InputEvent.KeyDown(if (text == " ") { KEY_SPACE } else { 0u32 }, modifiers, 0u32)
+  )
+  encodeInputEvent(bytes, InputEvent.TextInput(text.utf8))
+  bytes
+}
+
+private fun keyDown(code: U32): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.KeyDown(code, 0u32, 0u32))
+  bytes
+}
+
+private fun press(at: Point): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.PointerMove(at.x, at.y, 0u32))
+  encodeInputEvent(bytes, InputEvent.PointerDown(at.x, at.y, PointerButton.Primary, 1u32, 0u32))
+  bytes
+}
+
+private fun release(at: Point): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.PointerUp(at.x, at.y, PointerButton.Primary, 0u32))
+  bytes
+}
+
+private fun wheel(at: Point, dy: F32): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.Scroll(at.x, at.y, 0.0f32, dy, 0u32))
+  bytes
+}
+
+private fun itemAt(uiRuntime: &UiRuntime, label: &String): Point? {
+  val nodes = uiRuntime.prevA11y.nodes.share()
+  var found: Point? = null
+  for (node in nodes) {
+    val bounds = rectFromBits(node.boundsBits)
+    // A Tab stop that is scrolled out of view has no height.
+    if (node.role == A11yRole.ListItem && node.label == label && bounds.height > 0.0f32) {
+      found = Some(Point(bounds.x + bounds.width * 0.5f32, bounds.y + bounds.height * 0.5f32))
+    }
+  }
+  found
+}
+
+private fun runtime(): UiRuntime = uiRuntimeNew(800u32, 900u32, 1.0f32, ThemeMode.Light)
+
+private fun listTyping(): I32 {
+  var uiRuntime = runtime()
+  var page = startPage(SelectionMode.Extended)
+  val items = labels("Apple")
+  step(uiRuntime, page, Bytes(), items, "list.row.0")
+  step(uiRuntime, page, typed("b", MOD_CAPS_LOCK | MOD_NUM_LOCK), items)
+  if (!page.listChanged || !selectionModelIsSelected(page.list, 2u32)) { return 2i32 }
+  step(uiRuntime, page, typed("c", MOD_CONTROL), items)
+  if (page.list.activeIndex != 2u32) { return 3i32 }
+  step(uiRuntime, page, typed("i"), items)
+  step(uiRuntime, page, typed("g"), items)
+  step(uiRuntime, page, typed(" "), items)
+  if (page.list.activeIndex != 2u32) { return 4i32 }
+  // Other items start a new query.
+  step(uiRuntime, page, typed("x"), labels("Xylophone"))
+  if (page.list.activeIndex != 0u32) { return 5i32 }
+  // The query does not outlive the focus.
+  step(uiRuntime, page, Bytes(), items, "combo")
+  step(uiRuntime, page, Bytes(), items, "list.row.0")
+  step(uiRuntime, page, typed("z"), items)
+  if (page.list.activeIndex != 99u32 || itemAt(uiRuntime, "Zebra") == null) { return 6i32 }
+
+  var many = startPage(SelectionMode.Multi)
+  step(uiRuntime, many, Bytes(), items, "combo")
+  step(uiRuntime, many, Bytes(), items, "list.row.0")
+  step(uiRuntime, many, typed("c"), items)
+  if (many.list.activeIndex != 1u32 || selectionModelCount(many.list) != 0u32) { return 7i32 }
+  1i32
+}
+
+private fun treeTyping(): I32 {
+  var uiRuntime = runtime()
+  var page = startPage(SelectionMode.Extended)
+  val items = labels("Apple")
+  step(uiRuntime, page, Bytes(), items, "tree.node.3")
+  step(uiRuntime, page, typed("h"), items)
+  if (page.tree != 3u64) { return 2i32 }
+  step(uiRuntime, page, Bytes(), items, "list.row.0")
+  step(uiRuntime, page, Bytes(), items, "tree.node.3")
+  step(uiRuntime, page, typed("v"), items)
+  if (page.tree != 60u64 || itemAt(uiRuntime, "Videos") == null) { return 3i32 }
+  step(uiRuntime, page, keyDown(KEY_ARROW_UP), items)
+  if (page.tree != 59u64) { return 4i32 }
+  step(uiRuntime, page, keyDown(KEY_HOME), items)
+  if (page.tree != 1u64) { return 5i32 }
+  1i32
+}
+
+// List, tree and combo box are one Tab stop each, also while the active row is scrolled away.
+private fun tabStops(): I32 {
+  var uiRuntime = runtime()
+  var page = startPage(SelectionMode.Extended)
+  val items = labels("Apple")
+  step(uiRuntime, page, Bytes(), items)
+  if (uiRuntime.prevFocusOrder.len != 3u64) { return 2i32 }
+  step(uiRuntime, page, wheel(Point(100.0f32, 60.0f32), 900.0f32), items)
+  step(uiRuntime, page, wheel(Point(100.0f32, 260.0f32), 900.0f32), items)
+  if (itemAt(uiRuntime, "Apple") != null || itemAt(uiRuntime, "Music") != null) { return 3i32 }
+  if (uiRuntime.prevFocusOrder.len != 3u64) { return 4i32 }
+  step(uiRuntime, page, keyDown(KEY_TAB), items)
+  if (uiRuntime.focusedId != page.ids[0u64] || itemAt(uiRuntime, "Apple") == null) { return 5i32 }
+  step(uiRuntime, page, wheel(Point(100.0f32, 60.0f32), 900.0f32), items)
+  if (itemAt(uiRuntime, "Apple") != null) { return 6i32 }
+  step(uiRuntime, page, keyDown(KEY_TAB), items)
+  if (uiRuntime.focusedId != page.ids[2u64] || itemAt(uiRuntime, "Music") == null) { return 7i32 }
+  step(uiRuntime, page, keyDown(KEY_TAB), items)
+  if (uiRuntime.focusedId != page.ids[4u64]) { return 8i32 }
+  1i32
+}
+
+private fun comboTyping(): I32 {
+  var uiRuntime = runtime()
+  var page = startPage(SelectionMode.Extended)
+  val items = labels("Apple")
+  step(uiRuntime, page, Bytes(), items, "combo")
+  step(uiRuntime, page, typed("b"), items)
+  if (!page.comboBoxChanged || page.comboBox != 2i32) { return 2i32 }
+  step(uiRuntime, page, typed("i"), items)
+  step(uiRuntime, page, typed("g"), items)
+  step(uiRuntime, page, typed(" "), items)
+  if (page.comboBox != 2i32 || itemAt(uiRuntime, "Item 9") != null) { return 3i32 }
+  step(uiRuntime, page, keyDown(KEY_END), items)
+  if (page.comboBox != 99i32) { return 4i32 }
+  step(uiRuntime, page, keyDown(KEY_HOME), items)
+  if (page.comboBox != 0i32) { return 5i32 }
+  1i32
+}
+
+// The drop-down shows ten rows and follows the highlight, the wheel and the pointer.
+private fun comboDropDown(): I32 {
+  var uiRuntime = runtime()
+  var page = startPage(SelectionMode.Extended)
+  val items = labels("Apple")
+  step(uiRuntime, page, Bytes(), items, "combo")
+  step(uiRuntime, page, keyDown(KEY_SPACE), items)
+  step(uiRuntime, page, Bytes(), items)
+  if (uiRuntime.prevA11y.nodes.len == 0u64) { return 2i32 }
+  if (itemAt(uiRuntime, "Item 9") == null || itemAt(uiRuntime, "Item 10") != null) { return 3i32 }
+  step(uiRuntime, page, typed("z"), items)
+  if (page.comboBox != -1i32 || itemAt(uiRuntime, "Zebra") == null) { return 4i32 }
+  if (itemAt(uiRuntime, "Item 9") != null || itemAt(uiRuntime, "Item 90") == null) { return 5i32 }
+  val at = itemAt(uiRuntime, "Item 95")!!
+  step(uiRuntime, page, wheel(at, -64.0f32), items)
+  if (itemAt(uiRuntime, "Zebra") != null || itemAt(uiRuntime, "Item 88") == null) { return 6i32 }
+  step(uiRuntime, page, press(at), items)
+  if (uiRuntime.focusedId != page.ids[4u64]) { return 7i32 }
+  step(uiRuntime, page, release(at), items)
+  if (page.comboBox != 93i32 || !page.comboBoxChanged) { return 8i32 }
+
+  // Opening starts at the selection, and the query of the closed list is gone.
+  step(uiRuntime, page, keyDown(KEY_SPACE), items)
+  if (itemAt(uiRuntime, "Item 93") == null) { return 9i32 }
+  step(uiRuntime, page, typed("z"), items)
+  step(uiRuntime, page, keyDown(KEY_ENTER), items)
+  if (page.comboBox != 99i32) { return 10i32 }
+  step(uiRuntime, page, typed("a"), items)
+  if (page.comboBox != 0i32) { return 11i32 }
+  1i32
+}
+
+private fun failed(base: I32, result: I32): I32 =
+  if (result == 1i32) { 0i32 } else { base + result }
+
+export fun listTypeAheadSmoke(): I32 {
+  val list = failed(100i32, listTyping())
+  if (list != 0i32) { return list }
+  val tree = failed(200i32, treeTyping())
+  if (tree != 0i32) { return tree }
+  val tab = failed(300i32, tabStops())
+  if (tab != 0i32) { return tab }
+  val comboBoxTyping = failed(400i32, comboTyping())
+  if (comboBoxTyping != 0i32) { return comboBoxTyping }
+  val dropDown = failed(500i32, comboDropDown())
+  if (dropDown != 0i32) { return dropDown }
+  1i32
+}

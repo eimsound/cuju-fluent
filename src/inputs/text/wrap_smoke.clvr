@@ -1,0 +1,154 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+
+// Wrapped TextBlock smoke: line breaking, block size, RTL alignment, bold text.
+
+/// The lines of `text` at 14 px, each ended by `|`; null when one is wider than `maxWidth`.
+private fun txtWrapJoined(text: String, maxWidth: F32): String? {
+  val lines = fluentWrapLines(text, maxWidth, 14.0f32)
+  var joined = ""
+  for (line in lines) {
+    if (textDocMeasureSliceWidth(line.utf8, 0u64, line.len, 14.0f32) > maxWidth) { return null }
+    joined = "${joined}${line}|"
+  }
+  Some(joined)
+}
+
+private fun txtWithoutBreaks(joined: &String): String {
+  var output = Bytes()
+  val bytes = joined.utf8
+  for (i in 0u64 until bytes.len) {
+    if (bytes[i] != 124u8) { output.push(bytes[i]) }
+  }
+  String.fromUtf8(output) ?: ""
+}
+
+/// Breaks at spaces and newlines, else between characters; no character is lost.
+private fun txtCheckWrapLines(): I32 {
+  val words = txtWrapJoined("one two three\n\nfour", 60.0f32) ?: return 60i32
+  if (words != "one two|three||four|") { return 61i32 }
+
+  val ideographic = txtWrapJoined("你好世界你好", 60.0f32) ?: return 65i32
+  if (ideographic == "你好世界你好|") { return 66i32 }
+  if (txtWithoutBreaks(ideographic) != "你好世界你好") { return 67i32 }
+
+  val long = txtWrapJoined("hi abcdefghijklmnopqrstuvwxyz", 60.0f32) ?: return 68i32
+  if (long.len < 33u64) { return 69i32 }
+  if (txtWithoutBreaks(long) != "hiabcdefghijklmnopqrstuvwxyz") { return 70i32 }
+
+  val narrow = fluentWrapLines("你好", 5.0f32, 14.0f32)
+  if (narrow.len != 2u64 || narrow[0u64] != "你") { return 71i32 }
+  1i32
+}
+
+private data TxtWrapProbe(val bounds: Rect, val lines: U32, val aligned: Bool, val widest: F32)
+
+private data TxtLine(val x: F32, val width: F32)
+
+private fun txtPaintedLine(operation: &PaintOp): TxtLine? = when (operation) {
+  is PaintOp.DrawGlyphSpan -> {
+    var lineWidth = 0.0f32
+    for (i in 0u64 until operation.advances.len) {
+      lineWidth = lineWidth + operation.advances[i]
+    }
+    Some(TxtLine(operation.x, lineWidth))
+  }
+  else -> null
+}
+
+/// Whether `line` starts at the left edge of `bounds`, or ends at its right edge with `rtl`. A line
+/// wider than `bounds` starts at its left edge.
+private fun txtLineAligned(line: TxtLine, bounds: Rect, rtl: Bool): Bool {
+  val startX = if (rtl) { bounds.x + f32Max(0.0f32, bounds.width - line.width) } else { bounds.x }
+  (line.x - startX).abs() < 1.0f32
+}
+
+private fun txtWrapFrame(
+  runtime: &mut UiRuntime,
+  text: &String,
+  width: F32,
+  rtl: Bool,
+  ramp: FluentTypeRamp? = null,
+  wrap: Bool = true
+): TxtWrapProbe? {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var id = 0u64
+  val _ =
+    uiStepFast(runtime, Bytes(), RenderMode.PaintSink.discriminant, scene, paint, commands, a11y) {
+      column(Style(id = "wrap", width = width)) {
+        id = childId("w")
+        withDirection(rtl) {
+          fluentTextBlock("w", text.share(), ramp, wrap = wrap)
+        }
+      }
+    }
+  if (!psIsBalanced(runtime.prevPaintSink)) { return null }
+  val index = arenaFindByNodeId(runtime.prevArena, id)
+  if (index == NODE_NONE) { return null }
+  val bounds = rectFromBits(runtime.prevArena.nodes[index.toU64()].boundsBits)
+  var lines = 0u32
+  var aligned = true
+  var widest = 0.0f32
+  var offset = 0u64
+  while (offset < paint.len) decreases (paint.len -% offset) {
+    val decoded = decodePaintOp(paint, offset) ?: return null
+    val line = txtPaintedLine(decoded.operation)
+    if (line != null) {
+      lines = lines +% 1u32
+      aligned = aligned && txtLineAligned(line, bounds, rtl)
+      widest = f32Max(widest, line.width)
+    }
+    offset = decoded.nextOffset
+  }
+  Some(TxtWrapProbe(bounds, lines, aligned, widest))
+}
+
+/// The block is as tall as its lines, and realigns when only the direction changes.
+private fun txtCheckWrapBlock(): I32 {
+  val text = "one two three four five six seven"
+  var runtime = uiRuntimeNew(400u32, 300u32, 1.0f32, ThemeMode.Light)
+  val ltr = txtWrapFrame(runtime, text, 100.0f32, false) ?: return 62i32
+  if ((ltr.bounds.width - 100.0f32).abs() > 0.5f32 || ltr.bounds.height < 50.0f32) { return 63i32 }
+  if (ltr.lines < 3u32 || !ltr.aligned) { return 64i32 }
+  val rtl = txtWrapFrame(runtime, text, 100.0f32, true) ?: return 72i32
+  if (!rectBitsEq(rectToBits(rtl.bounds), rectToBits(ltr.bounds))) { return 73i32 }
+  if (rtl.lines != ltr.lines || !rtl.aligned) { return 74i32 }
+  val back = txtWrapFrame(runtime, text, 100.0f32, false) ?: return 75i32
+  if (back.lines != ltr.lines || !back.aligned) { return 76i32 }
+
+  var narrowRuntime = uiRuntimeNew(400u32, 300u32, 1.0f32, ThemeMode.Light)
+  val narrow = txtWrapFrame(narrowRuntime, "你好", 5.0f32, true) ?: return 77i32
+  if (narrow.lines != 2u32 || !narrow.aligned) { return 78i32 }
+  1i32
+}
+
+/// Bold text fits the box it was measured for, and breaks where its lines are full as drawn.
+private fun txtCheckBold(): I32 {
+  var runtime = uiRuntimeNew(400u32, 300u32, 1.0f32, ThemeMode.Light)
+  val title =
+    txtWrapFrame(runtime, "Settings", 300.0f32, true, FluentTypeRamp.Title, false) ?: return 79i32
+  if (title.lines != 1u32 || (title.bounds.width - title.widest).abs() > 1.0f32) { return 80i32 }
+
+  val text = "nnnn nnnn nnnn nnnn nnnn nnnn"
+  for (step in 0u32 until 12u32) {
+    val width = 90.0f32 + step.toF32() * 4.0f32
+    val block =
+      txtWrapFrame(runtime, text, width, true, FluentTypeRamp.Subtitle) ?: return 81i32
+    if (block.lines < 2u32 || block.widest > block.bounds.width + 0.5f32) { return 82i32 }
+  }
+  1i32
+}
+
+internal fun txtCheckWrap(): I32 {
+  val lines = txtCheckWrapLines()
+  if (lines != 1i32) { return lines }
+  val block = txtCheckWrapBlock()
+  if (block != 1i32) { return block }
+  txtCheckBold()
+}

@@ -1,0 +1,160 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.navigation.shared.*
+
+// WinUI 3 `SplitView`: resizable side pane plus content.
+
+/// Pane width limits and the matching `headlessSplitPanel` arguments.
+private data CtPaneLimits(
+  val minPane: F32,
+  val maxPane: F32,
+  val ratioPermille: U32,
+  val minFirst: U32,
+  val minSecond: U32
+)
+
+private fun ctRoundU32(value: F32): U32 = f32Max(0.0f32, f32Round(value)).truncU32()
+
+private fun ctPaneLimits(
+  viewWidth: F32,
+  handleWidth: F32,
+  paneWidth: F32,
+  minPanePixels: F32,
+  maxPanePixels: F32,
+  rtl: Bool
+): CtPaneLimits {
+  val usableWidth = f32Max(1.0f32, viewWidth - handleWidth)
+  val safeMinimum = if (f32IsFinite(minPanePixels)) { minPanePixels } else { 48.0f32 }
+  val safeMaximum = if (f32IsFinite(maxPanePixels)) { maxPanePixels } else { usableWidth }
+  val effectiveMinimum = clampF32(safeMinimum, 48.0f32, f32Max(48.0f32, usableWidth - 64.0f32))
+  val effectiveMaximum =
+    f32Max(effectiveMinimum, f32Min(safeMaximum, f32Max(effectiveMinimum, usableWidth - 64.0f32)))
+  val safePane = if (f32IsFinite(paneWidth)) { paneWidth } else { effectiveMinimum }
+  val pane = clampF32(safePane, effectiveMinimum, effectiveMaximum)
+  val minOther = f32Max(48.0f32, usableWidth - effectiveMaximum)
+  val firstWidth = if (rtl) { usableWidth - pane } else { pane }
+  CtPaneLimits(
+    minPane = effectiveMinimum,
+    maxPane = effectiveMaximum,
+    ratioPermille = ctRoundU32(clampF32(firstWidth / usableWidth, 0.0f32, 1.0f32) * 1000.0f32),
+    minFirst = ctRoundU32(if (rtl) { minOther } else { effectiveMinimum }),
+    minSecond = ctRoundU32(if (rtl) { effectiveMinimum } else { minOther })
+  )
+}
+
+private fun ctPaneStyle(
+  bounds: Rect,
+  padding: F32,
+  gap: F32,
+  background: U32,
+  theme: &FluentTheme
+): Style =
+  Style(
+    pad = padding,
+    gap = gap,
+    width = f32Max(1.0f32, bounds.width),
+    height = f32Max(1.0f32, bounds.height),
+    bg = background,
+    border = theme.colors.cardStrokeDefault,
+    borderWidth = fluentStrokeWidth(theme.highContrast),
+    radius = FLUENT_RADIUS_CONTROL,
+    clip = true
+  )
+
+private fun ctPaintSplitHandle(
+  ui: &mut Ui,
+  bounds: Rect,
+  state: InteractionState,
+  dragging: Bool,
+  colors: &FluentColors
+) {
+  val background = if (dragging) {
+    colors.subtleFillTertiary
+  } else if (state == InteractionState.Hovered) {
+    colors.subtleFillSecondary
+  } else {
+    0u32
+  }
+  if (background != 0u32) {
+    val _ = ui.paintQuad(bounds, background, 0u32, 0.0f32, 2.0f32)
+  }
+  val lineBounds = fluentSnapRect(
+    ui,
+    Rect(bounds.x + (bounds.width - 1.0f32) * 0.5f32, bounds.y, 1.0f32, bounds.height)
+  )
+  val lineColor = if (dragging) { colors.accentFillDefault } else { colors.dividerStrokeDefault }
+  val _ = ui.paintQuad(lineBounds, lineColor, 0u32, 0.0f32, 0.0f32)
+}
+
+impl Ui {
+  /// Resizable Fluent 2 `SplitView` backed by `cuju.headless`'s `headlessSplitPanel`.
+  /// Supports drag resizing clamped to `[minPanePixels, maxPanePixels]` and full RTL mirroring.
+  fun fluentSplitView(
+    &mut this,
+    id: String,
+    paneWidthPixels: &mut F32,
+    minPanePixels: F32 = 120.0f32,
+    maxPanePixels: F32 = 320.0f32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    pane: once(&mut Ui).() -> Unit,
+    content: once(&mut Ui).() -> Unit
+  ) {
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val rtl = this.isRtl()
+    val effectiveCompact = theme.compactDensity || compact
+    val totalWidth = fluentResolveWidth(width, minWidth, f32Max(200.0f32, availableWidth()))
+    val defaultHeight = f32Max(180.0f32, availableHeight())
+    val totalHeight =
+      fluentResolveHeight(height, defaultHeight, defaultHeight, effectiveCompact, 80.0f32)
+    val bounds = allocRect(totalWidth, totalHeight)
+    val nodeId = childId(id)
+    val spanStart = beginSpan()
+    val testIdBytes = fluentTestIdBytes(id, testId)
+    val handlePixels = 6u32
+    val limits =
+      ctPaneLimits(
+        bounds.width,
+        handlePixels.toF32(),
+        paneWidthPixels,
+        minPanePixels,
+        maxPanePixels,
+        rtl
+      )
+    val scope =
+      navOpenGroup(this, nodeId, bounds, limits.ratioPermille.toU64(), id.share(), testIdBytes)
+
+    val splitPanel = headlessSplitPanel(
+      "${id}.split",
+      bounds,
+      limits.ratioPermille,
+      limits.minFirst,
+      limits.minSecond,
+      handlePixels,
+      false,
+      false
+    )
+    val paneBounds = if (rtl) { splitPanel.secondBounds } else { splitPanel.firstBounds }
+    val contentBounds = if (rtl) { splitPanel.firstBounds } else { splitPanel.secondBounds }
+    paneWidthPixels = clampF32(paneBounds.width, limits.minPane, limits.maxPane)
+    val paneStyle =
+      ctPaneStyle(paneBounds, 8.0f32, 6.0f32, colors.solidBackgroundSecondary, theme)
+    val contentStyle = ctPaneStyle(contentBounds, 12.0f32, 8.0f32, colors.layerFillDefault, theme)
+    fluentRunInSlot(this, scope.arenaIndex, "${id}.pane", paneBounds, paneStyle, pane)
+    fluentRunInSlot(this, scope.arenaIndex, "${id}.content", contentBounds, contentStyle, content)
+    ctPaintSplitHandle(
+      this,
+      splitPanel.handleBounds,
+      splitPanel.handleState,
+      splitPanel.dragging,
+      colors
+    )
+    fluentCloseInlineNode(this, scope, spanStart)
+  }
+}

@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: the heart and pointer SVG path data (`pathsHeart`, `pathsPointer`), the
+// `Lines`/`Quadratic`/`Arcs` path coordinates in `pathsCommandsCard`, and the concentric circle
+// geometry in `pathsFillRulesCard` are adapted from `PathsPage` (`Parsed`, `Built`, `FillRules`,
+// `Mirrored`) in `samples/Gallery/Gallery/Pages/Media/PathsPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered
+// under the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Vector paths page.
+
+internal fun renderPathsPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val innerWidth = f32Max(240.0f32, galleryContentWidth(ui) - 32.0f32)
+  val colors = ui.readFluentTheme().colors
+  val showCode = state.showExampleCodeByDefault
+
+  galleryPageHeader(ui, page)
+  pathsDataCard(ui, showCode, innerWidth, colors)
+  pathsCommandsCard(ui, showCode, innerWidth, colors)
+  pathsStyleCard(ui, state, innerWidth, colors)
+  pathsFillRulesCard(ui, showCode, innerWidth, colors)
+  pathsDrawingsCard(ui, showCode, innerWidth)
+  pathsMirroredCard(ui, showCode, innerWidth, colors)
+  pathsChartCard(ui, showCode, innerWidth)
+}
+
+internal fun pathsNum(value: F32): String {
+  val isNegative = value < 0.0f32
+  val absoluteValue = if (isNegative) { -value } else { value }
+  val tenths =
+    if (f32IsFinite(absoluteValue)) { f32Round(absoluteValue * 10.0f32).truncU32() } else { 0u32 }
+  val sign = if (isNegative && tenths > 0u32) { "-" } else { "" }
+  "${sign}${tenths / 10u32}.${tenths % 10u32}"
+}
+
+private fun pathsCircle(radius: F32): String {
+  val radiusText = pathsNum(radius)
+  val x0 = pathsNum(24.0f32 - radius)
+  val x1 = pathsNum(24.0f32 + radius)
+  "M${x1} 24 A${radiusText} ${radiusText} 0 1 1 ${x0} 24 A${radiusText} ${radiusText} 0 1 1 ${x1} 24 Z"
+}
+
+private fun pathsHeart(): String =
+  "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54z"
+
+private fun pathsDataCard(ui: &mut Ui, showCode: Bool, innerWidth: F32, colors: &FluentColors) {
+  val code =
+    "wrap(Style(id = \"pa.data\", gap = 16.0f32, rowGap = 12.0f32, width = availableWidth(), align = Align.End)) {\n  val colors = readFluentColors()\n  // The heart fits a 24 x 24 square; scale = size / 24 draws it at 24, 48 and 96 px.\n  val heart = \"M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54z\"\n  val sizes = [24.0f32, 48.0f32, 96.0f32]\n  for (i in 0u64 until 3u64) {\n    val size = sizes[i]\n    val pathData = heart.share()\n    customCanvas(\"heart.\${i}\", size, size, alternativeText = \"Heart\") {\n      drawPath(0u32, pathData, colors.systemCritical, scale = size / 24.0f32)\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "paths-data",
+    "SVG path data",
+    "drawPath takes the text of an SVG path and stays sharp at every scale.",
+    code,
+    showCode
+  ) {
+    val sizes = [24.0f32, 48.0f32, 96.0f32]
+    wrap(
+      Style(
+        id = "pa.hearts",
+        gap = 16.0f32,
+        rowGap = 12.0f32,
+        width = innerWidth,
+        align = Align.End
+      )
+    ) {
+      for (i in 0u64 until 3u64) {
+        val size = sizes[i]
+        customCanvas("pa.heart.${mlRoundU32(size)}", size, size, alternativeText = "Heart") {
+          drawPath(0u32, pathsHeart(), colors.systemCritical, scale = size / 24.0f32)
+        }
+      }
+    }
+  }
+}
+
+private fun pathsShape(ui: &mut Ui, id: String, name: String, pathData: String, color: U32) {
+  ui.column(Style(id = "pa.c.${id}", gap = 6.0f32, align = Align.Center)) {
+    customCanvas("pa.c.${id}.i", 48.0f32, 48.0f32, alternativeText = name.share()) {
+      drawPath(0u32, pathData, color)
+    }
+    fluentTextBlock("pa.c.${id}.l", name, FluentTypeRamp.Caption, true)
+  }
+}
+
+private fun pathsCommandsCard(
+  ui: &mut Ui,
+  showCode: Bool,
+  innerWidth: F32,
+  colors: &FluentColors
+) {
+  val code =
+    "row(Style(id = \"pa.cmd\", gap = 16.0f32)) {\n  val color = readFluentColors().accentTextPrimary\n  customCanvas(\"lines\", 48.0f32, 48.0f32, alternativeText = \"Lines\") {\n    drawPath(0u32, \"M4 44 L24 4 L44 44 Z\", color)\n  }\n  customCanvas(\"quad\", 48.0f32, 48.0f32, alternativeText = \"Quadratic\") {\n    drawPath(0u32, \"M4 40 Q24 -8 44 40 Z\", color)\n  }\n  customCanvas(\"cubic\", 48.0f32, 48.0f32, alternativeText = \"Cubic\") {\n    drawPath(0u32, \"M4 30 C14 8 34 42 44 16 L44 28 C34 50 14 20 4 40 Z\", color)\n  }\n  customCanvas(\"arcs\", 48.0f32, 48.0f32, alternativeText = \"Arcs\") {\n    drawPath(0u32, \"M4 24 A20 20 0 0 1 44 24 L36 24 A12 12 0 0 0 12 24 Z\", color)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "paths-commands",
+    "Lines, curves and arcs",
+    "L draws lines, Q and C draw curves, A draws arcs, and Z closes the shape.",
+    code,
+    showCode
+  ) {
+    val color = colors.accentTextPrimary
+    wrap(Style(id = "pa.c", gap = 24.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      pathsShape(this, "lines", "Lines", "M4 44 L24 4 L44 44 Z", color)
+      pathsShape(this, "quad", "Quadratic curve", "M4 40 Q24 -8 44 40 Z", color)
+      pathsShape(
+        this,
+        "cubic",
+        "Cubic curves",
+        "M4 30 C14 8 34 42 44 16 L44 28 C34 50 14 20 4 40 Z",
+        color
+      )
+      pathsShape(
+        this,
+        "arcs",
+        "Arcs",
+        "M4 24 A20 20 0 0 1 44 24 L36 24 A12 12 0 0 0 12 24 Z",
+        color
+      )
+    }
+  }
+}
+
+private fun pathsStyleLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Fill")
+  items.push("Stroke")
+  items.push("Both")
+  items
+}
+
+private fun pathsStyled(
+  ui: &mut Ui,
+  id: String,
+  name: String,
+  pathData: String,
+  styleIndex: U32,
+  colors: &FluentColors
+) {
+  ui.customCanvas("pa.st.${id}", 72.0f32, 72.0f32, alternativeText = name) {
+    if (styleIndex != 1u32) {
+      drawPath(0u32, pathData.share(), colors.accentFillDefault, scale = 1.5f32)
+    }
+    if (styleIndex != 0u32) {
+      drawPath(0u32, pathData, colors.textPrimary, true, 2.0f32, 1.5f32)
+    }
+  }
+}
+
+private fun pathsStyleCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  colors: &FluentColors
+) {
+  val code =
+    "column(Style(id = \"pa.style.root\", gap = 12.0f32)) {\n  val colors = readFluentColors()\n  var labels = Buf<String>()\n  labels.push(\"Fill\")\n  labels.push(\"Stroke\")\n  labels.push(\"Both\")\n  var styleIndex = rememberI32(\"pa.style\", 2i32).truncU32()\n  fluentSegmented(\"pa.pick\", labels, styleIndex)\n  saveI32(\"pa.style\", styleIndex.truncI32())\n  wrap(Style(id = \"pa.style\", gap = 16.0f32, rowGap = 12.0f32, width = availableWidth())) {\n    for (i in 0u32 until 3u32) {\n      val pathData = if (i == 0u32) {\n        \"M24 4 L29 17 L43 17.8 L32.1 26.6 L35.8 40.2 L24 32.5 L12.2 40.2 L15.9 26.6 L5 17.8 L19 17 Z\"\n      } else if (i == 1u32) {\n        \"M24 4 L40 11 Q40 31 24 44 Q8 31 8 11 Z\"\n      } else {\n        \"M12 6 H36 Q40 6 40 10 V42 L24 33 L8 42 V10 Q8 6 12 6 Z\"\n      }\n      val name = if (i == 0u32) { \"Star\" } else if (i == 1u32) { \"Shield\" } else { \"Bookmark\" }\n      customCanvas(\"sh.\${i}\", 72.0f32, 72.0f32, alternativeText = name) {\n        if (styleIndex != 1u32) {\n          drawPath(0u32, pathData.share(), colors.accentFillDefault, scale = 1.5f32)\n        }\n        if (styleIndex != 0u32) {\n          drawPath(0u32, pathData, colors.textPrimary, isStroke = true, strokeWidth = 2.0f32, scale = 1.5f32)\n        }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "paths-style",
+    "Fill and stroke",
+    "The same path filled, outlined with round joins, or both, one drawn over the other.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    column(Style(id = "pa.st", gap = 12.0f32, width = innerWidth)) {
+      var styleIndex = minU32(state.pathStyleIndex, 2u32)
+      fluentSegmented("pa.st.pick", pathsStyleLabels(), styleIndex, testId = "paths-style")
+      state = state.copy(pathStyleIndex = styleIndex)
+      wrap(Style(id = "pa.st.row", gap = 16.0f32, rowGap = 12.0f32, width = innerWidth)) {
+        pathsStyled(
+          this,
+          "star",
+          "Star",
+          "M24 4 L29 17 L43 17.8 L32.1 26.6 L35.8 40.2 L24 32.5 L12.2 40.2 L15.9 26.6 L5 17.8 L19 17 Z",
+          styleIndex,
+          colors
+        )
+        pathsStyled(
+          this,
+          "shield",
+          "Shield",
+          "M24 4 L40 11 Q40 31 24 44 Q8 31 8 11 Z",
+          styleIndex,
+          colors
+        )
+        pathsStyled(
+          this,
+          "ribbon",
+          "Bookmark",
+          "M12 6 H36 Q40 6 40 10 V42 L24 33 L8 42 V10 Q8 6 12 6 Z",
+          styleIndex,
+          colors
+        )
+      }
+    }
+  }
+}
+
+private fun pathsRing(ui: &mut Ui, id: String, evenOdd: Bool, label: String, color: U32) {
+  ui.column(Style(id = "pa.fr.${id}", gap = 6.0f32, align = Align.Center)) {
+    customCanvas("pa.fr.${id}.i", 64.0f32, 64.0f32, alternativeText = label.share()) {
+      drawPath(
+        0u32,
+        "${pathsCircle(22.0f32)} ${pathsCircle(12.0f32)}",
+        color,
+        scale = 64.0f32 / 48.0f32,
+        evenOdd = evenOdd
+      )
+    }
+    fluentTextBlock("pa.fr.${id}.l", label, FluentTypeRamp.Caption, true)
+  }
+}
+
+private fun pathsFillRulesCard(
+  ui: &mut Ui,
+  showCode: Bool,
+  innerWidth: F32,
+  colors: &FluentColors
+) {
+  val code =
+    "wrap(Style(id = \"pa.fr\", gap = 32.0f32, rowGap = 12.0f32, width = availableWidth())) {\n  val color = readFluentColors().textPrimary\n  val firstPath = \"M46 24 A22 22 0 1 1 2 24 A22 22 0 1 1 46 24 Z M36 24 A12 12 0 1 1 12 24 A12 12 0 1 1 36 24 Z\"\n  val secondPath = firstPath.share()\n  val scale = 64.0f32 / 48.0f32\n  column(Style(id = \"fr.nz\", gap = 6.0f32, align = Align.Center)) {\n    customCanvas(\"solid\", 64.0f32, 64.0f32, alternativeText = \"Default (non-zero)\") {\n      drawPath(0u32, firstPath, color, scale = scale)\n    }\n    fluentTextBlock(\"nz.l\", \"Default (non-zero)\", FluentTypeRamp.Caption, true)\n  }\n  column(Style(id = \"fr.eo\", gap = 6.0f32, align = Align.Center)) {\n    customCanvas(\"ring\", 64.0f32, 64.0f32, alternativeText = \"evenOdd = true\") {\n      drawPath(0u32, secondPath, color, scale = scale, evenOdd = true)\n    }\n    fluentTextBlock(\"eo.l\", \"evenOdd = true\", FluentTypeRamp.Caption, true)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "paths-fill-rules",
+    "Fill rules",
+    "One path of two circles that run the same way round. By default both are filled; evenOdd = true leaves the inner one empty.",
+    code,
+    showCode
+  ) {
+    wrap(Style(id = "pa.fr", gap = 32.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      pathsRing(this, "nz", false, "Default (non-zero)", colors.textPrimary)
+      pathsRing(this, "eo", true, "evenOdd = true", colors.textPrimary)
+    }
+  }
+}
+
+private fun pathsPointer(ui: &mut Ui, rtl: Bool, label: String, color: U32) {
+  ui.withDirection(rtl) {
+    val tag = if (rtl) { "rtl" } else { "ltr" }
+    column(Style(id = "pa.mi.${tag}", gap = 6.0f32)) {
+      fluentTextBlock("pa.mi.${tag}.l", label, FluentTypeRamp.Caption, true)
+      val pathData = if (isRtl()) {
+        "M14 8h-9l4-4-1.4-1.4L1 9l6.6 6.4L9 14l-4-4H14z"
+      } else {
+        "M2 8h9l-4-4 1.4-1.4L15 9l-6.6 6.4L7 14l4-4H2z"
+      }
+      customCanvas("pa.mi.${tag}.i", 32.0f32, 36.0f32, alternativeText = "Forward") {
+        drawPath(0u32, pathData, color, scale = 2.0f32)
+      }
+    }
+  }
+}
+
+private fun pathsMirroredCard(
+  ui: &mut Ui,
+  showCode: Bool,
+  innerWidth: F32,
+  colors: &FluentColors
+) {
+  val code =
+    "wrap(Style(id = \"pa.mi\", gap = 32.0f32, rowGap = 12.0f32, width = availableWidth())) {\n  val color = readFluentColors().textPrimary\n  // The flipped path replaces every x with 16 - x.\n  withDirection(false) {\n    column(Style(id = \"mi.ltr\", gap = 6.0f32)) {\n      fluentTextBlock(\"mi.ltr.l\", \"Left to right\", FluentTypeRamp.Caption, true)\n      val pathData = if (isRtl()) {\n        \"M14 8h-9l4-4-1.4-1.4L1 9l6.6 6.4L9 14l-4-4H14z\"\n      } else {\n        \"M2 8h9l-4-4 1.4-1.4L15 9l-6.6 6.4L7 14l4-4H2z\"\n      }\n      customCanvas(\"mi.ltr.i\", 32.0f32, 36.0f32, alternativeText = \"Forward\") {\n        drawPath(0u32, pathData, color, scale = 2.0f32)\n      }\n    }\n  }\n  withDirection(true) {\n    column(Style(id = \"mi.rtl\", gap = 6.0f32)) {\n      fluentTextBlock(\"mi.rtl.l\", \"Right to left\", FluentTypeRamp.Caption, true)\n      val pathData = if (isRtl()) {\n        \"M14 8h-9l4-4-1.4-1.4L1 9l6.6 6.4L9 14l-4-4H14z\"\n      } else {\n        \"M2 8h9l-4-4 1.4-1.4L15 9l-6.6 6.4L7 14l4-4H2z\"\n      }\n      customCanvas(\"mi.rtl.i\", 32.0f32, 36.0f32, alternativeText = \"Forward\") {\n        drawPath(0u32, pathData, color, scale = 2.0f32)\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "paths-mirrored",
+    "Right to left",
+    "A canvas draws a path as it is written, in both directions. An arrow picks a flipped path when ui.st.isRtl is set.",
+    code,
+    showCode
+  ) {
+    wrap(Style(id = "pa.mi", gap = 32.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      pathsPointer(this, false, "Left to right", colors.textPrimary)
+      pathsPointer(this, true, "Right to left", colors.textPrimary)
+    }
+  }
+}

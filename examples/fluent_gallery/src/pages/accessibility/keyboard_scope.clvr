@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: focus-scope card description, button labels, and test IDs are adapted from
+// `KeyboardPage` (`Scope`) in `samples/Gallery/Gallery/Pages/Accessibility/KeyboardPage.cs` of
+// Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Keyboard page: the focus scope card.
+
+// Card 3: Focus scope / Tab trap region
+internal fun keyboardScopeCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32
+) {
+  val codeScope =
+    "column(Style(id = \"kb.scope.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var open = rememberBool(\"kb.scope.open\", false)\n  var trap = rememberBool(\"kb.scope.trap\", true)\n  var wraps = rememberI32(\"kb.scope.wraps\", 0i32)\n  var justOpened = false\n  val ids = rememberBytes(\"kb.scope.ids\", Bytes())\n  val previousField = if (ids.len >= 24u64) { readU64Le(ids, 0u64) ?: 0u64 } else { 0u64 }\n  val previousDone = if (ids.len >= 24u64) { readU64Le(ids, 8u64) ?: 0u64 } else { 0u64 }\n  val previousCancel = if (ids.len >= 24u64) { readU64Le(ids, 16u64) ?: 0u64 } else { 0u64 }\n  if (open) {\n    if (this.input.keyDown && !this.st.keyConsumed && this.input.keyDownCode == KEY_ESCAPE) {\n      open = false\n      markKeyConsumed()\n    } else if (trap && previousField != 0u64 && previousCancel != 0u64) {\n      val inside = isFocused(previousField) || isFocused(previousDone) || isFocused(previousCancel)\n      if (this.input.keyDown && this.input.keyDownCode == KEY_TAB && !inside) {\n        val back = (this.input.keyDownModifiers & MOD_SHIFT) != 0u32\n        requestFocusVisible(if (back) { previousCancel } else { previousField })\n        wraps = wraps +% 1i32\n        markKeyConsumed()\n      }\n    }\n  }\n  wrap(Style(id = \"kb.scope.ctrl\", gap = 12.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    { val _ = fluentButton(\"kb.scope.open.btn\", \"Open the region\") {\n      open = true\n      justOpened = true\n    } }\n    { val _ = fluentToggleSwitch(\"kb.scope.trap.sw\", \"Keep Tab inside the region\", trap, onText = \"On\", offText = \"Off\") }\n    fluentTextBlock(\"kb.scope.wraps.lbl\", \"Tab wraps: \${wraps}\", FluentTypeRamp.Caption, true)\n  }\n  if (open) {\n    var fieldId = 0u64\n    var doneId = 0u64\n    var cancelId = 0u64\n    box(\n      \"kb.scope.region\",\n      Style(\n        width = f32Min(width, 380.0f32), pad = 16.0f32, gap = 10.0f32,\n        bg = colors.cardBackgroundSecondary,\n        border = if (trap) { colors.accentFillDefault } else { colors.cardStrokeDefault },\n        borderWidth = if (trap) { 1.5f32 } else { 1.0f32 },\n        radius = FLUENT_RADIUS_OVERLAY\n      )\n    ) {\n      fluentTextBlock(\"kb.scope.title\", \"Rename\", FluentTypeRamp.BodyStrong)\n      fieldId = childId(\"kb.scope.field\")\n      if (justOpened && fieldId != 0u64) { requestFocusVisible(fieldId) }\n      var name = String.fromUtf8(rememberBytes(\"kb.scope.name\", b\"\")) ?: \"\"\n      val _ = fluentTextBox(\"kb.scope.field\", name, \"New name\", width = f32Min(260.0f32, f32Max(160.0f32, width - 48.0f32)))\n      saveBytes(\"kb.scope.name\", name.utf8)\n      row(Style(id = \"kb.scope.btns\", gap = 8.0f32, align = Align.Center)) {\n        doneId = childId(\"kb.scope.done\")\n        { val _ = fluentButton(\"kb.scope.done\", \"Done\", kind = FluentButtonKind.Accent) { open = false } }\n        cancelId = childId(\"kb.scope.cancel\")\n        { val _ = fluentButton(\"kb.scope.cancel\", \"Cancel\") { open = false } }\n      }\n    }\n    var idBuffer = Bytes.withCapacity(24u64)\n    writeU64Le(idBuffer, fieldId)\n    writeU64Le(idBuffer, doneId)\n    writeU64Le(idBuffer, cancelId)\n    saveBytes(\"kb.scope.ids\", idBuffer)\n  }\n  saveBool(\"kb.scope.open\", open)\n  saveBool(\"kb.scope.trap\", trap)\n  saveI32(\"kb.scope.wraps\", wraps)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "keyboard-scope",
+    "Keeping Tab inside",
+    "While the region is open, Tab stays inside it and the shortcuts below do nothing, as in a modal dialog. Escape closes it.",
+    codeScope,
+    showCodeByDefault
+  ) {
+    var justOpened = false
+    val scopeBase = childId("kb.scope.region")
+    val scopeSlot = widgetIdMixU64(scopeBase, 0x5343_4f50u64)
+    val scopeIdsSlot = widgetIdMixU64(scopeBase, 0x5343_4f51u64)
+    val previousScopeIndex = rememberI32ById(scopeSlot, -1i32)
+    val previousIdsBytes = rememberBytesById(scopeIdsSlot, Bytes())
+    val previousFieldId = if (previousIdsBytes.len >= 24u64) {
+      readU64Le(previousIdsBytes, 0u64) ?: 0u64
+    } else {
+      0u64
+    }
+    val previousDoneId = if (previousIdsBytes.len >= 24u64) {
+      readU64Le(previousIdsBytes, 8u64) ?: 0u64
+    } else {
+      0u64
+    }
+    val previousCancelId = if (previousIdsBytes.len >= 24u64) {
+      readU64Le(previousIdsBytes, 16u64) ?: 0u64
+    } else {
+      0u64
+    }
+
+    keyboardScopeHandleKeys(
+      this,
+      a11y,
+      scopeSlot,
+      previousScopeIndex,
+      previousFieldId,
+      previousDoneId,
+      previousCancelId
+    )
+
+    keyboardScopeControls(this, compact, a11y, innerWidth, justOpened)
+
+    keyboardScopeRegion(
+      this,
+      compact,
+      a11y,
+      innerWidth,
+      colors,
+      borderWidth,
+      justOpened,
+      KeyboardScopeMemory(
+        scopeSlot = scopeSlot,
+        scopeIdsSlot = scopeIdsSlot,
+        previousScopeIndex = previousScopeIndex,
+        previousFieldId = previousFieldId,
+        previousDoneId = previousDoneId,
+        previousCancelId = previousCancelId
+      )
+    )
+  }
+}
+
+/// The focus scope slots and what they held before this frame.
+private data KeyboardScopeMemory(
+  val scopeSlot: U64,
+  val scopeIdsSlot: U64,
+  val previousScopeIndex: I32,
+  val previousFieldId: U64,
+  val previousDoneId: U64,
+  val previousCancelId: U64
+)
+
+private fun keyboardScopeRegion(
+  ui: &mut Ui,
+  compact: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32,
+  justOpened: &mut Bool,
+  memory: &KeyboardScopeMemory
+) {
+  val scopeSlot = memory.scopeSlot
+  val scopeIdsSlot = memory.scopeIdsSlot
+  val previousScopeIndex = memory.previousScopeIndex
+  val previousFieldId = memory.previousFieldId
+  val previousDoneId = memory.previousDoneId
+  val previousCancelId = memory.previousCancelId
+  if (a11y.keyboardScopeOpen) {
+    var fieldId = 0u64
+    var doneId = 0u64
+    var cancelId = 0u64
+
+    keyboardScopeBox(
+      ui,
+      compact,
+      a11y,
+      innerWidth,
+      colors,
+      borderWidth,
+      justOpened,
+      fieldId,
+      doneId,
+      cancelId
+    )
+
+    if (previousFieldId != fieldId || previousDoneId != doneId || previousCancelId != cancelId) {
+      var idBuffer = Bytes.withCapacity(24u64)
+      writeU64Le(idBuffer, fieldId)
+      writeU64Le(idBuffer, doneId)
+      writeU64Le(idBuffer, cancelId)
+      ui.saveBytesById(scopeIdsSlot, idBuffer)
+    }
+
+    if (!a11y.keyboardScopeOpen) {
+      if (previousScopeIndex != -1i32) {
+        ui.saveI32ById(scopeSlot, -1i32)
+      }
+    } else {
+      val afterIndex = if (ui.isFocused(fieldId)) {
+        0i32
+      } else if (ui.isFocused(doneId)) {
+        1i32
+      } else if (ui.isFocused(cancelId)) {
+        2i32
+      } else {
+        -1i32
+      }
+      if (afterIndex != previousScopeIndex) {
+        ui.saveI32ById(scopeSlot, afterIndex)
+      }
+    }
+  }
+}
+
+private fun keyboardScopeBox(
+  ui: &mut Ui,
+  compact: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32,
+  justOpened: &Bool,
+  fieldId: &mut U64,
+  doneId: &mut U64,
+  cancelId: &mut U64
+) {
+  ui.box(
+    "kb.scope.region",
+    Style(
+      width = f32Min(innerWidth, 380.0f32),
+      pad = 16.0f32,
+      gap = 10.0f32,
+      bg = colors.cardBackgroundSecondary,
+      border =
+        if (a11y.keyboardScopeTrap) { colors.accentFillDefault } else { colors.cardStrokeDefault },
+      borderWidth = if (a11y.keyboardScopeTrap) { 1.5f32 } else { borderWidth },
+      radius = FLUENT_RADIUS_OVERLAY
+    )
+  ) {
+    val regionOrigin = peekNextOrigin()
+    val regionId = childId("kb.scope.region.a11y")
+    pushA11yNode(
+      regionId,
+      A11yRole.Dialog,
+      if (a11y.keyboardScopeTrap) { A11Y_FLAG_MODAL } else { 0u32 },
+      Rect(regionOrigin.x, regionOrigin.y, availableWidth(), 140.0f32),
+      "Rename",
+      ""
+    )
+    fluentTextBlock("kb.scope.title", "Rename", FluentTypeRamp.BodyStrong, false)
+
+    fieldId = childId("kb.scope.field")
+    if (justOpened && fieldId != 0u64) {
+      requestFocusVisible(fieldId)
+    }
+    var name = a11y.keyboardScopeName.share()
+    val _ = fluentTextBox(
+      "kb.scope.field",
+      name,
+      "New name",
+      width = f32Min(260.0f32, f32Max(160.0f32, innerWidth - 48.0f32)),
+      compact = compact,
+      testId = "keyboard-scope-field"
+    )
+    if (name.utf8 != a11y.keyboardScopeName.utf8) {
+      a11y = a11y.copy(keyboardScopeName = name)
+    }
+
+    row(Style(id = "kb.scope.btns", gap = 8.0f32, align = Align.Center)) {
+      doneId = childId("kb.scope.done")
+      {
+        val _ = fluentButton(
+          "kb.scope.done",
+          "Done",
+          kind = FluentButtonKind.Accent,
+          testId = "keyboard-scope-done"
+        ) {
+          a11y = a11y.copy(keyboardScopeOpen = false)
+        }
+      }
+      cancelId = childId("kb.scope.cancel")
+      {
+        val _ = fluentButton(
+          "kb.scope.cancel",
+          "Cancel",
+          testId = "keyboard-scope-cancel"
+        ) {
+          a11y = a11y.copy(keyboardScopeOpen = false)
+        }
+      }
+    }
+  }
+}
+
+// Handle Escape & pre-render Tab wrapping BEFORE rendering the scope controls/region
+// so there is zero 1-frame flicker or focus-ring lag.
+private fun keyboardScopeHandleKeys(
+  ui: &mut Ui,
+  a11y: &mut GalleryA11yState,
+  scopeSlot: U64,
+  previousScopeIndex: I32,
+  previousFieldId: U64,
+  previousDoneId: U64,
+  previousCancelId: U64
+) {
+  if (a11y.keyboardScopeOpen) {
+    if (ui.input.keyDown && !ui.keyConsumed() && ui.input.keyDownCode == KEY_ESCAPE) {
+      a11y = a11y.copy(keyboardScopeOpen = false)
+      ui.markKeyConsumed()
+      ui.markChanged()
+      ui.saveI32ById(scopeSlot, -1i32)
+    } else if (a11y.keyboardScopeTrap && previousFieldId != 0u64 && previousCancelId != 0u64) {
+      val beforeIndex = if (ui.isFocused(previousFieldId)) {
+        0i32
+      } else if (ui.isFocused(previousDoneId)) {
+        1i32
+      } else if (ui.isFocused(previousCancelId)) {
+        2i32
+      } else {
+        -1i32
+      }
+      if (ui.input.keyDown && ui.input.keyDownCode == KEY_TAB && beforeIndex == -1i32) {
+        val reverse = (ui.input.keyDownModifiers & MOD_SHIFT) != 0u32
+        val wrapTarget = if (reverse) { previousCancelId } else { previousFieldId }
+        val wrapIndex = if (reverse) { 2i32 } else { 0i32 }
+        ui.requestFocusVisible(wrapTarget)
+        ui.markKeyConsumed()
+        ui.saveI32ById(scopeSlot, wrapIndex)
+        if (previousScopeIndex >= 0i32) {
+          a11y = a11y.copy(keyboardScopeWraps = a11y.keyboardScopeWraps +% 1u32)
+          ui.markChanged()
+        }
+      }
+    }
+  }
+}
+
+private fun keyboardScopeControls(
+  ui: &mut Ui,
+  compact: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  justOpened: &mut Bool
+) {
+  ui.wrap(
+    Style(
+      id = "kb.scope.ctrl",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    {
+      val _ = fluentButton(
+        "kb.scope.open",
+        "Open the region",
+        testId = "keyboard-open-scope"
+      ) {
+        a11y = a11y.copy(keyboardScopeOpen = true)
+        justOpened = true
+      }
+    }
+
+    var trap = a11y.keyboardScopeTrap
+    {
+      val _ = fluentToggleSwitch(
+        "kb.scope.trap",
+        "Keep Tab inside the region",
+        trap,
+        onText = "On",
+        offText = "Off",
+        compact = compact,
+        testId = "keyboard-scope-trap"
+      )
+    }
+    if (trap != a11y.keyboardScopeTrap) {
+      a11y = a11y.copy(keyboardScopeTrap = trap)
+    }
+    galleryStatusPill(this, "Tab wraps: ${a11y.keyboardScopeWraps}")
+  }
+}

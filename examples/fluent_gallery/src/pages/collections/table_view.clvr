@@ -1,0 +1,638 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: 12-customer and 12-city sample tables (`tcCustomerName`, `tcCityName`),
+// deterministic order generator (`TcOrder`, `tcOrders`, `tcDate`), card titles/descriptions, column
+// headers, and status strings are adapted from `TableViewPage` (`Order`, `Orders`, `SortedTable`,
+// `WideTable`, `ApplicationSort`) in `samples/Gallery/Gallery/Pages/Collections/TableViewPage.cs`
+// of Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// TableView page: a thousand sorted orders, a wide table with multiple selection, a table that
+// the application sorts, and one whose model is saved.
+
+/// An order: the rows of the examples.
+private data TcOrder(
+  val id: U32,
+  val customer: U32,
+  val city: U32,
+  val cents: U32,
+  val day: U32,
+  val shipped: Bool
+)
+
+private fun tcCustomerName(index: U32): String =
+  if (index == 0u32) { "Ada" }
+else if (index == 1u32) { "Grace" }
+else if (index == 2u32) { "Linus" }
+else if (index == 3u32) { "Margaret" }
+else if (index == 4u32) { "Ken" }
+else if (index == 5u32) { "Barbara" }
+else if (index == 6u32) { "Edsger" }
+else if (index == 7u32) { "Frances" }
+else if (index == 8u32) { "Alan" }
+else if (index == 9u32) { "Radia" }
+else if (index == 10u32) { "Donald" }
+else { "Hedy" }
+
+private fun tcCityName(index: U32): String =
+  if (index == 0u32) { "Amsterdam" }
+else if (index == 1u32) { "Berlin" }
+else if (index == 2u32) { "Cairo" }
+else if (index == 3u32) { "Dublin" }
+else if (index == 4u32) { "Edinburgh" }
+else if (index == 5u32) { "Florence" }
+else if (index == 6u32) { "Geneva" }
+else if (index == 7u32) { "Hanoi" }
+else if (index == 8u32) { "Istanbul" }
+else if (index == 9u32) { "Jakarta" }
+else if (index == 10u32) { "Kyoto" }
+else { "Lima" }
+
+/// Deterministic 64-bit LCG (the orders are the same every run).
+private fun tcNext(seed: &mut U64): U32 {
+  seed = seed *% 6364136223846793005u64 +% 1442695040888963407u64
+  (seed >> 33u64).truncU32()
+}
+
+/// `count` orders; a shorter list is a prefix of a longer one.
+private fun tcOrders(count: U32): Buf<TcOrder> {
+  var seed = 7u64
+  var output = Buf<TcOrder>.withCapacity(count.toU64())
+  for (i in 0u32 until count) {
+    val customer = tcNext(seed) % 12u32
+    val city = tcNext(seed) % 12u32
+    val cents = 1000u32 +% (tcNext(seed) % 90000u32)
+    val day = tcNext(seed) % 330u32
+    val shipped = (tcNext(seed) % 3u32) > 0u32
+    output.push(TcOrder(1000u32 +% i, customer, city, cents, day, shipped))
+  }
+  output
+}
+
+private fun tcPad2(value: U64): String = if (value < 10u64) { "0${value}" } else { "${value}" }
+
+/// `N2` formatting: thousands separators and two decimals.
+private fun tcFormatN2(cents: U64): String {
+  val whole = cents / 100u64
+  val fraction = tcPad2(cents % 100u64)
+  if (whole >= 1000u64) {
+    val high = whole / 1000u64
+    val low = whole % 1000u64
+    val lowText =
+      if (low < 10u64) { "00${low}" } else if (low < 100u64) { "0${low}" } else { "${low}" }
+    "${high},${lowText}.${fraction}"
+  } else {
+    "${whole}.${fraction}"
+  }
+}
+
+private fun tcMonthLen(month: U32): U32 = if (month == 1u32) {
+  28u32
+} else if (month == 3u32 || month == 5u32 || month == 8u32 || month == 10u32) {
+  30u32
+} else {
+  31u32
+}
+
+/// 2026-01-01 plus `day` days, as `yyyy-MM-dd`.
+private fun tcDate(day: U32): String {
+  var month = 0u32
+  var remainingDay = day
+  while (month < 11u32 && remainingDay >= tcMonthLen(month)) decreases (11u32 -% month) {
+    remainingDay = remainingDay -% tcMonthLen(month)
+    month = month +% 1u32
+  }
+  "2026-${tcPad2((month +% 1u32).toU64())}-${tcPad2((remainingDay +% 1u32).toU64())}"
+}
+
+private fun tcOrderOf(orders: &Buf<TcOrder>, index: I32): TcOrder? {
+  if (index < 0i32) { return null }
+  orders.get(index.truncU32().toU64())
+}
+
+internal fun renderTableViewPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+
+  tableSortingCard(ui, state.showExampleCodeByDefault)
+  tableWideCard(ui, state.showExampleCodeByDefault)
+  tableAppSortCard(ui, state.showExampleCodeByDefault)
+  tableViewOrdersCard(ui, state)
+}
+
+/// Sort of table `tableId`, kept in remembered slots (column -1 = unsorted).
+private fun tcRememberSort(ui: &mut Ui, tableId: &String): TableSortState {
+  val column = ui.rememberI32("${tableId}.col", -1i32)
+  val descending = ui.rememberBool("${tableId}.desc", false)
+  if (column < 0i32) { return tableSortNone() }
+  TableSortState(column.truncU32(), if (descending) { TableSortDir.Desc } else { TableSortDir.Asc })
+}
+
+private fun tcSaveSort(ui: &mut Ui, tableId: &String, sort: &TableSortState) {
+  val column =
+    if (sort.sortDirection == TableSortDir.None) { -1i32 } else { sort.sortColumnIndex.truncI32() }
+  ui.saveI32("${tableId}.col", column)
+  ui.saveBool("${tableId}.desc", sort.sortDirection == TableSortDir.Desc)
+}
+
+private fun tcOptRowFromI32(value: I32): U32? =
+  if (value < 0i32) { null } else { Some(value.truncU32()) }
+
+private fun tcOptRowToI32(value: U32?): I32 =
+  if (value == null) { -1i32 } else { value.truncI32() }
+
+/// Model of table `tableId`, kept in remembered slots.
+private fun tcRememberModel(ui: &mut Ui, tableId: &String): TableModel {
+  val sort = tcRememberSort(ui, tableId)
+  val selectedRow = tcOptRowFromI32(ui.rememberI32("${tableId}.sel", -1i32))
+  val activeRow = tcOptRowFromI32(ui.rememberI32("${tableId}.active", -1i32))
+  val anchorRow = tcOptRowFromI32(ui.rememberI32("${tableId}.anchor", -1i32))
+  val saved = ui.rememberBytes("${tableId}.rows", Bytes())
+  var rows = Buf<U32>()
+  for (i in 0u64 until saved.len / 4u64) {
+    rows.push(readU32Le(saved, i * 4u64) ?: 0u32)
+  }
+  TableModel(sort, selectedRow, activeRow, rows, anchorRow)
+}
+
+private fun tcSaveModel(ui: &mut Ui, tableId: &String, model: &TableModel) {
+  tcSaveSort(ui, tableId, model.sort)
+  ui.saveI32("${tableId}.sel", tcOptRowToI32(model.selectedRow))
+  ui.saveI32("${tableId}.active", tcOptRowToI32(model.activeRow))
+  ui.saveI32("${tableId}.anchor", tcOptRowToI32(model.anchorRow))
+  var saved = Bytes()
+  val rows = model.selectedRows.share()
+  for (row in rows) { writeU32Le(saved, row) }
+  ui.saveBytes("${tableId}.rows", saved)
+}
+
+// Example 1: A thousand orders, sorted by the table
+private fun tableSortingCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  val code =
+    "column(Style(id = \"tbl.sort.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var columns = Buf<TableColumn>()\n  columns.push(tableColumn(\"order\", \"Order\", 80.0f32))\n  columns.push(tableColumn(\"customer\", \"Customer\", 180.0f32))\n  columns.push(tableColumn(\"city\", \"City\", 160.0f32))\n  columns.push(tableColumn(\"total\", \"Total\", 120.0f32, numeric = true))\n  var rows = Buf<Buf<String>>()\n  var firstRow = Buf<String>()\n  firstRow.push(\"1000\")\n  firstRow.push(\"Ada\")\n  firstRow.push(\"Amsterdam\")\n  firstRow.push(\"420.00\")\n  rows.push(firstRow)\n  var secondRow = Buf<String>()\n  secondRow.push(\"1001\")\n  secondRow.push(\"Grace\")\n  secondRow.push(\"Berlin\")\n  secondRow.push(\"895.50\")\n  rows.push(secondRow)\n  val sortColumn = rememberI32(\"tbl.o.col\", -1i32)\n  val sortDescending = rememberBool(\"tbl.o.desc\", false)\n  val sort = if (sortColumn < 0i32) {\n    tableSortNone()\n  } else {\n    TableSortState(sortColumn.truncU32(), if (sortDescending) { TableSortDir.Desc } else { TableSortDir.Asc })\n  }\n  val savedSelected = rememberI32(\"tbl.o.sel\", -1i32)\n  val savedActive = rememberI32(\"tbl.o.active\", -1i32)\n  val savedAnchor = rememberI32(\"tbl.o.anchor\", -1i32)\n  var model = TableModel(\n    sort,\n    if (savedSelected < 0i32) { null } else { Some(savedSelected.truncU32()) },\n    if (savedActive < 0i32) { null } else { Some(savedActive.truncU32()) },\n    Buf<U32>(),\n    if (savedAnchor < 0i32) { null } else { Some(savedAnchor.truncU32()) }\n  )\n  val _ = fluentTableView(\"tbl.orders\", columns, rows, model, width = width, height = 320.0f32)\n  var invoked = rememberI32(\"tbl.inv\", -1i32)\n  val invokedRow = model.invokedRow\n  if (invokedRow != null) {\n    invoked = invokedRow.truncI32()\n    saveI32(\"tbl.inv\", invoked)\n  }\n  val nextColumn = if (model.sort.sortDirection == TableSortDir.None) { -1i32 } else { model.sort.sortColumnIndex.truncI32() }\n  saveI32(\"tbl.o.col\", nextColumn)\n  saveBool(\"tbl.o.desc\", model.sort.sortDirection == TableSortDir.Desc)\n  val nextSelected = model.selectedRow\n  val nextActive = model.activeRow\n  val nextAnchor = model.anchorRow\n  saveI32(\"tbl.o.sel\", if (nextSelected == null) { -1i32 } else { nextSelected.truncI32() })\n  saveI32(\"tbl.o.active\", if (nextActive == null) { -1i32 } else { nextActive.truncI32() })\n  saveI32(\"tbl.o.anchor\", if (nextAnchor == null) { -1i32 } else { nextAnchor.truncI32() })\n  val message = if (invoked >= 0i32 && invoked.truncU32().toU64() < rows.len) {\n    \"Invoked order \${rows[invoked.truncU32().toU64()][0u64]}.\"\n  } else {\n    \"Nothing invoked yet.\"\n  }\n  fluentTextBlock(\"tbl.invoked\", message, FluentTypeRamp.Body, width = width, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "table-sorting",
+    "A thousand orders, sorted by the table",
+    "Click a header to sort it ascending, descending, then not at all. Double-click a row or press Enter to invoke it.",
+    code,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val orders = tcOrders(1000u32)
+    var columns = Buf<TableColumn>()
+    columns.push(tableColumn("order", "Order", 80.0f32))
+    columns.push(tableColumn("customer", "Customer", 220.0f32))
+    columns.push(tableColumn("city", "City", 220.0f32))
+    columns.push(tableColumn("total", "Total", 120.0f32, numeric = true))
+    var rows = Buf<Buf<String>>.withCapacity(orders.len)
+    for (i in 0u64 until orders.len) {
+      val order = orders[i]
+      var row = Buf<String>()
+      row.push("${order.id}")
+      row.push(tcCustomerName(order.customer))
+      row.push(tcCityName(order.city))
+      row.push(tcFormatN2(order.cents.toU64()))
+      rows.push(row)
+    }
+
+    var model = tcRememberModel(this, "table.orders")
+    val _ = fluentTableView(
+      "table.orders",
+      columns,
+      rows,
+      model,
+      34.0f32,
+      320.0f32,
+      width = innerWidth,
+      testId = "table-orders"
+    )
+
+    var invokedIndex = rememberI32("table.orders.invoked", -1i32)
+    val invokedNow = model.invokedRow
+    if (invokedNow != null) {
+      invokedIndex = invokedNow.truncI32()
+      saveI32("table.orders.invoked", invokedIndex)
+    }
+
+    tcSaveModel(this, "table.orders", model)
+
+    val invoked = tcOrderOf(orders, invokedIndex)
+    val invokedText = if (invoked != null) {
+      "Invoked order ${invoked.id} for ${tcCustomerName(invoked.customer)}."
+    } else {
+      "Nothing invoked yet."
+    }
+    fluentTextBlock(
+      "table.invoked",
+      invokedText,
+      FluentTypeRamp.Body,
+      false,
+      width = innerWidth,
+      testId = "table-invoked",
+      wrap = true
+    )
+  }
+}
+
+/// The orders in `rows`, for the line under the wide table.
+private fun tcSelectionSummary(orders: &Buf<TcOrder>, rows: &Buf<U32>): String {
+  var cents = 0u64
+  for (row in rows) {
+    val order = orders.get(row.toU64())
+    if (order != null) { cents = cents +% order.cents.toU64() }
+  }
+  if (rows.len == 0u64) {
+    "No rows selected."
+  } else if (rows.len == 1u64) {
+    "1 row selected, totalling ${tcFormatN2(cents)}."
+  } else {
+    "${rows.len} rows selected, totalling ${tcFormatN2(cents)}."
+  }
+}
+
+// Example 2: Multiple selection and resizable columns
+private fun tableWideCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  val code =
+    "column(Style(id = \"tbl.wide.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var columns = Buf<TableColumn>()\n  columns.push(tableColumn(\"order\", \"Order\", 80.0f32))\n  columns.push(tableColumn(\"customer\", \"Customer\", 180.0f32))\n  columns.push(tableColumn(\"city\", \"City\", 180.0f32))\n  columns.push(tableColumn(\"date\", \"Date\", 140.0f32))\n  columns.push(tableColumn(\"total\", \"Total\", 120.0f32, numeric = true))\n  columns.push(tableColumn(\"shipped\", \"Shipped\", 120.0f32))\n  columns.push(tableColumn(\"notes\", \"Notes\", 320.0f32, sortable = false))\n  var cents = Buf<U64>()\n  cents.push(42000u64)\n  cents.push(89550u64)\n  var rows = Buf<Buf<String>>()\n  var firstRow = Buf<String>()\n  firstRow.push(\"1000\")\n  firstRow.push(\"Ada\")\n  firstRow.push(\"Amsterdam\")\n  firstRow.push(\"2026-03-14\")\n  firstRow.push(\"420.00\")\n  firstRow.push(\"Yes\")\n  firstRow.push(\"Leave at the door\")\n  rows.push(firstRow)\n  var secondRow = Buf<String>()\n  secondRow.push(\"1001\")\n  secondRow.push(\"Grace\")\n  secondRow.push(\"Berlin\")\n  secondRow.push(\"2026-04-02\")\n  secondRow.push(\"895.50\")\n  secondRow.push(\"No\")\n  secondRow.push(\"Leave at the door\")\n  rows.push(secondRow)\n  val sortColumn = rememberI32(\"tbl.w.col\", -1i32)\n  val sortDescending = rememberBool(\"tbl.w.desc\", false)\n  val sort = if (sortColumn < 0i32) {\n    tableSortNone()\n  } else {\n    TableSortState(sortColumn.truncU32(), if (sortDescending) { TableSortDir.Desc } else { TableSortDir.Asc })\n  }\n  val savedRows = rememberBytes(\"tbl.w.rows\", Bytes())\n  var selectedRows = Buf<U32>()\n  for (i in 0u64 until savedRows.len / 4u64) { selectedRows.push(readU32Le(savedRows, i *% 4u64) ?: 0u32) }\n  val savedSelected = rememberI32(\"tbl.w.sel\", -1i32)\n  val savedActive = rememberI32(\"tbl.w.active\", -1i32)\n  val savedAnchor = rememberI32(\"tbl.w.anchor\", -1i32)\n  var model = TableModel(\n    sort,\n    if (savedSelected < 0i32) { null } else { Some(savedSelected.truncU32()) },\n    if (savedActive < 0i32) { null } else { Some(savedActive.truncU32()) },\n    selectedRows,\n    if (savedAnchor < 0i32) { null } else { Some(savedAnchor.truncU32()) }\n  )\n  val _ = fluentTableView(\"tbl.wide\", columns, rows, model, width = width, height = 300.0f32, multiSelect = true)\n  val selected = model.selectedRows.share()\n  var sumCents = 0u64\n  for (index in selected) {\n    val amount = cents.get(index.toU64())\n    if (amount != null) { sumCents = sumCents +% amount }\n  }\n  val fraction = sumCents % 100u64\n  val fractionText = if (fraction < 10u64) { \"0\${fraction}\" } else { \"\${fraction}\" }\n  val totalText = \"\${sumCents / 100u64}.\${fractionText}\"\n  val summary = if (selected.len == 0u64) { \"No rows selected.\" } else { \"\${selected.len} rows selected, totalling \${totalText}.\" }\n  val summaryWidth = f32Min(width, measureText(summary, 14.0f32).width + 2.0f32)\n  wrap(Style(id = \"tbl.wide.row\", gap = 12.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    fluentTextBlock(\"tbl.wide.cnt\", summary, FluentTypeRamp.Body, width = summaryWidth, wrap = true)\n    val _ = fluentButton(\"tbl.wide.clear\", \"Clear the selection\", enabled = selected.len > 0u64) {\n      tableClearSelection(model)\n    }\n  }\n  val nextColumn = if (model.sort.sortDirection == TableSortDir.None) { -1i32 } else { model.sort.sortColumnIndex.truncI32() }\n  saveI32(\"tbl.w.col\", nextColumn)\n  saveBool(\"tbl.w.desc\", model.sort.sortDirection == TableSortDir.Desc)\n  val nextSelected = model.selectedRow\n  val nextActive = model.activeRow\n  val nextAnchor = model.anchorRow\n  saveI32(\"tbl.w.sel\", if (nextSelected == null) { -1i32 } else { nextSelected.truncI32() })\n  saveI32(\"tbl.w.active\", if (nextActive == null) { -1i32 } else { nextActive.truncI32() })\n  saveI32(\"tbl.w.anchor\", if (nextAnchor == null) { -1i32 } else { nextAnchor.truncI32() })\n  var outputRows = Bytes()\n  val outputSelected = model.selectedRows.share()\n  for (row in outputSelected) { writeU32Le(outputRows, row) }\n  saveBytes(\"tbl.w.rows\", outputRows)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "table-wide",
+    "Multiple selection and resizable columns",
+    "Select rows with Ctrl+click, Shift+click, Shift with the arrow keys or Ctrl+A. Drag a header's edge to resize its column; wide tables scroll sideways.",
+    code,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val orders = tcOrders(200u32)
+    var columns = Buf<TableColumn>()
+    columns.push(tableColumn("order", "Order", 80.0f32))
+    columns.push(tableColumn("customer", "Customer", 180.0f32))
+    columns.push(tableColumn("city", "City", 180.0f32))
+    columns.push(tableColumn("date", "Date", 140.0f32))
+    columns.push(tableColumn("total", "Total", 120.0f32, numeric = true))
+    columns.push(tableColumn("shipped", "Shipped", 120.0f32))
+    columns.push(tableColumn("notes", "Notes", 320.0f32, sortable = false))
+    var rows = Buf<Buf<String>>.withCapacity(orders.len)
+    for (i in 0u64 until orders.len) {
+      val order = orders[i]
+      var row = Buf<String>()
+      row.push("${order.id}")
+      row.push(tcCustomerName(order.customer))
+      row.push(tcCityName(order.city))
+      row.push(tcDate(order.day))
+      row.push(tcFormatN2(order.cents.toU64()))
+      row.push(if (order.shipped) { "Yes" } else { "No" })
+      row.push("Leave at the door")
+      rows.push(row)
+    }
+
+    var model = tcRememberModel(this, "table.wide")
+    val _ = fluentTableView(
+      "table.wide",
+      columns,
+      rows,
+      model,
+      width = innerWidth,
+      height = 300.0f32,
+      testId = "table-wide-table",
+      multiSelect = true
+    )
+
+    val selected = model.selectedRows.share()
+    val selectionSummary = tcSelectionSummary(orders, selected)
+    val bodySize =
+      fluentTypographyStyle(FluentTypeRamp.Body, readFluentTheme().compactDensity).fontSize
+    val selectionTextWidth =
+      f32Min(innerWidth, measureText(selectionSummary, bodySize).width + 2.0f32)
+    var cleared = false
+    wrap(
+      Style(
+        id = "table.wide.row",
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      fluentTextBlock(
+        "table.selected",
+        selectionSummary,
+        FluentTypeRamp.Body,
+        false,
+        width = selectionTextWidth,
+        testId = "table-selected",
+        wrap = true
+      )
+      val _ = fluentButton(
+        "table.wide.clear",
+        "Clear the selection",
+        enabled = selected.len > 0u64
+      ) {
+        cleared = true
+      }
+    }
+    if (cleared) {
+      tableClearSelection(model)
+      requestAnimationFrame()
+    }
+    tcSaveModel(this, "table.wide", model)
+  }
+}
+
+private fun tcCompareStr(first: &String, second: &String): I32 {
+  val firstBytes = first.utf8
+  val secondBytes = second.utf8
+  val length = if (firstBytes.len < secondBytes.len) { firstBytes.len } else { secondBytes.len }
+  for (i in 0u64 until length) {
+    if (firstBytes[i] < secondBytes[i]) { return -1i32 }
+    if (firstBytes[i] > secondBytes[i]) { return 1i32 }
+  }
+  if (firstBytes.len < secondBytes.len) {
+    -1i32
+  } else if (firstBytes.len > secondBytes.len) {
+    1i32
+  } else {
+    0i32
+  }
+}
+
+/// Compares two orders by column `column` (0 Customer, 1 City, 2 Total).
+private fun tcCompareBy(first: &TcOrder, second: &TcOrder, column: U32): I32 =
+  if (column == 0u32) {
+    tcCompareStr(tcCustomerName(first.customer), tcCustomerName(second.customer))
+  } else if (column == 1u32) {
+    tcCompareStr(tcCityName(first.city), tcCityName(second.city))
+  } else if (first.cents < second.cents) {
+    -1i32
+  } else if (first.cents > second.cents) {
+    1i32
+  } else {
+    0i32
+  }
+
+/// The application's ordering of the orders (a stable insertion sort).
+private fun tcAppSorted(orders: &Buf<TcOrder>, column: U32, descending: Bool): Buf<U32> {
+  var order = Buf<U32>.withCapacity(orders.len)
+  for (i in 0u64 until orders.len) {
+    val current = i.truncU32()
+    order.push(current)
+    var j = order.len -% 1u64
+    while (j > 0u64) decreases (j) {
+      val previous = order[j -% 1u64]
+      val comparison = tcCompareBy(orders[previous.toU64()], orders[i], column)
+      val outOfOrder = if (descending) { comparison < 0i32 } else { comparison > 0i32 }
+      if (!outOfOrder) { break }
+      order[j] = previous
+      j = j -% 1u64
+    }
+    order[j] = current
+  }
+  order
+}
+
+private fun tcAppHeader(column: U32): String =
+  if (column == 0u32) { "Customer" } else if (column == 1u32) { "City" } else { "Total" }
+
+// Example 3: The application sorts
+private fun tableAppSortCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  val code =
+    "column(Style(id = \"tbl.app.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var columns = Buf<TableColumn>()\n  columns.push(tableColumn(\"customer\", \"Customer\", 200.0f32))\n  columns.push(tableColumn(\"city\", \"City\", 180.0f32))\n  columns.push(tableColumn(\"total\", \"Total\", 120.0f32, numeric = true))\n  var names = Buf<String>()\n  names.push(\"Ada\")\n  names.push(\"Grace\")\n  names.push(\"Linus\")\n  var cities = Buf<String>()\n  cities.push(\"Amsterdam\")\n  cities.push(\"Berlin\")\n  cities.push(\"Cairo\")\n  var cents = Buf<U32>()\n  cents.push(42000u32)\n  cents.push(89550u32)\n  cents.push(16425u32)\n  val sortColumn = rememberI32(\"tbl.app.col\", -1i32)\n  val sortDescending = rememberBool(\"tbl.app.desc\", false)\n  var order = Buf<U32>()\n  for (i in 0u64 until names.len) {\n    val current = i.truncU32()\n    order.push(current)\n    if (sortColumn >= 0i32) {\n      var j = order.len -% 1u64\n      while (j > 0u64) decreases (j) {\n        val previous = order[j -% 1u64].toU64()\n        val comparison = if (sortColumn == 2i32) {\n          if (cents[previous] < cents[i]) { -1i32 } else if (cents[previous] > cents[i]) { 1i32 } else { 0i32 }\n        } else {\n          val left = if (sortColumn == 0i32) { names[previous].share() } else { cities[previous].share() }\n          val right = if (sortColumn == 0i32) { names[i].share() } else { cities[i].share() }\n          val leftBytes = left.utf8\n          val rightBytes = right.utf8\n          val length = if (leftBytes.len < rightBytes.len) { leftBytes.len } else { rightBytes.len }\n          var compareResult = if (leftBytes.len < rightBytes.len) { -1i32 } else if (leftBytes.len > rightBytes.len) { 1i32 } else { 0i32 }\n          for (k in 0u64 until length) {\n            if (leftBytes[k] != rightBytes[k]) {\n              compareResult = if (leftBytes[k] < rightBytes[k]) { -1i32 } else { 1i32 }\n              break\n            }\n          }\n          compareResult\n        }\n        val outOfOrder = if (sortDescending) { comparison < 0i32 } else { comparison > 0i32 }\n        if (!outOfOrder) { break }\n        order[j] = previous.truncU32()\n        j = j -% 1u64\n      }\n      order[j] = current\n    }\n  }\n  var rows = Buf<Buf<String>>()\n  for (k in 0u64 until order.len) {\n    val index = order[k].toU64()\n    var row = Buf<String>()\n    row.push(names[index].share())\n    row.push(cities[index].share())\n    val fraction = cents[index] % 100u32\n    val fractionText = if (fraction < 10u32) { \"0\${fraction}\" } else { \"\${fraction}\" }\n    row.push(\"\${cents[index] / 100u32}.\${fractionText}\")\n    rows.push(row)\n  }\n  val sort = if (sortColumn < 0i32) {\n    tableSortNone()\n  } else {\n    TableSortState(sortColumn.truncU32(), if (sortDescending) { TableSortDir.Desc } else { TableSortDir.Asc })\n  }\n  var model = TableModel(sort, null, Some(0u32))\n  val _ = fluentTableView(\"tbl.app\", columns, rows, model, width = width, height = 240.0f32, sortRows = false)\n  val nextColumn = if (model.sort.sortDirection == TableSortDir.None) { -1i32 } else { model.sort.sortColumnIndex.truncI32() }\n  val nextDescending = model.sort.sortDirection == TableSortDir.Desc\n  saveI32(\"tbl.app.col\", nextColumn)\n  saveBool(\"tbl.app.desc\", nextDescending)\n  val label = if (nextColumn < 0i32) {\n    \"Unsorted.\"\n  } else {\n    val columnOption = columns.get(nextColumn.truncU32().toU64())\n    val columnName = if (columnOption != null) { columnOption.title.share() } else { \"Column\" }\n    val suffix = if (nextDescending) { \" (descending)\" } else { \"\" }\n    \"Sorted by \${columnName}\${suffix}.\"\n  }\n  fluentTextBlock(\"tbl.app.status\", label, FluentTypeRamp.Body)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "table-app-sort",
+    "The application sorts",
+    "The table shows the rows in the order it is given. A click on a header only reports the sort, and the application puts the rows in order.",
+    code,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val orders = tcOrders(50u32)
+    var columns = Buf<TableColumn>()
+    columns.push(tableColumn("customer", "Customer", 220.0f32))
+    columns.push(tableColumn("city", "City", 220.0f32))
+    columns.push(tableColumn("total", "Total", 120.0f32, numeric = true))
+
+    val sort = tcRememberSort(this, "table.app")
+
+    // The application orders the rows from the reported sort.
+    val order = if (sort.sortDirection == TableSortDir.None) {
+      var identity = Buf<U32>.withCapacity(orders.len)
+      for (i in 0u64 until orders.len) { identity.push(i.truncU32()) }
+      identity
+    } else {
+      tcAppSorted(orders, sort.sortColumnIndex, sort.sortDirection == TableSortDir.Desc)
+    }
+    var rows = Buf<Buf<String>>.withCapacity(orders.len)
+    for (k in 0u64 until order.len) {
+      val orderItem = orders[order[k].toU64()]
+      var row = Buf<String>()
+      row.push(tcCustomerName(orderItem.customer))
+      row.push(tcCityName(orderItem.city))
+      row.push(tcFormatN2(orderItem.cents.toU64()))
+      rows.push(row)
+    }
+
+    // The selection is remembered as an order, not a row: re-sorting moves the rows.
+    val selectedOrder = rememberI32("table.app.sel", -1i32)
+    var selectedRow: U32? = null
+    for (k in 0u64 until order.len) {
+      if (order[k].truncI32() == selectedOrder) { selectedRow = Some(k.truncU32()) }
+    }
+    var model = TableModel(sort, selectedRow, selectedRow)
+    val _ = fluentTableView(
+      "table.app",
+      columns,
+      rows,
+      model,
+      34.0f32,
+      240.0f32,
+      width = innerWidth,
+      testId = "table-app",
+      sortRows = false
+    )
+    val selectedNow = model.selectedRow
+    saveI32(
+      "table.app.sel",
+      if (selectedNow != null && selectedNow.toU64() < order.len) {
+      order[selectedNow.toU64()].truncI32()
+    } else {
+      -1i32
+    }
+    )
+    val nextColumn =
+      if (model.sort.sortDirection == TableSortDir.None) {
+        -1i32
+      } else {
+        model.sort.sortColumnIndex.truncI32()
+      }
+    val nextDescending = model.sort.sortDirection == TableSortDir.Desc
+    tcSaveSort(this, "table.app", model.sort)
+
+    val sortText = if (nextColumn < 0i32) {
+      "Unsorted."
+    } else {
+      val suffix = if (nextDescending) { " (descending)" } else { "" }
+      "Sorted by ${tcAppHeader(nextColumn.truncU32())}${suffix}."
+    }
+    fluentTextBlock("table.sort", sortText, FluentTypeRamp.Body, false, testId = "table-sort")
+  }
+}
+
+// Example 4: Sort and selection saved with the gallery's state
+
+private fun tcTableColumns(): Buf<TableColumn> {
+  var columns = Buf<TableColumn>()
+  columns.push(tableColumn("order", "Order", 84.0f32))
+  columns.push(tableColumn("customer", "Customer", 148.0f32))
+  columns.push(tableColumn("city", "City", 144.0f32))
+  columns.push(tableColumn("total", "Total", 108.0f32, numeric = true))
+  columns.push(tableColumn("status", "Status", 112.0f32))
+  columns
+}
+
+private fun tcMakeTableRow(
+  orderId: String,
+  customer: String,
+  city: String,
+  total: String,
+  status: String
+): Buf<String> {
+  var row = Buf<String>()
+  row.push(orderId)
+  row.push(customer)
+  row.push(city)
+  row.push(total)
+  row.push(status)
+  row
+}
+
+private fun tcTableRows(): Buf<Buf<String>> {
+  var rows = Buf<Buf<String>>()
+  rows.push(tcMakeTableRow("#1001", "Ada Lovelace", "London", "\$420.00", "Shipped"))
+  rows.push(tcMakeTableRow("#1002", "Grace Hopper", "New York", "\$895.50", "Processing"))
+  rows.push(tcMakeTableRow("#1003", "Alan Turing", "Manchester", "\$164.25", "Delivered"))
+  rows.push(tcMakeTableRow("#1004", "Margaret Hamilton", "Boston", "\$740.00", "Shipped"))
+  rows.push(tcMakeTableRow("#1005", "Edsger Dijkstra", "Eindhoven", "\$230.80", "Delivered"))
+  rows.push(tcMakeTableRow("#1006", "Barbara Liskov", "Cambridge", "\$612.40", "Processing"))
+  rows.push(tcMakeTableRow("#1007", "Donald Knuth", "Stanford", "\$518.00", "Shipped"))
+  rows.push(tcMakeTableRow("#1008", "Radia Perlman", "Seattle", "\$309.90", "Delivered"))
+  rows.push(tcMakeTableRow("#1009", "Frances Allen", "Albany", "\$482.15", "Shipped"))
+  rows.push(tcMakeTableRow("#1010", "Ken Thompson", "Murray Hill", "\$198.00", "Delivered"))
+  rows
+}
+
+private fun tableViewOrdersCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeTableView =
+    "column(Style(id = \"tbl.saved.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var columns = Buf<TableColumn>()\n  columns.push(tableColumn(\"order\", \"Order\", 84.0f32))\n  columns.push(tableColumn(\"customer\", \"Customer\", 148.0f32))\n  columns.push(tableColumn(\"total\", \"Total\", 108.0f32, numeric = true))\n  var rows = Buf<Buf<String>>()\n  var firstRow = Buf<String>()\n  firstRow.push(\"#1001\")\n  firstRow.push(\"Ada Lovelace\")\n  firstRow.push(\"\\\$420.00\")\n  rows.push(firstRow)\n  var secondRow = Buf<String>()\n  secondRow.push(\"#1002\")\n  secondRow.push(\"Grace Hopper\")\n  secondRow.push(\"\\\$895.50\")\n  rows.push(secondRow)\n  var sortColumn = rememberI32(\"tbl.s.col\", -1i32)\n  var sortAscending = rememberBool(\"tbl.s.asc\", true)\n  var selectedRow = rememberI32(\"tbl.s.sel\", -1i32)\n  val initialSelected: U32? = if (selectedRow < 0i32) { null } else { Some(selectedRow.truncU32()) }\n  val sort = if (sortColumn < 0i32) {\n    tableSortNone()\n  } else {\n    TableSortState(sortColumn.truncU32(), if (sortAscending) { TableSortDir.Asc } else { TableSortDir.Desc })\n  }\n  var model = TableModel(sort, initialSelected, initialSelected)\n  val _ = fluentTableView(\"tbl.saved\", columns, rows, model, width = width, height = 268.0f32)\n  sortColumn = if (model.sort.sortDirection == TableSortDir.None) { -1i32 } else { model.sort.sortColumnIndex.truncI32() }\n  sortAscending = model.sort.sortDirection != TableSortDir.Desc\n  val nextSelected = model.selectedRow\n  selectedRow = if (nextSelected == null) { -1i32 } else { nextSelected.truncI32() }\n  val sortSummary = if (sortColumn < 0i32) {\n    \"Sort: Unsorted\"\n  } else {\n    val column = columns.get(sortColumn.truncU32().toU64())\n    val columnName = if (column != null) { column.title.share() } else { \"Column\" }\n    val directionText = if (sortAscending) { \"Asc\" } else { \"Desc\" }\n    \"Sort: \${columnName} (\${directionText})\"\n  }\n  val selectionSummary = if (selectedRow >= 0i32 && selectedRow.truncU32().toU64() < rows.len) {\n    val row = rows[selectedRow.truncU32().toU64()].share()\n    \"Selected: \${row[0u64]} · \${row[1u64]} (\${row[2u64]})\"\n  } else { \"Selected: None\" }\n  wrap(Style(id = \"tbl.saved.bar\", gap = 8.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    fluentTextBlock(\"tbl.saved.sort\", sortSummary, FluentTypeRamp.Body)\n    fluentTextBlock(\"tbl.saved.sel\", selectionSummary, FluentTypeRamp.Body)\n    if (sortColumn >= 0i32 || selectedRow >= 0i32) {\n      val _ = fluentButton(\"tbl.saved.rst\", \"Reset sort & selection\",\n        kind = FluentButtonKind.Subtle, compact = true) {\n        sortColumn = -1i32\n        sortAscending = true\n        selectedRow = -1i32\n      }\n    }\n  }\n  saveI32(\"tbl.s.col\", sortColumn)\n  saveBool(\"tbl.s.asc\", sortAscending)\n  saveI32(\"tbl.s.sel\", selectedRow)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "table-view-orders",
+    "Saved sort and selection",
+    "The app owns the sort and the selected row, so it can save them, show them and reset them.",
+    codeTableView,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val columns = tcTableColumns()
+    val rows = tcTableRows()
+
+    val sortState = if (state.tableSortColumn == INDEX_NONE) {
+      tableSortNone()
+    } else {
+      val direction = if (state.tableSortAscending) { TableSortDir.Asc } else { TableSortDir.Desc }
+      TableSortState(state.tableSortColumn, direction)
+    }
+    val initialSelected = tcOptRowFromI32(state.tableSelectedRow)
+    var model = TableModel(sortState, initialSelected, initialSelected)
+
+    val _ = fluentTableView(
+      "tbl.orders",
+      columns,
+      rows,
+      model,
+      34.0f32,
+      268.0f32,
+      width = innerWidth,
+      testId = "table-view-orders-table"
+    )
+
+    val nextColumn = if (model.sort.sortDirection == TableSortDir.None) {
+      INDEX_NONE
+    } else {
+      model.sort.sortColumnIndex
+    }
+    val nextAscending = model.sort.sortDirection != TableSortDir.Desc
+    val nextSelectedRow = tcOptRowToI32(model.selectedRow)
+    if (
+      nextColumn != state.tableSortColumn ||
+        nextAscending != state.tableSortAscending ||
+        nextSelectedRow != state.tableSelectedRow
+    ) {
+      state = state.copy(
+        tableSortColumn = nextColumn,
+        tableSortAscending = nextAscending,
+        tableSelectedRow = nextSelectedRow
+      )
+    }
+
+    val sortSummary = if (state.tableSortColumn == INDEX_NONE) {
+      "Sort: Unsorted"
+    } else {
+      val columnOption = columns.get(state.tableSortColumn.toU64())
+      val columnName = if (columnOption != null) { columnOption.title.share() } else { "Column" }
+      val directionText = if (state.tableSortAscending) { "Asc" } else { "Desc" }
+      "Sort: ${columnName} (${directionText})"
+    }
+
+    val selectionSummary =
+      if (state.tableSelectedRow >= 0i32 && state.tableSelectedRow.truncU32().toU64() < rows.len) {
+        val rowOption = rows.get(state.tableSelectedRow.truncU32().toU64())
+        if (rowOption != null) {
+          val orderNumber = rowOption.get(0u64) ?: ""
+          val customer = rowOption.get(1u64) ?: ""
+          val total = rowOption.get(3u64) ?: ""
+          "Selected: ${orderNumber} · ${customer} (${total})"
+        } else {
+          "Selected: None"
+        }
+      } else {
+        "Selected: None"
+      }
+
+    wrap(
+      Style(
+        id = "tbl.stat.row",
+        gap = 8.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      galleryStatusPill(this, sortSummary)
+      galleryStatusPill(this, selectionSummary)
+      if (state.tableSortColumn != INDEX_NONE || state.tableSelectedRow >= 0i32) {
+        val _ = fluentButton(
+          "tbl.reset",
+          "Reset sort & selection",
+          kind = FluentButtonKind.Subtle,
+          compact = true
+        ) {
+          state = state.copy(
+            tableSortColumn = INDEX_NONE,
+            tableSortAscending = true,
+            tableSelectedRow = -1i32
+          )
+        }
+      }
+    }
+  }
+}

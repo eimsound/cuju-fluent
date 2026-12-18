@@ -1,0 +1,113 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Unified popup / overlay host primitive: anchor clamping, previous-frame bounds lookup,
+// viewport placement, open-generation tracking, and press/wheel capture.
+
+internal fun fluentShiftRect(bounds: Rect, dx: F32, dy: F32): Rect =
+  Rect(bounds.x + dx, bounds.y + dy, bounds.width, bounds.height)
+
+/// Resolves `nodeId`'s previous-frame bounds via `Ui.prevNodeBounds`, falling back to `fallback`.
+internal fun fluentResolvePrevRect(ui: &Ui, nodeId: U64, fallback: Rect): Rect =
+  ui.prevNodeBounds(nodeId) ?: fallback
+
+/// Places an overlay of `(overlayWidth, overlayHeight)` relative to `anchorBounds` inside the current viewport.
+internal fun fluentComputePopupRect(
+  ui: &Ui,
+  anchorBounds: Rect,
+  overlayWidth: F32,
+  overlayHeight: F32,
+  preferredSide: OverlaySide,
+  fallbackWidth: F32 = 160.0f32,
+  fallbackHeight: F32 = 40.0f32,
+  snap: Bool = true
+): Rect {
+  val safeAnchor = fluentSanitizeRect(anchorBounds)
+  val safeWidth = fluentFiniteClamp(overlayWidth, fallbackWidth, 0.0f32, FLUENT_MAX_COORD)
+  val safeHeight = fluentFiniteClamp(overlayHeight, fallbackHeight, 0.0f32, FLUENT_MAX_COORD)
+  val safeViewportWidth = fluentFiniteClamp(ui.viewportWidth(), 800.0f32, 0.0f32, FLUENT_MAX_COORD)
+  val safeViewportHeight =
+    fluentFiniteClamp(ui.viewportHeight(), 600.0f32, 0.0f32, FLUENT_MAX_COORD)
+  val placed = computeOverlayRect(
+    f32Round(safeAnchor.x).truncI32(),
+    f32Round(safeAnchor.y).truncI32(),
+    f32Round(safeAnchor.width).truncI32(),
+    f32Round(safeAnchor.height).truncI32(),
+    f32Round(safeWidth).truncI32(),
+    f32Round(safeHeight).truncI32(),
+    f32Round(safeViewportWidth).truncI32(),
+    f32Round(safeViewportHeight).truncI32(),
+    preferredSide
+  )
+  val raw = Rect(placed.x.toF32(), placed.y.toF32(), placed.width.toF32(), placed.height.toF32())
+  if (snap) { fluentSnapRect(ui, raw) } else { raw }
+}
+
+/// Advances the `(generation << 1) | isOpen` slot read as `packed`. Every opening increments the
+/// generation so enter animations keyed by it restart cleanly.
+internal fun fluentTrackOpenGeneration(ui: &mut Ui, slot: U64, packed: I32, isOpen: Bool): U32 {
+  val wasOpen = (packed & 1i32) != 0i32
+  val generation = packed.truncU32() >> 1u32
+  if (isOpen == wasOpen) { return generation }
+  if (!isOpen) {
+    ui.saveI32ById(slot, (generation << 1u32).truncI32())
+    return generation
+  }
+  val next = generation +% 1u32
+  ui.saveI32ById(slot, ((next << 1u32) | 1u32).truncI32())
+  next
+}
+
+/// Keeps a pointer press inside `screenBounds` from leaking through to content behind the popup.
+internal fun fluentPopupCapturePress(ui: &mut Ui, screenBounds: Rect) {
+  if (
+    ui.input.pointerDown && !ui.pointerConsumed() &&
+      rectContains(screenBounds, ui.pointerX(), ui.pointerY())
+  ) {
+    ui.markPointerConsumed()
+  }
+}
+
+/// Returns `true` and consumes the scroll event when a wheel event lands inside `screenBounds`.
+internal fun fluentPopupCaptureWheel(ui: &mut Ui, screenBounds: Rect): Bool {
+  if (
+    !ui.input.hasScroll || ui.scrollConsumed() ||
+      !rectContains(screenBounds, ui.input.scrollX, ui.input.scrollY)
+  ) {
+    return false
+  }
+  ui.markScrollConsumed()
+  true
+}
+
+/// Runs `body` inside an overlay layer and captures stray presses on `captureBounds`.
+internal fun fluentWithPopupHost(
+  ui: &mut Ui,
+  id: String,
+  isOpen: Bool,
+  anchorBounds: Rect,
+  width: F32,
+  height: F32,
+  captureBounds: Rect,
+  side: OverlaySide? = null,
+  lightDismiss: Bool = true,
+  body: once(&mut Ui).() -> Unit
+): HeadlessOverlayOut {
+  val effectiveSide = side ?: OverlaySide.Bottom
+  val layer = ui.headlessBeginOverlay(
+    id,
+    isOpen,
+    fluentSanitizeRect(anchorBounds),
+    width,
+    height,
+    effectiveSide,
+    lightDismiss
+  )
+  if (layer.isBuilding) {
+    body(ui)
+    fluentPopupCapturePress(ui, captureBounds)
+  }
+  ui.headlessEndOverlay(layer)
+}

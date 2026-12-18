@@ -1,0 +1,46 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Progress bar smoke: the frames it asks for, and its label.
+
+private data PgShow(val wakeMilliseconds: U64, val label: String, val value: String)
+
+/// A settled bar that sweeps, or stands still because of `severity`.
+private fun pgShow(severity: FluentSeverity): PgShow? {
+  var runtime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var id = 0u64
+  var wakeMilliseconds = 0u64
+  for (i in 1u64 until 4u64) {
+    var events = Buf<U8>()
+    encodeInputEvent(events, InputEvent.Tick(i *% 1000u64))
+    val frame =
+      fbSmokeStep(runtime, events, RenderMode.GpuScene) {
+        id = childId("pb")
+        fluentProgressBar(
+          "pb",
+          indeterminate = true,
+          severityCode = fluentSeverityCode(severity),
+          label = "Copying files"
+        )
+      }
+    wakeMilliseconds = frame.wakeMilliseconds
+  }
+  val node = fbSmokeA11y(runtime, id) ?: return null
+  Some(PgShow(wakeMilliseconds, node.label.share(), node.value.share()))
+}
+
+internal fun progressSmoke(): I32 {
+  val sweeping = pgShow(FluentSeverity.Informational) ?: return 170i32
+  if (sweeping.wakeMilliseconds != 0u64) { return 171i32 }
+  if (sweeping.label != "Copying files" || sweeping.value != "indeterminate") { return 172i32 }
+  val paused = pgShow(FluentSeverity.Warning) ?: return 173i32
+  val failed = pgShow(FluentSeverity.Error) ?: return 174i32
+  if (
+    paused.wakeMilliseconds != CUJU_NO_NEXT_FRAME || failed.wakeMilliseconds != CUJU_NO_NEXT_FRAME
+  ) {
+    return 175i32
+  }
+  1i32
+}

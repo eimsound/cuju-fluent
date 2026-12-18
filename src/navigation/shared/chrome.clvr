@@ -1,0 +1,107 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+
+// Chrome shared by the navigation controls: clipped text, count formatting, widget ids and interactive fills.
+
+internal fun navPaintClippedText(
+  ui: &mut Ui,
+  x: F32,
+  y: F32,
+  maxWidth: F32,
+  maxHeight: F32,
+  text: &String,
+  fontSize: F32,
+  colorRgba: U32,
+  bold: Bool,
+  rtl: Bool
+) {
+  fluentPaintClippedText(ui, x, y, maxWidth, maxHeight, text, fontSize, colorRgba, bold, rtl)
+}
+
+internal fun navFormatCountCap99(count: U32): String {
+  if (count > 99u32) { return "99+" }
+  var buffer = Bytes()
+  appendI32(buffer, count.truncI32())
+  String.fromUtf8(buffer) ?: ""
+}
+
+internal fun navIndexedId(prefix: &String, suffix: &String, index: U32): String =
+  flIndexedId(prefix, suffix, index)
+
+internal fun navSubtleFill(
+  colors: &FluentColors,
+  state: InteractionState,
+  selected: Bool,
+  highContrast: Bool = false
+): U32 = fluentSubtleFill(colors, state, selected, highContrast)
+
+internal fun navCardInteractiveFill(
+  colors: &FluentColors,
+  state: InteractionState
+): U32 = when (state) {
+  InteractionState.Disabled -> colors.controlFillDisabled
+  InteractionState.Pressed -> colors.controlFillTertiary
+  InteractionState.Hovered -> colors.controlFillSecondary
+  else -> colors.cardBackgroundDefault
+}
+
+internal fun navExFormatU32(value: U32): String {
+  var buffer = Bytes()
+  appendI32(buffer, value.truncI32())
+  String.fromUtf8(buffer) ?: "0"
+}
+
+/// Opens a Group node and parents the following nodes under it. Close with `fluentCloseInlineNode`.
+internal fun navOpenGroup(
+  ui: &mut Ui,
+  nodeId: U64,
+  bounds: Rect,
+  appearanceHash: U64,
+  label: String,
+  testIdBytes: &Bytes
+): FluentNodeScope {
+  val opened = ui.beginPaintNode(nodeId, bounds, testIdBytes)
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Container,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    appearanceHash,
+    bounds,
+    NODE_NONE
+  )
+  ui.pushA11yNode(nodeId, A11yRole.Group, 0u32, bounds, label, "")
+  fluentEnterNodeScope(ui, nodeId, arenaIndex, bounds, opened)
+}
+
+/// Moves the selection from focused item `index` with Left / Right / Home / End and focuses the target,
+/// whose widget id is `id` + `infix` + index.
+internal fun navRovingKeys(
+  ui: &mut Ui,
+  id: &String,
+  infix: &String,
+  index: U32,
+  count: U32,
+  selectedIndex: &mut U32
+) {
+  if (!ui.input.keyDown || ui.keyConsumed()) { return }
+  val rtl = ui.isRtl()
+  val keyCode = ui.input.keyDownCode
+  val next = if (keyCode == KEY_ARROW_RIGHT) {
+    rovingTabIndexStep(index, count, if (rtl) { -1i32 } else { 1i32 }, true)
+  } else if (keyCode == KEY_ARROW_LEFT) {
+    rovingTabIndexStep(index, count, if (rtl) { 1i32 } else { -1i32 }, true)
+  } else if (keyCode == KEY_HOME) {
+    0u32
+  } else if (keyCode == KEY_END) {
+    count -% 1u32
+  } else {
+    return
+  }
+  selectedIndex = next
+  ui.requestFocus(ui.childId(navIndexedId(id, infix, next)))
+  ui.markKeyConsumed()
+}

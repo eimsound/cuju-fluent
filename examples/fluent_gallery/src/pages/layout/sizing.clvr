@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: min/max limits, fixed-size, and aspect-ratio card titles, descriptions, and
+// wrapping sample sentence are adapted from `SizingPage` in
+// `samples/Gallery/Gallery/Pages/Layout/SizingPage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Sizing page.
+
+private fun sizingSentence(): String =
+  "A sentence of text that is long enough to need more than one line when it is narrow."
+
+internal fun renderSizingPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(240.0f32, contentWidth - 32.0f32)
+
+  galleryPageHeader(ui, page)
+
+  sizingLimitsCard(ui, state, innerWidth)
+  sizingFixedCard(ui, state, innerWidth)
+  sizingAspectCard(ui, state)
+  sizingAvailableCard(ui, state, innerWidth)
+}
+
+// A swatch that is a real container, sized by its own style.
+private fun sizingBox(ui: &mut Ui, id: String, label: String, style: Style) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  var spans = Buf<RichTextSpan>()
+  spans.push(richSpan(label))
+  ui.box(id, style.copy(
+    pad = 8.0f32,
+    bg = colors.accentFillDefault,
+    border = if (theme.highContrast) { colors.controlStrokeOnAccentDefault } else { 0u32 },
+    borderWidth = if (theme.highContrast) { fluentStrokeWidth(true) } else { 0.0f32 },
+    radius = FLUENT_RADIUS_CONTROL,
+    clip = true
+  )) {
+    val _ = richText("text", spans, textColor = colors.textOnAccentPrimary)
+  }
+}
+
+// A label in the limits grid's first column, centred vertically.
+private fun sizingLimitLabel(ui: &mut Ui, id: String, label: String, labelWidth: F32) {
+  val rowId = id.share()
+  val textId = "${id}.t"
+  ui.row(Style(id = rowId, width = labelWidth, height = 32.0f32, align = Align.Center)) {
+    fluentTextBlock(textId, label, FluentTypeRamp.Body, false)
+  }
+}
+
+// Example 1: Limits
+private fun sizingLimitsCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"sz.lim.root\", gap = 10.0f32)) {\n  val theme = readFluentTheme()\n  val colors = theme.colors\n  val containerWidth = availableWidth()\n  val typography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)\n  var minWidth = clampF32(rememberF32(\"sz.min\", 120.0f32), 0.0f32, 400.0f32)\n  var maxWidth = clampF32(rememberF32(\"sz.max\", 320.0f32), 40.0f32, 600.0f32)\n  val labelWidth = measureText(\"maxWidth 600\", typography.fontSize).width + 4.0f32\n  val sliderWidth = f32Max(100.0f32, f32Min(240.0f32, containerWidth - labelWidth - 12.0f32))\n  var tracks = Buf<GridTrack>()\n  tracks.push(gridTrackFixed(labelWidth))\n  tracks.push(gridTrackFixed(sliderWidth))\n  gridTracks(tracks, Style(id = \"sz.lim.g\", gap = 12.0f32, rowGap = 4.0f32, width = labelWidth + sliderWidth + 12.0f32)) {\n    row(Style(id = \"min.l\", width = labelWidth, height = 32.0f32, align = Align.Center)) {\n      fluentTextBlock(\"min.t\", \"minWidth \${f32Round(minWidth).truncI32()}\")\n    }\n    { val _ = fluentSlider(\"min\", minWidth, 0.0f32, 400.0f32, width = sliderWidth) }\n    row(Style(id = \"max.l\", width = labelWidth, height = 32.0f32, align = Align.Center)) {\n      fluentTextBlock(\"max.t\", \"maxWidth \${f32Round(maxWidth).truncI32()}\")\n    }\n    { val _ = fluentSlider(\"max\", maxWidth, 40.0f32, 600.0f32, width = sliderWidth) }\n  }\n  saveF32(\"sz.min\", minWidth)\n  saveF32(\"sz.max\", maxWidth)\n  var spans = Buf<RichTextSpan>()\n  spans.push(richSpan(\"A sentence of text that is long enough to need more than one line when it is narrow.\"))\n  box(\"limits\", Style(minWidth = f32Min(minWidth, containerWidth), maxWidth = f32Min(maxWidth, containerWidth), pad = 8.0f32,\n    bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n    val _ = richText(\"text\", spans, textColor = colors.textOnAccentPrimary)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "sizing-limits",
+    "Limits",
+    "The box is as wide as its text; minWidth and maxWidth keep it between the two, and the text wraps when it is narrower.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val theme = readFluentTheme()
+    val typography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)
+    val minSlot = childId("sz.lim.min.state")
+    val maxSlot = childId("sz.lim.max.state")
+    var minWidth = clampF32(rememberF32ById(minSlot, 120.0f32), 0.0f32, 400.0f32)
+    var maxWidth = clampF32(rememberF32ById(maxSlot, 320.0f32), 40.0f32, 600.0f32)
+    val labelWidth = measureText("maxWidth 600", typography.fontSize).width + 4.0f32
+    val sliderWidth = f32Max(100.0f32, f32Min(240.0f32, innerWidth - labelWidth - 12.0f32))
+    var tracks = Buf<GridTrack>()
+    tracks.push(gridTrackFixed(labelWidth))
+    tracks.push(gridTrackFixed(sliderWidth))
+    gridTracks(
+      tracks,
+      Style(
+        id = "sz.lim.g",
+        gap = 12.0f32,
+        rowGap = 4.0f32,
+        width = labelWidth + sliderWidth + 12.0f32
+      )
+    ) {
+      sizingLimitLabel(this, "sz.lim.min.l", "minWidth ${mlsmRoundI32(minWidth)}", labelWidth)
+      {
+        val _ = fluentSlider(
+          "sz.lim.min",
+          minWidth,
+          0.0f32,
+          400.0f32,
+          1.0f32,
+          width = sliderWidth,
+          testId = "sizing-min-width"
+        )
+      }
+      sizingLimitLabel(this, "sz.lim.max.l", "maxWidth ${mlsmRoundI32(maxWidth)}", labelWidth)
+      {
+        val _ = fluentSlider(
+          "sz.lim.max",
+          maxWidth,
+          40.0f32,
+          600.0f32,
+          1.0f32,
+          width = sliderWidth,
+          testId = "sizing-max-width"
+        )
+      }
+    }
+    saveF32ById(minSlot, minWidth)
+    saveF32ById(maxSlot, maxWidth)
+
+    val limits =
+      Style(minWidth = f32Min(minWidth, innerWidth), maxWidth = f32Min(maxWidth, innerWidth))
+    sizingBox(this, "sz.lim.text", sizingSentence(), limits)
+  }
+}
+
+// Example 2: Fixed size
+private fun sizingFixedCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"sz.fix.root\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val containerWidth = availableWidth()\n  var size = clampF32(rememberF32(\"sz.size\", 80.0f32), 32.0f32, 200.0f32)\n  val _ = fluentSlider(\"size\", size, 32.0f32, 200.0f32, width = f32Min(240.0f32, containerWidth))\n  saveF32(\"sz.size\", size)\n  wrap(Style(id = \"sz.fix.row\", gap = 16.0f32, rowGap = 12.0f32, width = containerWidth, align = Align.Start)) {\n    box(\"fixed\", Style(width = size, height = size, pad = 8.0f32,\n      bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n      fluentTextBlock(\"fixed.t\", \"Fixed\")\n    }\n    box(\"limited\", Style(width = size, height = size, maxWidth = 100.0f32, maxHeight = 100.0f32,\n      pad = 8.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n      fluentTextBlock(\"limited.t\", \"Limited to 100\")\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "sizing-fixed",
+    "Fixed size",
+    "width and height fix a size; maxWidth and maxHeight still limit it.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val slot = childId("sz.fix.state")
+    var size = clampF32(rememberF32ById(slot, 80.0f32), 32.0f32, 200.0f32)
+    val _ = fluentSlider(
+      "sz.fix.sl",
+      size,
+      32.0f32,
+      200.0f32,
+      1.0f32,
+      width = f32Min(240.0f32, innerWidth),
+      testId = "sizing-width"
+    )
+    saveF32ById(slot, size)
+    wrap(Style(
+      id = "sz.fix.r",
+      gap = 16.0f32,
+      rowGap = 12.0f32,
+      width = innerWidth,
+      align = Align.Start
+    )) {
+      val fixed = Style(width = size, height = size)
+      val limited = fixed.copy(maxWidth = 100.0f32, maxHeight = 100.0f32)
+      sizingBox(this, "sz.fix.a", "Fixed", fixed)
+      sizingBox(this, "sz.fix.b", "Limited to 100", limited)
+    }
+  }
+}
+
+// Example 3: Aspect ratio
+private fun sizingAspectCard(ui: &mut Ui, state: &GalleryState) {
+  val code =
+    "column(Style(id = \"sz.asp.root\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  var ratio = rememberF32(\"sz.ratio\", 16.0f32 / 9.0f32)\n  row(Style(id = \"sz.asp.btns\", gap = 8.0f32)) {\n    { val _ = fluentButton(\"169\", \"16:9\") { ratio = 16.0f32 / 9.0f32 } }\n    { val _ = fluentButton(\"43\", \"4:3\") { ratio = 4.0f32 / 3.0f32 } }\n    { val _ = fluentButton(\"11\", \"1:1\") { ratio = 1.0f32 } }\n  }\n  saveF32(\"sz.ratio\", ratio)\n  box(\"aspect\", Style(width = 240.0f32, aspectRatio = ratio, pad = 8.0f32,\n    bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n    fluentTextBlock(\"aspect.t\", \"Width 240\")\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "sizing-aspect",
+    "Aspect ratio",
+    "The width is fixed; aspectRatio, width over height, gives the height that goes with it.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val slot = childId("sz.asp.state")
+    var ratio = rememberF32ById(slot, 16.0f32 / 9.0f32)
+    if (!(ratio > 0.0f32)) { ratio = 16.0f32 / 9.0f32 }
+    row(Style(id = "sz.asp.btns", gap = 8.0f32)) {
+      {
+        val _ = fluentButton("sz.asp.169", "16:9", testId = "sizing-aspect-16-9") {
+          ratio = 16.0f32 / 9.0f32
+        }
+      }
+      {
+        val _ = fluentButton("sz.asp.43", "4:3", testId = "sizing-aspect-4-3") {
+          ratio = 4.0f32 / 3.0f32
+        }
+      }
+      { val _ = fluentButton("sz.asp.11", "1:1", testId = "sizing-aspect-1-1") { ratio = 1.0f32 } }
+    }
+    saveF32ById(slot, ratio)
+    sizingBox(this, "sizing-aspect-box", "Width 240", Style(width = 240.0f32, aspectRatio = ratio))
+  }
+}
+
+// Example 4: availableWidth() & remainingWidth() Live Comparison Bars
+private fun sizingAvailableCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeSizingAvailable =
+    "column(Style(id = \"sz.av.root\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val containerWidth = availableWidth()\n  box(\"full\", Style(width = containerWidth, height = 32.0f32, pad = 6.0f32,\n    bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n    fluentTextBlock(\"full.t\", \"availableWidth() = \${f32Round(containerWidth).truncI32()} px\")\n  }\n  row(Style(id = \"sz.rem\", width = containerWidth, gap = 10.0f32, align = Align.Center)) {\n    val fixedWidth = f32Min(140.0f32, containerWidth * 0.4f32)\n    box(\"fixed\", Style(width = fixedWidth, height = 32.0f32, pad = 6.0f32,\n      bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n      borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n      fluentTextBlock(\"fixed.t\", \"Fixed \${f32Round(fixedWidth).truncI32()} px\")\n    }\n    val remainingWidthValue = f32Max(48.0f32, remainingWidth())\n    box(\"rest\", Style(width = remainingWidthValue, height = 32.0f32, pad = 6.0f32,\n      bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n      fluentTextBlock(\"rest.t\", \"remainingWidth() = \${f32Round(remainingWidthValue).truncI32()} px\")\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "sizing-avail",
+    "Available and remaining width",
+    "availableWidth() is the room a container has for its children, remainingWidth() what a row has left after the children so far.",
+    codeSizingAvailable,
+    state.showExampleCodeByDefault
+  ) {
+    box("sz.av.box", mlsmAreaStyle(this, width = innerWidth)) {
+      column(Style(id = "sz.av.col", gap = 10.0f32, width = mlsmAreaInner(this, innerWidth))) {
+        val containerWidth = availableWidth()
+        mlsmSwatch(
+          this,
+          "sz.av.full",
+          "availableWidth() = ${mlsmRoundI32(containerWidth)} px",
+          containerWidth,
+          32.0f32,
+          0u32
+        )
+        row(Style(id = "sz.rem.row", width = containerWidth, gap = 10.0f32, align = Align.Center)) {
+          val fixedWidth = f32Min(140.0f32, containerWidth * 0.4f32)
+          mlsmSwatch(
+            this,
+            "sz.rem.fix",
+            "Fixed ${mlsmRoundI32(fixedWidth)} px",
+            fixedWidth,
+            32.0f32,
+            1u32
+          )
+          val remainingWidthValue = f32Max(48.0f32, remainingWidth())
+          mlsmSwatch(
+            this,
+            "sz.rem.rest",
+            "remainingWidth() = ${mlsmRoundI32(remainingWidthValue)} px",
+            remainingWidthValue,
+            32.0f32,
+            0u32
+          )
+        }
+      }
+    }
+  }
+}

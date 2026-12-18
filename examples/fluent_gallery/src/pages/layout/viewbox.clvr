@@ -1,0 +1,570 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: stretch modes, stretch directions, and interactive scaling card titles and
+// descriptions are adapted from `ViewboxPage` in
+// `samples/Gallery/Gallery/Pages/Layout/ViewboxPage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Viewbox page.
+
+private fun mlsmStretchModeLabel(mode: StretchMode): String =
+  when (mode) {
+    StretchMode.None -> "None"
+    StretchMode.Uniform -> "Uniform"
+    StretchMode.UniformToFill -> "UniformToFill"
+  }
+
+private fun mlsmStretchDirLabel(direction: StretchDirection): String =
+  when (direction) {
+    StretchDirection.Both -> "Both"
+    StretchDirection.UpOnly -> "UpOnly"
+    StretchDirection.DownOnly -> "DownOnly"
+  }
+
+internal fun renderViewboxPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+  val innerWidth = f32Max(220.0f32, galleryContentWidth(ui) - 32.0f32)
+  viewboxModesCard(ui, state, innerWidth)
+  viewboxDirectionsCard(ui, state, innerWidth)
+  viewboxInteractiveCard(ui, state, innerWidth)
+  viewboxScalingCard(ui, state, innerWidth)
+}
+
+// The badge every viewbox example scales.
+private fun viewboxSampleBadge(ui: &mut Ui, id: String) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val typography = fluentTypographyStyle(FluentTypeRamp.BodyStrong, theme.compactDensity)
+  val textWidth = ui.measureText("Cuju", typography.fontSize).width
+  val width = 12.0f32 + 16.0f32 + 8.0f32 + textWidth + 12.0f32
+  val height = 8.0f32 + f32Max(16.0f32, typography.lineHeight) + 8.0f32
+  val rowId = "${id}.r"
+  val dotId = "${id}.dot"
+  val textId = "${id}.t"
+  ui.box(
+    id,
+    Style(
+      width = width,
+      height = height,
+      bg = colors.cardBackgroundDefault,
+      border = colors.cardStrokeDefault,
+      borderWidth = borderWidth,
+      radius = FLUENT_RADIUS_CONTROL
+    )
+  ) {
+    row(Style(
+      id = rowId,
+      width = width,
+      height = height,
+      gap = 8.0f32,
+      align = Align.Center,
+      justify = Justify.Center
+    )) {
+      box(
+        dotId,
+        Style(width = 16.0f32, height = 16.0f32, bg = colors.accentFillDefault, radius = 8.0f32)
+      ) {}
+      fluentTextBlock(textId, "Cuju", FluentTypeRamp.BodyStrong, false)
+    }
+  }
+}
+
+// A viewbox of the given outer size drawn in an Area.
+private fun viewboxFramedBadge(
+  ui: &mut Ui,
+  id: String,
+  width: F32,
+  height: F32,
+  stretch: StretchMode,
+  direction: StretchDirection
+) {
+  val innerWidth = mlsmAreaInner(ui, width)
+  val innerHeight = mlsmAreaInner(ui, height)
+  val badgeId = "${id}.badge"
+  ui.box("${id}.area", mlsmAreaStyle(ui, width, height, "", true)) {
+    viewbox(id, innerWidth, innerHeight, stretch, direction, 0.5f32, 0.5f32, true) {
+      viewboxSampleBadge(this, badgeId)
+    }
+  }
+}
+
+// Example 1: Stretch modes
+private fun viewboxModesCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "wrap(Style(id = \"vb.modes\", gap = 12.0f32, rowGap = 12.0f32, width = availableWidth())) {\n  val colors = readFluentColors()\n  val frame = Style(width = 140.0f32, height = 90.0f32, pad = 8.0f32,\n    bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n    borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, clip = true)\n  box(\"uniform\", frame.share()) {\n    viewbox(\"vb.u\", 122.0f32, 72.0f32, StretchMode.Uniform) {\n      fluentCard(\"b.u\", padding = 8.0f32) { fluentTextBlock(\"t.u\", \"Cuju\", FluentTypeRamp.BodyStrong) }\n    }\n  }\n  box(\"fill\", frame.share()) {\n    viewbox(\"vb.f\", 122.0f32, 72.0f32, StretchMode.UniformToFill) {\n      fluentCard(\"b.f\", padding = 8.0f32) { fluentTextBlock(\"t.f\", \"Cuju\", FluentTypeRamp.BodyStrong) }\n    }\n  }\n  box(\"none\", frame) {\n    viewbox(\"vb.n\", 122.0f32, 72.0f32, StretchMode.None) {\n      fluentCard(\"b.n\", padding = 8.0f32) { fluentTextBlock(\"t.n\", \"Cuju\", FluentTypeRamp.BodyStrong) }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "viewbox-modes",
+    "Stretch modes",
+    "Uniform fits inside the box, UniformToFill fills it and clips overflow, None keeps natural size.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    wrap(Style(id = "vb.modes", gap = 12.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      viewboxFramedBadge(
+        this,
+        "vb.modes.u",
+        140.0f32,
+        90.0f32,
+        StretchMode.Uniform,
+        StretchDirection.Both
+      )
+      viewboxFramedBadge(
+        this,
+        "vb.modes.f",
+        140.0f32,
+        90.0f32,
+        StretchMode.UniformToFill,
+        StretchDirection.Both
+      )
+      viewboxFramedBadge(
+        this,
+        "vb.modes.n",
+        140.0f32,
+        90.0f32,
+        StretchMode.None,
+        StretchDirection.Both
+      )
+    }
+  }
+}
+
+// Example 2: Stretch directions
+private fun viewboxDirectionsCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "wrap(Style(id = \"vb.dirs\", gap = 12.0f32, rowGap = 12.0f32, width = availableWidth())) {\n  val colors = readFluentColors()\n  // UpOnly: never shrinks below natural size\n  box(\"up\", Style(width = 70.0f32, height = 50.0f32, pad = 8.0f32,\n    bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n    borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n    viewbox(\"vb.up\", 52.0f32, 32.0f32, direction = StretchDirection.UpOnly) {\n      fluentCard(\"b.up\", padding = 8.0f32) { fluentTextBlock(\"t.up\", \"Cuju\", FluentTypeRamp.BodyStrong) }\n    }\n  }\n  // DownOnly: never grows above it\n  box(\"down\", Style(width = 180.0f32, height = 90.0f32, pad = 8.0f32,\n    bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n    borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n    viewbox(\"vb.down\", 162.0f32, 72.0f32, direction = StretchDirection.DownOnly) {\n      fluentCard(\"b.dn\", padding = 8.0f32) { fluentTextBlock(\"t.dn\", \"Cuju\", FluentTypeRamp.BodyStrong) }\n    }\n  }\n  box(\"both\", Style(width = 180.0f32, height = 90.0f32, pad = 8.0f32,\n    bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n    borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n    viewbox(\"vb.both\", 162.0f32, 72.0f32, direction = StretchDirection.Both) {\n      fluentCard(\"b.bt\", padding = 8.0f32) { fluentTextBlock(\"t.bt\", \"Cuju\", FluentTypeRamp.BodyStrong) }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "viewbox-directions",
+    "Stretch directions",
+    "UpOnly never shrinks below natural size; DownOnly never grows above it.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    wrap(Style(id = "vb.dirs", gap = 12.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      viewboxFramedBadge(
+        this,
+        "vb.dirs.up",
+        70.0f32,
+        50.0f32,
+        StretchMode.Uniform,
+        StretchDirection.UpOnly
+      )
+      viewboxFramedBadge(
+        this,
+        "vb.dirs.down",
+        180.0f32,
+        90.0f32,
+        StretchMode.Uniform,
+        StretchDirection.DownOnly
+      )
+      viewboxFramedBadge(
+        this,
+        "vb.dirs.both",
+        180.0f32,
+        90.0f32,
+        StretchMode.Uniform,
+        StretchDirection.Both
+      )
+    }
+  }
+}
+
+// Example 3: Interactive scaling
+private fun viewboxInteractiveCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"vb.int.root\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val containerWidth = availableWidth()\n  var width = clampF32(rememberF32(\"vb.w\", 220.0f32), 80.0f32, 360.0f32)\n  var clicks = rememberI32(\"vb.clicks\", 0i32)\n  val _ = fluentSlider(\"w\", width, 80.0f32, 360.0f32, width = f32Min(240.0f32, containerWidth))\n  val displayWidth = f32Min(width, containerWidth)\n  box(\"area\", Style(width = displayWidth, height = 140.0f32, pad = 8.0f32,\n    bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n    borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n    viewbox(\"vb\", f32Max(1.0f32, displayWidth - 18.0f32), 122.0f32) {\n      column(Style(id = \"vb.col\", gap = 8.0f32, align = Align.Center)) {\n        fluentTextBlock(\"t\", \"Clicked \${clicks}\")\n        val _ = fluentButton(\"tap\", \"Tap me\") { clicks = clicks +% 1i32 }\n      }\n    }\n  }\n  saveF32(\"vb.w\", width)\n  saveI32(\"vb.clicks\", clicks)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "viewbox-interactive",
+    "Interactive scaling",
+    "Drag the slider to resize the container; hit testing and text scale together.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val widthSlot = childId("vb.int.w.state")
+    val clicksSlot = childId("vb.int.clicks.state")
+    var width = clampF32(rememberF32ById(widthSlot, 220.0f32), 80.0f32, 360.0f32)
+    var clicks = rememberI32ById(clicksSlot, 0i32)
+    val _ = fluentSlider(
+      "vb.int.sl",
+      width,
+      80.0f32,
+      360.0f32,
+      1.0f32,
+      width = f32Min(240.0f32, innerWidth),
+      testId = "viewbox-width"
+    )
+    val displayWidth = f32Min(width, innerWidth)
+    val viewboxInnerWidth = mlsmAreaInner(this, displayWidth)
+    val viewboxInnerHeight = mlsmAreaInner(this, 140.0f32)
+    box("vb.int.area", mlsmAreaStyle(this, displayWidth, 140.0f32, "", true)) {
+      viewbox(
+        "vb.int",
+        viewboxInnerWidth,
+        viewboxInnerHeight,
+        StretchMode.Uniform,
+        StretchDirection.Both,
+        0.5f32,
+        0.5f32,
+        true
+      ) {
+        column(Style(id = "vb.int.col", gap = 8.0f32, align = Align.Center)) {
+          fluentTextBlock("vb.int.t", "Clicked ${clicks}", FluentTypeRamp.Body, false)
+          val _ = fluentButton("vb.int.tap", "Tap me", testId = "viewbox-tap") {
+            clicks = clicks +% 1i32
+          }
+        }
+      }
+    }
+    saveF32ById(widthSlot, width)
+    saveI32ById(clicksSlot, clicks)
+  }
+}
+
+private fun viewboxScalingCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+
+  val codeViewboxScaling =
+    "column(Style(id = \"vb.scale.root\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val containerWidth = availableWidth()\n  var modeIndex = rememberI32(\"vb.mode\", 1i32)\n  var directionIndex = rememberI32(\"vb.dir\", 0i32)\n  var sizeIndex = rememberI32(\"vb.size\", 1i32)\n  var clicks = rememberI32(\"vb.card.clicks\", 0i32)\n  wrap(Style(id = \"vb.m\", gap = 8.0f32, rowGap = 8.0f32, width = containerWidth, align = Align.Center)) {\n    fluentTextBlock(\"vb.ml\", \"Stretch:\", FluentTypeRamp.Caption, true)\n    { val _ = fluentButton(\"m0\", \"None\", compact = true) { modeIndex = 0i32 } }\n    { val _ = fluentButton(\"m1\", \"Uniform\", compact = true) { modeIndex = 1i32 } }\n    { val _ = fluentButton(\"m2\", \"UniformToFill\", compact = true) { modeIndex = 2i32 } }\n  }\n  wrap(Style(id = \"vb.d\", gap = 8.0f32, rowGap = 8.0f32, width = containerWidth, align = Align.Center)) {\n    fluentTextBlock(\"vb.dl\", \"Direction:\", FluentTypeRamp.Caption, true)\n    { val _ = fluentButton(\"d0\", \"Both\", compact = true) { directionIndex = 0i32 } }\n    { val _ = fluentButton(\"d1\", \"UpOnly\", compact = true) { directionIndex = 1i32 } }\n    { val _ = fluentButton(\"d2\", \"DownOnly\", compact = true) { directionIndex = 2i32 } }\n  }\n  wrap(Style(id = \"vb.s\", gap = 8.0f32, rowGap = 8.0f32, width = containerWidth, align = Align.Center)) {\n    fluentTextBlock(\"vb.sl\", \"Viewport:\", FluentTypeRamp.Caption, true)\n    { val _ = fluentButton(\"s0\", \"Small (180×104)\", compact = true) { sizeIndex = 0i32 } }\n    { val _ = fluentButton(\"s1\", \"Medium (340×180)\", compact = true) { sizeIndex = 1i32 } }\n    { val _ = fluentButton(\"s2\", \"Large (460×240)\", compact = true) { sizeIndex = 2i32 } }\n  }\n  val stretch = if (modeIndex == 0i32) { StretchMode.None } else if (modeIndex == 2i32) { StretchMode.UniformToFill } else { StretchMode.Uniform }\n  val direction = if (directionIndex == 1i32) { StretchDirection.UpOnly } else if (directionIndex == 2i32) { StretchDirection.DownOnly } else { StretchDirection.Both }\n  val boxWidth = if (sizeIndex == 0i32) { 180.0f32 } else if (sizeIndex == 2i32) { 460.0f32 } else { 340.0f32 }\n  val boxHeight = if (sizeIndex == 0i32) { 104.0f32 } else if (sizeIndex == 2i32) { 240.0f32 } else { 180.0f32 }\n  val displayWidth = f32Min(boxWidth, f32Max(170.0f32, containerWidth - 4.0f32))\n  box(\"vb.frame\", Style(width = displayWidth, height = boxHeight, bg = colors.layerFillDefault,\n    border = colors.accentFillDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n    viewbox(\"vb.stage\", f32Max(1.0f32, displayWidth - 2.0f32), f32Max(1.0f32, boxHeight - 2.0f32), stretch, direction) {\n      box(\"vb.card\", Style(width = 240.0f32, height = 124.0f32, pad = 12.0f32, gap = 8.0f32,\n        bg = colors.cardBackgroundDefault, border = colors.cardStrokeDefault,\n        borderWidth = 1.0f32, radius = FLUENT_RADIUS_CARD, clip = true)) {\n        fluentTextBlock(\"vb.t\", \"Natural 240 × 124 card\", FluentTypeRamp.BodyStrong, false, width = 216.0f32, wrap = true)\n        fluentTextBlock(\"vb.sub\", \"Scaled drawing and hit testing\", FluentTypeRamp.Caption, true, width = 216.0f32, wrap = true)\n        val _ = fluentButton(\"vb.btn\", \"Tap scaled button (\${clicks})\",\n          kind = FluentButtonKind.Accent, width = 216.0f32) { clicks = clicks +% 1i32 }\n      }\n    }\n  }\n  saveI32(\"vb.mode\", modeIndex)\n  saveI32(\"vb.dir\", directionIndex)\n  saveI32(\"vb.size\", sizeIndex)\n  saveI32(\"vb.card.clicks\", clicks)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "viewbox-scaling",
+    "Modes, directions and sizes together",
+    "Switch the stretch mode, the direction and the size of the viewport. The button in the scaled card takes clicks where it is drawn.",
+    codeViewboxScaling,
+    state.showExampleCodeByDefault
+  ) {
+    var stretch = state.viewboxStretch
+    var direction = state.viewboxDirection
+    var boxWidth = clampF32(state.viewboxContainerWidth, 170.0f32, 480.0f32)
+    var boxHeight = clampF32(state.viewboxContainerHeight, 96.0f32, 260.0f32)
+    var innerClicks = state.viewboxInnerClicks
+
+    viewboxStretchRow(this, innerWidth, stretch)
+
+    viewboxDirectionRow(this, innerWidth, direction)
+
+    viewboxSizeRow(this, innerWidth, boxWidth, boxHeight, innerClicks)
+
+    val displayWidth = f32Min(boxWidth, f32Max(170.0f32, innerWidth - 4.0f32))
+    val displayHeight = boxHeight
+
+    viewboxStage(
+      this,
+      colors,
+      borderWidth,
+      stretch,
+      direction,
+      innerClicks,
+      displayWidth,
+      displayHeight
+    )
+
+    if (
+      stretch != state.viewboxStretch ||
+        direction != state.viewboxDirection ||
+        boxWidth != state.viewboxContainerWidth ||
+        boxHeight != state.viewboxContainerHeight ||
+        innerClicks != state.viewboxInnerClicks
+    ) {
+      state = state.copy(
+        viewboxStretch = stretch,
+        viewboxDirection = direction,
+        viewboxContainerWidth = boxWidth,
+        viewboxContainerHeight = boxHeight,
+        viewboxInnerClicks = innerClicks
+      )
+    }
+
+    wrap(Style(id = "vb.stat.row", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      galleryStatusPill(this, "Stretch: ${mlsmStretchModeLabel(state.viewboxStretch)}")
+      galleryStatusPill(this, "Direction: ${mlsmStretchDirLabel(state.viewboxDirection)}")
+      galleryStatusPill(
+        this,
+        "Viewport: ${f32Round(displayWidth).truncI32()} × ${f32Round(displayHeight).truncI32()} px"
+      )
+      galleryStatusPill(this, "Scaled button clicks: ${state.viewboxInnerClicks}")
+    }
+  }
+}
+
+private fun viewboxStretchRow(ui: &mut Ui, innerWidth: F32, stretch: &mut StretchMode) {
+  ui.wrap(Style(
+    id = "vb.mode.row",
+    gap = 8.0f32,
+    rowGap = 8.0f32,
+    width = innerWidth,
+    align = Align.Center
+  )) {
+    fluentTextBlock("vb.mode.lbl", "Stretch:", FluentTypeRamp.Caption, true)
+    {
+      val _ = fluentButton(
+        "vb.m.none",
+        "None",
+        kind = if (stretch == StretchMode.None) {
+        FluentButtonKind.Accent
+      } else {
+        FluentButtonKind.Standard
+      },
+        compact = true,
+        testId = "vb-stretch-none"
+      ) {
+        stretch = StretchMode.None
+      }
+    }
+    {
+      val _ = fluentButton(
+        "vb.m.uni",
+        "Uniform",
+        kind = if (stretch == StretchMode.Uniform) {
+        FluentButtonKind.Accent
+      } else {
+        FluentButtonKind.Standard
+      },
+        compact = true,
+        testId = "vb-stretch-uniform"
+      ) {
+        stretch = StretchMode.Uniform
+      }
+    }
+    {
+      val _ = fluentButton(
+        "vb.m.fill",
+        "UniformToFill",
+        kind = if (stretch == StretchMode.UniformToFill) {
+        FluentButtonKind.Accent
+      } else {
+        FluentButtonKind.Standard
+      },
+        compact = true,
+        testId = "vb-stretch-fill"
+      ) {
+        stretch = StretchMode.UniformToFill
+      }
+    }
+  }
+}
+
+private fun viewboxDirectionRow(ui: &mut Ui, innerWidth: F32, direction: &mut StretchDirection) {
+  ui.wrap(Style(
+    id = "vb.dir.row",
+    gap = 8.0f32,
+    rowGap = 8.0f32,
+    width = innerWidth,
+    align = Align.Center
+  )) {
+    fluentTextBlock("vb.dir.lbl", "Direction:", FluentTypeRamp.Caption, true)
+    {
+      val _ = fluentButton(
+        "vb.d.both",
+        "Both",
+        kind = if (direction == StretchDirection.Both) {
+        FluentButtonKind.Accent
+      } else {
+        FluentButtonKind.Standard
+      },
+        compact = true,
+        testId = "vb-dir-both"
+      ) {
+        direction = StretchDirection.Both
+      }
+    }
+    {
+      val _ = fluentButton(
+        "vb.d.up",
+        "UpOnly",
+        kind = if (direction == StretchDirection.UpOnly) {
+        FluentButtonKind.Accent
+      } else {
+        FluentButtonKind.Standard
+      },
+        compact = true,
+        testId = "vb-dir-up"
+      ) {
+        direction = StretchDirection.UpOnly
+      }
+    }
+    {
+      val _ = fluentButton(
+        "vb.d.down",
+        "DownOnly",
+        kind = if (direction == StretchDirection.DownOnly) {
+        FluentButtonKind.Accent
+      } else {
+        FluentButtonKind.Standard
+      },
+        compact = true,
+        testId = "vb-dir-down"
+      ) {
+        direction = StretchDirection.DownOnly
+      }
+    }
+  }
+}
+
+private fun viewboxSizeRow(
+  ui: &mut Ui,
+  innerWidth: F32,
+  boxWidth: &mut F32,
+  boxHeight: &mut F32,
+  innerClicks: &mut U32
+) {
+  ui.wrap(Style(
+    id = "vb.sz.row",
+    gap = 8.0f32,
+    rowGap = 8.0f32,
+    width = innerWidth,
+    align = Align.Center
+  )) {
+    fluentTextBlock("vb.sz.lbl", "Viewport:", FluentTypeRamp.Caption, true)
+    {
+      val _ = fluentButton(
+        "vb.sz.sm",
+        "Small (180×104)",
+        kind = if (boxWidth <= 200.0f32) {
+        FluentButtonKind.Accent
+      } else {
+        FluentButtonKind.Standard
+      },
+        compact = true,
+        testId = "vb-size-small"
+      ) {
+        boxWidth = 180.0f32
+        boxHeight = 104.0f32
+      }
+    }
+    {
+      val _ = fluentButton(
+        "vb.sz.md",
+        "Medium (340×180)",
+        kind = if (boxWidth > 200.0f32 && boxWidth <= 380.0f32) {
+        FluentButtonKind.Accent
+      } else {
+        FluentButtonKind.Standard
+      },
+        compact = true,
+        testId = "vb-size-medium"
+      ) {
+        boxWidth = 340.0f32
+        boxHeight = 180.0f32
+      }
+    }
+    {
+      val _ = fluentButton(
+        "vb.sz.lg",
+        "Large (460×240)",
+        kind = if (boxWidth > 380.0f32) {
+        FluentButtonKind.Accent
+      } else {
+        FluentButtonKind.Standard
+      },
+        compact = true,
+        testId = "vb-size-large"
+      ) {
+        boxWidth = 460.0f32
+        boxHeight = 240.0f32
+      }
+    }
+    if (innerClicks > 0u32) {
+      val _ = fluentButton(
+        "vb.clicks.reset",
+        "Reset clicks",
+        kind = FluentButtonKind.Subtle,
+        compact = true
+      ) {
+        innerClicks = 0u32
+      }
+    }
+  }
+}
+
+private fun viewboxStage(
+  ui: &mut Ui,
+  colors: &FluentColors,
+  borderWidth: F32,
+  stretch: &mut StretchMode,
+  direction: &mut StretchDirection,
+  innerClicks: &mut U32,
+  displayWidth: F32,
+  displayHeight: F32
+) {
+  ui.box(
+    "vb.frame",
+    Style(
+      width = displayWidth,
+      height = displayHeight,
+      bg = colors.layerFillDefault,
+      border = colors.accentFillDefault,
+      borderWidth = borderWidth,
+      radius = FLUENT_RADIUS_CONTROL,
+      clip = true
+    )
+  ) {
+    viewbox(
+      "vb.stage",
+      f32Max(1.0f32, displayWidth - 2.0f32),
+      f32Max(1.0f32, displayHeight - 2.0f32),
+      stretch,
+      direction,
+      0.5f32,
+      0.5f32,
+      true
+    ) {
+      box(
+        "vb.card",
+        Style(
+          width = 240.0f32,
+          height = 124.0f32,
+          pad = 12.0f32,
+          gap = 8.0f32,
+          bg = colors.cardBackgroundDefault,
+          border = colors.cardStrokeDefault,
+          borderWidth = borderWidth,
+          radius = FLUENT_RADIUS_CARD,
+          clip = true
+        )
+      ) {
+        fluentTextBlock(
+          "vb.card.title",
+          "Natural 240 × 124 card",
+          FluentTypeRamp.BodyStrong,
+          false,
+          width = 216.0f32,
+          wrap = true
+        )
+        fluentTextBlock(
+          "vb.card.sub",
+          "Scaled drawing and hit testing",
+          FluentTypeRamp.Caption,
+          true,
+          width = 216.0f32,
+          wrap = true
+        )
+        val _ = fluentButton(
+          "vb.inner.btn",
+          "Tap scaled button (${innerClicks})",
+          kind = FluentButtonKind.Accent,
+          width = 216.0f32,
+          testId = "viewbox-inner-btn"
+        ) {
+          innerClicks = innerClicks +% 1u32
+        }
+      }
+    }
+  }
+}

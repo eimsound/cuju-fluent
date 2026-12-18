@@ -1,0 +1,450 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: vertical, both-axes, nested, programmatic-scroll, events, and zoom card titles,
+// descriptions, and labels are adapted from `ScrollViewPage` in
+// `samples/Gallery/Gallery/Pages/Layout/ScrollViewPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// ScrollView page.
+
+private fun scrollRowCategory(index: U32): String {
+  val remainder = index % 4u32
+  if (remainder == 0u32) {
+    "Surface"
+  } else if (remainder == 1u32) {
+    "Navigation"
+  } else if (remainder == 2u32) {
+    "Typography"
+  } else {
+    "Elevation"
+  }
+}
+
+// The Area look for a scroll view's own frame.
+private fun svAreaFrame(ui: &Ui): Style {
+  val areaStyle = mlsmAreaStyle(ui)
+  Style(
+    bg = areaStyle.bg,
+    border = areaStyle.border,
+    borderWidth = areaStyle.borderWidth,
+    radius = areaStyle.radius
+  )
+}
+
+// Two decimals, e.g. "1.00".
+private fun svFormat2(value: F32): String {
+  val hundredths = f32Round(value * 100.0f32).truncI32()
+  val whole = hundredths / 100i32
+  val fraction = hundredths % 100i32
+  if (fraction < 10i32) { "${whole}.0${fraction}" } else { "${whole}.${fraction}" }
+}
+
+internal fun renderScrollViewPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(240.0f32, contentWidth - 32.0f32)
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val scrollbar = galleryScrollbar(ui)
+
+  galleryPageHeader(ui, page)
+
+  scrollVerticalCard(ui, state, innerWidth, scrollbar)
+  scrollBothCard(ui, state, innerWidth, scrollbar)
+  scrollNestedCard(ui, state, innerWidth, colors, scrollbar)
+  scrollCodeCard(ui, state, innerWidth, scrollbar)
+  scrollEventsCard(ui, state, innerWidth)
+  scrollViewListCard(ui, state, innerWidth, colors, borderWidth, scrollbar)
+}
+
+// Vertical
+private fun scrollVerticalCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  scrollbar: ScrollbarStyle
+) {
+  val code =
+    "column(Style(id = \"sv.v.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val containerWidth = availableWidth()\n  val viewWidth = f32Min(200.0f32, containerWidth)\n  val frame = Style(bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n    borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)\n  wrap(Style(id = \"sv.v\", gap = 16.0f32, rowGap = 12.0f32, width = containerWidth, align = Align.Start)) {\n    { val _ = scrollView(\"bars\", viewWidth, 200.0f32, 6.0f32, 12.0f32, true, frame.share()) {\n      for (i in 1u32 until 31u32) { fluentTextBlock(\"l.\${i}\", \"Line \${i}\") }\n    } }\n    // showScrollbar = false: the wheel and trackpad still scroll\n    { val _ = scrollView(\"nobars\", viewWidth, 200.0f32, 6.0f32, 12.0f32, false, frame) {\n      for (i in 1u32 until 31u32) { fluentTextBlock(\"n.\${i}\", \"No bars, line \${i}\") }\n    } }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "scroll-vertical",
+    "Vertical",
+    "Click inside and use the arrows, Page Up and Down, Home and End, or Space. The second has its scroll bars turned off.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val viewWidth = f32Min(200.0f32, innerWidth)
+    wrap(Style(
+      id = "sv.v.r",
+      gap = 16.0f32,
+      rowGap = 12.0f32,
+      width = innerWidth,
+      align = Align.Start
+    )) {
+      {
+        val _ = scrollView(
+          "sv.withbar",
+          viewWidth,
+          200.0f32,
+          6.0f32,
+          12.0f32,
+          true,
+          svAreaFrame(this),
+          scrollbar
+        ) {
+          for (i in 1u32 until 31u32) {
+            fluentTextBlock("sv.wb.${i}", "Line ${i}", FluentTypeRamp.Body, false)
+          }
+        }
+      }
+      {
+        val _ = scrollView(
+          "sv.nobar",
+          viewWidth,
+          200.0f32,
+          6.0f32,
+          12.0f32,
+          false,
+          svAreaFrame(this),
+          scrollbar
+        ) {
+          for (i in 1u32 until 31u32) {
+            fluentTextBlock("sv.nb.${i}", "No bars, line ${i}", FluentTypeRamp.Body, false)
+          }
+        }
+      }
+    }
+  }
+}
+
+// Both axes
+private fun scrollBothCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  scrollbar: ScrollbarStyle
+) {
+  val code =
+    "column(Style(id = \"sv.both.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  var tracks = Buf<GridTrack>()\n  for (i in 0u32 until 8u32) { tracks.push(gridTrackFixed(96.0f32)) }\n  val gridWidth = 96.0f32 * 8.0f32 + 8.0f32 * 7.0f32\n  // 8 columns of 96 and 8 rows of 64: wider and taller than the view\n  val _ = scrollView(\"both\", f32Min(420.0f32, availableWidth()), 220.0f32,\n    padding = 8.0f32, axes = Some(ScrollAxes.Both)) {\n    gridTracks(tracks, Style(id = \"both.g\", gap = 8.0f32, rowGap = 8.0f32, width = gridWidth)) {\n      for (i in 0u32 until 64u32) {\n        box(\"b.\${i}\", Style(width = 96.0f32, height = 64.0f32, pad = 6.0f32,\n          bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"l.\${i}\", \"\${i}\")\n        }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "scroll-both",
+    "Both axes",
+    "Content wider and taller than its view. Shift with the wheel, or Left and Right, scrolls across.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var tracks = Buf<GridTrack>()
+    for (i in 0u32 until 8u32) {
+      tracks.push(gridTrackFixed(96.0f32))
+    }
+    val gridWidth = 96.0f32 * 8.0f32 + 8.0f32 * 7.0f32
+    val _ = scrollView(
+      "sv.both",
+      f32Min(420.0f32, innerWidth),
+      220.0f32,
+      0.0f32,
+      8.0f32,
+      true,
+      svAreaFrame(this),
+      scrollbar,
+      axes = Some(ScrollAxes.Both)
+    ) {
+      gridTracks(
+        tracks,
+        Style(id = "sv.both.g", gap = 8.0f32, rowGap = 8.0f32, width = gridWidth)
+      ) {
+        for (i in 0u32 until 64u32) {
+          mlsmSwatch(this, "sv.both.${i}", "${i}", 96.0f32, 64.0f32, i % 3u32)
+        }
+      }
+    }
+  }
+}
+
+// Nested
+private fun scrollNestedCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  scrollbar: ScrollbarStyle
+) {
+  val code =
+    "column(Style(id = \"sv.nest.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val width = availableWidth()\n  val frame = Style(bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n    borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)\n  val _ = scrollView(\"outer\", width, 240.0f32, 8.0f32, 12.0f32, true, frame) {\n    fluentTextBlock(\"above\", \"Outer content above\")\n    val _ = scrollView(\"inner\", f32Max(120.0f32, width - 40.0f32), 120.0f32, 6.0f32, 8.0f32, true,\n      Style(bg = colors.subtleFillSecondary)) {\n      for (i in 1u32 until 21u32) { fluentTextBlock(\"i.\${i}\", \"Inner line \${i}\") }\n    }\n    column(Style(id = \"outer.col\", gap = 6.0f32)) {\n      for (i in 1u32 until 13u32) { fluentTextBlock(\"o.\${i}\", \"Outer line \${i}\") }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "scroll-nested",
+    "Nested",
+    "The inner view takes the wheel and the keys until it reaches its edge, then the outer one moves.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val outerWidth = innerWidth
+    val _ = scrollView(
+      "sv.nest.outer",
+      outerWidth,
+      240.0f32,
+      8.0f32,
+      12.0f32,
+      true,
+      svAreaFrame(this),
+      scrollbar
+    ) {
+      fluentTextBlock("sv.nest.above", "Outer content above", FluentTypeRamp.Body, false)
+      val _ = scrollView(
+        "sv.nest.inner",
+        f32Max(120.0f32, outerWidth - 40.0f32),
+        120.0f32,
+        6.0f32,
+        8.0f32,
+        true,
+        Style(bg = colors.subtleFillSecondary),
+        scrollbar
+      ) {
+        for (i in 1u32 until 21u32) {
+          fluentTextBlock("sv.nest.i.${i}", "Inner line ${i}", FluentTypeRamp.Body, false)
+        }
+      }
+      column(Style(id = "sv.nest.oc", gap = 6.0f32)) {
+        for (i in 1u32 until 13u32) {
+          fluentTextBlock("sv.nest.o.${i}", "Outer line ${i}", FluentTypeRamp.Body, false)
+        }
+      }
+    }
+  }
+}
+
+// From code
+private fun scrollCodeCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  scrollbar: ScrollbarStyle
+) {
+  val code =
+    "column(Style(id = \"sv.code.root\", gap = 8.0f32)) {\n  val containerWidth = availableWidth()\n  val scroller = childId(\"scroller\")\n  val position = scrollPosition(scroller)\n  wrap(Style(id = \"sv.btns\", gap = 8.0f32, rowGap = 8.0f32, width = containerWidth)) {\n    val top = fluentButton(\"top\", \"Top\") {}\n    if (top) { scrollTo(scroller, y = Some(0.0f32), smooth = true) }\n    val page = fluentButton(\"page\", \"Down a page\") {}\n    if (page) { scrollBy(scroller, dy = 180.0f32, smooth = true) }\n    val bottom = fluentButton(\"bottom\", \"Bottom, at once\") {}\n    if (bottom) { scrollTo(scroller, y = Some(position.maxY)) }\n  }\n  val _ = scrollView(\"scroller\", containerWidth, 180.0f32, 6.0f32, 12.0f32) {\n    for (i in 1u32 until 101u32) { fluentTextBlock(\"i.\${i}\", \"Item \${i}\") }\n  }\n  val now = scrollPosition(scroller)\n  fluentTextBlock(\"offset\", \"Offset \${f32Round(now.y).truncI32()} of \${f32Round(now.maxY).truncI32()}\")\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "scroll-code",
+    "From code",
+    "scrollTo and scrollBy, at once or smoothly, and scrollPosition for where the view is.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val viewportHeight = 180.0f32
+    val scroller = childId("sv.code.scroller")
+    val position = scrollPosition(scroller)
+    wrap(Style(id = "sv.code.btns", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      val top = fluentButton("sv.code.top", "Top", testId = "scroll-top") {}
+      if (top) { scrollTo(scroller, y = Some(0.0f32), smooth = true) }
+      val page = fluentButton("sv.code.page", "Down a page", testId = "scroll-page") {}
+      if (page) { scrollBy(scroller, dy = viewportHeight, smooth = true) }
+      val bottom = fluentButton("sv.code.bottom", "Bottom, at once", testId = "scroll-bottom") {}
+      if (bottom) { scrollTo(scroller, y = Some(position.maxY)) }
+    }
+    val _ = scrollView(
+      "sv.code.scroller",
+      innerWidth,
+      viewportHeight,
+      6.0f32,
+      12.0f32,
+      true,
+      svAreaFrame(this),
+      scrollbar
+    ) {
+      for (i in 1u32 until 101u32) {
+        fluentTextBlock("sv.code.i.${i}", "Item ${i}", FluentTypeRamp.Body, false)
+      }
+    }
+    val now = scrollPosition(scroller)
+    fluentTextBlock(
+      "sv.code.offset",
+      "Offset ${mlsmRoundI32(now.y)} of ${mlsmRoundI32(now.maxY)}",
+      FluentTypeRamp.Body,
+      false,
+      testId = "scroll-offset"
+    )
+  }
+}
+
+// A box that uses the wheel itself
+private fun scrollEventsCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"sv.zoom.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val nodeId = childId(\"zoom-area\")\n  var zoom = clampF32(rememberF32(\"sv.zoom\", 1.0f32), 0.5f32, 2.5f32)\n  val area = allocRect(availableWidth(), 120.0f32)\n  // Scrollable, so the scroll views around it leave the wheel to it\n  { val _ = pushArenaNode(nodeId, NodeKind.Custom, NODE_FLAG_VISIBLE | NODE_FLAG_SCROLLABLE,\n    nodeId, 0u64, area, NODE_NONE) }\n  val dy = if (this.input.hasScroll && !this.st.scrollConsumed &&\n      rectContains(area, this.input.scrollX, this.input.scrollY)) { wheelDelta().y } else { 0.0f32 }\n  if (dy != 0.0f32) {\n    zoom = clampF32(zoom * (1.0f32 - dy / 400.0f32), 0.5f32, 2.5f32)\n    markScrollConsumed()\n  }\n  saveF32(\"sv.zoom\", zoom)\n  val hundredths = f32Round(zoom * 100.0f32).truncI32()\n  val fraction = hundredths % 100i32\n  val zoomText = if (fraction < 10i32) { \"\${hundredths / 100i32}.0\${fraction}\" } else { \"\${hundredths / 100i32}.\${fraction}\" }\n  { val _ = paintQuad(area, colors.subtleFillSecondary, colors.cardStrokeDefault,\n    1.0f32, FLUENT_RADIUS_CONTROL) }\n  paintText(area.x + 8.0f32, area.y + 8.0f32, \"Zoom \${zoomText} (scroll here)\",\n    14.0f32 * zoom, colors.textPrimary, false)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "scroll-events",
+    "Wheel input",
+    "This box reads the wheel itself and zooms instead of scrolling.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val borderWidth = fluentStrokeWidth(theme.highContrast)
+    val slot = childId("sv.zoom.state")
+    var zoom = clampF32(rememberF32ById(slot, 1.0f32), 0.5f32, 2.5f32)
+    val origin = peekNextOriginForWidth(innerWidth)
+    val hit = Rect(origin.x, origin.y, innerWidth, 120.0f32)
+    val wheelId = childId("sv.zoom.wheel")
+    val _ = pushArenaNode(
+      wheelId,
+      NodeKind.Custom,
+      NODE_FLAG_VISIBLE | NODE_FLAG_SCROLLABLE,
+      wheelId,
+      0u64,
+      hit,
+      NODE_NONE
+    )
+    val wheeled = this.input.hasScroll && !scrollConsumed() &&
+      rectContains(hit, this.input.scrollX, this.input.scrollY)
+    val dy = if (wheeled) { wheelDelta().y } else { 0.0f32 }
+    if (dy != 0.0f32) {
+      zoom = clampF32(zoom * (1.0f32 - dy / 400.0f32), 0.5f32, 2.5f32)
+      markScrollConsumed()
+    }
+    saveF32ById(slot, zoom)
+    val label = "Zoom ${svFormat2(zoom)} (scroll here)"
+    var lines = Buf<String>()
+    lines.push(label.share())
+    mlsmPaintedBlock(
+      this,
+      "scroll-zoom",
+      label,
+      lines,
+      innerWidth,
+      120.0f32,
+      colors.subtleFillSecondary,
+      colors.textPrimary,
+      14.0f32 * zoom,
+      20.0f32 * zoom,
+      cornerRadiiUniform(FLUENT_RADIUS_CONTROL),
+      8.0f32,
+      true,
+      false,
+      colors.cardStrokeDefault,
+      borderWidth
+    )
+  }
+}
+
+// A scroll view around list rows
+private fun scrollViewListCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32,
+  scrollbar: ScrollbarStyle
+) {
+  val codeScrollList =
+    "column(Style(id = \"sv.list.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val listWidth = f32Min(availableWidth(), 560.0f32)\n  val rowWidth = f32Max(180.0f32, listWidth - 28.0f32)\n  val scrollY = scrollView(\n    \"sv.list\", listWidth, 248.0f32, 6.0f32, 10.0f32, true,\n    Style(bg = colors.cardBackgroundSecondary,\n      border = colors.controlStrokeDefault,\n      borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)\n  ) {\n    for (i in 1u32 until 25u32) {\n      val remainder = i % 4u32\n      val category = if (remainder == 0u32) { \"Surface\" } else if (remainder == 1u32) { \"Navigation\" }\n        else if (remainder == 2u32) { \"Typography\" } else { \"Elevation\" }\n      box(\"row.\${i}\", Style(width = rowWidth, height = 38.0f32, pad = 8.0f32,\n        bg = colors.controlFillDefault, border = colors.controlStrokeDefault,\n        borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n        row(Style(id = \"rr.\${i}\", width = f32Max(120.0f32, rowWidth - 16.0f32), height = 22.0f32,\n          align = Align.Center, justify = Justify.SpaceBetween)) {\n          row(Style(id = \"rl.\${i}\", gap = 10.0f32, align = Align.Center)) {\n            fluentSystemIcon(\"ic.\${i}\", fluentIconDocument16Regular(), 14.0f32, colors.accentTextPrimary)\n            fluentTextBlock(\"t.\${i}\", \"Row \${i} — Fluent list item\", FluentTypeRamp.Body, false)\n          }\n          fluentTextBlock(\"c.\${i}\", category, FluentTypeRamp.Caption, true)\n        }\n      }\n    }\n  }\n  fluentTextBlock(\"sv.y\", \"Scroll Y: \${f32Round(scrollY).truncI32()} px\", FluentTypeRamp.Caption, true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "scroll-view-list",
+    "Bounded Fluent scroll list",
+    "24 rows clipped to the view. scrollView returns how far it is scrolled down.",
+    codeScrollList,
+    state.showExampleCodeByDefault
+  ) {
+    val theme = readFluentTheme()
+    val bodySize = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity).fontSize
+    val captionSize = fluentTypographyStyle(FluentTypeRamp.Caption, theme.compactDensity).fontSize
+    val listWidth = f32Min(innerWidth, 560.0f32)
+    val rowWidth = f32Max(180.0f32, listWidth - 28.0f32)
+    val rowInnerWidth = f32Max(120.0f32, rowWidth - 16.0f32)
+    val scrollY = scrollView(
+      "sv.rows24",
+      listWidth,
+      248.0f32,
+      6.0f32,
+      10.0f32,
+      true,
+      Style(
+        bg = colors.cardBackgroundSecondary,
+        border = colors.controlStrokeDefault,
+        borderWidth = borderWidth,
+        radius = FLUENT_RADIUS_CONTROL
+      ),
+      scrollbar
+    ) {
+      for (i in 1u32 until 25u32) {
+        val category = scrollRowCategory(i)
+        val categoryWidth = measureText(category, captionSize).width
+        val maxTitleWidth =
+          f32Max(40.0f32, rowInnerWidth - 14.0f32 - 10.0f32 - 8.0f32 - categoryWidth)
+        val rawTitle = "Row ${i} — Fluent list item"
+        val rowTitle = if (listWidth < 295.0f32) {
+          truncateText(rawTitle, bodySize, maxTitleWidth)
+        } else {
+          rawTitle
+        }
+        box(
+          "sv.r.${i}",
+          Style(
+            width = rowWidth,
+            height = 38.0f32,
+            bg = colors.controlFillDefault,
+            border = colors.controlStrokeDefault,
+            borderWidth = borderWidth,
+            radius = FLUENT_RADIUS_CONTROL,
+            pad = 8.0f32,
+            clip = true
+          )
+        ) {
+          row(
+            Style(
+              id = "sv.rr.${i}",
+              width = rowInnerWidth,
+              height = 22.0f32,
+              align = Align.Center,
+              justify = Justify.SpaceBetween
+            )
+          ) {
+            row(Style(id = "sv.rl.${i}", gap = 10.0f32, align = Align.Center)) {
+              fluentSystemIcon(
+                "sv.ic.${i}",
+                fluentIconDocument16Regular(),
+                14.0f32,
+                colors.accentTextPrimary
+              )
+              fluentTextBlock(
+                "sv.t.${i}",
+                rowTitle,
+                FluentTypeRamp.Body,
+                false
+              )
+            }
+            fluentTextBlock("sv.c.${i}", category, FluentTypeRamp.Caption, true)
+          }
+        }
+      }
+    }
+
+    wrap(Style(id = "sv.meta", gap = 8.0f32, rowGap = 6.0f32, width = innerWidth)) {
+      galleryStatusPill(this, "24 items")
+      galleryStatusPill(this, "Scroll Y: ${mlsmRoundI32(scrollY)} px")
+      fluentTextBlock(
+        "sv.hint",
+        "Hover the list and scroll with wheel or trackpad.",
+        FluentTypeRamp.Caption,
+        true,
+        width = innerWidth,
+        wrap = true
+      )
+    }
+  }
+}

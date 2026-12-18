@@ -1,0 +1,327 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// WinUI 3 `AnnotatedScrollBar`: public types, thumb geometry and the control itself.
+
+private const ASB_TRACK_WIDTH: F32 = 12.0f32
+internal const ASB_TRACK_PADDING: F32 = 4.0f32
+private const ASB_MIN_THUMB_LENGTH: F32 = 30.0f32
+
+data FluentAnnotatedScrollBarLabel(
+  val text: String,
+  val scrollOffset: F32
+)
+
+private data AsbOpts(
+  val width: F32,
+  val height: F32,
+  val labelAreaWidth: F32,
+  val enabled: Bool
+)
+
+data FluentAnnotatedScrollBarResult(
+  val scrollOffset: F32,
+  val changed: Bool,
+  val activeLabelIndex: I32,
+  val activeLabelText: String,
+  val isScrubbing: Bool
+)
+
+data FluentAnnotatedThumbMetrics(
+  val thumbTop: F32,
+  val thumbHeight: F32,
+  val travel: F32
+)
+
+/// Returns the index of the last label whose `scrollOffset <= currentOffset`,
+/// or `0` if non-empty and before the first label, or `-1` if `labels` is empty.
+/// Safely guards non-finite (`NaN`/`Inf`) offsets.
+fun fluentAnnotatedActiveLabelIndex(
+  labels: &Buf<FluentAnnotatedScrollBarLabel>,
+  scrollOffset: F32
+): I32 {
+  if (labels.len == 0u64) {
+    return -1i32
+  }
+  val safeOffset = if (f32IsFinite(scrollOffset)) {
+    f32Max(0.0f32, scrollOffset)
+  } else {
+    0.0f32
+  }
+  var chosen = -1i32
+  for (i in 0u64 until labels.len) {
+    val labelOption = labels.get(i)
+    if (labelOption != null) {
+      val offset = labelOption.scrollOffset
+      if (f32IsFinite(offset) && offset <= safeOffset) {
+        chosen = i.truncI32()
+      }
+    }
+  }
+  if (chosen < 0i32) { 0i32 } else { chosen }
+}
+
+/// Computes thumb top, thumb height (minimum 30px), and vertical travel inside a
+/// track of height `trackHeight` with `4px` top/bottom padding. Guards zero/NaN/Inf.
+fun fluentAnnotatedThumbMetrics(
+  trackHeight: F32,
+  viewportHeight: F32,
+  maxOffset: F32,
+  scrollOffset: F32
+): FluentAnnotatedThumbMetrics {
+  val safeTrackHeight = if (f32IsFinite(trackHeight) && trackHeight > 0.0f32) {
+    trackHeight
+  } else {
+    0.0f32
+  }
+  val safeViewport = if (f32IsFinite(viewportHeight) && viewportHeight > 0.0f32) {
+    viewportHeight
+  } else {
+    0.0f32
+  }
+  val safeMaximumOffset = if (f32IsFinite(maxOffset) && maxOffset > 0.0f32) {
+    maxOffset
+  } else {
+    0.0f32
+  }
+  val safeCurrentOffset = if (f32IsFinite(scrollOffset)) {
+    clampF32(scrollOffset, 0.0f32, safeMaximumOffset)
+  } else {
+    0.0f32
+  }
+  val trackTop = if (safeTrackHeight > 0.0f32) {
+    f32Min(ASB_TRACK_PADDING, safeTrackHeight)
+  } else {
+    0.0f32
+  }
+  val trackSpan = f32Max(0.0f32, safeTrackHeight - 2.0f32 * ASB_TRACK_PADDING)
+  val total = safeMaximumOffset + safeViewport
+  val ratio = if (f32IsFinite(total) && total > 0.0f32) {
+    clampF32(safeViewport / total, 0.0f32, 1.0f32)
+  } else {
+    1.0f32
+  }
+  val thumbHeight = f32Min(trackSpan, f32Max(ASB_MIN_THUMB_LENGTH, trackSpan * ratio))
+  val travel = f32Max(0.0f32, trackSpan - thumbHeight)
+  val progress = if (safeMaximumOffset > 0.0f32) {
+    clampF32(safeCurrentOffset / safeMaximumOffset, 0.0f32, 1.0f32)
+  } else {
+    0.0f32
+  }
+  val thumbTop = trackTop + travel * progress
+  FluentAnnotatedThumbMetrics(thumbTop, thumbHeight, travel)
+}
+
+/// Maps a track-local pointer Y coordinate cleanly into `[0, maxOffset]`.
+/// Guards zero/negative/non-finite inputs.
+fun fluentAnnotatedOffsetFromPointerY(
+  localY: F32,
+  trackHeight: F32,
+  thumbHeight: F32,
+  maxOffset: F32
+): F32 {
+  if (
+    !f32IsFinite(localY) || !f32IsFinite(trackHeight) || !f32IsFinite(thumbHeight) ||
+      !f32IsFinite(maxOffset)
+  ) {
+    return 0.0f32
+  }
+  if (!(maxOffset > 0.0f32) || !(trackHeight > 0.0f32)) {
+    return 0.0f32
+  }
+  val trackSpan = f32Max(0.0f32, trackHeight - 2.0f32 * ASB_TRACK_PADDING)
+  val safeThumb = clampF32(f32Max(0.0f32, thumbHeight), 0.0f32, trackSpan)
+  val travel = f32Max(0.0f32, trackSpan - safeThumb)
+  if (!(travel > 0.0f32)) {
+    return 0.0f32
+  }
+  val desiredTop = localY - safeThumb * 0.5f32
+  val fraction = clampF32((desiredTop - ASB_TRACK_PADDING) / travel, 0.0f32, 1.0f32)
+  fraction * maxOffset
+}
+
+private fun asbRemember(ui: &mut Ui, nodeId: U64, offset: F32, defaultGrab: F32): AsbScrub {
+  val scrubbing = ui.rememberBoolById(widgetIdMixU64(nodeId, FL_SALT_ASB_DRAG), false)
+  val grab = ui.rememberF32ById(widgetIdMixU64(nodeId, FL_SALT_ASB_GRAB), defaultGrab)
+  AsbScrub(offset, false, scrubbing, grab)
+}
+
+private fun asbSave(ui: &mut Ui, nodeId: U64, scrub: AsbScrub) {
+  ui.saveBoolById(widgetIdMixU64(nodeId, FL_SALT_ASB_DRAG), scrub.scrubbing)
+  ui.saveF32ById(widgetIdMixU64(nodeId, FL_SALT_ASB_GRAB), scrub.grab)
+}
+
+/// Sizes the bar and places `[labels][track]`, mirrored in RTL.
+private fun asbAllocBar(
+  ui: &mut Ui,
+  options: &AsbOpts,
+  nodeId: U64,
+  trackNodeId: U64,
+  maxOffset: F32,
+  viewportHeight: F32
+): AsbBar {
+  val rtl = ui.isRtl()
+  val minTotalWidth = ASB_TRACK_WIDTH + fluentSanitizeDim(options.labelAreaWidth)
+  val totalWidth = semColFiniteClamp(
+    f32Max(fluentSanitizeDim(options.width), minTotalWidth),
+    60.0f32,
+    ASB_TRACK_WIDTH,
+    ASB_MAX_DIM
+  )
+  val barHeight = semColFiniteClamp(
+    if (f32IsFinite(options.height) && options.height > 0.0f32) { options.height } else { 300.0f32 },
+    300.0f32,
+    40.0f32,
+    ASB_MAX_DIM
+  )
+  val trackWidth = f32Min(ASB_TRACK_WIDTH, totalWidth)
+  val labelWidth = f32Max(0.0f32, totalWidth - trackWidth)
+  val bounds = ui.allocRect(totalWidth, barHeight)
+  val trackX = if (rtl) { bounds.x } else { bounds.x + labelWidth }
+  val trackBounds = fluentSnapRect(ui, Rect(trackX, bounds.y, trackWidth, barHeight))
+  val trackHitBounds = semColResolveHitRect(ui, trackNodeId, trackBounds)
+  AsbBar(
+    bounds = bounds,
+    height = barHeight,
+    trackBounds = trackBounds,
+    trackWidth = trackWidth,
+    labelX = if (rtl) { bounds.x + trackWidth } else { bounds.x },
+    labelWidth = labelWidth,
+    hitBounds = semColResolveHitRect(ui, nodeId, bounds),
+    trackHitBounds = trackHitBounds,
+    trackHovered = options.enabled && rectContains(trackHitBounds, ui.pointerX(), ui.pointerY()),
+    enabled = options.enabled,
+    maxOffset = if (f32IsFinite(maxOffset) && maxOffset > 0.0f32) { maxOffset } else { 0.0f32 },
+    viewportHeight = if (f32IsFinite(viewportHeight) && viewportHeight > 0.0f32) {
+    viewportHeight
+  } else {
+    barHeight
+  }
+  )
+}
+
+/// Opens the control node and pushes the track node below it.
+private fun asbOpen(
+  ui: &mut Ui,
+  id: &String,
+  nodeId: U64,
+  trackNodeId: U64,
+  bar: AsbBar,
+  scrub: AsbScrub,
+  testIdBytes: &Bytes
+): FluentNodeScope {
+  val opened = ui.beginPaintNode(nodeId, bar.bounds, testIdBytes)
+  val disabledFlag = if (bar.enabled) { 0u32 } else { NODE_FLAG_DISABLED }
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Custom,
+    NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE | NODE_FLAG_FOCUSABLE | disabledFlag,
+    nodeId,
+    f32ToBits(scrub.offset).toU64(),
+    bar.bounds,
+    NODE_NONE
+  )
+  var a11yFlags = A11Y_FLAG_FOCUSABLE
+  if (!bar.enabled) { a11yFlags = a11yFlags | A11Y_FLAG_DISABLED }
+  ui.pushA11yNode(nodeId, A11yRole.ScrollView, a11yFlags, bar.bounds, id.share(), "")
+  val scope = fluentEnterNodeScope(ui, nodeId, arenaIndex, bar.bounds, opened)
+  val _ = ui.pushArenaNode(
+    trackNodeId,
+    NodeKind.Custom,
+    NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE | disabledFlag,
+    trackNodeId,
+    if (scrub.scrubbing) { 1u64 } else { 0u64 },
+    bar.trackBounds,
+    NODE_NONE
+  )
+  scope
+}
+
+private fun asbLabelText(labels: &Buf<FluentAnnotatedScrollBarLabel>, index: I32): String {
+  if (index < 0i32 || index.truncU32().toU64() >= labels.len) { return "" }
+  val label = labels.get(index.truncU32().toU64())
+  if (label != null) { label.text.share() } else { "" }
+}
+
+impl Ui {
+  /// WinUI 3 / Fuju `AnnotatedScrollBar`: vertical 12px scrubbable track rail
+  /// paired with a collision-culled column of clickable section labels
+  /// (`[labels][track]` in LTR, mirrored `[track][labels]` in RTL), animated
+  /// 4px->6px thumb pill, floating detail callout overlay while scrubbing,
+  /// wheel & keyboard (`Up`/`Down`/`PageUp`/`PageDown`/`Home`/`End`) support.
+  fun fluentAnnotatedScrollBar(
+    &mut this,
+    id: String,
+    labels: &Buf<FluentAnnotatedScrollBarLabel>,
+    scrollOffset: F32,
+    maxOffset: F32,
+    viewportHeight: F32,
+    width: F32 = 60.0f32,
+    height: F32 = 300.0f32,
+    labelAreaWidth: F32 = 48.0f32,
+    enabled: Bool = true,
+    showDetailCallout: Bool = true,
+    compact: Bool = false,
+    testId: String = ""
+  ): FluentAnnotatedScrollBarResult {
+    val options = AsbOpts(width, height, labelAreaWidth, enabled)
+    val theme = readFluentTheme()
+    val nodeId = childId(id)
+    val trackNodeId = childId("${id}.track")
+    val bar = asbAllocBar(this, options, nodeId, trackNodeId, maxOffset, viewportHeight)
+    val initialOffset = if (f32IsFinite(scrollOffset)) {
+      clampF32(scrollOffset, 0.0f32, bar.maxOffset)
+    } else {
+      0.0f32
+    }
+    registerFocusable(nodeId, !enabled)
+
+    val startThumb = fluentAnnotatedThumbMetrics(
+      bar.trackHitBounds.height,
+      bar.viewportHeight,
+      bar.maxOffset,
+      initialOffset
+    )
+    var scrub = asbRemember(this, nodeId, initialOffset, startThumb.thumbHeight * 0.5f32)
+    asbStepPointer(this, nodeId, bar, startThumb, scrub)
+    asbStepWheel(this, bar, scrub)
+    asbStepKeys(this, nodeId, bar, scrub)
+    asbSave(this, nodeId, scrub)
+
+    val spanStart = beginSpan()
+    val testIdBytes = fluentTestIdBytes(id, testId)
+    val scope = asbOpen(this, id, nodeId, trackNodeId, bar, scrub, testIdBytes)
+    val effectiveCompact = theme.compactDensity || compact
+    val shown = asbStepLabels(this, id, nodeId, labels, bar, effectiveCompact, scrub)
+    val activeIndex = fluentAnnotatedActiveLabelIndex(labels, scrub.offset)
+    val activeText = asbLabelText(labels, activeIndex)
+
+    val thumb = fluentAnnotatedThumbMetrics(
+      bar.trackBounds.height,
+      bar.viewportHeight,
+      bar.maxOffset,
+      scrub.offset
+    )
+    asbPaintTrack(this, bar.trackBounds, theme)
+    asbPaintThumb(this, id, bar, thumb, scrub.scrubbing, theme.colors)
+    asbPaintLabels(this, bar, shown, activeIndex, effectiveCompact, theme)
+    if (enabled && isFocusVisible(nodeId)) {
+      fluentPaintFocusRing(this, theme.colors, bar.bounds, FLUENT_RADIUS_CONTROL)
+    }
+    fluentCloseInlineNode(this, scope, spanStart)
+
+    if (scrub.scrubbing && showDetailCallout && activeText.len > 0u64) {
+      asbDetailCallout(this, id, nodeId, bar.bounds, thumb, activeText, scrub.offset, theme)
+    }
+    if (scrub.changed) { markChanged() }
+    FluentAnnotatedScrollBarResult(
+      scrub.offset,
+      scrub.changed,
+      activeIndex,
+      activeText,
+      scrub.scrubbing
+    )
+  }
+}

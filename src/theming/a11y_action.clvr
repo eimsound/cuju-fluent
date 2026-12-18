@@ -1,0 +1,33 @@
+package cuju.fluent
+
+import std.*
+import cuju.*
+
+// What assistive technology asks of one control this frame. `headlessClickable` already carries out Click.
+
+internal fun fluentHasA11yAction(ui: &Ui, nodeId: U64, action: A11yAction): Bool =
+  ui.input.hasA11yAction && ui.input.a11yTargetId == nodeId && ui.input.a11yAction == action
+
+/// Expand of a closed control or Collapse of an open one.
+internal fun fluentA11yToggles(ui: &Ui, nodeId: U64, isOpen: Bool): Bool =
+  fluentHasA11yAction(ui, nodeId, if (isOpen) { A11yAction.Collapse } else { A11yAction.Expand })
+
+/// `1` for Increment, `-1` for Decrement, else `0`.
+internal fun fluentA11yStep(ui: &Ui, nodeId: U64): I32 =
+  if (fluentHasA11yAction(ui, nodeId, A11yAction.Increment)) {
+    1i32
+  } else if (fluentHasA11yAction(ui, nodeId, A11yAction.Decrement)) {
+    -1i32
+  } else {
+    0i32
+  }
+
+/// Number carried by a SetValue, if there is one.
+internal fun fluentA11yNumber(ui: &Ui, nodeId: U64): F32? {
+  if (!fluentHasA11yAction(ui, nodeId, A11yAction.SetValue)) { return null }
+  val parsed = parseF32In(ui.input.a11yValue, 0u64, ui.input.a11yValue.len)
+  when (parsed) {
+    is Ok -> if (f32IsFinite(parsed.value)) { Some(parsed.value) } else { null }
+    is Err -> null
+  }
+}

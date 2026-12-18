@@ -1,0 +1,330 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Memoized Fluent 2 split-stroke button painting shared by inputs, overlays, and feedback.
+
+internal const FL_BTN_CHEVRON_PX: F32 = 12.0f32
+private const FL_BTN_CHEVRON_GAP_PX: F32 = 8.0f32
+
+/// Outline of one button plus the caller-specific part of its memo key.
+internal data FlBtnShape(
+  val radii: CornerRadii,
+  val borderWidths: Edges,
+  val showChevron: Bool,
+  val extraFlags: U64
+)
+
+/// Free-standing button: uniform control radius and border.
+internal fun flBtnUniformShape(face: &FlBtnFace, showChevron: Bool, extraFlags: U64): FlBtnShape =
+  FlBtnShape(
+    radii = cornerRadiiUniform(FLUENT_RADIUS_CONTROL),
+    borderWidths = edgesUniform(face.visual.borderWidth),
+    showChevron = showChevron,
+    extraFlags = extraFlags
+  )
+
+internal fun flBtnPaintClickableButton(
+  ui: &mut Ui,
+  target: FlBtnTarget,
+  testIdBytes: &Bytes,
+  label: &String,
+  properties: &FlBtnProps
+) {
+  val theme = ui.readFluentTheme()
+  val kind = properties.kind ?: FluentButtonKind.Standard
+  val animationKey = String.fromUtf8(flCopyBytes(testIdBytes)) ?: "btn"
+  val face = flBtnResolveFace(ui, target, animationKey, kind, properties, theme)
+  val shape = flBtnUniformShape(face, false, 0u64)
+  flBtnPaintStandardSurface(ui, target, label, testIdBytes, face, shape, theme.colors)
+}
+
+/// Immediate Fluent 2 split-stroke button face painter (for dialogs, teaching tips, and action bars)
+/// with optional alpha scaling and dual-layer keyboard focus ring.
+internal fun fluentPaintButtonFace(
+  ui: &mut Ui,
+  bounds: Rect,
+  label: &String,
+  kind: FluentButtonKind,
+  state: InteractionState,
+  focusVisible: Bool,
+  theme: &FluentTheme,
+  opacity: F32 = 1.0f32
+) {
+  val visual = flBtnResolveVisual(theme.colors, kind, state, theme.isDark, theme.highContrast)
+  val background = fluentScaleAlpha(visual.background, opacity)
+  val border = fluentScaleAlpha(visual.border, opacity)
+  val edgeStroke = fluentScaleAlpha(visual.edgeStroke, opacity)
+  val foreground = fluentScaleAlpha(visual.foreground, opacity)
+  val _ = fluentPaintElevationSurface(
+    ui,
+    bounds,
+    background,
+    border,
+    edgeStroke,
+    visual.edge,
+    visual.borderWidth,
+    visual.borderWidth,
+    cornerRadiiUniform(FLUENT_RADIUS_CONTROL),
+    visual.insideBorder
+  )
+  val bodyStyle = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)
+  val textSize = ui.measureText(label, bodyStyle.fontSize)
+  val textX = bounds.x + f32Max(6.0f32, (bounds.width - textSize.width) * 0.5f32)
+  val textY = flBtnTextY(bounds, ui.scaledFontSize(bodyStyle.fontSize))
+  ui.paintText(textX, textY, label, bodyStyle.fontSize, foreground, false)
+  if (focusVisible) {
+    fluentPaintFocusRing(ui, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+internal fun flBtnHashOutline(seed: U64, radii: CornerRadii, borderWidths: Edges): U64 {
+  val withRadii = flHashU32x4(
+    seed,
+    f32ToBits(radii.topLeft),
+    f32ToBits(radii.topRight),
+    f32ToBits(radii.bottomRight),
+    f32ToBits(radii.bottomLeft)
+  )
+  flHashU32x4(
+    withRadii,
+    f32ToBits(borderWidths.left),
+    f32ToBits(borderWidths.top),
+    f32ToBits(borderWidths.right),
+    f32ToBits(borderWidths.bottom)
+  )
+}
+
+private fun flBtnSurfaceLeaf(
+  ui: &Ui,
+  target: FlBtnTarget,
+  label: &String,
+  testIdBytes: &Bytes,
+  face: &FlBtnFace,
+  shape: &FlBtnShape
+): FluentLeaf {
+  val visual = face.visual
+  val flags = flBtnKindCode(face.kind) | (if (face.focusVisible) { 8u64 } else { 0u64 }) |
+    (if (shape.showChevron) { 16u64 } else { 0u64 }) |
+    (if (ui.isRtl()) { 32u64 } else { 0u64 }) |
+    (fluentStrokeEdgeCode(visual.edge) << 6u64) |
+    (if (visual.insideBorder) { 256u64 } else { 0u64 }) |
+    (if (face.loading) { 512u64 } else { 0u64 }) |
+    (if (face.highContrast) { 1024u64 } else { 0u64 }) |
+    (if (face.loading && ui.reducedMotion()) { 2048u64 } else { 0u64 })
+  var propertiesHash =
+    flHash2(flHash2(flHash2(target.nodeId, flags), shape.extraFlags), visual.background.toU64())
+  if (face.loading) {
+    propertiesHash = flHash2(propertiesHash, f32ToBits(face.spinnerSize).toU64())
+  }
+  propertiesHash = flBtnHashOutline(propertiesHash, shape.radii, shape.borderWidths)
+  propertiesHash = widgetIdMixBytes(flHashStr(propertiesHash, label), testIdBytes)
+  val baseAppearanceHash = flHashU32x4(
+    FNV1A_OFFSET_64,
+    visual.background,
+    visual.border,
+    visual.edgeStroke,
+    visual.foreground
+  )
+  val appearanceHash = if (face.loading) {
+    flHash2(baseAppearanceHash, f32ToBits(face.spinnerPhase).toU64())
+  } else {
+    baseAppearanceHash
+  }
+  FluentLeaf(target.nodeId, propertiesHash, appearanceHash, target.bounds)
+}
+
+/// Paints (or reuses) the button and records it as its container's next child.
+internal fun flBtnPaintStandardSurface(
+  ui: &mut Ui,
+  target: FlBtnTarget,
+  label: &String,
+  testIdBytes: &Bytes,
+  face: &FlBtnFace,
+  shape: &FlBtnShape,
+  colors: &FluentColors
+) {
+  val leaf = flBtnSurfaceLeaf(ui, target, label, testIdBytes, face, shape)
+  val span = fluentPaintLeaf(ui, leaf, testIdBytes) {
+    val visual = face.visual
+    val _ = fluentPaintElevationSurfaceEdges(
+      this,
+      target.bounds,
+      visual.background,
+      visual.border,
+      visual.edgeStroke,
+      visual.edge,
+      shape.borderWidths,
+      shape.radii,
+      visual.insideBorder
+    )
+    if (face.focusVisible) {
+      fluentPaintFocusRing(this, colors, target.bounds, FLUENT_RADIUS_CONTROL)
+    }
+    flBtnPaintContent(this, target, label, face, shape.showChevron)
+  }
+  ui.recordChildMeta(target.arenaIndex, span)
+}
+
+private fun flBtnPaintContent(
+  ui: &mut Ui,
+  target: FlBtnTarget,
+  label: &String,
+  face: &FlBtnFace,
+  showChevron: Bool
+) {
+  if (face.loading) {
+    if (!showChevron) {
+      flBtnPaintLoadingContent(ui, target, label, face)
+    } else if (label.len > 0u64) {
+      flBtnPaintLoadingLabelChevron(ui, target, label, face)
+    } else {
+      flBtnPaintLoadingChevron(ui, target, face)
+    }
+  } else if (showChevron) {
+    flBtnPaintLabelChevron(ui, target, label, face)
+  } else {
+    val bounds = target.bounds
+    val textSize = ui.measureText(label, face.fontSize)
+    val textX = bounds.x + f32Max(4.0f32, (bounds.width - textSize.width) * 0.5f32)
+    ui.paintText(
+      textX,
+      flBtnTextY(bounds, ui.scaledFontSize(face.fontSize)),
+      label,
+      face.fontSize,
+      face.visual.foreground,
+      false
+    )
+  }
+}
+
+@noabort
+internal fun flBtnTextY(bounds: Rect, fontSize: F32): F32 =
+  bounds.y + f32Max(2.0f32, (bounds.height - fontSize) * 0.5f32)
+
+private fun flBtnPaintSpinnerAt(
+  ui: &mut Ui,
+  target: FlBtnTarget,
+  x: F32,
+  face: &FlBtnFace
+) {
+  val spinnerY = target.bounds.y + (target.bounds.height - face.spinnerSize) * 0.5f32
+  val spinnerBounds = Rect(x, spinnerY, face.spinnerSize, face.spinnerSize)
+  flBtnPaintSpinner(
+    ui,
+    target.nodeId,
+    spinnerBounds,
+    face.spinnerPhase,
+    face.visual.foreground,
+    face.highContrast
+  )
+}
+
+internal fun flBtnPaintChevronAt(ui: &mut Ui, bounds: Rect, x: F32, foreground: U32) {
+  val chevronY = bounds.y + (bounds.height - FL_BTN_CHEVRON_PX) * 0.5f32
+  fluentPaintChevronDown(ui, Rect(x, chevronY, FL_BTN_CHEVRON_PX, FL_BTN_CHEVRON_PX), foreground)
+}
+
+/// Spinner with optional label, centered (also used by HyperlinkButton).
+internal fun flBtnPaintLoadingContent(
+  ui: &mut Ui,
+  target: FlBtnTarget,
+  label: &String,
+  face: &FlBtnFace
+) {
+  val bounds = target.bounds
+  val foreground = face.visual.foreground
+  val spinnerSize = face.spinnerSize
+  if (label.len == 0u64) {
+    flBtnPaintSpinnerAt(ui, target, bounds.x + (bounds.width - spinnerSize) * 0.5f32, face)
+    return
+  }
+  val textSize = ui.measureText(label, face.fontSize)
+  val textY = flBtnTextY(bounds, ui.scaledFontSize(face.fontSize))
+  val contentWidth = spinnerSize + FL_BTN_SPIN_GAP_PX + textSize.width
+  val startX = bounds.x + f32Max(4.0f32, (bounds.width - contentWidth) * 0.5f32)
+  if (ui.isRtl()) {
+    ui.paintText(startX, textY, label, face.fontSize, foreground, false)
+    flBtnPaintSpinnerAt(ui, target, startX + textSize.width + FL_BTN_SPIN_GAP_PX, face)
+  } else {
+    flBtnPaintSpinnerAt(ui, target, startX, face)
+    ui.paintText(
+      startX + spinnerSize + FL_BTN_SPIN_GAP_PX,
+      textY,
+      label,
+      face.fontSize,
+      foreground,
+      false
+    )
+  }
+}
+
+private fun flBtnPaintLoadingLabelChevron(
+  ui: &mut Ui,
+  target: FlBtnTarget,
+  label: &String,
+  face: &FlBtnFace
+) {
+  val bounds = target.bounds
+  val foreground = face.visual.foreground
+  val textSize = ui.measureText(label, face.fontSize)
+  val textY = flBtnTextY(bounds, ui.scaledFontSize(face.fontSize))
+  val contentWidth = face.spinnerSize + FL_BTN_SPIN_GAP_PX + textSize.width +
+    FL_BTN_CHEVRON_GAP_PX +
+    FL_BTN_CHEVRON_PX
+  val startX = bounds.x + f32Max(6.0f32, (bounds.width - contentWidth) * 0.5f32)
+  if (ui.isRtl()) {
+    flBtnPaintChevronAt(ui, bounds, startX, foreground)
+    val textX = startX + FL_BTN_CHEVRON_PX + FL_BTN_CHEVRON_GAP_PX
+    ui.paintText(textX, textY, label, face.fontSize, foreground, false)
+    flBtnPaintSpinnerAt(ui, target, textX + textSize.width + FL_BTN_SPIN_GAP_PX, face)
+  } else {
+    flBtnPaintSpinnerAt(ui, target, startX, face)
+    val textX = startX + face.spinnerSize + FL_BTN_SPIN_GAP_PX
+    ui.paintText(textX, textY, label, face.fontSize, foreground, false)
+    flBtnPaintChevronAt(ui, bounds, textX + textSize.width + FL_BTN_CHEVRON_GAP_PX, foreground)
+  }
+}
+
+private fun flBtnPaintLoadingChevron(ui: &mut Ui, target: FlBtnTarget, face: &FlBtnFace) {
+  val bounds = target.bounds
+  val foreground = face.visual.foreground
+  val contentWidth = face.spinnerSize + FL_BTN_CHEVRON_GAP_PX + FL_BTN_CHEVRON_PX
+  val startX = bounds.x + f32Max(6.0f32, (bounds.width - contentWidth) * 0.5f32)
+  if (ui.isRtl()) {
+    flBtnPaintChevronAt(ui, bounds, startX, foreground)
+    val spinnerX = startX + FL_BTN_CHEVRON_PX + FL_BTN_CHEVRON_GAP_PX
+    flBtnPaintSpinnerAt(ui, target, spinnerX, face)
+  } else {
+    flBtnPaintSpinnerAt(ui, target, startX, face)
+    flBtnPaintChevronAt(
+      ui,
+      bounds,
+      startX + face.spinnerSize + FL_BTN_CHEVRON_GAP_PX,
+      foreground
+    )
+  }
+}
+
+private fun flBtnPaintLabelChevron(
+  ui: &mut Ui,
+  target: FlBtnTarget,
+  label: &String,
+  face: &FlBtnFace
+) {
+  val bounds = target.bounds
+  val foreground = face.visual.foreground
+  val textSize = ui.measureText(label, face.fontSize)
+  val textY = flBtnTextY(bounds, ui.scaledFontSize(face.fontSize))
+  val contentWidth = textSize.width + FL_BTN_CHEVRON_GAP_PX + FL_BTN_CHEVRON_PX
+  val startX = bounds.x + f32Max(6.0f32, (bounds.width - contentWidth) * 0.5f32)
+  if (ui.isRtl()) {
+    flBtnPaintChevronAt(ui, bounds, startX, foreground)
+    val textX = startX + FL_BTN_CHEVRON_PX + FL_BTN_CHEVRON_GAP_PX
+    ui.paintText(textX, textY, label, face.fontSize, foreground, false)
+  } else {
+    ui.paintText(startX, textY, label, face.fontSize, foreground, false)
+    flBtnPaintChevronAt(ui, bounds, startX + textSize.width + FL_BTN_CHEVRON_GAP_PX, foreground)
+  }
+}

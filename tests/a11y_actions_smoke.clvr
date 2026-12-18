@@ -1,0 +1,557 @@
+import cuju.*
+import cuju.fluent.*
+
+// Every action a host offers to assistive technology has to do something; `cuju` has the same audit for
+// its own controls. It draws the controls scene by scene, walks the accessibility tree they publish and
+// sends each node the actions that its role and flags promise, which a disabled one must ignore. Popups that this opens are audited
+// the same way. A new control only has to be added to a scene: it always gets the same value and notes in
+// `log` what it reports.
+
+private enum Scene {
+  Buttons,
+  Selection,
+  Texts,
+  Pickers,
+  Collections,
+  Zoom,
+  Containers,
+  Navigation,
+  Tabs,
+  Menus,
+  Surfaces,
+  Disabled
+}
+
+private fun note(log: &mut String, what: String) { log = "${log.share()}${what}; " }
+
+private fun noteF32(log: &mut String, name: &String, value: F32) {
+  note(log, "$name ${(value * 100.0f32).truncI32()}")
+}
+
+private fun names(): Buf<String> {
+  var output = Buf<String>()
+  output.push("One")
+  output.push("Two")
+  output.push("Three")
+  output
+}
+
+private fun menuItems(): Buf<FluentMenuItem> {
+  var output = Buf<FluentMenuItem>()
+  output.push(fluentMenuItem("cut", "Cut"))
+  output.push(fluentMenuItem("paste", "Paste"))
+  output.push(fluentMenuItem("off", "Off", enabled = false))
+  output.push(fluentMenuCheckItem("pin", "Pin", true))
+  var symbols = Buf<FluentMenuItem>()
+  symbols.push(fluentMenuItem("copyright", "Copyright"))
+  fluentMenuAddSubmenu(output, "symbol", "Symbol", symbols)
+  output
+}
+
+private fun commands(): Buf<FluentCommandItem> {
+  var output = Buf<FluentCommandItem>()
+  output.push(fluentCommandItem("new", "New", fluentIconAdd16Regular()))
+  output.push(fluentCommandItem("edit", "Edit", fluentIconEdit16Regular()))
+  output.push(fluentCommandToggle("star", "Star", true, primary = false))
+  output.push(fluentCommandItem("more", "Extra", fluentIconDocument16Regular(), primary = false))
+  output
+}
+
+impl Ui {
+  fun sceneButtons(&mut this, log: &mut String) {
+    if (fluentButton("button", "Button") {}) { note(log, "button") }
+    if (fluentButton("subtle", "Subtle", kind = FluentButtonKind.Subtle) {}) {
+      note(log, "subtle")
+    }
+    if (fluentHyperlinkButton("link", "Link") {}) { note(log, "link") }
+    val fired = fluentRepeatButton("repeat", "Repeat", 400u32, 80u32) {}
+    note(log, "repeat $fired")
+    var checked = false
+    if (fluentToggleButton("toggle", "Toggle", checked)) { note(log, "toggle") }
+    var dropDownOpen = false
+    { val _ = fluentDropDownButton("drop", "Drop", dropDownOpen) }
+    var splitOpen = false
+    { val _ = fluentSplitButton("split", "Split", splitOpen) { note(log, "split") } }
+    note(log, "open $dropDownOpen $splitOpen")
+    var dropDownShown = true
+    { val _ = fluentDropDownButton("dropShown", "Shown drop", dropDownShown) }
+    var splitShown = true
+    { val _ = fluentSplitButton("splitShown", "Shown split", splitShown) { note(log, "split") } }
+    note(log, "shown $dropDownShown $splitShown")
+    val items = menuItems()
+    val both = fluentToggleSplitButton("both", "Both", false, items)
+    note(log, "both ${both.toggled} ${both.selectedIndex}")
+  }
+
+  fun sceneSelection(&mut this, log: &mut String) {
+    var check = false
+    if (fluentCheckBox("check", "Check", check)) { note(log, "check") }
+    var checkState = FluentCheckState.Unchecked
+    if (fluentTriStateCheckBox("tri", "Tri state", checkState)) { note(log, "tri") }
+    if (fluentRadioButton("radio", "Radio", false, true) {}) { note(log, "radio") }
+    var on = false
+    if (fluentToggleSwitch("switch", "Switch", on, "On", "Off")) { note(log, "switch") }
+    var level = 50.0f32
+    val _ = fluentSlider("slider", level)
+    noteF32(log, "slider", level)
+    val color = fluentColorPicker("color", 0x3366_99ccu32)
+    note(log, "color $color")
+  }
+
+  fun sceneTexts(&mut this, log: &mut String) {
+    var text = "a"
+    { val _ = fluentTextBox("text", text, "Text") }
+    var secret = "b"
+    { val _ = fluentPasswordBox("secret", secret, "Secret") }
+    var number = 5.0f32
+    { val _ = fluentNumberBox("number", number) }
+    var query = "T"
+    var found = -1i32
+    val items = names()
+    { val _ = fluentAutoSuggestBox("suggest", query, items, found, placeholder = "Suggest") }
+    var chosen = 0i32
+    { val _ = fluentComboBox("combo", items, chosen, "Combo") }
+    var area = "c"
+    { val _ = fluentTextArea("area", area, height = 60.0f32) }
+    noteF32(log, "number", number)
+    note(log, "$text|$secret|$query|$found|$chosen|$area")
+  }
+
+  fun scenePickers(&mut this, log: &mut String) {
+    val day = FluentDate(2026i32, 6i32, 15i32)
+    val date = fluentDatePicker("date", day)
+    val time = fluentTimePicker("time", FluentTime(10i32, 30i32))
+    val popup = fluentCalendarDatePicker("calendarDate", day)
+    val calendar = fluentCalendarView("calendar", day)
+    note(log, "${date.year} ${date.month} ${date.day}, ${time.hour} ${time.minute}")
+    note(log, "${popup.month} ${popup.day}, ${calendar.month} ${calendar.day}")
+  }
+
+  fun sceneCollections(&mut this, log: &mut String) {
+    val items = names()
+    var picked = selectionModelNew(SelectionMode.Single, 3u32)
+    if (fluentListView("list", items, picked)) { note(log, "list ${picked.activeIndex}") }
+    var nodes = Buf<TreeNode>()
+    nodes.push(treeNode(1u64, "Branch", hasChildren = true))
+    nodes.push(treeNode(2u64, "Leaf", 0u32, 1u32))
+    nodes.push(treeNode(3u64, "Closed", hasChildren = true))
+    nodes.push(treeNode(4u64, "Inner", 2u32, 1u32))
+    var expanded = Buf<U64>()
+    expanded.push(1u64)
+    var selected = 0u64
+    { val _ = fluentTreeView("tree", nodes, expanded, selected) }
+    note(log, "tree ${expanded.len} $selected")
+    var columns = Buf<TableColumn>()
+    columns.push(tableColumn("name", "Name"))
+    columns.push(tableColumn("size", "Size"))
+    var rows = Buf<Buf<String>>()
+    rows.push(names())
+    rows.push(names())
+    var model = tableModelNew()
+    if (fluentTableView("table", columns, rows, model)) { note(log, "table") }
+    var tiles = selectionModelNew(SelectionMode.Single, 3u32)
+    {
+      val _ = fluentGridView("grid", 3u32, 560.0f32, 140.0f32, tiles) {
+        itemIndex, itemBounds, isSelected ->
+      }
+    }
+    note(log, "tiles ${selectionModelCount(tiles)}")
+  }
+
+  fun sceneZoom(&mut this, log: &mut String) {
+    var groups = Buf<FluentSemanticZoomGroup>()
+    groups.push(FluentSemanticZoomGroup("a", "Group A"))
+    groups.push(FluentSemanticZoomGroup("b", "Group B"))
+    val near = fluentSemanticZoomWithGroups("near", groups, true, 0i32, height = 200.0f32) {
+      if (fluentSemanticZoomGroupHeader("header", "Header")) { note(log, "header") }
+    }
+    val far = fluentSemanticZoomWithGroups("far", groups, false, 0i32, height = 200.0f32) {}
+    note(log, "zoom ${near.isZoomedIn} ${far.isZoomedIn} ${far.selectedGroupIndex}")
+  }
+
+  fun sceneContainers(&mut this, log: &mut String) {
+    var closed = false
+    fluentExpander("closed", "Closed", closed) {}
+    var open = true
+    fluentExpander("open", "Open", open) {}
+    note(log, "expander $closed $open")
+    { val _ = fluentSettingsExpander("settings", "Settings", "", null, false) {} }
+    { val _ = fluentSettingsExpander("settingsOpen", "Open settings", "", null, true) {} }
+    noteF32(
+      log,
+      "panel",
+      fluentSplitPanel("panel", width = 400.0f32, height = 60.0f32, first = {}, second = {})
+    )
+    var pane = 160.0f32
+    fluentSplitView("view", pane, 100.0f32, 300.0f32, pane = {}, content = {})
+    noteF32(log, "pane", pane)
+    val bar = commands()
+    var command = -1i32
+    fluentCommandBar("commands", bar, command, maxPrimary = 1u32)
+    note(log, "command $command")
+  }
+
+  fun sceneNavigation(&mut this, log: &mut String) {
+    fluentTitleBar("bar", "Title", "", true) { note(log, "back") }
+    var items = Buf<FluentNavItem>()
+    items.push(fluentNavItem("home", "Home", fluentIconHome20Regular()))
+    items.push(fluentNavItem("edit", "Edit", fluentIconEdit20Regular()))
+    var page = 0u32
+    var paneOpen = true
+    fluentNavigationView("nav", items, page, paneOpen, FluentNavPaneMode.Left) {}
+    note(log, "nav $page $paneOpen")
+    val labels = names()
+    var breadcrumb = -1i32
+    fluentBreadcrumbBar("crumbs", labels, breadcrumb)
+    var segment = 0u32
+    fluentSegmented("segmented", labels, segment)
+    var bar = 0u32
+    fluentSelectorBar("selector", labels, bar)
+    note(log, "$breadcrumb $segment $bar")
+  }
+
+  fun sceneTabs(&mut this, log: &mut String) {
+    val labels = names()
+    var tab = 0u32
+    var closed = -1i32
+    fluentTabView("tabs", labels, tab, closed, closable = true) {}
+    note(log, "tabs $tab $closed")
+    var items = Buf<FluentKeyedTabItem>()
+    items.push(FluentKeyedTabItem("a", "Tab A"))
+    items.push(FluentKeyedTabItem("b", "Tab B"))
+    val keyed = fluentKeyedTabView("keyed", items, "a")
+    note(log, "keyed ${keyed.selectedKey} ${keyed.closedKey} ${keyed.addClicked}")
+    val pips = fluentPipsPager("pips", 5u32, 2u32)
+    val modes = FluentPagerControlDisplayMode.ComboBox
+    val comboBox = fluentPagerControl("combo", 8u32, 2u32, displayMode = modes)
+    val number = FluentPagerControlDisplayMode.NumberBox
+    val box = fluentPagerControl("box", 80u32, 2u32, displayMode = number)
+    val buttons = FluentPagerControlDisplayMode.ButtonPanel
+    val panel = fluentPagerControl("panel", 8u32, 2u32, displayMode = buttons)
+    note(log, "pager $pips $comboBox $box $panel")
+  }
+
+  fun sceneMenus(&mut this, log: &mut String) {
+    val titles = names()
+    var menus = Buf<Buf<FluentMenuItem>>()
+    for (_ in titles) { menus.push(menuItems()) }
+    var opened = 0i32
+    var menu = -1i32
+    var item = -1i32
+    fluentMenuBar("menuBar", titles, menus, opened, menu, item)
+    note(log, "menu $opened $menu $item")
+  }
+
+  fun sceneSurfaces(&mut this, log: &mut String) {
+    var informationBarOpen = true
+    fluentInfoBar(
+      "info",
+      "Info",
+      informationBarOpen,
+      message = "Text",
+      severity = FluentSeverity.Success
+    )
+    var tagClosed = false
+    fluentTag("tag", "Tag", tagClosed, closable = true)
+    var toast = true
+    fluentToast("toast", "Toast", toast, message = "Text", severity = FluentSeverity.Success)
+    note(log, "info $informationBarOpen $tagClosed $toast")
+    val items = menuItems()
+    var open = true
+    var item = -1i32
+    fluentMenuFlyout("flyout", Rect(20.0f32, 300.0f32, 80.0f32, 24.0f32), items, open, item)
+    note(log, "flyout $open $item")
+  }
+
+  fun sceneDisabled(&mut this, log: &mut String) {
+    var open = false
+    { val _ = fluentDropDownButton("drop", "Drop", open, enabled = false) }
+    { val _ = fluentSplitButton("split", "Split", open, enabled = false) { note(log, "split") } }
+    val fired = fluentRepeatButton("repeat", "Repeat", 400u32, 80u32, enabled = false) {}
+    var level = 50.0f32
+    { val _ = fluentSlider("slider", level, enabled = false) }
+    val color = fluentColorPicker("color", 0x3366_99ccu32, enabled = false)
+    note(log, "$open $fired ${level.truncI32()} $color")
+    var text = "a"
+    { val _ = fluentTextBox("text", text, "Text", enabled = false) }
+    { val _ = fluentPasswordBox("secret", text, "Secret", enabled = false) }
+    var number = 5.0f32
+    { val _ = fluentNumberBox("number", number, enabled = false) }
+    val items = names()
+    var found = 0i32
+    {
+      val _ = fluentAutoSuggestBox(
+        "suggest",
+        text,
+        items,
+        found,
+        placeholder = "Suggest",
+        enabled = false
+      )
+    }
+    { val _ = fluentComboBox("combo", items, found, "Combo", enabled = false) }
+    note(log, "$text ${number.truncI32()} $found")
+    val day = FluentDate(2026i32, 6i32, 15i32)
+    val date = fluentDatePicker("date", day, enabled = false)
+    val time = fluentTimePicker("time", FluentTime(10i32, 30i32), enabled = false)
+    val popup = fluentCalendarDatePicker("calendar", day, enabled = false)
+    note(log, "${date.day} ${time.hour} ${popup.day}")
+    noteF32(
+      log,
+      "panel",
+      fluentSplitPanel(
+        "panel",
+        enabled = false,
+        width = 400.0f32,
+        height = 60.0f32,
+        first = {},
+        second = {}
+      )
+    )
+    val mode = FluentPagerControlDisplayMode.NumberBox
+    val page = fluentPagerControl("pager", 80u32, 2u32, displayMode = mode, enabled = false)
+    note(log, "pager $page")
+  }
+
+  fun actionScene(&mut this, scene: Scene, log: &mut String) {
+    column(Style(id = "page", pad = 8.0f32, gap = 4.0f32)) {
+      when (scene) {
+        Scene.Buttons -> sceneButtons(log)
+        Scene.Selection -> sceneSelection(log)
+        Scene.Texts -> sceneTexts(log)
+        Scene.Pickers -> scenePickers(log)
+        Scene.Collections -> sceneCollections(log)
+        Scene.Zoom -> sceneZoom(log)
+        Scene.Containers -> sceneContainers(log)
+        Scene.Navigation -> sceneNavigation(log)
+        Scene.Tabs -> sceneTabs(log)
+        Scene.Menus -> sceneMenus(log)
+        Scene.Surfaces -> sceneSurfaces(log)
+        Scene.Disabled -> sceneDisabled(log)
+      }
+    }
+  }
+}
+
+private fun actionInput(node: &A11yNode, action: A11yAction): Bytes {
+  val value = if (action != A11yAction.SetValue) {
+    Bytes()
+  } else if (node.value.startsWith("#")) {
+    b"#112233"
+  } else {
+    b"7"
+  }
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.A11yAction(node.nodeId, action, value))
+  bytes
+}
+
+// Draws one frame. Returns everything that it produced: what the controls reported and asked of the
+// platform, changes to the accessibility tree, and the picture for state that a control keeps to itself.
+private fun step(runtime: &mut UiRuntime, input: &Bytes, scene: Scene): Bytes {
+  var picture = Bytes()
+  var paint = Bytes()
+  var platform = Bytes()
+  var a11y = Bytes()
+  var log = ""
+  val mode = RenderMode.GpuScene.discriminant
+  val _ = uiStepNaive(runtime, input, mode, picture, paint, platform, a11y) {
+    actionScene(scene, log)
+  }
+  var output = Bytes()
+  output.append(log.utf8)
+  output.append(platform)
+  output.append(a11y)
+  output.append(picture)
+  output
+}
+
+private fun outcome(runtime: &mut UiRuntime, input: &Bytes, scene: Scene): Bytes {
+  var output = step(runtime, input, scene)
+  val settled = step(runtime, Bytes(), scene)
+  output.append(settled)
+  output
+}
+
+// The actions that hosts offer for a node unless it is disabled: `cuju/native/cuju-services/src/accessibility.rs` and
+// `cuju/web/src/dom_paint_sink/a11y_targets.js`. Collapse is offered by neither yet.
+private fun nodeActions(node: &A11yNode): Buf<A11yAction> {
+  var output = Buf<A11yAction>()
+  val role = node.role
+  val pressable =
+    role == A11yRole.Button || role == A11yRole.CheckBox || role == A11yRole.Switch ||
+    role == A11yRole.RadioButton || role == A11yRole.Link || role == A11yRole.MenuItem ||
+    role == A11yRole.Tab
+  val text =
+    role == A11yRole.TextInput || role == A11yRole.MultilineTextInput ||
+    role == A11yRole.PasswordInput
+  // Choosing what is chosen already changes nothing.
+  val chosen =
+    (node.flags & A11Y_FLAG_SELECTED) != 0u32 ||
+    (role == A11yRole.RadioButton && (node.flags & A11Y_FLAG_CHECKED) != 0u32)
+  if ((pressable || (node.flags & A11Y_FLAG_CLICKABLE) != 0u32) && !chosen) {
+    output.push(A11yAction.Click)
+  }
+  if (role == A11yRole.Slider) {
+    output.push(A11yAction.Increment)
+    output.push(A11yAction.Decrement)
+  }
+  if ((text || role == A11yRole.Slider) && (node.flags & A11Y_FLAG_READ_ONLY) == 0u32) {
+    output.push(A11yAction.SetValue)
+  }
+  val expanded = A11Y_FLAG_CLICKABLE | A11Y_FLAG_EXPANDED
+  if ((node.flags & expanded) == expanded) { output.push(A11yAction.Collapse) }
+  output
+}
+
+// A node that only changed its flags is not known: an open picker's button offers Collapse.
+private fun isKnown(known: &Buf<A11yNode>, node: &A11yNode): Bool {
+  for (entry in known) {
+    if (entry.nodeId == node.nodeId && entry.flags == node.flags) { return true }
+  }
+  false
+}
+
+// Tries every action of the nodes that are not in `known`, each on its own copy of `runtime`, and collects the
+// copies in `after`. Returns how many actions are offered and lists in `wrong` those without an effect, and
+// those that a disabled control carries out.
+private fun auditNodes(
+  runtime: &UiRuntime,
+  scene: Scene,
+  known: &Buf<A11yNode>,
+  after: &mut Buf<UiRuntime>,
+  wrong: &mut String
+): U32 {
+  var idleRuntime = runtime.share()
+  val idle = outcome(idleRuntime, Bytes(), scene)
+  val nodes = runtime.prevA11y.nodes.share()
+  var offered = 0u32
+  for (node in nodes) {
+    val disabled = (node.flags & A11Y_FLAG_DISABLED) != 0u32
+    val actions = if (isKnown(known, node)) { Buf<A11yAction>() } else { nodeActions(node) }
+    for (action in actions) {
+      var actionRuntime = runtime.share()
+      val ignored = outcome(actionRuntime, actionInput(node, action), scene) == idle
+      if (ignored != disabled) {
+        val state = if (disabled) { "disabled" } else { "enabled" }
+        val what =
+          "action ${action.discriminant} on role ${node.role.discriminant} '${node.label}'"
+        wrong = "${wrong.share()}$state: $what; "
+      }
+      if (!disabled) { offered = offered +% 1u32 }
+      if (!ignored) { after.push(actionRuntime) }
+    }
+  }
+  offered
+}
+
+/// The actions of one scene (its position in `Scene`) that do the wrong thing, or how many are offered.
+fun a11yActionsReport(index: U32): String {
+  val scene = Scene.fromDiscriminant(index.truncU8()) ?: return "no such scene"
+  var runtime = uiRuntimeNew(1000u32, 1400u32, 1.0f32, ThemeMode.Light)
+  for (_ in 0u32 until 3u32) { val _ = step(runtime, Bytes(), scene) }
+  var wrong = ""
+  var opened = Buf<UiRuntime>()
+  var offered = auditNodes(runtime, scene, Buf<A11yNode>(), opened, wrong)
+  val known = runtime.prevA11y.nodes.share()
+  for (i in 0u64 until opened.len) {
+    var ends = Buf<UiRuntime>()
+    offered = offered +% auditNodes(opened[i], scene, known, ends, wrong)
+  }
+  if (wrong.len > 0u64) { wrong } else { "$offered" }
+}
+
+private fun sceneSmoke(scene: Scene, expected: U32): U32 =
+  if (a11yActionsReport(scene.discriminant.toU32()) == "$expected") { 1u32 } else { 0u32 }
+
+// One smoke per scene: they take up to a minute in the interpreter and can run at the same time.
+fun a11yActionsButtonsSmoke(): U32 = sceneSmoke(Scene.Buttons, 21u32)
+
+fun a11yActionsSelectionSmoke(): U32 = sceneSmoke(Scene.Selection, 33u32)
+
+fun a11yActionsTextsSmoke(): U32 = sceneSmoke(Scene.Texts, 12u32)
+
+fun a11yActionsPickersSmoke(): U32 = sceneSmoke(Scene.Pickers, 147u32)
+
+fun a11yActionsCollectionsSmoke(): U32 = sceneSmoke(Scene.Collections, 16u32)
+
+fun a11yActionsZoomSmoke(): U32 = sceneSmoke(Scene.Zoom, 5u32)
+
+fun a11yActionsContainersSmoke(): U32 = sceneSmoke(Scene.Containers, 21u32)
+
+fun a11yActionsNavigationSmoke(): U32 = sceneSmoke(Scene.Navigation, 12u32)
+
+fun a11yActionsTabsSmoke(): U32 = sceneSmoke(Scene.Tabs, 44u32)
+
+fun a11yActionsMenusSmoke(): U32 = sceneSmoke(Scene.Menus, 11u32)
+
+fun a11yActionsSurfacesSmoke(): U32 = sceneSmoke(Scene.Surfaces, 10u32)
+
+fun a11yActionsDisabledSmoke(): U32 = sceneSmoke(Scene.Disabled, 0u32)
+
+private data Values(val level: F32, val text: String)
+
+// A slider whose steps are not its values, and a text box. Both keep what they are given.
+private fun valuesStep(runtime: &mut UiRuntime, values: &mut Values, input: &Bytes) {
+  var picture = Bytes()
+  var paint = Bytes()
+  var platform = Bytes()
+  var a11y = Bytes()
+  var level = values.level
+  var text = values.text.share()
+  val mode = RenderMode.GpuScene.discriminant
+  val _ = uiStepNaive(runtime, input, mode, picture, paint, platform, a11y) {
+    column(Style(id = "page", pad = 8.0f32, gap = 4.0f32)) {
+      { val _ = fluentSlider("slider", level, 10.0f32, 20.0f32, 0.5f32) }
+      { val _ = fluentTextBox("text", text, "Text") }
+    }
+  }
+  values = Values(level, text)
+}
+
+private fun valuesWarm(values: &mut Values): UiRuntime {
+  var runtime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  for (_ in 0u32 until 3u32) { valuesStep(runtime, values, Bytes()) }
+  runtime
+}
+
+private fun setValueInput(runtime: &UiRuntime, role: A11yRole, value: Bytes): Bytes {
+  var bytes = Bytes()
+  val nodes = runtime.prevA11y.nodes.share()
+  for (node in nodes) {
+    if (node.role == role) {
+      encodeInputEvent(bytes, InputEvent.A11yAction(node.nodeId, A11yAction.Focus, Bytes()))
+      encodeInputEvent(
+        bytes,
+        InputEvent.A11yAction(node.nodeId, A11yAction.SetValue, value.share())
+      )
+    }
+  }
+  bytes
+}
+
+private fun sliderTakes(value: Bytes, expected: F32): Bool {
+  var values = Values(12.0f32, "a")
+  var runtime = valuesWarm(values)
+  valuesStep(runtime, values, setValueInput(runtime, A11yRole.Slider, value))
+  values.level == expected
+}
+
+// SetValue carries a value of the slider, not a step; out of range it is limited. Text can be undone.
+fun a11ySetValueSmoke(): U32 {
+  if (!sliderTakes(b"15.3", 15.5f32)) { return 2u32 }
+  if (!sliderTakes(b"99", 20.0f32)) { return 3u32 }
+  if (!sliderTakes(b"1e30", 20.0f32)) { return 4u32 }
+  if (!sliderTakes(b"-1e30", 10.0f32)) { return 5u32 }
+  if (!sliderTakes(b"loud", 12.0f32)) { return 6u32 }
+  var values = Values(12.0f32, "a")
+  var runtime = valuesWarm(values)
+  valuesStep(runtime, values, setValueInput(runtime, A11yRole.TextInput, b"seven"))
+  if (values.text != "seven") { return 7u32 }
+  valuesStep(runtime, values, Bytes())
+  var undo = Bytes()
+  encodeInputEvent(undo, InputEvent.KeyDown(KEY_Z, MOD_CONTROL, 0u32))
+  valuesStep(runtime, values, undo)
+  if (values.text != "a") { return 8u32 }
+  1u32
+}

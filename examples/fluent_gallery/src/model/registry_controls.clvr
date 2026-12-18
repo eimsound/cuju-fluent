@@ -1,0 +1,516 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: gallery page titles, descriptions, and search keywords for the Overview, Basic
+// input, Text, Collections, Navigation, Status, and Overlays groups are adapted from
+// `[GalleryPage]` metadata attributes in
+// `samples/Gallery/Gallery/Pages/{Overview,BasicInput,Text,Collections,Navigation,Status,Overlays}/*.cs`
+// of Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Page registry rows: overview, controls, text, collections, navigation, status and dialogs.
+
+internal fun galleryAddOverviewPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 0: Overview
+  pages.push(
+    GalleryPageMeta(
+      id = "home",
+      title = "Cuju Gallery",
+      groupId = GalleryGroup.Overview,
+      groupTitle = "Overview",
+      description =
+        "Every control and capability of Cuju Fluent Design 2. Try some of them here; a card's link opens its page. Use the pane or search to find the rest.",
+      keywords = "start welcome overview playground home gallery fluent",
+      icon = fluentIconHome20Regular()
+    )
+  )
+}
+
+internal fun galleryAddBasicInputPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 1: Basic input
+  pages.push(
+    GalleryPageMeta(
+      id = "buttons",
+      title = "Buttons",
+      groupId = GalleryGroup.BasicInput,
+      groupTitle = "Basic input",
+      description =
+        "Standard, accent, repeat, toggle and hyperlink buttons, and buttons that open a menu.",
+      keywords =
+        "button standard accent subtle toggle repeat hyperlink dropdown split togglesplit loading spinner click",
+      icon = fluentIconButton20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "check-box",
+      title = "Check box",
+      groupId = GalleryGroup.BasicInput,
+      groupTitle = "Basic input",
+      description =
+        "Two-state and three-state check boxes, with and without a label, disabled, and a parent that summarises its children.",
+      keywords = "checkbox check box tristate indeterminate choice boolean",
+      icon = fluentIconCheckboxChecked20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "radio",
+      title = "Radio buttons",
+      groupId = GalleryGroup.BasicInput,
+      groupTitle = "Basic input",
+      description =
+        "One choice out of several: a group in a column or a row, and single radio buttons.",
+      keywords = "radio buttons option single choice group",
+      icon = fluentIconRadioButton20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "toggle-switch",
+      title = "Toggle switch",
+      groupId = GalleryGroup.BasicInput,
+      groupTitle = "Basic input",
+      description =
+        "An on and off setting that takes effect at once, with a header and labels of its own.",
+      keywords = "toggle switch on off boolean setting wifi",
+      icon = fluentIconToggleRight20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "slider",
+      title = "Slider",
+      groupId = GalleryGroup.BasicInput,
+      groupTitle = "Basic input",
+      description =
+        "A value in a range, set by the mouse or the keyboard: steps, tick marks, vertical and reversed.",
+      keywords = "slider range volume step tick vertical value drag adjustable",
+      icon = fluentIconOptions20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "pickers",
+      title = "Date, time and colour",
+      groupId = GalleryGroup.BasicInput,
+      groupTitle = "Basic input",
+      description =
+        "CalendarView, DatePicker, CalendarDatePicker, TimePicker, and HSV ColorPicker.",
+      keywords = "date time colour color picker calendar clock hsv hex rgb alpha",
+      icon = fluentIconCalendar20Regular()
+    )
+  )
+}
+
+internal fun galleryAddTextEntryPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 2: Text
+  pages.push(
+    GalleryPageMeta(
+      id = "text",
+      title = "Text and typography",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description =
+        "The Fluent type ramp, weights, wrapping, shortening and alignment; rich text with spans and links; text the user can select and copy; and text in several scripts and directions.",
+      keywords =
+        "text typography font type ramp weight wrap ellipsis truncate align rich span link hyperlink selectable copy script bidi arabic hebrew emoji heading caption body subtitle title display",
+      icon = fluentIconTextFont20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "text-field",
+      title = "Text field and password box",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description =
+        "Single-line text entry: bound to a value, with a placeholder, a header and help text, read-only, limited in length, disabled, or marked as not valid; the password box with its reveal button; and a field to try an input method in.",
+      keywords =
+        "text field textbox input entry placeholder header password reveal ime input method composition pinyin japanese numberbox autosuggest form edit",
+      icon = fluentIconTextboxAlignMiddle20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "text-area",
+      title = "Text area and documents",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description =
+        "Multi-line text entry: bound to a string, or editing a TextDocument in place, with line counts, undo and redo shared by every area that shows it, changes from code, read-only and unwrapped text, and a document of a hundred thousand lines.",
+      keywords =
+        "text area multiline textarea document editor undo redo lines large read-only wrap",
+      icon = fluentIconDocumentText20Regular()
+    )
+  )
+}
+
+internal fun galleryAddRichTextPages(pages: &mut Buf<GalleryPageMeta>) {
+  pages.push(
+    GalleryPageMeta(
+      id = "selection-area",
+      title = "Selection area",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description =
+        "One selection across many texts, as on a web page: drag from one paragraph to another, double- or triple-click and drag on, Shift with the arrow keys, select all and copy; links and buttons inside keep their clicks, text boxes and excluded blocks stay out, a nested area selects on its own, a colour chip takes part, and a list copies as Markdown.",
+      keywords =
+        "selection area select text copy clipboard drag paragraph word shift click select all selectable participant markdown scroll nested exclude",
+      icon = fluentIconSelectAllOn20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "emoji",
+      title = "Emoji and colour fonts",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description =
+        "Colour emoji drawn by the system's emoji font: single emoji, skin tones, joined sequences, flags, keycaps and the presentation selectors; emoji inside wrapped, selectable, right-to-left and shortened text and in a text field; at several sizes and faded with the text's colour.",
+      keywords =
+        "emoji colour color font glyph skin tone zwj family flag keycap variation selector presentation fe0f fe0e grapheme cluster caret opacity",
+      icon = fluentIconEmoji20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "streaming-text",
+      title = "Streaming text",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description =
+        "Rich text that grows as it arrives: each piece of a streamed answer is appended to a span or added as a span of its own, and only the new text is laid out. A selection in what came before stays.",
+      keywords =
+        "stream streaming append span rich text markdown answer chat token incremental selection link",
+      icon = fluentIconChatSparkle20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "text-reveal",
+      title = "Revealing text",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description =
+        "New text revealed with an effect as it arrives: a fade, a fade and rise, or a wave slide, one grapheme cluster, word or line after another, over emoji, right-to-left text, styled spans and a link.",
+      keywords =
+        "reveal text effect fade rise stagger stream streaming typing animation appear cluster grapheme word line emoji reduced motion",
+      icon = fluentIconTextEffects20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "inline-content",
+      title = "Inline code and objects",
+      groupId = GalleryGroup.Text,
+      groupTitle = "Text",
+      description =
+        "Spans with a background and padding, as inline code is drawn, wrapped across lines and mixed with right-to-left text; and nodes placed in running text: icons, a button and a badge, aligned on the baseline, centred or at the line's edges, selected and copied as one character.",
+      keywords =
+        "inline code background padding corner radius span highlight inline object icon image button badge baseline alignment selection copy alternative text fffc",
+      icon = fluentIconCode20Regular()
+    )
+  )
+}
+
+internal fun galleryAddCollectionPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 3: Collections
+  pages.push(
+    GalleryPageMeta(
+      id = "list",
+      title = "Lazy list",
+      groupId = GalleryGroup.Collections,
+      groupTitle = "Collections",
+      description =
+        "Virtualized LazyList for 100,000 variable-height items with anchored scrolling, HierarchyList for flat visible tree rows, and GridView tile grids.",
+      keywords =
+        "list lazy virtual virtualized scroll many items hierarchy hierarchylist gridview scrollto",
+      icon = fluentIconTextBulletListSquare20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "list-view",
+      title = "List view",
+      groupId = GalleryGroup.Collections,
+      groupTitle = "Collections",
+      description =
+        "Virtualized lists with single and extended selection, arrow keys, and typing to find an item.",
+      keywords = "list view items selection single extended virtualized type ahead reorder",
+      icon = fluentIconTextBulletList20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "table-view",
+      title = "Table view",
+      groupId = GalleryGroup.Collections,
+      groupTitle = "Collections",
+      description =
+        "Virtualized rows with sortable, resizable columns and single or multiple selection.",
+      keywords = "table view grid columns rows sort resize multiple selection data",
+      icon = fluentIconTable20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "tree-view",
+      title = "Tree view",
+      groupId = GalleryGroup.Collections,
+      groupTitle = "Collections",
+      description =
+        "Hierarchical expandable tree items with arrow keys and typing to find an item.",
+      keywords = "tree view hierarchy nodes expand collapse folder type ahead",
+      icon = fluentIconTextBulletListTree20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "annotated-scroll-bar",
+      title = "Annotated scroll bar",
+      groupId = GalleryGroup.Collections,
+      groupTitle = "Collections",
+      description =
+        "Vertical scrubbable scroll rail paired with clickable section labels and a floating detail callout.",
+      keywords = "annotated scroll bar scrollbar section labels scrub callout jump collections",
+      icon = fluentIconTextNumberListLtr20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "semantic-zoom",
+      title = "Semantic zoom",
+      groupId = GalleryGroup.Collections,
+      groupTitle = "Collections",
+      description =
+        "Switch smoothly between a grouped detail list and a zoomed-out group tile overview.",
+      keywords = "semantic zoom groups overview tiles jump header collections",
+      icon = fluentIconZoomIn20Regular()
+    )
+  )
+}
+
+internal fun galleryAddNavigationPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 4: Navigation
+  pages.push(
+    GalleryPageMeta(
+      id = "tab-view",
+      title = "Tab view",
+      groupId = GalleryGroup.Navigation,
+      groupTitle = "Navigation",
+      description =
+        "WinUI's TabView: a strip of tabs over the selected tab's content. Tabs can be fixed, added, closed, dragged and scrolled.",
+      keywords = "tab view tabs strip document keyed reorder navigation",
+      icon = fluentIconTabDesktop20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "menus",
+      title = "Menus and context menus",
+      groupId = GalleryGroup.Navigation,
+      groupTitle = "Navigation",
+      description =
+        "Menus on buttons and context menus, with submenus, check and radio items. Also MenuBar, CommandBar and BreadcrumbBar.",
+      keywords =
+        "menu submenu cascading context right click menubar commandbar breadcrumb toolbar actions",
+      icon = fluentIconNavigation20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "expander",
+      title = "Expander",
+      groupId = GalleryGroup.Navigation,
+      groupTitle = "Navigation",
+      description =
+        "WinUI's Expander: a header card that shows and hides content below it. Also SettingsCard and SettingsExpander.",
+      keywords = "expander settingsexpander accordion collapse expand disclosure",
+      icon = fluentIconChevronCircleDown20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "split-panel",
+      title = "Split panel",
+      groupId = GalleryGroup.Navigation,
+      groupTitle = "Navigation",
+      description =
+        "Two panes and a divider the pointer drags and the keyboard moves (the arrows 8 px at a time, Home and End to the limits). WinUI has no such control; the look is Fluent's divider.",
+      keywords = "split panel splitter resize divider horizontal vertical panes",
+      icon = fluentIconSplitVertical20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "selector-bar",
+      title = "Selector bar",
+      groupId = GalleryGroup.Navigation,
+      groupTitle = "Navigation",
+      description =
+        "WinUI's SelectorBar: a row of items, with or without icons, of which one is selected. Also the Segmented control.",
+      keywords = "selector bar segmented pivot filter tabs pill",
+      icon = fluentIconTag20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "split-view",
+      title = "Split view",
+      groupId = GalleryGroup.Navigation,
+      groupTitle = "Navigation",
+      description =
+        "WinUI's SplitView: a pane that opens beside the content or over it, and can leave a narrow rail when it closes.",
+      keywords = "split view collapsible pane drawer sidebar overlay compact rail navigation",
+      icon = fluentIconPanelLeft20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "pager-control",
+      title = "Pager control",
+      groupId = GalleryGroup.Navigation,
+      groupTitle = "Navigation",
+      description =
+        "WinUI's PagerControl: numbered page navigation with Auto (ComboBox/NumberBox) and ButtonPanel selectors. Also PipsPager.",
+      keywords = "pager control pipspager pagination pages index",
+      icon = fluentIconDocumentPageBottomCenter20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "separator",
+      title = "Separator",
+      groupId = GalleryGroup.Navigation,
+      groupTitle = "Navigation",
+      description =
+        "A 1 px divider in Fluent's divider colour, horizontal across the width it is given or vertical down the height.",
+      keywords = "separator divider rule line horizontal vertical",
+      icon = fluentIconLineHorizontal120Regular()
+    )
+  )
+}
+
+internal fun galleryAddStatusPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 5: Status and information
+  pages.push(
+    GalleryPageMeta(
+      id = "progress",
+      title = "Progress",
+      groupId = GalleryGroup.Status,
+      groupTitle = "Status and information",
+      description =
+        "WinUI's ProgressBar and ProgressRing: a share of the whole, or an indeterminate loop; the bar also shows paused and error states.",
+      keywords = "progress bar ring loading determinate indeterminate paused error",
+      icon = fluentIconArrowClockwiseDashes20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "info-bar",
+      title = "Info bar",
+      groupId = GalleryGroup.Status,
+      groupTitle = "Status and information",
+      description =
+        "WinUI's InfoBar: a message about the application's state, in four severities, with an optional action and close button; plus InfoBadge, Tag and PersonPicture.",
+      keywords = "infobar info bar alert banner severity badge tag status",
+      icon = fluentIconInfo20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "toast",
+      title = "Toast",
+      groupId = GalleryGroup.Status,
+      groupTitle = "Status and information",
+      description =
+        "Transient messages at the window's bottom end corner that go away by themselves (Fluent 2's Toast): up to four at a time, the rest waiting.",
+      keywords = "toast notification banner alert popup message",
+      icon = fluentIconAlertOn20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "tooltip",
+      title = "Tooltip",
+      groupId = GalleryGroup.Status,
+      groupTitle = "Status and information",
+      description =
+        "WinUI's ToolTip: rest the pointer on a control, or reach it with Tab, and a hint opens beside it, inside the window.",
+      keywords = "tooltip hover hint bubble overlay",
+      icon = fluentIconComment20Regular()
+    )
+  )
+}
+
+internal fun galleryAddDialogPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 6: Dialogs and flyouts
+  pages.push(
+    GalleryPageMeta(
+      id = "combo-box",
+      title = "Combo box",
+      groupId = GalleryGroup.Overlays,
+      groupTitle = "Dialogs and flyouts",
+      description =
+        "Drop-down option selectors with arrow keys, typing to find an item, and light-dismiss popups.",
+      keywords = "combo box combobox dropdown select picker options type ahead",
+      icon = fluentIconChevronDown20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "flyout",
+      title = "Flyout",
+      groupId = GalleryGroup.Overlays,
+      groupTitle = "Dialogs and flyouts",
+      description =
+        "Flyouts and teaching tips: small surfaces that open beside a control and close on a press outside or Escape.",
+      keywords = "flyout teaching tip teachingtip popover anchored overlay",
+      icon = fluentIconLightbulb20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "dialog",
+      title = "Content dialog",
+      groupId = GalleryGroup.Overlays,
+      groupTitle = "Dialogs and flyouts",
+      description =
+        "Modal dialogs with up to three buttons over a dimmed window. Enter presses the default button and Escape closes.",
+      keywords = "content dialog modal confirm prompt overlay",
+      icon = fluentIconChatBubblesQuestion20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "popups",
+      title = "Popups",
+      groupId = GalleryGroup.Overlays,
+      groupTitle = "Dialogs and flyouts",
+      description =
+        "Surfaces placed against an anchor or at the pointer, that close on a press outside or stay open.",
+      keywords = "popup popups overlay placement anchor light dismiss",
+      icon = fluentIconPanelTopExpand20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "command-bar-flyout",
+      title = "Command bar flyout",
+      groupId = GalleryGroup.Overlays,
+      groupTitle = "Dialogs and flyouts",
+      description =
+        "A floating row of icon commands and toggles, with a menu of the less common ones.",
+      keywords = "command bar flyout quick actions contextual toolbar menu",
+      icon = fluentIconMoreHorizontal20Regular()
+    )
+  )
+}

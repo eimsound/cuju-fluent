@@ -1,0 +1,277 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.navigation.shared.*
+import cuju.icons.fluent.*
+
+// TitleBar window chrome: node, start buttons, drag region and Minimize / Maximize / Close buttons.
+
+private const FLUENT_TITLE_CLOSE_HOVER_RGBA8: U32 = 0xc42b_1cffu32
+private const FLUENT_TITLE_CLOSE_PRESSED_RGBA8: U32 = 0xb327_19ffu32
+private const FLUENT_TITLE_CLOSE_FG_RGBA8: U32 = 0xffff_ffffu32
+
+internal const NAV_CAPTION_W: F32 = 46.0f32
+
+internal fun navHandleDragRegionPress(
+  ui: &mut Ui,
+  dragClickSlot: U64,
+  maximizeSlotId: U64,
+  nextMaximized: &mut Bool
+) {
+  val now = ui.timestampMs()
+  var hasPrevious = false
+  var lastMilliseconds = 0u64
+  val _ = ui.withSlotBytes(dragClickSlot) { payload ->
+      if (payload.len == 9u64) {
+        hasPrevious = (readU8(payload, 0u64) ?: 0u8) != 0u8
+        lastMilliseconds = readU64Le(payload, 1u64) ?: 0u64
+      }
+  }
+  val isDoubleClick =
+    hasPrevious && now > 0u64 && now >= lastMilliseconds && (now -% lastMilliseconds) <= 400u64
+  if (isDoubleClick) {
+    var cleared = Bytes.withCapacity(9u64)
+    writeU8(cleared, 0u8)
+    writeU64Le(cleared, 0u64)
+    ui.saveBytesById(dragClickSlot, cleared)
+    nextMaximized = !nextMaximized
+    ui.saveBoolById(maximizeSlotId, nextMaximized)
+    val action =
+      if (nextMaximized) { WindowActionKind.Maximize } else { WindowActionKind.Restore }
+    ui.emitPlatformCmd(PlatformCmd.WindowAction(action.discriminant, 0u8))
+  } else {
+    var recordBytes = Bytes.withCapacity(9u64)
+    writeU8(recordBytes, 1u8)
+    writeU64Le(recordBytes, now)
+    ui.saveBytesById(dragClickSlot, recordBytes)
+    ui.emitPlatformCmd(PlatformCmd.WindowAction(WindowActionKind.BeginDrag.discriminant, 0u8))
+  }
+}
+
+/// Opens the bar node and paints its background and bottom divider.
+internal fun navOpenTitleBar(
+  ui: &mut Ui,
+  nodeId: U64,
+  bounds: Rect,
+  appearanceHash: U64,
+  title: &String,
+  testIdBytes: &Bytes,
+  colors: &FluentColors
+): FluentNodeScope {
+  val opened = ui.beginPaintNode(nodeId, bounds, testIdBytes)
+  {
+    val _ = ui.paintQuad(bounds, colors.solidBackgroundBase, 0u32, 0.0f32, 0.0f32)
+  }
+  val dividerBounds =
+    fluentSnapRect(ui, Rect(bounds.x, bounds.y + bounds.height - 1.0f32, bounds.width, 1.0f32))
+  {
+    val _ = ui.paintQuad(dividerBounds, colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32)
+  }
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Container,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    appearanceHash,
+    bounds,
+    NODE_NONE
+  )
+  ui.pushA11yNode(nodeId, A11yRole.Group, 0u32, bounds, title.share(), "")
+  fluentEnterNodeScope(ui, nodeId, arenaIndex, bounds, opened)
+}
+
+/// Back or pane toggle button at the start edge.
+internal fun navPaintTitleBarButton(
+  ui: &mut Ui,
+  key: &String,
+  bounds: Rect,
+  click: HeadlessClickableOut,
+  icon: &FluentSystemIcon,
+  iconBounds: Rect,
+  foreground: U32,
+  colors: &FluentColors
+) {
+  val targetFill = navSubtleFill(colors, click.state, false)
+  val fill = ui.useAnimatedColor("${key}.bg", targetFill, 83u32, EaseCurve.Linear)
+  if (fill != 0u32) {
+    val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  fluentSystemIconPaintAt(ui, icon, iconBounds, foreground)
+  if (ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+/// Window buttons at the end edge, with the remembered maximized state.
+internal data NavCaptions(
+  val barHeight: F32,
+  val minimizeBounds: Rect,
+  val maximizeBounds: Rect,
+  val closeBounds: Rect,
+  val minimize: HeadlessClickableOut,
+  val maximize: HeadlessClickableOut,
+  val close: HeadlessClickableOut,
+  val maximizeSlotId: U64
+)
+
+private fun navEmitWindowAction(ui: &mut Ui, action: WindowActionKind) {
+  ui.emitPlatformCmd(PlatformCmd.WindowAction(action.discriminant, 0u8))
+}
+
+/// Hit-tests the window buttons and emits their actions. `maximized` is read and toggled here.
+internal fun navStepCaptions(
+  ui: &mut Ui,
+  id: &String,
+  bounds: Rect,
+  barHeight: F32,
+  maximized: &mut Bool
+): NavCaptions {
+  val captionWidth = NAV_CAPTION_W
+  val rtl = ui.isRtl()
+  val closeX = if (rtl) { bounds.x } else { bounds.x + bounds.width - captionWidth }
+  val maximizeX =
+    if (rtl) { bounds.x + captionWidth } else { bounds.x + bounds.width - captionWidth * 2.0f32 }
+  val minimizeX =
+    if (rtl) { bounds.x + captionWidth * 2.0f32 } else { bounds.x + bounds.width - captionWidth * 3.0f32 }
+  val minimizeBounds = fluentSnapRect(ui, Rect(minimizeX, bounds.y, captionWidth, barHeight))
+  val maximizeBounds = fluentSnapRect(ui, Rect(maximizeX, bounds.y, captionWidth, barHeight))
+  val closeBounds = fluentSnapRect(ui, Rect(closeX, bounds.y, captionWidth, barHeight))
+
+  val maximizeSlotId = ui.childId("${id}.maximized")
+  maximized = ui.rememberBoolById(maximizeSlotId, false)
+  ui.beginWindowChrome()
+  val minimize =
+    ui.headlessClickable("${id}.min", minimizeBounds, false, A11yRole.Button, "Minimize")
+  val maximize = ui.headlessClickable("${id}.max", maximizeBounds, false, A11yRole.Button, "")
+  val close = ui.headlessClickable("${id}.close", closeBounds, false, A11yRole.Button, "Close")
+  ui.endWindowChrome()
+  if (minimize.clicked) {
+    navEmitWindowAction(ui, WindowActionKind.Minimize)
+  }
+  if (maximize.clicked) {
+    maximized = !maximized
+    ui.saveBoolById(maximizeSlotId, maximized)
+    navEmitWindowAction(
+      ui,
+      if (maximized) { WindowActionKind.Maximize } else { WindowActionKind.Restore }
+    )
+  }
+  if (close.clicked) {
+    navEmitWindowAction(ui, WindowActionKind.Close)
+  }
+  NavCaptions(
+    barHeight,
+    minimizeBounds,
+    maximizeBounds,
+    closeBounds,
+    minimize,
+    maximize,
+    close,
+    maximizeSlotId
+  )
+}
+
+private fun navPaintCaption(
+  ui: &mut Ui,
+  key: String,
+  bounds: Rect,
+  barHeight: F32,
+  nodeId: U64,
+  targetFill: U32,
+  icon: &FluentSystemIcon,
+  foreground: U32,
+  colors: &FluentColors
+) {
+  val fill = ui.useAnimatedColor(key, targetFill, 83u32, EaseCurve.Linear)
+  if (fill != 0u32) {
+    val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, 0.0f32)
+  }
+  val iconBounds = Rect(
+    bounds.x + (NAV_CAPTION_W - 12.0f32) * 0.5f32,
+    bounds.y + (barHeight - 12.0f32) * 0.5f32,
+    12.0f32,
+    12.0f32
+  )
+  fluentSystemIconPaintAt(ui, icon, iconBounds, foreground)
+  if (ui.isFocusVisible(nodeId)) { fluentPaintFocusRing(ui, colors, bounds, 0.0f32) }
+}
+
+/// Close button with the WinUI red hover / press fill.
+private fun navPaintCloseCaption(
+  ui: &mut Ui,
+  id: &String,
+  captions: NavCaptions,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val state = captions.close.state
+  val targetBackground = if (state == InteractionState.Pressed) {
+    if (theme.highContrast) { colors.accentFillDefault } else { FLUENT_TITLE_CLOSE_PRESSED_RGBA8 }
+  } else if (state == InteractionState.Hovered) {
+    if (theme.highContrast) { colors.accentFillDefault } else { FLUENT_TITLE_CLOSE_HOVER_RGBA8 }
+  } else {
+    0u32
+  }
+  val foreground = if (state == InteractionState.Hovered || state == InteractionState.Pressed) {
+    if (theme.highContrast) { colors.textOnAccentPrimary } else { FLUENT_TITLE_CLOSE_FG_RGBA8 }
+  } else {
+    colors.textPrimary
+  }
+  navPaintCaption(
+    ui,
+    "${id}.close.bg",
+    captions.closeBounds,
+    captions.barHeight,
+    captions.close.nodeId,
+    targetBackground,
+    fluentIconDismiss12Regular(),
+    foreground,
+    colors
+  )
+}
+
+/// Names the Maximize / Restore button once the drag region has settled the window state.
+internal fun navPushMaximizeA11y(ui: &mut Ui, captions: NavCaptions, maximized: Bool) {
+  ui.pushA11yNode(
+    captions.maximize.nodeId,
+    A11yRole.Button,
+    A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE,
+    captions.maximizeBounds,
+    if (maximized) { "Restore" } else { "Maximize" },
+    ""
+  )
+}
+
+internal fun navPaintCaptions(
+  ui: &mut Ui,
+  id: &String,
+  captions: NavCaptions,
+  maximized: Bool,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  navPaintCaption(
+    ui,
+    "${id}.min.bg",
+    captions.minimizeBounds,
+    captions.barHeight,
+    captions.minimize.nodeId,
+    navSubtleFill(colors, captions.minimize.state, false),
+    fluentIconSubtract12Regular(),
+    colors.textPrimary,
+    colors
+  )
+  navPaintCaption(
+    ui,
+    "${id}.max.bg",
+    captions.maximizeBounds,
+    captions.barHeight,
+    captions.maximize.nodeId,
+    navSubtleFill(colors, captions.maximize.state, false),
+    if (maximized) { fluentIconSquareMultiple16Regular() } else { fluentIconMaximize16Regular() },
+    colors.textPrimary,
+    colors
+  )
+  navPaintCloseCaption(ui, id, captions, theme)
+}

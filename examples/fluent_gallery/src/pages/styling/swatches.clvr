@@ -1,0 +1,96 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Colour formatting, styled tiles and labels shared by the styling pages.
+
+private fun mlsmHexChar(nibble: U32): U8 =
+  if (nibble < 10u32) { (48u32 +% nibble).truncU8() } else { (55u32 +% nibble).truncU8() }
+
+/// Formats a Cuju `0xRRGGBBAA` color as WinUI 3 `#AARRGGBB` hex string.
+internal fun mlsmArgbHex(rgba: U32): String {
+  val argb = rgba8ToArgb(rgba)
+  var raw = Bytes.withCapacity(9u64)
+  raw.push(35u8) // '#'
+  for (i in 0u32 until 8u32) {
+    val shift = (7u32 -% i) *% 4u32
+    raw.push(mlsmHexChar((argb >> shift) & 15u32))
+  }
+  String.fromUtf8(raw) ?: "#00000000"
+}
+
+internal fun mlsmLastArenaIdx(ui: &Ui): U32 = ui.lastArenaIndex()
+
+internal fun mlsmModeLabel(mode: FluentThemeMode): String =
+  when (mode) {
+    FluentThemeMode.Dark -> "Dark"
+    FluentThemeMode.HighContrast -> "High contrast"
+    else -> "Light"
+  }
+
+/// Paints a rounded elevation demonstration box with optional shadow, split-stroke bevel,
+/// focus ring, and centered label.
+internal fun mlsmPaintStyledTile(
+  ui: &mut Ui,
+  id: String,
+  label: String,
+  width: F32,
+  height: F32,
+  background: U32,
+  foreground: U32,
+  mainStroke: U32,
+  edgeStroke: U32,
+  edge: FluentStrokeEdge,
+  mainWidth: F32,
+  edgeWidth: F32,
+  radius: F32,
+  insideBorder: Bool,
+  elevation: FluentElevation,
+  showFocusRing: Bool
+) {
+  val theme = ui.readFluentTheme()
+  val typography = fluentTypographyStyle(FluentTypeRamp.Caption, theme.compactDensity)
+  val textSize = ui.measureText(label, typography.fontSize)
+  val nodeId = ui.childId(id)
+  val bounds = ui.allocRect(width, height)
+  val propertiesHash = widgetIdMixU64(nodeId, fluentStrokeEdgeCode(edge))
+  val appHash = widgetIdMixU64(background.toU64(), edgeStroke.toU64())
+
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(nodeId, bounds, id.utf8)
+  fluentPaintElevationShadow(ui, elevation, bounds, radius, theme.isDark, theme.highContrast)
+  val _ = fluentPaintElevationSurface(
+    ui,
+    bounds,
+    background,
+    mainStroke,
+    edgeStroke,
+    edge,
+    mainWidth,
+    edgeWidth,
+    cornerRadiiUniform(radius),
+    insideBorder
+  )
+  if (showFocusRing) {
+    fluentPaintFocusRing(ui, theme.colors, bounds, radius)
+  }
+  val textX = bounds.x + f32Max(4.0f32, (bounds.width - textSize.width) * 0.5f32)
+  val textY = bounds.y + f32Max(2.0f32, (bounds.height - typography.fontSize) * 0.5f32)
+  ui.paintText(textX, textY, label, typography.fontSize, foreground, false)
+  if (opened) { ui.endPaintNode() }
+  val finalSpan = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  ui.recordMemoEntry(nodeId, propertiesHash, appHash, bounds, finalSpan)
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Box,
+    NODE_FLAG_VISIBLE,
+    propertiesHash,
+    appHash,
+    bounds,
+    NODE_NONE
+  )
+  ui.recordChildMeta(arenaIndex, finalSpan)
+}

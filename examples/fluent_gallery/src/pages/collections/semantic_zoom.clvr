@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: grouped town directory dataset, card title, and zoom-navigation description are
+// adapted from `SemanticZoomPage` in
+// `samples/Gallery/Gallery/Pages/Collections/SemanticZoomPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// SemanticZoom page.
+// Mirrors Fuju `SemanticZoomPage.cs`: one grouped directory (A–F) with a
+// zoomed-in list of clickable letter headers and a zoomed-out letter tile grid.
+
+private const SZ_GROUP_COUNT: U32 = 6u32
+
+private fun tcSzLetter(groupIndex: U32): String =
+  if (groupIndex == 0u32) {
+    "A"
+  } else if (groupIndex == 1u32) {
+    "B"
+  } else if (groupIndex == 2u32) {
+    "C"
+  } else if (groupIndex == 3u32) {
+    "D"
+  } else if (groupIndex == 4u32) {
+    "E"
+  } else {
+    "F"
+  }
+
+private fun tcSzGroups(): Buf<FluentSemanticZoomGroup> {
+  var groups = Buf<FluentSemanticZoomGroup>.withCapacity(SZ_GROUP_COUNT.toU64())
+  for (i in 0u32 until SZ_GROUP_COUNT) {
+    val letter = tcSzLetter(i)
+    groups.push(FluentSemanticZoomGroup(letter.share(), letter, "", 0u32, true))
+  }
+  groups
+}
+
+private fun tcSzGroupItemName(groupIndex: U32, itemIndex: U32): String =
+  if (groupIndex == 0u32) {
+    if (itemIndex == 0u32) {
+      "Amberbrook"
+    } else if (itemIndex == 1u32) {
+      "Ashford"
+    } else {
+      "Avonlea"
+    }
+  } else if (groupIndex == 1u32) {
+    if (itemIndex == 0u32) {
+      "Bayview"
+    } else if (itemIndex == 1u32) {
+      "Birchwood"
+    } else {
+      "Brookside"
+    }
+  } else if (groupIndex == 2u32) {
+    if (itemIndex == 0u32) {
+      "Cedarville"
+    } else if (itemIndex == 1u32) {
+      "Clearwater"
+    } else {
+      "Crestline"
+    }
+  } else if (groupIndex == 3u32) {
+    if (itemIndex == 0u32) {
+      "Driftwood"
+    } else if (itemIndex == 1u32) {
+      "Dunmore"
+    } else {
+      "Duskfield"
+    }
+  } else if (groupIndex == 4u32) {
+    if (itemIndex == 0u32) {
+      "Eastgate"
+    } else if (itemIndex == 1u32) {
+      "Edgewater"
+    } else {
+      "Elmhurst"
+    }
+  } else {
+    if (itemIndex == 0u32) {
+      "Fairfield"
+    } else if (itemIndex == 1u32) {
+      "Fernbrook"
+    } else {
+      "Foxglove"
+    }
+  }
+
+internal fun renderSemanticZoomPage(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  page: &GalleryPageMeta
+) {
+  galleryPageHeader(ui, page)
+
+  semanticZoomDirectoryCard(ui, state)
+}
+
+private fun semanticZoomDirectoryCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeSemanticZoom =
+    "column(Style(id = \"sz.demo.wrap\", gap = 8.0f32)) {\n  val width = f32Max(220.0f32, availableWidth())\n  var letters = Buf<String>()\n  letters.push(\"A\")\n  letters.push(\"B\")\n  letters.push(\"C\")\n  letters.push(\"D\")\n  letters.push(\"E\")\n  letters.push(\"F\")\n  var groups = Buf<FluentSemanticZoomGroup>()\n  for (i in 0u64 until letters.len) {\n    groups.push(FluentSemanticZoomGroup(letters[i].share(), letters[i].share()))\n  }\n  val maxScroll = f32Max(0.0f32, letters.len.toF32() * 96.0f32 - 280.0f32)\n  var isZoomedIn = rememberBool(\"sz.zoomed\", true)\n  var showToggle = rememberBool(\"sz.show.toggle\", true)\n  var activeGroup = rememberI32(\"sz.grp\", 0i32)\n  var scrollY = clampF32(rememberF32(\"sz.y\", 0.0f32), 0.0f32, maxScroll)\n  wrap(Style(id = \"sz.ctrl\", gap = 12.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    fluentButton(\"sz.mode.btn\",\n      if (isZoomedIn) { \"Zoom out to groups\" } else { \"Zoom in to items\" },\n      kind = FluentButtonKind.Accent) { isZoomedIn = !isZoomedIn }\n    fluentToggleSwitch(\"sz.sw.toggle\", \"Floating toggle\", showToggle,\n      onText = \"Shown\", offText = \"Hidden\")\n  }\n  val tileColumns = if (width < 520.0f32) { 3u32 } else { letters.len.truncU32() }\n  var headerClicked = false\n  val result = fluentSemanticZoomWithGroups(\n    \"sz.demo\", groups, isZoomedIn, activeGroup,\n    width = width, height = 280.0f32, showToggleButton = showToggle, tileColumns = tileColumns\n  ) {\n    val previousIndex = arenaFindByNodeId(this.previousArena, childId(\"sz.in.list\"))\n    if (previousIndex != NODE_NONE && this.input.hasScroll && !this.st.scrollConsumed && (this.input.pointerModifiers & (MOD_CONTROL | MOD_META)) == 0u32) {\n      val node = this.previousArena.nodes.get(previousIndex.toU64())\n      if (node != null && rectContains(rectFromBits(node.boundsBits), this.input.scrollX, this.input.scrollY)) {\n        scrollY = clampF32(scrollY + this.input.scrollDeltaY, 0.0f32, maxScroll)\n        markScrollConsumed()\n      }\n    }\n    scrollContainer(\"sz.in.list\", f32Max(180.0f32, width - 2.0f32), 280.0f32, 4.0f32, 12.0f32, scrollY) {\n      for (groupIndex in 0u32 until letters.len.truncU32()) {\n        if (fluentSemanticZoomGroupHeader(\"sz.hdr.\${groupIndex}\", letters[groupIndex.toU64()].share())) {\n          activeGroup = groupIndex.truncI32()\n          headerClicked = true\n        }\n        fluentTextBlock(\"sz.item.\${groupIndex}\", \"\${letters[groupIndex.toU64()]} Sample Entry\", FluentTypeRamp.Body)\n      }\n    }\n  }\n  if (result.toggled) {\n    isZoomedIn = result.isZoomedIn\n  } else if (headerClicked) {\n    isZoomedIn = false\n  }\n  if (result.selectedGroupIndex >= 0i32) {\n    activeGroup = result.selectedGroupIndex\n    scrollY = clampF32(activeGroup.toF32() * 96.0f32, 0.0f32, maxScroll)\n    isZoomedIn = true\n  }\n  saveBool(\"sz.zoomed\", isZoomedIn)\n  saveBool(\"sz.show.toggle\", showToggle)\n  saveI32(\"sz.grp\", activeGroup)\n  saveF32(\"sz.y\", scrollY)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "semantic-zoom-directory",
+    "Grouped directory with two views",
+    "Click a letter header to zoom out to the alphabet grid, pick a letter to jump back in, or use Ctrl/Cmd + wheel, Ctrl + '+'/'-', Escape, or the bottom-right button.",
+    codeSemanticZoom,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(220.0f32, availableWidth())
+    val theme = readFluentTheme()
+    val borderWidth = fluentStrokeWidth(theme.highContrast)
+
+    val groups = tcSzGroups()
+    val viewportHeight = 280.0f32
+    val listPadding = 12.0f32
+    val listGap = 4.0f32
+    val headerHeight = if (theme.compactDensity) { 28.0f32 } else { 32.0f32 }
+    val rowHeight = 30.0f32
+    val groupSpan = headerHeight + listGap + 3.0f32 * (rowHeight + listGap)
+    val totalContentHeight = listPadding * 2.0f32 + SZ_GROUP_COUNT.toF32() * groupSpan - listGap
+    val maxScroll = f32Max(0.0f32, totalContentHeight - viewportHeight)
+
+    var isZoomedIn = state.semanticZoomZoomedIn
+    var activeGroup = if (state.semanticZoomActiveGroupIndex < SZ_GROUP_COUNT) {
+      state.semanticZoomActiveGroupIndex
+    } else {
+      0u32
+    }
+    var scrollY = clampF32(state.semanticZoomScrollOffset, 0.0f32, maxScroll)
+    var showToggle = state.semanticZoomShowToggle
+
+    semanticZoomControls(this, innerWidth, isZoomedIn, showToggle)
+
+    // Fuju wraps 72×72 letter tiles; six fit across a normal card.
+    val tileColumns = if (innerWidth < 520.0f32) { 3u32 } else { SZ_GROUP_COUNT }
+    val listWidth = f32Max(180.0f32, innerWidth - 2.0f32)
+    val itemWidth = f32Max(140.0f32, listWidth - listPadding * 2.0f32 - 36.0f32)
+
+    var headerClicked = false
+    var headerClickedGroup = activeGroup
+
+    val semanticZoomResult = fluentSemanticZoomWithGroups(
+      "sz.demo",
+      groups,
+      isZoomedIn,
+      activeGroup.truncI32(),
+      width = innerWidth,
+      height = viewportHeight,
+      showToggleButton = showToggle,
+      tileColumns = tileColumns,
+      tileHeight = 72.0f32,
+      testId = "sz-container"
+    ) {
+      semanticZoomWheel(this, maxScroll, scrollY)
+      semanticZoomGroupList(
+        this,
+        SemanticZoomListLayout(
+          borderWidth = borderWidth,
+          viewportHeight = viewportHeight,
+          listPadding = listPadding,
+          listGap = listGap,
+          rowHeight = rowHeight,
+          listWidth = listWidth,
+          itemWidth = itemWidth
+        ),
+        scrollY,
+        headerClicked,
+        headerClickedGroup
+      )
+    }
+
+    semanticZoomSaveSelection(
+      state,
+      groupSpan,
+      maxScroll,
+      activeGroup,
+      scrollY,
+      showToggle,
+      headerClicked,
+      headerClickedGroup,
+      semanticZoomResult
+    )
+
+    semanticZoomStats(this, state, innerWidth, groups)
+  }
+}
+
+private fun semanticZoomWheel(ui: &mut Ui, maxScroll: F32, scrollY: &mut F32) {
+  val listNodeId = ui.childId("sz.in.list")
+  val previousListRectangle = galleryNodeRect(ui, listNodeId)
+  if (
+    previousListRectangle != null && ui.input.hasScroll && !ui.scrollConsumed() &&
+      f32IsFinite(ui.input.scrollDeltaY) &&
+      (ui.input.pointerModifiers & (MOD_CONTROL | MOD_META)) == 0u32 &&
+      rectContains(previousListRectangle, ui.input.scrollX, ui.input.scrollY)
+  ) {
+    scrollY = clampF32(scrollY + ui.input.scrollDeltaY, 0.0f32, maxScroll)
+    ui.markScrollConsumed()
+  }
+}
+
+private fun semanticZoomSaveSelection(
+  state: &mut GalleryState,
+  groupSpan: F32,
+  maxScroll: F32,
+  activeGroup: &mut U32,
+  scrollY: &mut F32,
+  showToggle: Bool,
+  headerClicked: Bool,
+  headerClickedGroup: U32,
+  semanticZoomResult: &FluentSemanticZoomResult
+) {
+  var nextZoomed = semanticZoomResult.isZoomedIn
+  if (
+    semanticZoomResult.selectedGroupIndex >= 0i32 &&
+      semanticZoomResult.selectedGroupIndex < SZ_GROUP_COUNT.truncI32()
+  ) {
+    activeGroup = semanticZoomResult.selectedGroupIndex.truncU32()
+    scrollY = clampF32(activeGroup.toF32() * groupSpan, 0.0f32, maxScroll)
+    nextZoomed = true
+  } else if (headerClicked) {
+    activeGroup = headerClickedGroup
+    nextZoomed = false
+  }
+
+  if (
+    nextZoomed != state.semanticZoomZoomedIn ||
+      activeGroup != state.semanticZoomActiveGroupIndex ||
+      scrollY != state.semanticZoomScrollOffset ||
+      showToggle != state.semanticZoomShowToggle
+  ) {
+    state = state.copy(
+      semanticZoomZoomedIn = nextZoomed,
+      semanticZoomActiveGroupIndex = activeGroup,
+      semanticZoomScrollOffset = scrollY,
+      semanticZoomShowToggle = showToggle
+    )
+  }
+}
+
+private fun semanticZoomControls(
+  ui: &mut Ui,
+  innerWidth: F32,
+  isZoomedIn: &mut Bool,
+  showToggle: &mut Bool
+) {
+  ui.wrap(
+    Style(
+      id = "sz.ctrl.row",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    {
+      val _ = fluentButton(
+        "sz.mode.btn",
+        if (isZoomedIn) { "Zoom out to groups" } else { "Zoom in to items" },
+        kind = FluentButtonKind.Accent,
+        testId = "sz-mode-btn"
+      ) {
+        isZoomedIn = !isZoomedIn
+      }
+    }
+    {
+      val _ = fluentToggleSwitch(
+        "sz.sw.toggle",
+        "Floating toggle",
+        showToggle,
+        onText = "Shown",
+        offText = "Hidden",
+        testId = "sz-floating-toggle"
+      )
+    }
+  }
+}
+
+/// Row and column sizes of the zoomed-in catalog list.
+private data SemanticZoomListLayout(
+  val borderWidth: F32,
+  val viewportHeight: F32,
+  val listPadding: F32,
+  val listGap: F32,
+  val rowHeight: F32,
+  val listWidth: F32,
+  val itemWidth: F32
+)
+
+private fun semanticZoomGroupList(
+  ui: &mut Ui,
+  layout: &SemanticZoomListLayout,
+  scrollY: &mut F32,
+  headerClicked: &mut Bool,
+  headerClickedGroup: &mut U32
+) {
+  val rowHeight = layout.rowHeight
+  val itemWidth = layout.itemWidth
+  ui.scrollContainer(
+    "sz.in.list",
+    layout.listWidth,
+    layout.viewportHeight,
+    layout.listGap,
+    layout.listPadding,
+    scrollY,
+    A11yRole.List,
+    "Grouped directory",
+    Style()
+  ) {
+    for (groupIndex in 0u32 until SZ_GROUP_COUNT) {
+      if (
+        fluentSemanticZoomGroupHeader(
+          "sz.hdr.${groupIndex}",
+          tcSzLetter(groupIndex),
+          width = itemWidth
+        )
+      ) {
+        headerClicked = true
+        headerClickedGroup = groupIndex
+      }
+      for (rowIndex in 0u32 until 3u32) {
+        box(
+          "sz.item.${groupIndex}.${rowIndex}",
+          Style(width = itemWidth, height = rowHeight, pad = 6.0f32)
+        ) {
+          fluentTextBlock(
+            "sz.item.n.${groupIndex}.${rowIndex}",
+            tcSzGroupItemName(groupIndex, rowIndex),
+            FluentTypeRamp.Body,
+            false,
+            width = f32Max(80.0f32, itemWidth - 12.0f32)
+          )
+        }
+      }
+    }
+  }
+}
+
+private fun semanticZoomStats(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  groups: &Buf<FluentSemanticZoomGroup>
+) {
+  val activeGroupOption = groups.get(state.semanticZoomActiveGroupIndex.toU64())
+  val activeGroupName =
+    if (activeGroupOption != null) { activeGroupOption.title.share() } else { "A" }
+  ui.wrap(Style(id = "sz.stat.row", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+    galleryStatusPill(
+      this,
+      if (state.semanticZoomZoomedIn) { "View: Zoomed in" } else { "View: Zoomed out" }
+    )
+    galleryStatusPill(this, "Active group: ${activeGroupName}")
+    galleryStatusPill(this, "Scroll: ${f32Round(state.semanticZoomScrollOffset).truncI32()} px")
+  }
+}

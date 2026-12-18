@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: severities and durations toast card titles, labels, and toast messages are adapted
+// from `ToastPage` in `samples/Gallery/Gallery/Pages/Status/ToastPage.cs` and `InfoBarPage.cs` of
+// Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Toast page.
+
+internal fun renderToastPage(ui: &mut Ui, state: &mut GalleryState) {
+  val innerWidth = soInnerWidth(ui)
+  var toasts = galleryToasts(state)
+  val showCode = state.showExampleCodeByDefault
+
+  toastSeveritiesCard(ui, toasts, showCode, innerWidth)
+  toastDurationsCard(ui, toasts, showCode, innerWidth)
+  toastStackCard(ui, toasts, showCode, innerWidth)
+  val undoId = toastActionCard(ui, toasts, state.toastFilesDeleted, showCode, innerWidth)
+
+  gallerySetToasts(state, toasts)
+  if (undoId != 0u32) { galleryFileDeleted(state, undoId) }
+}
+
+private fun toastSeveritiesCard(
+  ui: &mut Ui,
+  toasts: &mut FluentToasts,
+  showCode: Bool,
+  innerWidth: F32
+) {
+  val code =
+    "column(Style(id = \"tst.sev.col\", gap = 8.0f32)) {\n  var toasts = fluentToastsNew() // App state: create once and keep across frames (e.g. in your model)\n  wrap(Style(id = \"tst.sev.row\", gap = 8.0f32, rowGap = 8.0f32, width = availableWidth())) {\n    fluentButton(\"info\", \"Information\") { toasts.show(\"A new version is available\") }\n    fluentButton(\"succ\", \"Success\") { toasts.show(\"Saved\", severity = FluentSeverity.Success) }\n    fluentButton(\"warn\", \"Warning\") {\n      toasts.show(\"You are offline\", \"Changes will be sent when you reconnect.\", FluentSeverity.Warning)\n    }\n    fluentButton(\"err\", \"Error\") {\n      toasts.show(\"The file could not be saved\", \"The disk is full.\", FluentSeverity.Error)\n    }\n  }\n  // Once per frame, after everything that may show a toast\n  fluentToastHost(\"toasts\", toasts)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "toast-severities",
+    "Each severity",
+    "A screen reader reads an error out at once, and the others when it has finished.",
+    code,
+    showCode
+  ) {
+    wrap(Style(id = "tst.btns", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      fluentButton("tst.info", "Information", testId = "toast-info") {
+        toasts.show("A new version is available")
+      }
+      fluentButton("tst.succ", "Success", testId = "toast-success") {
+        toasts.show("Saved", severity = FluentSeverity.Success)
+      }
+      fluentButton("tst.warn", "Warning", testId = "toast-warning") {
+        toasts.show(
+          "You are offline",
+          "Changes will be sent when you reconnect.",
+          FluentSeverity.Warning
+        )
+      }
+      fluentButton("tst.err", "Error", testId = "toast-error") {
+        toasts.show("The file could not be saved", "The disk is full.", FluentSeverity.Error)
+      }
+    }
+  }
+}
+
+private fun toastDurationsCard(
+  ui: &mut Ui,
+  toasts: &mut FluentToasts,
+  showCode: Bool,
+  innerWidth: F32
+) {
+  val code =
+    "column(Style(id = \"tst.dur.col\", gap = 8.0f32)) {\n  var toasts = fluentToastsNew() // App state: create once and keep across frames (e.g. in your model)\n  wrap(Style(id = \"tst.dur.row\", gap = 8.0f32, rowGap = 8.0f32, width = availableWidth())) {\n    fluentButton(\"two\", \"Two seconds\") { toasts.show(\"Gone in two seconds\", durationMilliseconds = 2000u64) }\n    fluentButton(\"seven\", \"Seven seconds, the default\") { toasts.show(\"Here for seven seconds\") }\n    fluentButton(\"stay\", \"Until closed\") { toasts.show(\"Close me when you are done\", durationMilliseconds = 0u64) }\n  }\n  fluentToastHost(\"toasts.dur\", toasts)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "toast-durations",
+    "How long it stays",
+    "The time stands still while the pointer or the keyboard focus is on a toast, and runs on every page.",
+    code,
+    showCode
+  ) {
+    wrap(Style(id = "tst.dur.btns", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      fluentButton("tst.two", "Two seconds", testId = "toast-two-seconds") {
+        toasts.show("Gone in two seconds", durationMilliseconds = 2000u64)
+      }
+      fluentButton("tst.seven", "Seven seconds, the default", testId = "toast-default") {
+        toasts.show("Here for seven seconds")
+      }
+      fluentButton("tst.stay", "Until closed", testId = "toast-closable") {
+        toasts.show("Close me when you are done", durationMilliseconds = 0u64)
+      }
+    }
+  }
+}
+
+private fun toastStackCard(
+  ui: &mut Ui,
+  toasts: &mut FluentToasts,
+  showCode: Bool,
+  innerWidth: F32
+) {
+  val code =
+    "column(Style(id = \"tst.stack.col\", gap = 8.0f32)) {\n  var toasts = fluentToastsNew() // App state: create once and keep across frames (e.g. in your model)\n  wrap(Style(id = \"tst.stack.row\", gap = 8.0f32, rowGap = 8.0f32, width = availableWidth())) {\n    fluentButton(\"six\", \"Six at once\") {\n      for (i in 1u32 until 7u32) {\n        toasts.show(\"Toast \${i}\")\n      }\n    }\n    fluentButton(\"clear\", \"Dismiss all\", enabled = toasts.items.len > 0u64) { toasts.dismissAll() }\n  }\n  fluentToastHost(\"toasts.stack\", toasts)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "toast-stack",
+    "Several at once",
+    "Four show, fewer in a low window; the rest wait for room, and their time starts when they show.",
+    code,
+    showCode
+  ) {
+    wrap(Style(id = "tst.stack.btns", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      fluentButton("tst.six", "Six at once", testId = "toast-six") {
+        for (i in 1u32 until 7u32) {
+          toasts.show("Toast ${i}")
+        }
+      }
+      fluentButton(
+        "tst.clear",
+        "Dismiss all",
+        enabled = toasts.items.len > 0u64,
+        testId = "toast-dismiss"
+      ) {
+        toasts.dismissAll()
+      }
+    }
+  }
+}
+
+/// Returns the id of the toast for a file deleted this frame, or 0.
+private fun toastActionCard(
+  ui: &mut Ui,
+  toasts: &mut FluentToasts,
+  deleted: U32,
+  showCode: Bool,
+  innerWidth: F32
+): U32 {
+  val code =
+    "column(Style(id = \"tst.act.col\", gap = 8.0f32)) {\n  var toasts = fluentToastsNew() // App state: create once and keep across frames (e.g. in your model)\n  var deleted = rememberI32(\"tst.deleted\", 0i32)\n  var undoIds = Buf<U32>() // App state: create once and keep across frames (e.g. in your model)\n  wrap(Style(id = \"tst.act.row\", gap = 12.0f32, rowGap = 8.0f32, align = Align.Center, width = availableWidth())) {\n    fluentButton(\"delete\", \"Delete a file\") {\n      deleted = deleted +% 1i32\n      undoIds.push(toasts.showWithAction(\"File deleted\", \"Undo\"))\n    }\n    fluentTextBlock(\"files\", \"Files deleted: \${deleted}\")\n  }\n  fluentToastHost(\"toasts.act\", toasts)\n  // Once per frame, after fluentToastHost\n  for (id in undoIds) {\n    if (toasts.takeAction(id)) { deleted = deleted -% 1i32 }\n  }\n  saveI32(\"tst.deleted\", deleted)\n}"
+  var undoId = 0u32
+  galleryExampleCardWithCode(
+    ui,
+    "toast-action",
+    "With an action",
+    "Undo in a toast brings its file back.",
+    code,
+    showCode
+  ) {
+    wrap(
+      Style(
+        id = "tst.act.row",
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        align = Align.Center,
+        width = innerWidth
+      )
+    ) {
+      fluentButton("tst.delete", "Delete a file", testId = "toast-delete") {
+        undoId = toasts.showWithAction("File deleted", "Undo")
+      }
+      fluentTextBlock("tst.files", "Files deleted: ${deleted}", testId = "toast-files")
+    }
+  }
+  undoId
+}

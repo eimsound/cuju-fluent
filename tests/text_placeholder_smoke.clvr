@@ -1,0 +1,198 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.*
+
+// Placeholder of the single-line fields over a native input (PaintSink mode): shown while the
+// field is empty, hidden by its text and by an IME composition.
+
+private data PhFrame(val name: Bool, val secret: Bool, val search: Bool, val fields: U32)
+
+private data PhModel(val name: String, val secret: String, val query: String, val pick: I32)
+
+private fun phModelNew(): PhModel = PhModel("", "", "", -1i32)
+
+private fun phStep(
+  runtime: &mut UiRuntime,
+  model: &mut PhModel,
+  events: &Bytes,
+  rtl: Bool = false
+): Bytes {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var name = model.name.share()
+  var secret = model.secret.share()
+  var query = model.query.share()
+  var pick = model.pick
+  val items = Buf<String>()
+  // Every node is emitted, so the stream holds the whole frame.
+  val _ =
+    uiStepNaive(runtime, events, RenderMode.PaintSink.discriminant, scene, paint, commands, a11y) {
+      withDirection(rtl) {
+        column(Style(id = "ph_root", pad = 16.0f32, gap = 8.0f32)) {
+          { val _ = fluentTextBox("ph.name", name, "Your name", width = 200.0f32) }
+          { val _ = fluentPasswordBox("ph.secret", secret, "Password", width = 200.0f32) }
+          {
+            val _ = fluentAutoSuggestBox(
+              "ph.query",
+              query,
+              items,
+              pick,
+              placeholder = "Search",
+              width = 200.0f32
+            )
+          }
+        }
+      }
+    }
+  model = PhModel(name, secret, query, pick)
+  paint
+}
+
+private fun phGlyphSpanX(operation: &PaintOp, want: &Bytes): F32? = when (operation) {
+  is PaintOp.DrawGlyphSpan -> if (operation.utf8 == want) { Some(operation.x) } else { null }
+  else -> null
+}
+
+private fun phIsTextField(operation: &PaintOp): Bool = when (operation) {
+  is PaintOp.PlaceTextField -> true
+  else -> false
+}
+
+/// Left edge of the painted text `want`, or `-1` when it is not painted.
+private fun phTextX(paint: &Bytes, want: &Bytes): F32 {
+  var offset = 0u64
+  while (offset < paint.len) decreases (paint.len - offset) {
+    val decoded = decodePaintOp(paint, offset) ?: return -2.0f32
+    val x = phGlyphSpanX(decoded.operation, want)
+    if (x != null) { return x }
+    offset = decoded.nextOffset
+  }
+  -1.0f32
+}
+
+private fun phFieldCount(paint: &Bytes): U32 {
+  var offset = 0u64
+  var count = 0u32
+  while (offset < paint.len) decreases (paint.len - offset) {
+    val decoded = decodePaintOp(paint, offset) ?: return 0u32
+    if (phIsTextField(decoded.operation)) { count = count +% 1u32 }
+    offset = decoded.nextOffset
+  }
+  count
+}
+
+private fun phFieldBounds(operation: &PaintOp): Rect? = when (operation) {
+  is PaintOp.PlaceTextField -> Some(operation.bounds)
+  else -> null
+}
+
+/// Bounds of the `nth` native input.
+private fun phFieldRect(paint: &Bytes, nth: U32): Rect {
+  var offset = 0u64
+  var count = 0u32
+  while (offset < paint.len) decreases (paint.len - offset) {
+    val decoded = decodePaintOp(paint, offset) ?: return Rect(-1.0f32, 0.0f32, 0.0f32, 0.0f32)
+    val bounds = phFieldBounds(decoded.operation)
+    if (bounds != null) {
+      if (count == nth) { return bounds }
+      count = count +% 1u32
+    }
+    offset = decoded.nextOffset
+  }
+  Rect(-1.0f32, 0.0f32, 0.0f32, 0.0f32)
+}
+
+private fun phFrame(paint: &Bytes): PhFrame = PhFrame(
+  phTextX(paint, b"Your name") >= 0.0f32,
+  phTextX(paint, b"Password") >= 0.0f32,
+  phTextX(paint, b"Search") >= 0.0f32,
+  phFieldCount(paint)
+)
+
+private fun phEvent(event: InputEvent): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, event)
+  bytes
+}
+
+private fun phRuntime(): UiRuntime = uiRuntimeNew(400u32, 300u32, 1.0f32, ThemeMode.Light)
+
+/// Empty fields show it where the native input starts its text: 8px from the left, also in RTL.
+private fun testPlaceholderShown(): U32 {
+  var runtime = phRuntime()
+  var model = phModelNew()
+  val paint = phStep(runtime, model, Bytes())
+  val frame = phFrame(paint)
+  if (frame.fields != 3u32) { return 10u32 }
+  if (!frame.name || !frame.secret || !frame.search) { return 11u32 }
+  if ((phTextX(paint, b"Your name") - 24.0f32).abs() > 0.6f32) { return 12u32 }
+
+  var rtlRuntime = phRuntime()
+  var rtlModel = phModelNew()
+  val rtlPaint = phStep(rtlRuntime, rtlModel, Bytes(), true)
+  val at = phTextX(rtlPaint, b"Your name")
+  val left = phFieldRect(rtlPaint, 0u32).x
+  if ((at - left - 8.0f32).abs() > 0.6f32) { return 13u32 }
+  0u32
+}
+
+private fun testPlaceholderHiddenByText(): U32 {
+  var runtime = phRuntime()
+  var model = phModelNew().copy(name = "Ada", query = "btn")
+  val frame = phFrame(phStep(runtime, model, Bytes()))
+  if (frame.name || frame.search) { return 20u32 }
+  if (!frame.secret) { return 21u32 }
+  0u32
+}
+
+/// The text box is the first tab stop.
+private fun testPlaceholderHiddenByComposition(): U32 {
+  var runtime = phRuntime()
+  var model = phModelNew()
+  { val _ = phStep(runtime, model, Bytes()) }
+  { val _ = phStep(runtime, model, phEvent(InputEvent.KeyDown(KEY_TAB, 0u32, 0u32))) }
+  if (!phFrame(phStep(runtime, model, Bytes())).name) { return 30u32 }
+
+  val composing =
+    phFrame(phStep(runtime, model, phEvent(InputEvent.ImePreedit(0u32, 2u32, b"ni"))))
+  if (composing.name) { return 31u32 }
+  if (!composing.secret || !composing.search) { return 32u32 }
+  // The settle frame after the event carries no preedit, yet the input still shows it.
+  if (phFrame(phStep(runtime, model, phEvent(InputEvent.Tick(2000u64)))).name) { return 33u32 }
+
+  { val _ = phStep(runtime, model, phEvent(InputEvent.ImePreedit(0u32, 0u32, Bytes()))) }
+  if (!phFrame(phStep(runtime, model, Bytes())).name) { return 34u32 }
+  0u32
+}
+
+/// The native input leaves the reveal button of a filled password box to the app.
+private fun testInputBesideTrailingButton(rtl: Bool): U32 {
+  var runtime = phRuntime()
+  var model = phModelNew()
+  // A page that runs the other way than the window is in place from the second frame on.
+  val _ = phStep(runtime, model, Bytes(), rtl)
+  val whole = phFieldRect(phStep(runtime, model, Bytes(), rtl), 1u32)
+  model = model.copy(secret = "hunter2")
+  val input = phFieldRect(phStep(runtime, model, Bytes(), rtl), 1u32)
+  if (input.width + 26.0f32 != whole.width) { return 40u32 }
+  if (input.x != (if (rtl) { whole.x + 26.0f32 } else { whole.x })) { return 41u32 }
+  0u32
+}
+
+export fun textPlaceholderSmoke(): U32 {
+  val shownResult = testPlaceholderShown()
+  if (shownResult != 0u32) { return shownResult }
+  val hiddenByTextResult = testPlaceholderHiddenByText()
+  if (hiddenByTextResult != 0u32) { return hiddenByTextResult }
+  val compositionResult = testPlaceholderHiddenByComposition()
+  if (compositionResult != 0u32) { return compositionResult }
+  val ltrTrailingResult = testInputBesideTrailingButton(false)
+  if (ltrTrailingResult != 0u32) { return ltrTrailingResult }
+  val rtlTrailingResult = testInputBesideTrailingButton(true)
+  if (rtlTrailingResult != 0u32) { return rtlTrailingResult }
+  1u32
+}

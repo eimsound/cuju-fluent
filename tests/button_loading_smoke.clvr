@@ -1,0 +1,1064 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.*
+import self.overlays.*
+
+// `loading` state of the button family: spinner, auto width, click / key blocking and reduced motion.
+
+private fun qf(bits: U32): F32 = bitsToF32(bits)
+
+private fun nearF32(first: F32, second: F32, epsilon: F32 = 0.02f32): Bool =
+  (first - second).abs() <= epsilon
+
+private fun quadMatchesColor(
+  redBits: U32,
+  greenBits: U32,
+  blueBits: U32,
+  alphaBits: U32,
+  rgba8: U32
+): Bool {
+  val color = rgba8ToF32x4(rgba8)
+  nearF32(qf(redBits), color.r, 0.01f32) &&
+    nearF32(qf(greenBits), color.g, 0.01f32) &&
+    nearF32(qf(blueBits), color.b, 0.01f32) &&
+    nearF32(qf(alphaBits), color.a, 0.01f32)
+}
+
+private fun quadHasRadii(
+  quad: &QuadCmd,
+  topLeft: F32,
+  topRight: F32,
+  bottomRight: F32,
+  bottomLeft: F32
+): Bool =
+  nearF32(qf(quad.radiusTopLeft), topLeft) &&
+  nearF32(qf(quad.radiusTopRight), topRight) &&
+  nearF32(qf(quad.radiusBottomRight), bottomRight) &&
+  nearF32(qf(quad.radiusBottomLeft), bottomLeft)
+
+private fun quadHasBw(
+  quad: &QuadCmd,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32
+): Bool =
+  nearF32(qf(quad.borderWidthLeft), left) &&
+  nearF32(qf(quad.borderWidthTop), top) &&
+  nearF32(qf(quad.borderWidthRight), right) &&
+  nearF32(qf(quad.borderWidthBottom), bottom)
+
+private fun quadBgZero(quad: &QuadCmd): Bool = qf(quad.backgroundAlpha) <= 0.001f32
+
+private fun findBorderQuad(
+  scene: &GpuScene,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32,
+  radiusTopLeft: F32,
+  radiusTopRight: F32,
+  radiusBottomRight: F32,
+  radiusBottomLeft: F32,
+  borderRgba8: U32,
+  requireTransparentBackground: Bool
+): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    val backgroundMatches = if (requireTransparentBackground) { quadBgZero(quad) } else { true }
+    if (
+      backgroundMatches &&
+        quadHasBw(quad, left, top, right, bottom) &&
+        quadHasRadii(quad, radiusTopLeft, radiusTopRight, radiusBottomRight, radiusBottomLeft) &&
+        quadMatchesColor(
+          quad.borderColorRed,
+          quad.borderColorGreen,
+          quad.borderColorBlue,
+          quad.borderColorAlpha,
+          borderRgba8
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun clickPointDown(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(output, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+}
+
+private fun clickPointUp(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+}
+
+private fun verifyPaintSinkOpsBalanced(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.BeginNode -> nodeDepth = nodeDepth +% 1i32
+      is PaintOp.EndNode -> {
+        nodeDepth = nodeDepth -% 1i32
+        if (nodeDepth < 0i32) { return false }
+      }
+      is PaintOp.PushClip -> clipDepth = clipDepth +% 1i32
+      is PaintOp.PopClip -> {
+        clipDepth = clipDepth -% 1i32
+        if (clipDepth < 0i32) { return false }
+      }
+      else -> {}
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32
+}
+
+private fun makeSplitMenuItems(): Buf<FluentMenuItem> {
+  var items = Buf<FluentMenuItem>()
+  items.push(fluentMenuItem("opt_a", "Bullet list"))
+  items.push(fluentMenuItem("opt_b", "Numbered list"))
+  items.push(fluentMenuItem("opt_c", "Checklist"))
+  items
+}
+
+private fun hasPathFillWithColor(scene: &GpuScene, rgba8: U32): Bool {
+  for (i in 0u64 until scene.pathFills.len) {
+    val pathFill = scene.pathFills[i]
+    if (
+      quadMatchesColor(
+        pathFill.colorRed,
+        pathFill.colorGreen,
+        pathFill.colorBlue,
+        pathFill.colorAlpha,
+        rgba8
+      )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun paintSinkHasDrawPath(bytes: &Bytes): Bool {
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.DrawPath -> return true
+      else -> {}
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  false
+}
+
+private fun hasSetCursorCmd(commandBytes: &Bytes, expectedShape: CursorShape): Bool {
+  var offset = 0u64
+  while (offset < commandBytes.len) decreases (commandBytes.len -% offset) {
+    val decoded = decodePlatformCmd(commandBytes, offset) ?: return false
+    val command = decoded.command.share()
+    when (command) {
+      is PlatformCmd.SetCursor -> {
+        if (command.shape == expectedShape) { return true }
+      }
+      else -> {}
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  false
+}
+
+private data LoadingBtnsModel(
+  val standardClicks: U32,
+  val accentClicks: U32,
+  val subtleClicks: U32,
+  val toggleChecked: Bool,
+  val repeatFires: U32,
+  val dropDownOpen: Bool,
+  val splitClicks: U32,
+  val splitOpen: Bool,
+  val toggleSplitChecked: Bool,
+  val toggleSplitToggled: U32,
+  val toggleSplitOpen: Bool
+)
+
+private fun loadingBtnsBuild(
+  ui: &mut Ui,
+  model: &mut LoadingBtnsModel,
+  items: &Buf<FluentMenuItem>,
+  loading: Bool,
+  themeMode: FluentThemeMode,
+  rtl: Bool
+) {
+  ui.withFluentMode(themeMode) {
+    withDirection(rtl) {
+      column(Style(id = "load_root", gap = 8.0f32, pad = 12.0f32)) {
+        {
+          val _ = fluentButton(
+            "std",
+            "Save",
+            kind = FluentButtonKind.Standard,
+            loading = loading
+          ) {
+            model = model.copy(standardClicks = model.standardClicks +% 1u32)
+          }
+        }
+        {
+          val _ = fluentButton(
+            "acc",
+            "Submit",
+            kind = FluentButtonKind.Accent,
+            loading = loading
+          ) {
+            model = model.copy(accentClicks = model.accentClicks +% 1u32)
+          }
+        }
+        {
+          val _ =
+            fluentButton("sub", "Cancel", kind = FluentButtonKind.Subtle, loading = loading) {
+              model = model.copy(subtleClicks = model.subtleClicks +% 1u32)
+            }
+        }
+        var toggleChecked = model.toggleChecked
+        { val _ = fluentToggleButton("tog", "Pin", toggleChecked, loading = loading) }
+        model = model.copy(toggleChecked = toggleChecked)
+        {
+          val _ = fluentRepeatButton("rep", "Hold", 100u32, 50u32, loading = loading) {
+            model = model.copy(repeatFires = model.repeatFires +% 1u32)
+          }
+        }
+        var dropDownOpen = model.dropDownOpen
+        { val _ = fluentDropDownButton("dd", "Menu", dropDownOpen, loading = loading) }
+        model = model.copy(dropDownOpen = dropDownOpen)
+        var splitOpen = model.splitOpen
+        {
+          val _ = fluentSplitButton("sp", "Run", splitOpen, loading = loading) {
+            model = model.copy(splitClicks = model.splitClicks +% 1u32)
+          }
+        }
+        model = model.copy(splitOpen = splitOpen)
+        val toggleSplitResult = fluentToggleSplitButton(
+          "tsb",
+          "Sync",
+          model.toggleSplitChecked,
+          items,
+          loading = loading
+        )
+        model = model.copy(
+          toggleSplitChecked = toggleSplitResult.checked,
+          toggleSplitToggled = if (toggleSplitResult.toggled) {
+          model.toggleSplitToggled +% 1u32
+        } else {
+          model.toggleSplitToggled
+        },
+          toggleSplitOpen = toggleSplitResult.isOpen
+        )
+        // Icon-only / empty-label loading button
+        {
+          val _ = fluentButton(
+            "empty",
+            "",
+            kind = FluentButtonKind.Accent,
+            compact = true,
+            loading = loading
+          ) {}
+        }
+      }
+    }
+  }
+}
+
+private fun testLoadingWidthAndSpinner(): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+
+  // 4a. Auto-width expands cleanly when loading == true (accounts for spinner + gap)
+  var autoIdleRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  val idleResult = uiStepFast(
+    autoIdleRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "aw", pad = 12.0f32)) {
+        val _ = fluentButton("b", "Saving changes", loading = false) {}
+      }
+    }
+  }
+  if (idleResult.header.nextFrameDelayMs != CUJU_NO_NEXT_FRAME) { return 81i32 }
+  var idleWidth = 0.0f32
+  for (i in 0u64 until autoIdleRuntime.prevA11y.nodes.len) {
+    val a11yNode = autoIdleRuntime.prevA11y.nodes[i].share()
+    if (a11yNode.role == A11yRole.Button) { idleWidth = rectFromBits(a11yNode.boundsBits).width }
+  }
+
+  var autoLoadingRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var tickZeroEvents = Bytes()
+  encodeInputEvent(tickZeroEvents, InputEvent.Tick(100u64))
+  val loadingFrameZero = uiStepFast(
+    autoLoadingRuntime,
+    tickZeroEvents,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "aw", pad = 12.0f32)) {
+        val _ = fluentButton("b", "Saving changes", loading = true) {}
+      }
+    }
+  }
+  // Must request animation frame while loading!
+  if (loadingFrameZero.header.nextFrameDelayMs != 0u64) { return 82i32 }
+  var loadingWidth = 0.0f32
+  for (i in 0u64 until autoLoadingRuntime.prevA11y.nodes.len) {
+    val a11yNode = autoLoadingRuntime.prevA11y.nodes[i].share()
+    if (a11yNode.role == A11yRole.Button) { loadingWidth = rectFromBits(a11yNode.boundsBits).width }
+  }
+  if (!(loadingWidth >= idleWidth + 20.0f32)) { return 83i32 }
+  // Standard loading button keeps clean rest surface (controlStrokeSecondary curved bottom edge) + textPrimary spinner
+  if (
+    !findBorderQuad(
+      autoLoadingRuntime.prevScene,
+      0.0f32,
+      0.0f32,
+      0.0f32,
+      1.0f32,
+      4.0f32,
+      4.0f32,
+      4.0f32,
+      4.0f32,
+      lightColors.controlStrokeSecondary,
+      true
+    ) ||
+      !hasPathFillWithColor(autoLoadingRuntime.prevScene, lightColors.textPrimary)
+  ) {
+    return 84i32
+  }
+  val initialScene = autoLoadingRuntime.prevScene.share()
+
+  // Advance timestamp by 350ms -> spinner animates smoothly (scene changes) and keeps requesting frames
+  var tickOneEvents = Bytes()
+  encodeInputEvent(tickOneEvents, InputEvent.Tick(450u64))
+  val loadingFrameOne = uiStepFast(
+    autoLoadingRuntime,
+    tickOneEvents,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "aw", pad = 12.0f32)) {
+        val _ = fluentButton("b", "Saving changes", loading = true) {}
+      }
+    }
+  }
+  if (
+    loadingFrameOne.header.nextFrameDelayMs != 0u64 ||
+      scenesPrimitivesEq(initialScene, autoLoadingRuntime.prevScene)
+  ) {
+    return 85i32
+  }
+
+  // 4b. Accent loading button preserves Accent surface & emits textOnAccentPrimary spinner
+  var accentLoadingRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  val _ = uiStepFast(
+    accentLoadingRuntime,
+    tickZeroEvents,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "al", pad = 12.0f32)) {
+        val _ = fluentButton("ab", "Apply", kind = FluentButtonKind.Accent, loading = true) {}
+      }
+    }
+  }
+  if (
+    !findBorderQuad(
+      accentLoadingRuntime.prevScene,
+      0.0f32,
+      0.0f32,
+      0.0f32,
+      1.0f32,
+      4.0f32,
+      4.0f32,
+      4.0f32,
+      4.0f32,
+      lightColors.controlStrokeOnAccentSecondary,
+      true
+    ) ||
+      !hasPathFillWithColor(accentLoadingRuntime.prevScene, lightColors.textOnAccentPrimary)
+  ) {
+    return 86i32
+  }
+
+  0i32
+}
+
+// Click-blocking & fast == naive parity across ALL button variants when loading == true
+private fun testLoadingBlocksClicks(): I32 {
+  val items = makeSplitMenuItems()
+  var fastRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  var tickZeroEvents = Bytes()
+  encodeInputEvent(tickZeroEvents, InputEvent.Tick(100u64))
+
+  var fastModel =
+    LoadingBtnsModel(0u32, 0u32, 0u32, false, 0u32, false, 0u32, false, false, 0u32, false)
+  var naiveModel =
+    LoadingBtnsModel(0u32, 0u32, 0u32, false, 0u32, false, 0u32, false, false, 0u32, false)
+  val initialFastFrame = uiStepFast(
+    fastRuntime,
+    tickZeroEvents,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    loadingBtnsBuild(this, fastModel, items, true, FluentThemeMode.Light, false)
+  }
+  {
+    val _ = uiStepNaive(
+      naiveRuntime,
+      tickZeroEvents,
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      loadingBtnsBuild(this, naiveModel, items, true, FluentThemeMode.Light, false)
+    }
+  }
+  if (
+    initialFastFrame.header.nextFrameDelayMs != 0u64 ||
+      !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 87i32
+  }
+
+  // Collect every button A11y rect and click each one -> ZERO actions may fire!
+  var buttonBoundsList = Buf<Rect>()
+  for (i in 0u64 until fastRuntime.prevA11y.nodes.len) {
+    val a11yNode = fastRuntime.prevA11y.nodes[i].share()
+    if (a11yNode.role == A11yRole.Button) {
+      buttonBoundsList.push(rectFromBits(a11yNode.boundsBits))
+    }
+  }
+  if (buttonBoundsList.len < 9u64) { return 88i32 }
+
+  var sawDefaultCursor = false
+  for (i in 0u64 until buttonBoundsList.len) {
+    val bounds = buttonBoundsList[i]
+    val centerX = bounds.x + bounds.width * 0.5f32
+    val centerY = bounds.y + bounds.height * 0.5f32
+    var pointerDownEvents = Bytes()
+    encodeInputEvent(pointerDownEvents, InputEvent.Tick(200u64 +% i * 50u64))
+    clickPointDown(pointerDownEvents, centerX, centerY)
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        pointerDownEvents,
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaint,
+        fastCommands,
+        fastA11y
+      ) {
+        loadingBtnsBuild(this, fastModel, items, true, FluentThemeMode.Light, false)
+      }
+    }
+    if (hasSetCursorCmd(fastCommands, CursorShape.Default)) { sawDefaultCursor = true }
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        pointerDownEvents,
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaint,
+        naiveCommands,
+        naiveA11y
+      ) {
+        loadingBtnsBuild(this, naiveModel, items, true, FluentThemeMode.Light, false)
+      }
+    }
+    var pointerUpEvents = Bytes()
+    encodeInputEvent(pointerUpEvents, InputEvent.Tick(230u64 +% i * 50u64))
+    clickPointUp(pointerUpEvents, centerX, centerY)
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        pointerUpEvents,
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaint,
+        fastCommands,
+        fastA11y
+      ) {
+        loadingBtnsBuild(this, fastModel, items, true, FluentThemeMode.Light, false)
+      }
+    }
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        pointerUpEvents,
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaint,
+        naiveCommands,
+        naiveA11y
+      ) {
+        loadingBtnsBuild(this, naiveModel, items, true, FluentThemeMode.Light, false)
+      }
+    }
+  }
+  if (
+    !sawDefaultCursor || fastModel.standardClicks != 0u32 || fastModel.accentClicks != 0u32 ||
+      fastModel.subtleClicks != 0u32 || fastModel.toggleChecked || fastModel.repeatFires != 0u32 ||
+      fastModel.dropDownOpen || fastModel.splitClicks != 0u32 || fastModel.splitOpen ||
+      fastModel.toggleSplitChecked || fastModel.toggleSplitToggled != 0u32 ||
+      fastModel.toggleSplitOpen ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 89i32
+  }
+
+  // Dark + RTL & High-Contrast parity while loading
+  var tickTwoEvents = Bytes()
+  encodeInputEvent(tickTwoEvents, InputEvent.Tick(900u64))
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      tickTwoEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      loadingBtnsBuild(this, fastModel, items, true, FluentThemeMode.Dark, true)
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveRuntime,
+      tickTwoEvents,
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      loadingBtnsBuild(this, naiveModel, items, true, FluentThemeMode.Dark, true)
+    }
+  }
+  if (
+    !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 90i32
+  }
+
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      tickTwoEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      loadingBtnsBuild(this, fastModel, items, true, FluentThemeMode.HighContrast, false)
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveRuntime,
+      tickTwoEvents,
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      loadingBtnsBuild(this, naiveModel, items, true, FluentThemeMode.HighContrast, false)
+    }
+  }
+  if (
+    !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 91i32
+  }
+
+  // PaintSink balance + DrawPath emitted while loading
+  var paintSinkRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var paintSinkModel =
+    LoadingBtnsModel(0u32, 0u32, 0u32, false, 0u32, false, 0u32, false, false, 0u32, false)
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      tickZeroEvents,
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      loadingBtnsBuild(this, paintSinkModel, items, true, FluentThemeMode.Light, false)
+    }
+  }
+  if (
+    !psIsBalanced(paintSinkRuntime.prevPaintSink) || !verifyPaintSinkOpsBalanced(fastPaint) ||
+      !paintSinkHasDrawPath(fastPaint)
+  ) {
+    return 92i32
+  }
+
+  0i32
+}
+
+// fluentHyperlinkButton with loading = true: auto-width expands, accentTextPrimary spinner,
+// click blocked, fast == naive parity, and balanced PaintSink with DrawPath.
+private fun testLoadingHyperlinkButton(): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  var tickZeroEvents = Bytes()
+  encodeInputEvent(tickZeroEvents, InputEvent.Tick(100u64))
+
+  var linkIdleRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  {
+    val _ = uiStepFast(
+      linkIdleRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "hl_idle", pad = 12.0f32)) {
+          val _ = fluentHyperlinkButton("lnk", "Open docs", loading = false) {}
+        }
+      }
+    }
+  }
+  var linkIdleWidth = 0.0f32
+  for (i in 0u64 until linkIdleRuntime.prevA11y.nodes.len) {
+    val a11yNode = linkIdleRuntime.prevA11y.nodes[i].share()
+    if (a11yNode.role == A11yRole.Link) { linkIdleWidth = rectFromBits(a11yNode.boundsBits).width }
+  }
+
+  var linkFastRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var linkNaiveRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var fastLinkClicks = 0u32
+  var naiveLinkClicks = 0u32
+  val linkLoadingResult = uiStepFast(
+    linkFastRuntime,
+    tickZeroEvents,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "hl_load", pad = 12.0f32)) {
+        val _ = fluentHyperlinkButton("lnk", "Open docs", loading = true) {
+          fastLinkClicks = fastLinkClicks +% 1u32
+        }
+      }
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      linkNaiveRuntime,
+      tickZeroEvents,
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "hl_load", pad = 12.0f32)) {
+          val _ = fluentHyperlinkButton("lnk", "Open docs", loading = true) {
+            naiveLinkClicks = naiveLinkClicks +% 1u32
+          }
+        }
+      }
+    }
+  }
+  var linkBounds = rectZero()
+  for (i in 0u64 until linkFastRuntime.prevA11y.nodes.len) {
+    val a11yNode = linkFastRuntime.prevA11y.nodes[i].share()
+    if (a11yNode.role == A11yRole.Link) { linkBounds = rectFromBits(a11yNode.boundsBits) }
+  }
+  if (
+    linkLoadingResult.header.nextFrameDelayMs != 0u64 ||
+      !(linkBounds.width >= linkIdleWidth + 20.0f32) ||
+      !hasPathFillWithColor(linkFastRuntime.prevScene, lightColors.accentTextPrimary) ||
+      !arenasLayoutEq(linkFastRuntime.prevArena, linkNaiveRuntime.prevArena) ||
+      !scenesPrimitivesEq(linkFastRuntime.prevScene, linkNaiveRuntime.prevScene)
+  ) {
+    return 93i32
+  }
+  var linkDownEvents = Bytes()
+  encodeInputEvent(linkDownEvents, InputEvent.Tick(200u64))
+  clickPointDown(
+    linkDownEvents,
+    linkBounds.x + linkBounds.width * 0.5f32,
+    linkBounds.y + linkBounds.height * 0.5f32
+  )
+  {
+    val _ = uiStepFast(
+      linkFastRuntime,
+      linkDownEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "hl_load", pad = 12.0f32)) {
+          val _ = fluentHyperlinkButton("lnk", "Open docs", loading = true) {
+            fastLinkClicks = fastLinkClicks +% 1u32
+          }
+        }
+      }
+    }
+  }
+  var linkUpEvents = Bytes()
+  encodeInputEvent(linkUpEvents, InputEvent.Tick(240u64))
+  clickPointUp(
+    linkUpEvents,
+    linkBounds.x + linkBounds.width * 0.5f32,
+    linkBounds.y + linkBounds.height * 0.5f32
+  )
+  {
+    val _ = uiStepFast(
+      linkFastRuntime,
+      linkUpEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "hl_load", pad = 12.0f32)) {
+          val _ = fluentHyperlinkButton("lnk", "Open docs", loading = true) {
+            fastLinkClicks = fastLinkClicks +% 1u32
+          }
+        }
+      }
+    }
+  }
+  if (fastLinkClicks != 0u32 || naiveLinkClicks != 0u32) { return 94i32 }
+
+  var linkPaintSinkRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  {
+    val _ = uiStepFast(
+      linkPaintSinkRuntime,
+      tickZeroEvents,
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "hl_ps", pad = 12.0f32)) {
+          val _ = fluentHyperlinkButton("lnk", "Open docs", loading = true) {}
+        }
+      }
+    }
+  }
+  if (
+    !psIsBalanced(linkPaintSinkRuntime.prevPaintSink) || !verifyPaintSinkOpsBalanced(fastPaint) ||
+      !paintSinkHasDrawPath(fastPaint)
+  ) {
+    return 95i32
+  }
+
+  0i32
+}
+
+// Keyboard Enter & Space blocking on loading buttons (Standard + Hyperlink)
+private fun testLoadingKeyboardAndReducedMotion(): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+
+  var keyboardRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var keyboardButtonClicks = 0u32
+  var keyboardLinkClicks = 0u32
+  // Frame 1 (loading = false): focus button via Tab and confirm Enter activates when not loading
+  var tabEvents = Bytes()
+  encodeInputEvent(tabEvents, InputEvent.KeyDown(KEY_TAB, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      keyboardRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "kb_load", pad = 12.0f32, gap = 8.0f32)) {
+          {
+            val _ = fluentButton("kb_btn", "Submit", loading = false) {
+              keyboardButtonClicks = keyboardButtonClicks +% 1u32
+            }
+          }
+          {
+            val _ = fluentHyperlinkButton("kb_lnk", "Details", loading = false) {
+              keyboardLinkClicks = keyboardLinkClicks +% 1u32
+            }
+          }
+        }
+      }
+    }
+  }
+  {
+    val _ = uiStepFast(
+      keyboardRuntime,
+      tabEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "kb_load", pad = 12.0f32, gap = 8.0f32)) {
+          {
+            val _ = fluentButton("kb_btn", "Submit", loading = false) {
+              keyboardButtonClicks = keyboardButtonClicks +% 1u32
+            }
+          }
+          {
+            val _ = fluentHyperlinkButton("kb_lnk", "Details", loading = false) {
+              keyboardLinkClicks = keyboardLinkClicks +% 1u32
+            }
+          }
+        }
+      }
+    }
+  }
+  var enterEvents = Bytes()
+  encodeInputEvent(enterEvents, InputEvent.KeyDown(KEY_ENTER, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      keyboardRuntime,
+      enterEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "kb_load", pad = 12.0f32, gap = 8.0f32)) {
+          {
+            val _ = fluentButton("kb_btn", "Submit", loading = false) {
+              keyboardButtonClicks = keyboardButtonClicks +% 1u32
+            }
+          }
+          {
+            val _ = fluentHyperlinkButton("kb_lnk", "Details", loading = false) {
+              keyboardLinkClicks = keyboardLinkClicks +% 1u32
+            }
+          }
+        }
+      }
+    }
+  }
+  if (keyboardButtonClicks != 1u32) { return 96i32 }
+
+  // Switch both to loading = true: Enter and Space must NOT fire callbacks
+  var enterLoadingEvents = Bytes()
+  encodeInputEvent(enterLoadingEvents, InputEvent.Tick(300u64))
+  encodeInputEvent(enterLoadingEvents, InputEvent.KeyDown(KEY_ENTER, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      keyboardRuntime,
+      enterLoadingEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "kb_load", pad = 12.0f32, gap = 8.0f32)) {
+          {
+            val _ = fluentButton("kb_btn", "Submit", loading = true) {
+              keyboardButtonClicks = keyboardButtonClicks +% 1u32
+            }
+          }
+          {
+            val _ = fluentHyperlinkButton("kb_lnk", "Details", loading = true) {
+              keyboardLinkClicks = keyboardLinkClicks +% 1u32
+            }
+          }
+        }
+      }
+    }
+  }
+  var spaceLoadingEvents = Bytes()
+  encodeInputEvent(spaceLoadingEvents, InputEvent.Tick(350u64))
+  encodeInputEvent(spaceLoadingEvents, InputEvent.KeyDown(KEY_SPACE, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      keyboardRuntime,
+      spaceLoadingEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "kb_load", pad = 12.0f32, gap = 8.0f32)) {
+          {
+            val _ = fluentButton("kb_btn", "Submit", loading = true) {
+              keyboardButtonClicks = keyboardButtonClicks +% 1u32
+            }
+          }
+          {
+            val _ = fluentHyperlinkButton("kb_lnk", "Details", loading = true) {
+              keyboardLinkClicks = keyboardLinkClicks +% 1u32
+            }
+          }
+        }
+      }
+    }
+  }
+  if (keyboardButtonClicks != 1u32 || keyboardLinkClicks != 0u32) { return 97i32 }
+
+  // 4f. reducedMotion = true: loading buttons render static spinner and return CUJU_NO_NEXT_FRAME
+  var reducedMotionRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var reducedMotionZeroEvents = Bytes()
+  encodeInputEvent(reducedMotionZeroEvents, InputEvent.Appearance(0u32, 0u32, 1u32, 0u32))
+  encodeInputEvent(reducedMotionZeroEvents, InputEvent.Tick(100u64))
+  val reducedMotionFrameZero = uiStepFast(
+    reducedMotionRuntime,
+    reducedMotionZeroEvents,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "rm_load", pad = 12.0f32, gap = 8.0f32)) {
+        { val _ = fluentButton("rm_b", "Working", loading = true) {} }
+        { val _ = fluentHyperlinkButton("rm_l", "Loading link", loading = true) {} }
+      }
+    }
+  }
+  if (
+    reducedMotionFrameZero.header.nextFrameDelayMs != CUJU_NO_NEXT_FRAME ||
+      !hasPathFillWithColor(reducedMotionRuntime.prevScene, lightColors.textPrimary) ||
+      !hasPathFillWithColor(reducedMotionRuntime.prevScene, lightColors.accentTextPrimary)
+  ) {
+    return 98i32
+  }
+  val reducedMotionInitialScene = reducedMotionRuntime.prevScene.share()
+  var reducedMotionOneEvents = Bytes()
+  encodeInputEvent(reducedMotionOneEvents, InputEvent.Tick(600u64))
+  val reducedMotionFrameOne = uiStepFast(
+    reducedMotionRuntime,
+    reducedMotionOneEvents,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "rm_load", pad = 12.0f32, gap = 8.0f32)) {
+        { val _ = fluentButton("rm_b", "Working", loading = true) {} }
+        { val _ = fluentHyperlinkButton("rm_l", "Loading link", loading = true) {} }
+      }
+    }
+  }
+  if (
+    reducedMotionFrameOne.header.nextFrameDelayMs != CUJU_NO_NEXT_FRAME ||
+      !scenesPrimitivesEq(reducedMotionInitialScene, reducedMotionRuntime.prevScene)
+  ) {
+    return 99i32
+  }
+
+  0i32
+}
+
+private fun testButtonLoadingStates(): I32 {
+  val widthAndSpinnerResult = testLoadingWidthAndSpinner()
+  if (widthAndSpinnerResult != 0i32) { return widthAndSpinnerResult }
+  val blocksClicksResult = testLoadingBlocksClicks()
+  if (blocksClicksResult != 0i32) { return blocksClicksResult }
+  val hyperlinkResult = testLoadingHyperlinkButton()
+  if (hyperlinkResult != 0i32) { return hyperlinkResult }
+  val keyboardAndMotionResult = testLoadingKeyboardAndReducedMotion()
+  if (keyboardAndMotionResult != 0i32) { return keyboardAndMotionResult }
+  0i32
+}
+
+export fun buttonLoadingSmoke(): I32 {
+  val statesResult = testButtonLoadingStates()
+  if (statesResult != 0i32) { return statesResult }
+  1i32
+}

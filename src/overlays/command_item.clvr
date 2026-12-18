@@ -1,0 +1,107 @@
+package cuju.fluent
+
+import cuju.*
+import cuju.icons.fluent.*
+
+// Command item model shared by CommandBar and CommandBarFlyout.
+
+enum FluentCommandKind {
+  Command,
+  Toggle,
+  Separator
+}
+
+/// `primary` commands are buttons; the others, and those that do not fit, go to the secondary menu.
+data FluentCommandItem(
+  val id: String,
+  val label: String,
+  val icon: FluentSystemIcon?,
+  val enabled: Bool,
+  val primary: Bool,
+  val kind: FluentCommandKind,
+  val checked: Bool
+)
+
+fun fluentCommandItem(
+  id: String,
+  label: String,
+  icon: FluentSystemIcon? = null,
+  enabled: Bool = true,
+  primary: Bool = true
+): FluentCommandItem =
+  FluentCommandItem(id, label, icon, enabled, primary, FluentCommandKind.Command, false)
+
+/// A command that is on or off. Clicking only reports the click; the application keeps `checked`.
+fun fluentCommandToggle(
+  id: String,
+  label: String,
+  checked: Bool,
+  icon: FluentSystemIcon? = null,
+  enabled: Bool = true,
+  primary: Bool = true
+): FluentCommandItem =
+  FluentCommandItem(id, label, icon, enabled, primary, FluentCommandKind.Toggle, checked)
+
+fun fluentCommandSeparator(id: String, primary: Bool = true): FluentCommandItem =
+  FluentCommandItem(id, "", null, false, primary, FluentCommandKind.Separator, false)
+
+/// Item indices shown as buttons (`primary`) and in the secondary menu.
+internal data OvCommandSplit(val primary: Buf<U32>, val secondary: Buf<U32>)
+
+private fun ovIsCommandSeparator(items: &Buf<FluentCommandItem>, index: U32): Bool =
+  items[index.toU64()].kind == FluentCommandKind.Separator
+
+/// `indices` without the separators at its ends.
+private fun ovTrimSeparators(
+  items: &Buf<FluentCommandItem>,
+  indices: &Buf<U32>
+): Buf<U32> {
+  var output = Buf<U32>()
+  for (k in 0u64 until indices.len) {
+    if (output.len > 0u64 || !ovIsCommandSeparator(items, indices[k])) { output.push(indices[k]) }
+  }
+  for (step in 0u64 until indices.len) {
+    if (output.len == 0u64 || !ovIsCommandSeparator(items, output[output.len -% 1u64])) { break }
+    output.truncate(output.len -% 1u64)
+  }
+  output
+}
+
+/// The first `maxPrimary` primary commands stay primary; separators do not count.
+internal fun ovSplitCommands(items: &Buf<FluentCommandItem>, maxPrimary: U32): OvCommandSplit {
+  var primary = Buf<U32>()
+  var secondary = Buf<U32>()
+  var shown = 0u32
+  for (i in 0u32 until items.len.truncU32()) {
+    if (items[i.toU64()].primary && shown < maxPrimary) {
+      primary.push(i)
+      if (!ovIsCommandSeparator(items, i)) { shown = shown +% 1u32 }
+    } else {
+      secondary.push(i)
+    }
+  }
+  OvCommandSplit(ovTrimSeparators(items, primary), ovTrimSeparators(items, secondary))
+}
+
+/// Menu of the secondary commands `indices`, in the same order.
+internal fun ovSecondaryMenu(
+  items: &Buf<FluentCommandItem>,
+  indices: &Buf<U32>
+): Buf<FluentMenuItem> {
+  var output = Buf<FluentMenuItem>.withCapacity(indices.len)
+  for (k in 0u64 until indices.len) {
+    val item = items[indices[k].toU64()].share()
+    val id = item.id.share()
+    val label = item.label.share()
+    val icon = item.icon.share()
+    output.push(
+      when (item.kind) {
+      FluentCommandKind.Separator -> fluentMenuSeparator(id)
+      FluentCommandKind.Toggle ->
+        fluentMenuCheckItem(id, label, item.checked, "", icon, item.enabled)
+      else -> fluentMenuItem(id, label, "", icon, item.enabled)
+    }
+    )
+  }
+  output
+}

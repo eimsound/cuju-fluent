@@ -1,0 +1,29 @@
+package cuju.fluent
+
+import cuju.core.*
+import cuju.headless.*
+
+// Primary text color of the Fluent theme, for icons and text drawn without one.
+
+private fun fluentForegroundIn(ui: &Ui, configuration: &FluentThemeConfig, mode: ThemeMode): U32 {
+  val environment =
+    ui.systemEnv().copy(themeMode = mode, highContrast = mode == ThemeMode.HighContrast)
+  resolveFluentTheme(environment, configuration).colors.textPrimary
+}
+
+/// `scopedColors` replace the colors of `configuration` in every mode.
+internal fun fluentForegroundColors(
+  ui: &Ui,
+  configuration: &FluentThemeConfig,
+  scopedColors: FluentColors?
+): ForegroundColors {
+  if (scopedColors != null) {
+    val color = scopedColors.textPrimary
+    return ForegroundColors(color, color, color)
+  }
+  ForegroundColors(
+    light = fluentForegroundIn(ui, configuration, ThemeMode.Light),
+    dark = fluentForegroundIn(ui, configuration, ThemeMode.Dark),
+    highContrast = fluentForegroundIn(ui, configuration, ThemeMode.HighContrast)
+  )
+}

@@ -1,0 +1,244 @@
+package cuju.fluent
+
+import cuju.core.*
+import cuju.headless.*
+
+// SlotTable-backed theme registry on `Ui`: persistent theme, scoped mode / accent / color overrides, token accessors.
+
+internal fun fluentThemeNamespace(): String = "cuju.fluent"
+
+internal fun fluentThemeSlotKey(): String = "theme"
+
+internal fun fluentThemeScopeSlotKey(): String = "theme.scope"
+
+internal fun fluentColorsScopeSlotKey(): String = "colors.scope"
+
+fun fluentThemeSlotId(): U64 = designSlotId(fluentThemeNamespace(), fluentThemeSlotKey())
+
+private fun fluentDecodeDesignTokenConfig(ui: &Ui, slotKey: &String): FluentThemeConfig? {
+  var decoded: FluentThemeConfig? = null
+  val _ = ui.withDesignTokenSlotBytes(fluentThemeNamespace(), slotKey) { bytes ->
+      decoded = decodeFluentThemeConfig(bytes, 0u64)
+  }
+  decoded
+}
+
+private fun fluentDecodeDesignTokenColors(ui: &Ui, slotKey: &String): FluentColors? {
+  var decoded: FluentColors? = null
+  val _ = ui.withDesignTokenSlotBytes(fluentThemeNamespace(), slotKey) { bytes ->
+      decoded = decodeFluentColors(bytes, 0u64)
+  }
+  decoded
+}
+
+// Reads the true host `SystemEnv` mode from `ui.themeMode()` so Fluent mode
+// overrides never shadow the host OS signal.
+private fun fluentHostSystemEnv(ui: &Ui): SystemEnv {
+  val raw = ui.systemEnv()
+  val hostMode = normalizeThemeMode(ui.themeMode(), ui.themeMode() == ThemeMode.HighContrast)
+  val hostHighContrast = hostMode == ThemeMode.HighContrast
+  if (raw.themeMode == hostMode && raw.highContrast == hostHighContrast) {
+    raw
+  } else {
+    raw.share().copy(themeMode = hostMode, highContrast = hostHighContrast)
+  }
+}
+
+private fun fluentPersistentThemeConfig(ui: &Ui): FluentThemeConfig =
+  fluentDecodeDesignTokenConfig(ui, fluentThemeSlotKey()) ?: fluentThemeConfigDefault()
+
+private fun fluentPersistentClearColor(ui: &Ui): U32 =
+  resolveFluentTheme(fluentHostSystemEnv(ui), fluentPersistentThemeConfig(ui))
+  .colors
+  .solidBackgroundBase
+
+/// Non-mutating read of the active `FluentThemeConfig` (`"theme.scope"` then `"theme"`).
+/// `SlotKind.DesignToken` slots are exempt from the 64-frame SlotTable sweep.
+internal fun uiFluentThemeConfig(ui: &Ui): FluentThemeConfig =
+  fluentDecodeDesignTokenConfig(ui, fluentThemeScopeSlotKey()) ?: fluentPersistentThemeConfig(ui)
+
+/// Reads the active `FluentThemeConfig` (`"theme.scope"` then `"theme"`).
+internal fun uiReadFluentThemeConfig(ui: &mut Ui): FluentThemeConfig = uiFluentThemeConfig(ui)
+
+/// Non-mutating resolution of the active `FluentTheme`.
+internal fun uiFluentTheme(ui: &Ui): FluentTheme {
+  val environment = fluentHostSystemEnv(ui)
+  val configuration = uiFluentThemeConfig(ui)
+  val base = resolveFluentTheme(environment, configuration)
+  val scopedColors = fluentDecodeDesignTokenColors(ui, fluentColorsScopeSlotKey())
+  if (scopedColors != null) {
+    base.copy(colors = scopedColors)
+  } else {
+    base
+  }
+}
+
+/// Resolves the active `FluentTheme` without mutating `ui.clearColor()`, host
+/// `ui.themeMode()`, or `envEpoch`.
+internal fun uiReadFluentTheme(ui: &mut Ui): FluentTheme = uiFluentTheme(ui)
+
+/// Convenience reader returning `FluentColors` without mutating `ui.clearColor()`.
+internal fun uiReadFluentColors(ui: &mut Ui): FluentColors = uiFluentTheme(ui).colors
+
+/// Synchronizes `ui.clearColor()` with the persistent Fluent theme background via
+/// `setClearColorIfChanged`, ignoring any active local subtree theme or color overrides.
+internal fun uiSyncFluentThemeClearColor(ui: &mut Ui): Bool =
+  ui.setClearColorIfChanged(fluentPersistentClearColor(ui))
+
+/// Explicit frame-entry helper: resolves the active Fluent theme and synchronizes
+/// `ui.clearColor()` with the persistent Fluent theme via `setClearColorIfChanged`.
+internal fun uiFluentBeginFrameTheme(ui: &mut Ui): FluentTheme {
+  val _ = uiSyncFluentThemeClearColor(ui)
+  uiFluentTheme(ui)
+}
+
+private fun uiSyncFluentForeground(ui: &mut Ui) {
+  val scopedColors = fluentDecodeDesignTokenColors(ui, fluentColorsScopeSlotKey())
+  val colors = fluentForegroundColors(ui, uiFluentThemeConfig(ui), scopedColors)
+  val _ = ui.setForegroundColors(Some(colors))
+}
+
+private fun fluentOptionBytesEq(left: Bytes?, right: Bytes?): Bool {
+  val leftBytes = left ?: return right == null
+  val rightBytes = right ?: return false
+  leftBytes == rightBytes
+}
+
+private fun uiWithFluentScopedToken(
+  ui: &mut Ui,
+  slotKey: &String,
+  payload: &Bytes,
+  scopedForeground: ForegroundColors,
+  body: once(&mut Ui).() -> Unit
+) {
+  val persistentThemeBefore =
+    ui.peekDesignTokenBytes(fluentThemeNamespace(), fluentThemeSlotKey())
+  val themeEpochBefore = ui.themeEpoch()
+  val themeModeBefore = ui.themeMode()
+  val outerForeground = ui.setForegroundColors(Some(scopedForeground))
+  ui.withDesignTokenBytes(fluentThemeNamespace(), slotKey, payload, body)
+  val persistentThemeChanged = !fluentOptionBytesEq(
+    ui.peekDesignTokenBytes(fluentThemeNamespace(), fluentThemeSlotKey()),
+    persistentThemeBefore
+  )
+  val systemThemeChanged =
+    ui.themeEpoch() != themeEpochBefore || ui.themeMode() != themeModeBefore
+  if (persistentThemeChanged || systemThemeChanged) {
+    uiSyncFluentForeground(ui)
+  } else {
+    val _ = ui.setForegroundColors(outerForeground)
+  }
+}
+
+/// Persists `configuration` into the `"theme"` design token slot and synchronizes
+/// window `ui.clearColor()` via `setClearColorIfChanged` without overwriting the host
+/// `SystemEnv` or `ui.themeMode()` signal.
+internal fun uiSetFluentTheme(ui: &mut Ui, configuration: FluentThemeConfig) {
+  val normalized = normalizeFluentThemeConfig(configuration)
+  var payload = Bytes()
+  encodeFluentThemeConfig(payload, normalized)
+  ui.putDesignTokenBytes(fluentThemeNamespace(), fluentThemeSlotKey(), payload)
+  uiSyncFluentForeground(ui)
+  val persistentTheme = resolveFluentTheme(fluentHostSystemEnv(ui), normalized)
+  val _ = ui.setClearColorIfChanged(persistentTheme.colors.solidBackgroundBase)
+}
+
+/// Scopes `configuration` into `"theme.scope"` for `body`, affecting only subtree
+/// design tokens and foreground colors without mutating window `ui.clearColor()`.
+internal fun uiWithFluentTheme(
+  ui: &mut Ui,
+  configuration: FluentThemeConfig,
+  body: once(&mut Ui).() -> Unit
+) {
+  val normalized = normalizeFluentThemeConfig(configuration)
+  val activeScopedColors = fluentDecodeDesignTokenColors(ui, fluentColorsScopeSlotKey())
+  var payload = Bytes()
+  encodeFluentThemeConfig(payload, normalized)
+  val foreground = fluentForegroundColors(ui, normalized, activeScopedColors)
+  uiWithFluentScopedToken(ui, fluentThemeScopeSlotKey(), payload, foreground, body)
+}
+
+internal fun uiWithFluentMode(ui: &mut Ui, mode: FluentThemeMode, body: once(&mut Ui).() -> Unit) {
+  val current = uiFluentThemeConfig(ui)
+  val next = current.copy(mode = mode)
+  uiWithFluentTheme(ui, next, body)
+}
+
+internal fun uiWithFluentAccent(ui: &mut Ui, accentRgba8: U32, body: once(&mut Ui).() -> Unit) {
+  val current = uiFluentThemeConfig(ui)
+  val next = current.copy(useCustomAccent = true, customAccentRgba8 = accentRgba8)
+  uiWithFluentTheme(ui, next, body)
+}
+
+/// Scopes a custom `FluentColors` token override for `body`, invalidating memo/leaf
+/// caches via `withDesignTokenBytes` without mutating host `SystemEnv` or window
+/// `ui.clearColor()`.
+internal fun uiWithFluentColors(ui: &mut Ui, colors: FluentColors, body: once(&mut Ui).() -> Unit) {
+  var payload = Bytes.withCapacity(FLUENT_COLORS_WIRE_LEN)
+  encodeFluentColors(payload, colors)
+  val foreground = fluentForegroundColors(ui, uiFluentThemeConfig(ui), Some(colors))
+  uiWithFluentScopedToken(ui, fluentColorsScopeSlotKey(), payload, foreground, body)
+}
+
+impl Ui {
+  /// Non-mutating config read.
+  fun fluentThemeConfig(&this): FluentThemeConfig = uiFluentThemeConfig(this)
+
+  fun readFluentThemeConfig(&mut this): FluentThemeConfig = uiReadFluentThemeConfig(this)
+
+  /// Non-mutating theme read.
+  fun fluentTheme(&this): FluentTheme = uiFluentTheme(this)
+
+  fun readFluentTheme(&mut this): FluentTheme = uiReadFluentTheme(this)
+
+  fun readFluentColors(&mut this): FluentColors = uiReadFluentColors(this)
+
+  fun syncFluentThemeClearColor(&mut this): Bool = uiSyncFluentThemeClearColor(this)
+
+  fun fluentBeginFrameTheme(&mut this): FluentTheme = uiFluentBeginFrameTheme(this)
+
+  fun setFluentTheme(&mut this, configuration: FluentThemeConfig) {
+    uiSetFluentTheme(this, configuration)
+  }
+
+  fun withFluentTheme(
+    &mut this,
+    configuration: FluentThemeConfig,
+    body: once(&mut Ui).() -> Unit
+  ) {
+    uiWithFluentTheme(this, configuration, body)
+  }
+
+  fun withFluentMode(&mut this, mode: FluentThemeMode, body: once(&mut Ui).() -> Unit) {
+    uiWithFluentMode(this, mode, body)
+  }
+
+  fun withFluentAccent(&mut this, accentRgba8: U32, body: once(&mut Ui).() -> Unit) {
+    uiWithFluentAccent(this, accentRgba8, body)
+  }
+
+  fun withFluentColors(&mut this, colors: FluentColors, body: once(&mut Ui).() -> Unit) {
+    uiWithFluentColors(this, colors, body)
+  }
+
+  /// Non-mutating colors read.
+  fun fluentColors(&this): FluentColors = uiFluentTheme(this).colors
+
+  /// Non-mutating typography style read.
+  fun fluentTypeStyle(&this, ramp: FluentTypeRamp): FluentTypographyStyle {
+    val configuration = uiFluentThemeConfig(this)
+    fluentTypographyStyle(ramp, configuration.compactDensity)
+  }
+
+  /// Non-mutating elevation shadow read.
+  fun fluentElevation(&this, level: FluentElevation): FluentShadowRecipe {
+    val theme = uiFluentTheme(this)
+    fluentShadowRecipe(level, theme.isDark, theme.highContrast)
+  }
+
+  /// Non-mutating material recipe read.
+  fun fluentMaterial(&this, kind: FluentMaterialKind): FluentMaterialRecipe {
+    val theme = uiFluentTheme(this)
+    fluentMaterialRecipe(kind, theme.colors, theme.isDark, theme.highContrast)
+  }
+}

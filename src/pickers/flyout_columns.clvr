@@ -1,0 +1,339 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import cuju.icons.fluent.*
+
+// Looping value column and Accept / Dismiss action bar shared by the DatePicker and TimePicker flyouts.
+
+private const PK_COL_STEP_H: F32 = 26.0f32
+private const PK_FLYOUT_BAR_H: F32 = 40.0f32
+
+/// Column area of a flyout: `frame` is the whole flyout, columns are `columnsHeight` high with `rowHeight` rows.
+internal data PkColumnGrid(val frame: Rect, val columnsHeight: F32, val rowHeight: F32)
+
+internal fun pkColumnSpan(grid: PkColumnGrid, xOffset: F32, width: F32): Rect =
+  Rect(grid.frame.x + xOffset, grid.frame.y, width, grid.columnsHeight)
+
+/// Chevron button at `yOffset` that moves the column selection by one.
+private fun pkColumnStepButton(
+  ui: &mut Ui,
+  key: String,
+  column: Rect,
+  yOffset: F32,
+  icon: &FluentSystemIcon,
+  label: String,
+  enabled: Bool,
+  theme: &FluentTheme
+): Bool {
+  val local = Rect(2.0f32, yOffset, f32Max(8.0f32, column.width - 4.0f32), PK_COL_STEP_H)
+  val bounds = pkPlaceIn(ui, column, local)
+  val clickResult = pkIconButton(ui, key, bounds, icon, 12.0f32, label, enabled, theme)
+  clickResult.clicked && enabled
+}
+
+private fun pkColumnRow(
+  ui: &mut Ui,
+  key: String,
+  bounds: Rect,
+  label: &String,
+  isSelected: Bool,
+  theme: &FluentTheme
+): Bool {
+  val colors = theme.colors
+  val clickResult =
+    ui.headlessClickable(key, bounds, false, A11yRole.ListItem, label.share())
+  val background = if (isSelected) {
+    pkSelectedBg(colors, clickResult.state)
+  } else {
+    pkSubtleBg(colors, clickResult.state, theme.highContrast)
+  }
+  val foreground = if (isSelected) {
+    pkSelectedFg(colors, clickResult.state)
+  } else {
+    pkSubtleFg(colors, clickResult.state, false, theme.highContrast)
+  }
+  if (background != 0u32) {
+    val _ = ui.paintQuad(bounds, background, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity).fontSize
+  pkPaintCenteredText(ui, bounds, label, fontSize, foreground)
+  if (ui.isFocusVisible(clickResult.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+  if (isSelected) {
+    val flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE | A11Y_FLAG_SELECTED
+    ui.pushA11yNode(
+      clickResult.nodeId,
+      A11yRole.ListItem,
+      flags,
+      bounds,
+      label.share(),
+      ""
+    )
+  }
+  clickResult.clicked
+}
+
+/// First of the `visible` rows that keeps `currentIndex` centered where possible.
+private fun pkColumnWindowStart(currentIndex: I32, count: I32, visible: I32): I32 {
+  var start = currentIndex -% (visible / 2i32)
+  if (start < 0i32) { start = 0i32 }
+  if (start +% visible > count) { start = count -% visible }
+  if (start < 0i32) { start = 0i32 }
+  start
+}
+
+/// Moves the selection by one per wheel event over the column.
+private fun pkColumnHandleWheel(ui: &mut Ui, screenBounds: Rect, index: &mut I32, count: I32) {
+  if (!fluentPopupCaptureWheel(ui, screenBounds)) { return }
+  if (f32IsFinite(ui.input.scrollDeltaY)) {
+    if (ui.input.scrollDeltaY > 0.0f32 && index +% 1i32 < count) {
+      index = index +% 1i32
+      ui.markChanged()
+    } else if (ui.input.scrollDeltaY < 0.0f32 && index > 0i32) {
+      index = index -% 1i32
+      ui.markChanged()
+    }
+  }
+}
+
+/// Paints a single scrollable-window picker column (Up chevron, 5 visible value rows
+/// centered around `currentIndex`, Down chevron) and returns the newly selected index.
+internal fun pkFlyoutColumn(
+  ui: &mut Ui,
+  keyPrefix: String,
+  column: Rect,
+  currentIndex: I32,
+  count: I32,
+  rowHeight: F32,
+  labelAt: (I32) -> String,
+  theme: &FluentTheme
+): I32 {
+  if (count <= 0i32) { return 0i32 }
+  val safeCurrent = clampI32(currentIndex, 0i32, count -% 1i32)
+  var nextIndex = safeCurrent
+  val upKey = "${keyPrefix}.up"
+  val canUp = safeCurrent > 0i32
+  if (
+    pkColumnStepButton(
+      ui,
+      upKey,
+      column,
+      2.0f32,
+      fluentIconChevronUp12Regular(),
+      "Previous",
+      canUp,
+      theme
+    )
+  ) {
+    nextIndex = safeCurrent -% 1i32
+    ui.markChanged()
+  }
+
+  val visible = if (count < 5i32) { count } else { 5i32 }
+  val startIndex = pkColumnWindowStart(safeCurrent, count, visible)
+  val rowWidth = f32Max(8.0f32, column.width - 8.0f32)
+  for (slotIndex in 0u32 until visible.truncU32()) {
+    val slotOffset = slotIndex.truncI32()
+    val itemIndex = startIndex +% slotOffset
+    val yOffset = PK_COL_STEP_H + 4.0f32 + slotOffset.toF32() * rowHeight
+    val rowBounds = pkPlaceIn(ui, column, Rect(4.0f32, yOffset, rowWidth, rowHeight - 2.0f32))
+    val label = labelAt(itemIndex)
+    val rowKey = pkIndexedKey("${keyPrefix}.r.", slotOffset)
+    if (pkColumnRow(ui, rowKey, rowBounds, label, itemIndex == safeCurrent, theme)) {
+      nextIndex = itemIndex
+      ui.markChanged()
+    }
+  }
+
+  val downKey = "${keyPrefix}.dn"
+  val downY = column.height - PK_COL_STEP_H - 2.0f32
+  val canDown = safeCurrent +% 1i32 < count
+  if (
+    pkColumnStepButton(
+      ui,
+      downKey,
+      column,
+      downY,
+      fluentIconChevronDown12Regular(),
+      "Next",
+      canDown,
+      theme
+    )
+  ) {
+    nextIndex = safeCurrent +% 1i32
+    ui.markChanged()
+  }
+  pkColumnHandleWheel(ui, column, nextIndex, count)
+  nextIndex
+}
+
+/// Vertical line between two columns at viewport position `x`.
+internal fun pkPaintColumnDivider(ui: &mut Ui, grid: PkColumnGrid, x: F32, colors: &FluentColors) {
+  val bounds = Rect(x, grid.frame.y + 4.0f32, 1.0f32, grid.columnsHeight - 8.0f32)
+  val _ =
+    ui.paintQuad(fluentSnapRect(ui, bounds), colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32)
+}
+
+@derive(Eq)
+internal enum PkFlyoutResult { None, Accepted, Dismissed }
+
+/// Paints WinUI 3 bottom Accept (Checkmark) | Dismiss (X) action bar inside DatePicker / TimePicker flyouts.
+private fun pkFlyoutActionBar(
+  ui: &mut Ui,
+  bar: Rect,
+  theme: &FluentTheme
+): PkFlyoutResult {
+  val rtl = ui.isRtl()
+  val padding = 4.0f32
+  val gap = 4.0f32
+  val buttonHeight = f32Max(24.0f32, bar.height - padding * 2.0f32)
+  val buttonWidth =
+    f32Max(20.0f32, (bar.width - padding * 2.0f32 - gap * 2.0f32 - 1.0f32) * 0.5f32)
+
+  val acceptXOffset = if (rtl) { padding + buttonWidth + gap * 2.0f32 + 1.0f32 } else { padding }
+  val dismissXOffset = if (rtl) { padding } else { padding + buttonWidth + gap * 2.0f32 + 1.0f32 }
+  val dividerXOffset = padding + buttonWidth + gap
+
+  val acceptBounds = pkPlaceIn(ui, bar, Rect(acceptXOffset, padding, buttonWidth, buttonHeight))
+  val accept = pkIconButton(
+    ui,
+    "act.accept",
+    acceptBounds,
+    fluentIconCheckmark16Regular(),
+    14.0f32,
+    "Accept",
+    true,
+    theme
+  )
+  val divider = Rect(
+    bar.x + dividerXOffset,
+    bar.y + 6.0f32,
+    1.0f32,
+    f32Max(10.0f32, bar.height - 12.0f32)
+  )
+  val _ = ui.paintQuad(
+    fluentSnapRect(ui, divider),
+    theme.colors.dividerStrokeDefault,
+    0u32,
+    0.0f32,
+    0.0f32
+  )
+  val dismissBounds = pkPlaceIn(ui, bar, Rect(dismissXOffset, padding, buttonWidth, buttonHeight))
+  val dismiss = pkIconButton(
+    ui,
+    "act.dismiss",
+    dismissBounds,
+    fluentIconDismiss16Regular(),
+    14.0f32,
+    "Cancel",
+    true,
+    theme
+  )
+  if (accept.clicked) {
+    PkFlyoutResult.Accepted
+  } else if (dismiss.clicked) {
+    PkFlyoutResult.Dismissed
+  } else {
+    PkFlyoutResult.None
+  }
+}
+
+/// Line and Accept / Dismiss bar below the columns.
+private fun pkColumnFlyoutFooter(
+  ui: &mut Ui,
+  grid: PkColumnGrid,
+  width: F32,
+  theme: &FluentTheme
+): PkFlyoutResult {
+  val frame = grid.frame
+  val divider = Rect(
+    frame.x + 1.0f32,
+    frame.y + grid.columnsHeight,
+    f32Max(1.0f32, frame.width - 2.0f32),
+    1.0f32
+  )
+  val _ = ui.paintQuad(
+    fluentSnapRect(ui, divider),
+    theme.colors.dividerStrokeDefault,
+    0u32,
+    0.0f32,
+    0.0f32
+  )
+  val bar = Rect(frame.x, frame.y + grid.columnsHeight + 1.0f32, width, PK_FLYOUT_BAR_H)
+  pkFlyoutActionBar(ui, bar, theme)
+}
+
+private fun pkOpenColumnPanel(
+  ui: &mut Ui,
+  id: &String,
+  title: String,
+  bounds: Rect,
+  theme: &FluentTheme
+): FluentNodeScope {
+  val nodeId = ui.childId("panel")
+  val opened = ui.beginPaintNode(nodeId, bounds, fluentTestIdBytes("${id}.flyout", ""))
+  val _ =
+    fluentPaintOverlayChrome(
+      ui,
+      theme,
+      bounds,
+      FluentElevation.Flyout,
+      FLUENT_RADIUS_OVERLAY
+    )
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Container,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    0u64,
+    bounds,
+    NODE_NONE
+  )
+  ui.pushA11yNode(nodeId, A11yRole.Dialog, A11Y_FLAG_EXPANDED, bounds, title, "")
+  fluentEnterNodeScope(ui, nodeId, arenaIndex, bounds, opened)
+}
+
+/// Light-dismiss flyout of `width` below `trigger` that hosts value columns over an Accept / Dismiss bar.
+internal fun pkColumnFlyout(
+  ui: &mut Ui,
+  id: &String,
+  isOpen: Bool,
+  trigger: PkTrigger,
+  width: F32,
+  compact: Bool,
+  title: String,
+  theme: &FluentTheme,
+  columns: (&mut Ui).(PkColumnGrid) -> Unit
+): PkFlyoutResult {
+  val rowHeight = if (compact) { 30.0f32 } else { 36.0f32 }
+  val columnsHeight = PK_COL_STEP_H * 2.0f32 + 8.0f32 + rowHeight * 5.0f32
+  val height = columnsHeight + 1.0f32 + PK_FLYOUT_BAR_H
+  val place = pkPlaceFlyout(ui, trigger, width, height)
+  var result = PkFlyoutResult.None
+  val overlay = fluentWithPopupHost(
+    ui,
+    "${id}.flyout",
+    isOpen,
+    place.anchor,
+    width,
+    height,
+    place.bounds,
+    OverlaySide.Bottom,
+    true
+  ) {
+    val scope = pkOpenColumnPanel(this, id, title, place.bounds, theme)
+    val grid = PkColumnGrid(place.bounds, columnsHeight, rowHeight)
+    columns(this, grid)
+    result = pkColumnFlyoutFooter(this, grid, width, theme)
+    fluentLeaveNodeScope(this, scope)
+    markFullRebuild()
+  }
+  if (result == PkFlyoutResult.None && overlay.dismissed) {
+    PkFlyoutResult.Dismissed
+  } else {
+    result
+  }
+}

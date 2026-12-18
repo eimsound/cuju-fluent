@@ -1,0 +1,191 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.navigation.shared.*
+import cuju.icons.fluent.*
+
+// WinUI 3 `NavigationView`: pane modes, item model, pane scroll state, badges and public entry points.
+
+@derive(Eq, Show)
+enum FluentNavPaneMode: U8 {
+  Left = 0,
+  LeftCompact = 1,
+  Top = 2,
+}
+
+data FluentNavItem(
+  val id: String,
+  val label: String,
+  val icon: FluentSystemIcon? = null,
+  val badgeCount: U32 = 0u32,
+  val isHeader: Bool = false,
+  val isFooter: Bool = false
+)
+
+fun fluentNavItem(
+  id: String,
+  label: String,
+  icon: FluentSystemIcon? = null,
+  badgeCount: U32 = 0u32
+): FluentNavItem = FluentNavItem(id, label, icon, badgeCount, false, false)
+
+fun fluentNavHeader(id: String, label: String): FluentNavItem =
+  FluentNavItem(id, label, null, 0u32, true, false)
+
+fun fluentNavFooterItem(
+  id: String,
+  label: String,
+  icon: FluentSystemIcon? = null,
+  badgeCount: U32 = 0u32
+): FluentNavItem = FluentNavItem(id, label, icon, badgeCount, false, true)
+
+internal fun navFirstSelectable(items: &Buf<FluentNavItem>): U32 {
+  val count = items.len.truncU32()
+  for (i in 0u32 until count) {
+    val itemOption = items.get(i.toU64())
+    if (itemOption != null && !itemOption.isHeader) {
+      return i
+    }
+  }
+  0u32
+}
+
+internal fun navLastSelectable(items: &Buf<FluentNavItem>): U32 {
+  val count = items.len.truncU32()
+  var last = 0u32
+  for (i in 0u32 until count) {
+    val itemOption = items.get(i.toU64())
+    if (itemOption != null && !itemOption.isHeader) {
+      last = i
+    }
+  }
+  last
+}
+
+internal fun navStepSelectable(items: &Buf<FluentNavItem>, current: U32, direction: I32): U32 {
+  val count = items.len.truncU32()
+  if (count == 0u32) { return 0u32 }
+  var candidate = if (current < count) { current } else { 0u32 }
+  for (i in 0u32 until count) {
+    candidate = rovingTabIndexStep(candidate, count, direction, true)
+    val itemOption = items.get(candidate.toU64())
+    if (itemOption != null && !itemOption.isHeader) {
+      return candidate
+    }
+  }
+  current
+}
+
+internal fun navReadScroll(ui: &mut Ui, slotId: U64): F32 = flRememberScroll(ui, slotId)
+
+internal fun navWriteScroll(ui: &mut Ui, slotId: U64, scrollY: F32, totalHeight: F32) {
+  val _ = totalHeight
+  flSaveScroll(ui, slotId, scrollY)
+}
+
+internal fun navScrollbarStyle(theme: &FluentTheme): ScrollbarStyle = flScrollbarStyle(theme)
+
+internal fun navPaintMiniBadge(
+  ui: &mut Ui,
+  colors: &FluentColors,
+  bounds: Rect,
+  count: U32
+) {
+  val text = navFormatCountCap99(count)
+  val size = ui.measureText(text, 11.0f32, bold = true)
+  val badgeWidth = f32Max(16.0f32, size.width + 8.0f32)
+  val badgeHeight = 16.0f32
+  val badgeX = bounds.x + (bounds.width - badgeWidth) * 0.5f32
+  val badgeY = bounds.y + (bounds.height - badgeHeight) * 0.5f32
+  val badgeBounds = fluentSnapRect(ui, Rect(badgeX, badgeY, badgeWidth, badgeHeight))
+  val _ = ui.paintQuad(badgeBounds, colors.accentFillDefault, 0u32, 0.0f32, 8.0f32)
+  val textX = badgeBounds.x + (badgeBounds.width - size.width) * 0.5f32
+  val textY = badgeBounds.y + (badgeBounds.height - 11.0f32) * 0.5f32
+  ui.paintText(textX, textY, text, 11.0f32, colors.textOnAccentPrimary, true)
+}
+
+impl Ui {
+  /// WinUI 3 `NavigationView`: supports `Left`, `LeftCompact`, and `Top` pane modes,
+  /// hamburger pane toggle (optionally hidden via `hideInlineToggle` when the pane toggle
+  /// lives in `fluentTitleBarShell`), 3px Accent selection pill, compact icon-only mode,
+  /// RTL mirroring, keyboard navigation, and A11y tab-list/tab semantics.
+  fun fluentNavigationView(
+    &mut this,
+    id: String,
+    items: &Buf<FluentNavItem>,
+    selectedIndex: &mut U32,
+    paneOpen: &mut Bool,
+    paneMode: FluentNavPaneMode? = null,
+    hideInlineToggle: Bool = false,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    content: once(&mut Ui).() -> Unit
+  ) {
+    navViewImpl(
+      this,
+      id,
+      items,
+      selectedIndex,
+      paneOpen,
+      paneMode ?: FluentNavPaneMode.Left,
+      hideInlineToggle,
+      NavViewLayoutOpts(
+        width = width,
+        minWidth = minWidth,
+        height = height,
+        compact = compact,
+        testId = testId
+      ),
+      content
+    )
+  }
+
+  /// Expanded width of a `FluentNavPaneMode.Left` side pane for a viewport of width `viewportWidth`.
+  fun fluentNavPaneExpandedWidth(&this, viewportWidth: F32): F32 =
+    f32Min(260.0f32, f32Max(160.0f32, viewportWidth * 0.35f32))
+
+  /// Animated side-pane width matching `fluentNavigationView(..., paneMode = Left)`.
+  fun fluentNavPaneWidth(&mut this, id: String, viewportWidth: F32, paneOpen: Bool): F32 {
+    val expandedWidth = fluentNavPaneExpandedWidth(viewportWidth)
+    val targetWidth = if (paneOpen) { expandedWidth } else { 48.0f32 }
+    val animationMilliseconds = if (paneOpen) { 250u32 } else { 200u32 }
+    useAnimatedF32("${id}.paneW", targetWidth, animationMilliseconds, EaseCurve.FastOutSlowIn)
+  }
+
+  /// Standalone Fluent 2 NavigationView side pane (designed to be wrapped in `ui.memo(...)`
+  /// separately from the page host so interactions inside the page skip rebuilding the pane).
+  /// Returns `Some(index)` when an item is activated (pointer click, Enter/Space, A11y click,
+  /// or arrow/Home/End navigation) — including re-activating an already-selected item — or `null`
+  /// when no item was activated on this frame.
+  fun fluentNavSidePane(
+    &mut this,
+    id: String,
+    items: &Buf<FluentNavItem>,
+    selectedIndex: &mut U32,
+    paneOpen: &mut Bool,
+    paneWidth: F32,
+    expandedWidth: F32,
+    height: F32,
+    overlayBorder: Bool = false,
+    hideInlineToggle: Bool = false,
+    compact: Bool = false,
+    testId: String = ""
+  ): U32? = navStandaloneSidePane(
+    this,
+    id,
+    items,
+    selectedIndex,
+    paneOpen,
+    paneWidth,
+    expandedWidth,
+    height,
+    overlayBorder,
+    hideInlineToggle,
+    compact,
+    testId
+  )
+}

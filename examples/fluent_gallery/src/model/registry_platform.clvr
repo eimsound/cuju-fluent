@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: gallery page titles, descriptions, and search keywords for the Windows, Desktop,
+// Accessibility, and Settings groups are adapted from `[GalleryPage]` metadata attributes in
+// `samples/Gallery/Gallery/Pages/{Windows,Desktop,Accessibility,Settings}/*.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Page registry rows: windows, desktop, accessibility and settings.
+
+internal fun galleryAddWindowPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 11: Windows
+  pages.push(
+    GalleryPageMeta(
+      id = "title-bar",
+      title = "Custom title bar",
+      groupId = GalleryGroup.Windows,
+      groupTitle = "Windows",
+      description =
+        "A title bar that the app draws itself, with a drag area and buttons that control the window. The gallery's own title bar, at the top, is one.",
+      keywords =
+        "title bar custom chrome caption drag decorations window buttons minimize maximize close",
+      icon = fluentIconWindow20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "windows",
+      title = "Windows",
+      groupId = GalleryGroup.Windows,
+      groupTitle = "Windows",
+      description =
+        "Controls the app's window: minimise, maximise, full screen and its title.",
+      keywords =
+        "window state maximize minimize restore full screen title task bar",
+      icon = fluentIconMaximize20Regular()
+    )
+  )
+}
+
+internal fun galleryAddDesktopPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 12: Desktop integration
+  pages.push(
+    GalleryPageMeta(
+      id = "file-pickers",
+      title = "File pickers",
+      groupId = GalleryGroup.Desktop,
+      groupTitle = "Desktop integration",
+      description =
+        "The system's dialogs to open a file, save one and choose a folder.",
+      keywords =
+        "file picker pickers dialog open save folder choose browse portal document read write",
+      icon = fluentIconFolderOpen20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "drag-drop",
+      title = "Drag and drop",
+      groupId = GalleryGroup.Desktop,
+      groupTitle = "Desktop integration",
+      description =
+        "Dragging inside the app's window: drop targets, drag sources of text, links and the app's own data, and cards that move between lists.",
+      keywords =
+        "drag drop drop target drag source text url link custom format move copy list nested",
+      icon = fluentIconArrowMove20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "notifications",
+      title = "System notifications",
+      groupId = GalleryGroup.Desktop,
+      groupTitle = "Desktop integration",
+      description =
+        "Notifications that the desktop shows outside the window, and what the user does with them.",
+      keywords =
+        "notification notifications toast notification centre center freedesktop dbus alert banner button action urgency withdraw replace",
+      icon = fluentIconAlert20Regular()
+    )
+  )
+}
+
+internal fun galleryAddAccessibilityPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 13: Accessibility
+  pages.push(
+    GalleryPageMeta(
+      id = "accessibility",
+      title = "Names and roles",
+      groupId = GalleryGroup.Accessibility,
+      groupTitle = "Accessibility",
+      description =
+        "What screen readers are told about the window. The built-in controls describe themselves; these examples name what has no text, mark headings, groups, statuses and alerts, and leave out decoration.",
+      keywords =
+        "accessibility a11y screen reader orca name role label heading group status alert semantics hidden",
+      icon = fluentIconAccessibility20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "semantic-tree",
+      title = "Semantic tree",
+      groupId = GalleryGroup.Accessibility,
+      groupTitle = "Accessibility",
+      description =
+        "The gallery's own window as assistive technologies see it: the role, name, value, states and bounds of every element.",
+      keywords =
+        "accessibility semantic tree inspector accesskit at-spi role name element inspect a11y",
+      icon = fluentIconWindowDevTools20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "keyboard",
+      title = "Keyboard and focus",
+      groupId = GalleryGroup.Accessibility,
+      groupTitle = "Accessibility",
+      description =
+        "Focus visuals that show for the keyboard only, the Tab order and how to change it, a region that keeps Tab inside, shortcuts, and key events as they arrive.",
+      keywords =
+        "keyboard focus tab order focus visual focusable scope shortcut key chord hotkey keydown keyup accelerator",
+      icon = fluentIconKeyboard20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "pointer",
+      title = "Pointer and cursors",
+      groupId = GalleryGroup.Accessibility,
+      groupTitle = "Accessibility",
+      description =
+        "The cursor shapes, dragging, scroll events from wheels and touchpads, double clicks, and context requests from the mouse and the keyboard.",
+      keywords =
+        "pointer mouse cursor drag draggable scroll wheel trackpad touchpad double click context menu right click",
+      icon = fluentIconCursorClick20Regular()
+    )
+  )
+}
+
+internal fun galleryAddSettingsPage(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 15 (Footer): Settings
+  pages.push(
+    GalleryPageMeta(
+      id = "settings",
+      title = "Settings",
+      groupId = GalleryGroup.Settings,
+      groupTitle = "Settings",
+      description =
+        "The gallery's appearance and behaviour. Theme, accent, density, direction, scroll bars, and motion apply across every page.",
+      keywords =
+        "settings preferences theme dark light contrast accent direction rtl compact density motion scroll bars scrollbars about",
+      icon = fluentIconSettings20Regular()
+    )
+  )
+}

@@ -1,0 +1,140 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Toast smoke: stacking, waiting, time limits, holding, the action and the corner.
+
+private data ToastShow(val toasts: FluentToasts, val root: U64, val rtl: Bool, val mode: RenderMode)
+
+private fun tsShow(rtl: Bool, mode: RenderMode): ToastShow =
+  ToastShow(fluentToastsNew(), 0u64, rtl, mode)
+
+private fun tsFrame(
+  runtime: &mut UiRuntime,
+  show: &mut ToastShow,
+  events: &Bytes,
+  nowMilliseconds: U64
+): Bytes {
+  var eventsBuffer = Buf<U8>()
+  encodeInputEvent(eventsBuffer, InputEvent.Tick(nowMilliseconds))
+  eventsBuffer.append(events)
+  var toasts = show.toasts.share()
+  var root = 0u64
+  val rtl = show.rtl
+  val mode = show.mode
+  val paint = fbSmokeFrame(runtime, eventsBuffer, mode) {
+    root = currentId()
+    withDirection(rtl) {
+      fluentToastHost("ts", toasts)
+    }
+  }
+  show = ToastShow(toasts, root, rtl, mode)
+  paint
+}
+
+private fun tsNode(show: &ToastShow, tag: &String): U64 = widgetIdMixTag(show.root, tag)
+
+private fun tsRect(runtime: &UiRuntime, show: &ToastShow, toastNumber: U32): Rect? =
+  fbNodeRect(runtime, tsNode(show, "ts.$toastNumber"))
+
+private fun tsRuntime(): UiRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+
+private fun tsAbsent(runtime: &UiRuntime, show: &ToastShow, toastNumber: U32): Bool {
+  val bounds = tsRect(runtime, show, toastNumber)
+  bounds == null
+}
+
+/// Four show and two wait; the waiting ones get their whole time.
+private fun tsCheckQueue(): I32 {
+  var runtime = tsRuntime()
+  var show = tsShow(false, RenderMode.GpuScene)
+  for (i in 0u32 until 6u32) {
+    show.toasts.show("Toast", "Number ${i}")
+  }
+  { val _ = tsFrame(runtime, show, Bytes(), 1000u64) }
+  val first = tsRect(runtime, show, 1u32) ?: return 70i32
+  val last = tsRect(runtime, show, 4u32) ?: return 71i32
+  if (!tsAbsent(runtime, show, 5u32)) { return 72i32 }
+  if (first.y >= last.y || (last.y + last.height - 580.0f32).abs() > 1.0f32) { return 73i32 }
+  if ((last.x + last.width - 780.0f32).abs() > 1.0f32) { return 74i32 }
+  { val _ = tsFrame(runtime, show, Bytes(), 7900u64) }
+  if (show.toasts.items.len != 6u64) { return 75i32 }
+  { val _ = tsFrame(runtime, show, Bytes(), 8000u64) }
+  if (show.toasts.items.len != 2u64) { return 76i32 }
+  { val _ = tsFrame(runtime, show, Bytes(), 8100u64) }
+  if (tsAbsent(runtime, show, 5u32) || tsAbsent(runtime, show, 6u32)) { return 77i32 }
+  { val _ = tsFrame(runtime, show, Bytes(), 15000u64) }
+  if (show.toasts.items.len != 2u64) { return 78i32 }
+  { val _ = tsFrame(runtime, show, Bytes(), 15100u64) }
+  if (show.toasts.items.len != 0u64) { return 79i32 }
+  1i32
+}
+
+/// The pointer on a toast keeps it; one without a time limit stays until it is closed.
+private fun tsCheckHold(): I32 {
+  var runtime = tsRuntime()
+  var show = tsShow(false, RenderMode.GpuScene)
+  show.toasts.show("Short", durationMilliseconds = 2000u64)
+  show.toasts.show("Stays", durationMilliseconds = 0u64)
+  { val _ = tsFrame(runtime, show, Bytes(), 1000u64) }
+  val at = fbClickCenter(runtime, tsNode(show, "ts.1")) ?: return 80i32
+  var events = Buf<U8>()
+  encodeInputEvent(events, InputEvent.PointerMove(at.x, at.y, 0u32))
+  { val _ = tsFrame(runtime, show, events, 2900u64) }
+  { val _ = tsFrame(runtime, show, Bytes(), 60000u64) }
+  if (show.toasts.items.len != 2u64) { return 81i32 }
+  events = Buf<U8>()
+  encodeInputEvent(events, InputEvent.PointerMove(4.0f32, 4.0f32, 0u32))
+  { val _ = tsFrame(runtime, show, events, 61000u64) }
+  { val _ = tsFrame(runtime, show, Bytes(), 61050u64) }
+  if (show.toasts.items.len != 2u64) { return 92i32 }
+  { val _ = tsFrame(runtime, show, Bytes(), 61100u64) }
+  if (show.toasts.items.len != 1u64) { return 82i32 }
+  { val _ = tsFrame(runtime, show, Bytes(), 900000u64) }
+  val close = fbClickCenter(runtime, tsNode(show, "ts.2.close")) ?: return 83i32
+  events = Buf<U8>()
+  fbEncodeClick(events, close)
+  { val _ = tsFrame(runtime, show, events, 900100u64) }
+  if (show.toasts.items.len != 0u64) { return 84i32 }
+  1i32
+}
+
+private fun tsCheckAction(): I32 {
+  var runtime = tsRuntime()
+  var show = tsShow(true, RenderMode.GpuScene)
+  val id = show.toasts.showWithAction("Deleted", "Undo", "One file")
+  { val _ = tsFrame(runtime, show, Bytes(), 1000u64) }
+  val bounds = tsRect(runtime, show, id) ?: return 85i32
+  if ((bounds.x - 20.0f32).abs() > 1.0f32) { return 86i32 }
+  if (show.toasts.takeAction(id)) { return 87i32 }
+  val at = fbClickCenter(runtime, tsNode(show, "ts.1.action")) ?: return 88i32
+  var events = Buf<U8>()
+  fbEncodeClick(events, at)
+  { val _ = tsFrame(runtime, show, events, 1100u64) }
+  if (show.toasts.items.len != 0u64) { return 89i32 }
+  if (!show.toasts.takeAction(id) || show.toasts.takeAction(id)) { return 90i32 }
+  1i32
+}
+
+private fun tsCheckPaintSink(): I32 {
+  var runtime = tsRuntime()
+  var show = tsShow(false, RenderMode.PaintSink)
+  show.toasts.show("Saved", "A message that is long enough to need more than one line in a toast")
+  val _ = show.toasts.showWithAction("Deleted", "Undo", severity = FluentSeverity.Error)
+  val paint = tsFrame(runtime, show, Bytes(), 1000u64)
+  if (!fluentPaintSinkBalanced(paint) || !fluentPaintSinkHasTestId(paint, "ts.2")) {
+    return 91i32
+  }
+  1i32
+}
+
+internal fun toastSmoke(): I32 {
+  val queue = tsCheckQueue()
+  if (queue != 1i32) { return queue }
+  val hold = tsCheckHold()
+  if (hold != 1i32) { return hold }
+  val action = tsCheckAction()
+  if (action != 1i32) { return action }
+  tsCheckPaintSink()
+}

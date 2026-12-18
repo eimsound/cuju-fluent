@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: Row/Column, alignment, justification, grow, and Stack card titles, descriptions,
+// and labels are adapted from `StacksPage` in `samples/Gallery/Gallery/Pages/Layout/StacksPage.cs`
+// of Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Rows, columns and stacks page.
+
+private fun stacksAlignLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Start")
+  items.push("Center")
+  items.push("End")
+  items
+}
+
+private fun stacksResolveAlign(index: U32): Align =
+  if (index == 0u32) {
+    Align.Start
+  } else if (index == 2u32) {
+    Align.End
+  } else {
+    Align.Center
+  }
+
+internal fun renderStacksPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(240.0f32, contentWidth - 32.0f32)
+  val alignmentLabels = stacksAlignLabels()
+
+  galleryPageHeader(ui, page)
+
+  stacksBasicCard(ui, state, innerWidth, alignmentLabels)
+  stacksAlignCard(ui, state, innerWidth)
+  stacksJustifyCard(ui, state, innerWidth)
+  stacksGrowCard(ui, state, innerWidth)
+  stacksOverlayCard(ui, state, innerWidth)
+}
+
+// Example 1: Row and Column
+private fun stacksBasicCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  alignmentLabels: &Buf<String>
+) {
+  val code =
+    "column(Style(id = \"sk.basic.root\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val containerWidth = availableWidth()\n  var gap = clampF32(rememberF32(\"sk.gap\", 8.0f32), 0.0f32, 32.0f32)\n  var alignmentIndex = rememberI32(\"sk.align\", 1i32).truncU32()\n  var alignmentLabels = Buf<String>()\n  alignmentLabels.push(\"Start\")\n  alignmentLabels.push(\"Center\")\n  alignmentLabels.push(\"End\")\n  wrap(Style(id = \"sk.ctrl\", gap = 12.0f32, rowGap = 8.0f32, width = containerWidth, align = Align.Center)) {\n    val _ = fluentSlider(\"gap\", gap, 0.0f32, 32.0f32, width = 200.0f32)\n    fluentSegmented(\"align\", alignmentLabels, alignmentIndex)\n  }\n  saveF32(\"sk.gap\", gap)\n  saveI32(\"sk.align\", alignmentIndex.truncI32())\n  val effectiveAlignment = if (alignmentIndex == 0u32) { Align.Start } else if (alignmentIndex == 2u32) { Align.End } else { Align.Center }\n  val area = Style(pad = 10.0f32, bg = colors.cardBackgroundSecondary,\n    border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)\n  wrap(Style(id = \"sk.pair\", gap = 24.0f32, rowGap = 12.0f32, width = containerWidth, align = Align.Start)) {\n    box(\"row.area\", area.share()) {\n      row(Style(id = \"sk.r\", gap = gap, align = effectiveAlignment)) {\n        box(\"ra\", Style(pad = 8.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"ra.t\", \"A\") }\n        box(\"rb\", Style(pad = 8.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"rb.t\", \"B\") }\n        box(\"rc\", Style(pad = 8.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"rc.t\", \"C\") }\n      }\n    }\n    box(\"col.area\", area) {\n      column(Style(id = \"sk.c\", gap = gap, align = effectiveAlignment)) {\n        box(\"ca\", Style(pad = 8.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"ca.t\", \"A\") }\n        box(\"cb\", Style(pad = 8.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"cb.t\", \"B\") }\n        box(\"cc\", Style(pad = 8.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"cc.t\", \"C\") }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "stacks-basic",
+    "Row and Column",
+    "gap is the space between the children and align their place across the direction they run in; the padding is the box's.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    wrap(Style(
+      id = "sk.ctrl",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )) {
+      var gap = clampF32(state.stackGap, 0.0f32, 32.0f32)
+      val _ = fluentSlider(
+        "sk.gap.sl",
+        gap,
+        0.0f32,
+        32.0f32,
+        1.0f32,
+        width = 200.0f32,
+        testId = "stacks-gap"
+      )
+      if (gap != state.stackGap) { state = state.copy(stackGap = gap) }
+      // Cuju-only extra: cross-axis alignment of the two containers.
+      var alignmentIndex = if (state.stackAlignment <= 2u32) { state.stackAlignment } else { 1u32 }
+      fluentSegmented("sk.align", alignmentLabels, alignmentIndex, testId = "stacks-align")
+      if (alignmentIndex != state.stackAlignment) {
+        state = state.copy(stackAlignment = alignmentIndex)
+      }
+    }
+
+    val effectiveGap = clampF32(state.stackGap, 0.0f32, 32.0f32)
+    val effectiveAlignment = stacksResolveAlign(state.stackAlignment)
+    wrap(Style(
+      id = "sk.basic",
+      gap = 24.0f32,
+      rowGap = 12.0f32,
+      width = innerWidth,
+      align = Align.Start
+    )) {
+      box("sk.row.area", mlsmAreaStyle(this)) {
+        row(Style(id = "sk.live.row", gap = effectiveGap, align = effectiveAlignment)) {
+          mlsmSwatch(this, "sk.ra", "A")
+          mlsmSwatch(this, "sk.rb", "B")
+          mlsmSwatch(this, "sk.rc", "C")
+        }
+      }
+      box("sk.col.area", mlsmAreaStyle(this)) {
+        column(Style(id = "sk.live.col", gap = effectiveGap, align = effectiveAlignment)) {
+          mlsmSwatch(this, "sk.ca", "A")
+          mlsmSwatch(this, "sk.cb", "B")
+          mlsmSwatch(this, "sk.cc", "C")
+        }
+      }
+    }
+  }
+}
+
+// One labelled area of the alignment example.
+private fun stacksAlignColumn(ui: &mut Ui, id: String, label: String, alignment: Align) {
+  val inner = mlsmAreaInner(ui, 72.0f32)
+  ui.column(Style(id = "${id}.col", gap = 4.0f32)) {
+    fluentTextBlock("${id}.t", label, FluentTypeRamp.Body, false)
+    box("${id}.area", mlsmAreaStyle(this, height = 72.0f32)) {
+      row(Style(id = "${id}.r", gap = 8.0f32, height = inner, align = alignment)) {
+        mlsmSwatch(this, "${id}.a", "A", 0.0f32, 24.0f32)
+        mlsmSwatch(this, "${id}.b", "B", 0.0f32, 48.0f32)
+        mlsmSwatch(this, "${id}.c", "C", 0.0f32, 36.0f32)
+      }
+    }
+  }
+}
+
+// Example 2: Alignment across the axis
+private fun stacksAlignCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "wrap(Style(id = \"sk.align.root\", gap = 16.0f32, rowGap = 12.0f32, width = availableWidth())) {\n  val colors = readFluentColors()\n  val area = Style(height = 72.0f32, pad = 8.0f32, bg = colors.cardBackgroundSecondary,\n    border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)\n  for (i in 0u32 until 3u32) {\n    val alignment = if (i == 0u32) { Align.Start } else if (i == 1u32) { Align.Center } else { Align.End }\n    val label = if (i == 0u32) { \"Start\" } else if (i == 1u32) { \"Center\" } else { \"End\" }\n    val boxStyle = area.share()\n    column(Style(id = \"al.col.\${i}\", gap = 4.0f32)) {\n      fluentTextBlock(\"al.t.\${i}\", label)\n      box(\"al.area.\${i}\", boxStyle) {\n        row(Style(id = \"al.r.\${i}\", gap = 8.0f32, height = 56.0f32, align = alignment)) {\n          box(\"a.\${i}\", Style(height = 24.0f32, pad = 4.0f32, bg = colors.accentFillDefault, radius = 4.0f32)) { fluentTextBlock(\"at.\${i}\", \"A\") }\n          box(\"b.\${i}\", Style(height = 48.0f32, pad = 4.0f32, bg = colors.accentFillDefault, radius = 4.0f32)) { fluentTextBlock(\"bt.\${i}\", \"B\") }\n          box(\"c.\${i}\", Style(height = 36.0f32, pad = 4.0f32, bg = colors.accentFillDefault, radius = 4.0f32)) { fluentTextBlock(\"ct.\${i}\", \"C\") }\n        }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "stacks-align",
+    "Alignment across the axis",
+    "Where the children of different heights go across a row: to its start, its centre or its end.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    wrap(Style(id = "sk.al", gap = 16.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      stacksAlignColumn(this, "sk.al.s", "Start", Align.Start)
+      stacksAlignColumn(this, "sk.al.c", "Center", Align.Center)
+      stacksAlignColumn(this, "sk.al.e", "End", Align.End)
+    }
+  }
+}
+
+private fun stacksJustifyRow(ui: &mut Ui, id: String, barWidth: F32, justify: Justify) {
+  ui.box("${id}.area", mlsmAreaStyle(ui, width = barWidth)) {
+    row(Style(id = "${id}.r", width = availableWidth(), gap = 8.0f32, justify = justify)) {
+      mlsmSwatch(this, "${id}.a", "A")
+      mlsmSwatch(this, "${id}.b", "B")
+      mlsmSwatch(this, "${id}.c", "C")
+    }
+  }
+}
+
+// Example 3: Justification along the axis
+private fun stacksJustifyCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"sk.just.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val area = Style(width = availableWidth(), pad = 8.0f32, bg = colors.cardBackgroundSecondary,\n    border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)\n  for (i in 0u32 until 4u32) {\n    val justify = if (i == 0u32) { Justify.Start } else if (i == 1u32) { Justify.Center }\n      else if (i == 2u32) { Justify.End } else { Justify.SpaceBetween }\n    box(\"j.\${i}\", area.share()) {\n      row(Style(id = \"j.r.\${i}\", width = availableWidth(), gap = 8.0f32, justify = justify)) {\n        box(\"a.\${i}\", Style(pad = 6.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"at.\${i}\", \"A\") }\n        box(\"b.\${i}\", Style(pad = 6.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"bt.\${i}\", \"B\") }\n        box(\"c.\${i}\", Style(pad = 6.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"ct.\${i}\", \"C\") }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "stacks-justify",
+    "Justification along the axis",
+    "Where the children go when there is room to spare.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    column(Style(id = "sk.j.col", gap = 8.0f32, width = innerWidth)) {
+      stacksJustifyRow(this, "sk.j0", innerWidth, Justify.Start)
+      stacksJustifyRow(this, "sk.j1", innerWidth, Justify.Center)
+      stacksJustifyRow(this, "sk.j2", innerWidth, Justify.End)
+      stacksJustifyRow(this, "sk.j3", innerWidth, Justify.SpaceBetween)
+    }
+  }
+}
+
+// Example 4: Sharing the free space
+private fun stacksGrowCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"sk.grow.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  // Star tracks share the width by weight\n  var tracks = Buf<GridTrack>()\n  tracks.push(gridTrackFixed(72.0f32))\n  tracks.push(gridTrackStar(1.0f32, 0.0f32, f32PosInf()))\n  tracks.push(gridTrackStar(2.0f32, 0.0f32, f32PosInf()))\n  gridTracks(tracks, Style(id = \"sk.tracks\", gap = 8.0f32)) {\n    box(\"fixed\", Style(width = availableWidth(), pad = 6.0f32, bg = colors.accentFillDefault, radius = 4.0f32)) { fluentTextBlock(\"ft\", \"Fixed\") }\n    box(\"one\", Style(width = availableWidth(), pad = 6.0f32, bg = colors.cardBackgroundSecondary, radius = 4.0f32)) { fluentTextBlock(\"ot\", \"1 share\") }\n    box(\"two\", Style(width = availableWidth(), pad = 6.0f32, bg = colors.subtleFillSecondary, radius = 4.0f32)) { fluentTextBlock(\"tt\", \"2 shares\") }\n  }\n  // The last child of a row takes what is left\n  row(Style(id = \"sk.rem\", width = availableWidth(), gap = 8.0f32)) {\n    box(\"start\", Style(pad = 6.0f32, bg = colors.accentFillDefault, radius = 4.0f32)) { fluentTextBlock(\"st\", \"Start\") }\n    box(\"rest\", Style(width = remainingWidth(), pad = 6.0f32, bg = colors.cardBackgroundSecondary, radius = 4.0f32)) { fluentTextBlock(\"rt\", \"The rest\") }\n  }\n  // SpaceBetween pushes the two ends apart\n  row(Style(id = \"sk.sb\", width = availableWidth(), justify = Justify.SpaceBetween)) {\n    val _ = fluentButton(\"back\", \"Back\") {}\n    row(Style(id = \"sk.end\", gap = 8.0f32)) {\n      { val _ = fluentButton(\"cancel\", \"Cancel\") {} }\n      { val _ = fluentButton(\"save\", \"Save\", kind = FluentButtonKind.Accent) {} }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "stacks-grow",
+    "Sharing the free space",
+    "Star tracks share the width by weight, remainingWidth() is what a row has left, and Justify.SpaceBetween pushes the two ends apart.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var tracks = Buf<GridTrack>()
+    tracks.push(gridTrackFixed(72.0f32))
+    tracks.push(gridTrackStar(1.0f32, 0.0f32, f32PosInf()))
+    tracks.push(gridTrackStar(2.0f32, 0.0f32, f32PosInf()))
+    column(Style(id = "sk.g.col", gap = 8.0f32, width = innerWidth)) {
+      box("sk.g0.area", mlsmAreaStyle(this, width = innerWidth)) {
+        gridTracks(tracks, Style(id = "sk.g0.r", gap = 8.0f32)) {
+          mlsmSwatch(this, "sk.g0.f", "Fixed", availableWidth())
+          mlsmSwatch(this, "sk.g0.g1", "1 share", availableWidth(), 0.0f32, 1u32)
+          mlsmSwatch(this, "sk.g0.g2", "2 shares", availableWidth(), 0.0f32, 2u32)
+        }
+      }
+      box("sk.g1.area", mlsmAreaStyle(this, width = innerWidth)) {
+        row(Style(id = "sk.g1.r", width = availableWidth(), gap = 8.0f32)) {
+          mlsmSwatch(this, "sk.g1.s", "Start")
+          mlsmSwatch(this, "sk.g1.e", "The rest", remainingWidth(), 0.0f32, 1u32)
+        }
+      }
+      box("sk.g2.area", mlsmAreaStyle(this, width = innerWidth)) {
+        row(Style(id = "sk.g2.r", width = availableWidth(), justify = Justify.SpaceBetween)) {
+          mlsmSwatch(this, "sk.g2.back", "Back")
+          row(Style(id = "sk.g2.end", gap = 8.0f32)) {
+            mlsmSwatch(this, "sk.g2.cancel", "Cancel")
+            mlsmSwatch(this, "sk.g2.save", "Save", variant = 1u32)
+          }
+        }
+      }
+    }
+  }
+}
+
+// A layer as large as the stack, with a swatch at one place in it.
+private fun stacksLayer(
+  ui: &mut Ui,
+  id: String,
+  label: String,
+  stackWidth: F32,
+  alignment: Align,
+  justify: Justify
+) {
+  ui.row(Style(
+    id = id,
+    width = stackWidth,
+    height = 120.0f32,
+    pad = 8.0f32,
+    align = alignment,
+    justify = justify
+  )) {
+    mlsmSwatch(this, "label", label)
+  }
+}
+
+// Example 5: Stack
+private fun stacksOverlayCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"sk.stack.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val stackWidth = f32Min(240.0f32, availableWidth())\n  stack(Style(id = \"sk.stack\")) {\n    box(\"back\", Style(width = stackWidth, height = 120.0f32,\n      bg = colors.accentFillTertiary, radius = 8.0f32)) {}\n    row(Style(id = \"start\", width = stackWidth, height = 120.0f32, pad = 8.0f32,\n      align = Align.Start, justify = Justify.Start)) {\n      box(\"ts\", Style(pad = 6.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"ts.t\", \"Top start\") }\n    }\n    row(Style(id = \"centre\", width = stackWidth, height = 120.0f32, pad = 8.0f32,\n      align = Align.Center, justify = Justify.Center)) {\n      box(\"ct\", Style(pad = 6.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"ct.t\", \"Centre\") }\n    }\n    row(Style(id = \"end\", width = stackWidth, height = 120.0f32, pad = 8.0f32,\n      align = Align.End, justify = Justify.End)) {\n      box(\"be\", Style(pad = 6.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"be.t\", \"Bottom end\") }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "stacks-stack",
+    "Stack",
+    "Every child over the one before; as large as its largest child.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val colors = readFluentColors()
+    val stackWidth = f32Min(240.0f32, mlsmAreaInner(this, innerWidth))
+    box("sk.stack.area", mlsmAreaStyle(this)) {
+      stack(Style(id = "sk.stack")) {
+        box(
+          "sk.stack.bg",
+          Style(
+            width = stackWidth,
+            height = 120.0f32,
+            bg = colors.accentFillTertiary,
+            radius = 8.0f32
+          )
+        ) {}
+        stacksLayer(this, "sk.stack.ts", "Top start", stackWidth, Align.Start, Justify.Start)
+        stacksLayer(this, "sk.stack.c", "Centre", stackWidth, Align.Center, Justify.Center)
+        stacksLayer(this, "sk.stack.be", "Bottom end", stackWidth, Align.End, Justify.End)
+      }
+    }
+  }
+}

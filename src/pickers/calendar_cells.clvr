@@ -1,0 +1,338 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// CalendarView body: weekday captions with round day cells, or a 4x3 grid of months / years.
+
+/// Viewport bounds of one cell and its corner radius.
+private data PkCalCellPlace(val bounds: Rect, val radius: F32)
+
+/// Colors and border of one cell.
+private data PkCalCellLook(
+  val background: U32,
+  val border: U32,
+  val borderWidth: F32,
+  val foreground: U32
+)
+
+private fun pkCalBodyTop(view: &PkCalView): F32 = view.metrics.headerHeight + 1.0f32
+
+private fun pkCalBodyWidth(view: &PkCalView): F32 =
+  f32Max(70.0f32, view.metrics.cardWidth - view.metrics.horizontalPadding * 2.0f32)
+
+private fun pkCalPaintCell(
+  ui: &mut Ui,
+  place: PkCalCellPlace,
+  text: &String,
+  fontSize: F32,
+  look: PkCalCellLook,
+  focusRing: Bool,
+  colors: &FluentColors
+) {
+  val bounds = place.bounds
+  if (look.background != 0u32 || look.border != 0u32) {
+    val _ = ui.paintQuad(bounds, look.background, look.border, look.borderWidth, place.radius)
+  }
+  if (text.len > 0u64) {
+    pkPaintCenteredText(ui, bounds, text, fontSize, look.foreground)
+  }
+  if (focusRing) {
+    fluentPaintFocusRing(ui, colors, bounds, place.radius)
+  }
+}
+
+private fun pkCalPaintWeekdays(ui: &mut Ui, view: &PkCalView, colors: &FluentColors) {
+  val columnWidth = pkCalBodyWidth(view) / 7.0f32
+  for (i in 0u32 until 7u32) {
+    val column = i.truncI32()
+    val visualColumn = if (ui.isRtl()) { 6i32 -% column } else { column }
+    val bounds = Rect(
+      view.frame.x + view.metrics.horizontalPadding + visualColumn.toF32() * columnWidth,
+      view.frame.y + pkCalBodyTop(view),
+      columnWidth,
+      view.metrics.weekdayHeaderHeight
+    )
+    val abbreviation = fluentDayOfWeekAbbr(column)
+    pkPaintCenteredText(ui, bounds, abbreviation, view.captionFontSize, colors.textPrimary)
+  }
+}
+
+private fun pkCalPlaceDay(ui: &Ui, view: &PkCalView, index: I32): PkCalCellPlace {
+  val rowHeight = view.metrics.dayCellSize
+  val columnWidth = pkCalBodyWidth(view) / 7.0f32
+  val cellSize = f32Min(rowHeight, columnWidth)
+  val paddingX = (columnWidth - cellSize) * 0.5f32
+  val paddingY = (rowHeight - cellSize) * 0.5f32
+  val row = index / 7i32
+  val column = index % 7i32
+  val visualColumn = if (ui.isRtl()) { 6i32 -% column } else { column }
+  val xOffset = view.metrics.horizontalPadding + visualColumn.toF32() * columnWidth + paddingX
+  val yOffset =
+    pkCalBodyTop(view) + view.metrics.weekdayHeaderHeight + row.toF32() * rowHeight + paddingY
+  PkCalCellPlace(
+    pkPlaceIn(ui, view.frame, Rect(xOffset, yOffset, cellSize, cellSize)),
+    cellSize * 0.5f32
+  )
+}
+
+/// One of the 42 day cells. `valid` is false beyond years 1..9999, where the cell stays blank.
+private data PkCalDay(
+  val date: FluentDate,
+  val valid: Bool,
+  val inMonth: Bool,
+  val enabled: Bool,
+  val isSelected: Bool,
+  val isToday: Bool
+)
+
+private fun pkCalDayAt(view: &PkCalView, state: PkCalState, index: I32): PkCalDay {
+  val firstOfMonth = FluentDate(state.displayYear, state.displayMonth, 1i32)
+  val firstDayOfWeek = fluentDateDayOfWeek(firstOfMonth.year, firstOfMonth.month, 1i32)
+  val serial = fluentDateToSerial(firstOfMonth) -% firstDayOfWeek +% index
+  val valid = serial >= -719162i32 && serial <= 2932896i32
+  val date = if (valid) { fluentDateFromSerial(serial) } else { firstOfMonth }
+  PkCalDay(
+    date = date,
+    valid = valid,
+    inMonth = valid && date.year == state.displayYear && date.month == state.displayMonth,
+    enabled = view.enabled && valid && pkCalDateInRange(date, view.minDate, view.maxDate),
+    isSelected = valid && date == view.selected,
+    isToday = valid && date == view.today
+  )
+}
+
+private fun pkCalDayLook(
+  day: PkCalDay,
+  state: InteractionState,
+  theme: &FluentTheme
+): PkCalCellLook {
+  val colors = theme.colors
+  if (day.isSelected) {
+    return PkCalCellLook(
+      pkSelectedBg(colors, state),
+      0u32,
+      0.0f32,
+      pkSelectedFg(colors, state)
+    )
+  }
+  val background = pkSubtleBg(colors, state, theme.highContrast)
+  if (!day.isToday) {
+    val foreground = pkSubtleFg(colors, state, !day.inMonth, theme.highContrast)
+    return PkCalCellLook(background, 0u32, 0.0f32, foreground)
+  }
+  if (!day.enabled) {
+    return PkCalCellLook(background, 0u32, 0.0f32, colors.textDisabled)
+  }
+  val filled = state == InteractionState.Hovered || state == InteractionState.Pressed
+  PkCalCellLook(
+    background = background,
+    border = colors.accentFillDefault,
+    borderWidth = fluentStrokeWidth(theme.highContrast),
+    foreground = if (theme.highContrast && filled) {
+    colors.textOnAccentPrimary
+  } else {
+    colors.accentTextPrimary
+  }
+  )
+}
+
+/// Round day cell. Returns `true` when it was clicked.
+private fun pkCalDayCell(
+  ui: &mut Ui,
+  view: &PkCalView,
+  day: PkCalDay,
+  index: I32,
+  theme: &FluentTheme
+): Bool {
+  val place = pkCalPlaceDay(ui, view, index)
+  val text = if (day.valid) { pkI32ToString(day.date.day) } else { "" }
+  val label = if (day.valid) { fluentDateFormat(day.date, false) } else { "" }
+  val key = pkIndexedKey("${view.id}.d.", index)
+  val clickResult =
+    ui.headlessClickable(key, place.bounds, !day.enabled, A11yRole.Button, label.share())
+  val look = pkCalDayLook(day, clickResult.state, theme)
+  val focusRing = day.enabled && ui.isFocusVisible(clickResult.nodeId)
+  pkCalPaintCell(ui, place, text, view.bodyFontSize, look, focusRing, theme.colors)
+  if (day.isSelected) {
+    var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE | A11Y_FLAG_SELECTED
+    if (!day.enabled) { flags = flags | A11Y_FLAG_DISABLED }
+    ui.pushA11yNode(
+      clickResult.nodeId,
+      A11yRole.Button,
+      flags,
+      place.bounds,
+      label,
+      "selected"
+    )
+  }
+  clickResult.clicked && day.enabled
+}
+
+/// Weekday captions and 7x6 day cells. A click selects the day and shows its month.
+internal fun pkCalMonthBody(
+  ui: &mut Ui,
+  view: &PkCalView,
+  state: PkCalState,
+  next: &mut PkCalState,
+  output: &mut PkCalOut,
+  theme: &FluentTheme
+) {
+  pkCalPaintWeekdays(ui, view, theme.colors)
+  for (i in 0u32 until 42u32) {
+    val cellIndex = i.truncI32()
+    val day = pkCalDayAt(view, state, cellIndex)
+    if (pkCalDayCell(ui, view, day, cellIndex, theme)) {
+      output = PkCalOut(day.date, true)
+      next = next.copy(
+        displayYear = day.date.year,
+        displayMonth = day.date.month,
+        lastSelectedYear = day.date.year,
+        lastSelectedMonth = day.date.month,
+        lastSelectedDay = day.date.day
+      )
+      ui.markChanged()
+    }
+  }
+}
+
+private fun pkCalPlaceGridCell(ui: &Ui, view: &PkCalView, index: I32): PkCalCellPlace {
+  val bodyHeight = view.metrics.weekdayHeaderHeight + view.metrics.dayCellSize * 6.0f32
+  val columnWidth = pkCalBodyWidth(view) / 4.0f32
+  val rowHeight = bodyHeight / 3.0f32
+  val cellSize =
+    f32Min(view.metrics.gridCellSize, f32Min(columnWidth - 4.0f32, rowHeight - 4.0f32))
+  val row = index / 4i32
+  val column = index % 4i32
+  val visualColumn = if (ui.isRtl()) { 3i32 -% column } else { column }
+  val xOffset =
+    view.metrics.horizontalPadding + visualColumn.toF32() * columnWidth +
+    (columnWidth - cellSize) * 0.5f32
+  val yOffset = pkCalBodyTop(view) + row.toF32() * rowHeight + (rowHeight - cellSize) * 0.5f32
+  PkCalCellPlace(
+    pkPlaceIn(ui, view.frame, Rect(xOffset, yOffset, cellSize, cellSize)),
+    cellSize * 0.5f32
+  )
+}
+
+/// One month of the Year view or one year of the Decade view.
+private data PkCalPeriod(
+  val enabled: Bool,
+  val isSelected: Bool,
+  val isCurrent: Bool,
+  val outOfScope: Bool
+)
+
+private fun pkCalPeriodLook(
+  period: PkCalPeriod,
+  state: InteractionState,
+  theme: &FluentTheme
+): PkCalCellLook {
+  val colors = theme.colors
+  if (period.isSelected) {
+    return PkCalCellLook(
+      pkSelectedBg(colors, state),
+      0u32,
+      0.0f32,
+      pkSelectedFg(colors, state)
+    )
+  }
+  val isCurrent = period.isCurrent && period.enabled
+  val border = if (isCurrent) { colors.accentFillDefault } else { 0u32 }
+  PkCalCellLook(
+    background = pkSubtleBg(colors, state, theme.highContrast),
+    border = border,
+    borderWidth = if (border != 0u32) { fluentStrokeWidth(theme.highContrast) } else { 0.0f32 },
+    foreground = if (isCurrent) {
+    colors.accentTextPrimary
+  } else {
+    pkSubtleFg(colors, state, period.outOfScope, theme.highContrast)
+  }
+  )
+}
+
+/// Round month / year cell. Returns `true` when it was clicked.
+private fun pkCalPeriodCell(
+  ui: &mut Ui,
+  view: &PkCalView,
+  mode: FluentCalendarMode,
+  index: I32,
+  text: &String,
+  label: String,
+  period: PkCalPeriod,
+  theme: &FluentTheme
+): Bool {
+  val place = pkCalPlaceGridCell(ui, view, index)
+  val key = pkIndexedKey(pkCalCellPrefix(view.id, mode), index)
+  val clickResult =
+    ui.headlessClickable(key, place.bounds, !period.enabled, A11yRole.Button, label)
+  val look = pkCalPeriodLook(period, clickResult.state, theme)
+  val focusRing = period.enabled && ui.isFocusVisible(clickResult.nodeId)
+  pkCalPaintCell(ui, place, text, view.bodyFontSize, look, focusRing, theme.colors)
+  clickResult.clicked && period.enabled
+}
+
+/// 4x3 months. A click drills into the month.
+internal fun pkCalYearBody(
+  ui: &mut Ui,
+  view: &PkCalView,
+  state: PkCalState,
+  next: &mut PkCalState,
+  theme: &FluentTheme
+) {
+  for (i in 0u32 until 12u32) {
+    val cellIndex = i.truncI32()
+    val month = cellIndex +% 1i32
+    val period = PkCalPeriod(
+      enabled =
+        view.enabled && pkCalMonthInRange(state.displayYear, month, view.minDate, view.maxDate),
+      isSelected = view.selected.year == state.displayYear && view.selected.month == month,
+      isCurrent = view.today.year == state.displayYear && view.today.month == month,
+      outOfScope = false
+    )
+    val abbreviation = fluentMonthAbbr(month)
+    if (
+      pkCalPeriodCell(
+        ui,
+        view,
+        state.mode,
+        cellIndex,
+        abbreviation,
+        fluentMonthName(month),
+        period,
+        theme
+      )
+    ) {
+      next = next.copy(displayMonth = month, mode = FluentCalendarMode.Month)
+      ui.markChanged()
+    }
+  }
+}
+
+/// 4x3 years starting at the decade. A click drills into the year.
+internal fun pkCalDecadeBody(
+  ui: &mut Ui,
+  view: &PkCalView,
+  state: PkCalState,
+  next: &mut PkCalState,
+  theme: &FluentTheme
+) {
+  val decadeStart = (state.displayYear / 10i32) *% 10i32
+  for (i in 0u32 until 12u32) {
+    val cellIndex = i.truncI32()
+    val year = decadeStart +% cellIndex
+    val valid = year >= 1i32 && year <= 9999i32
+    val period = PkCalPeriod(
+      enabled = view.enabled && valid && pkCalYearInRange(year, view.minDate, view.maxDate),
+      isSelected = valid && view.selected.year == year,
+      isCurrent = valid && view.today.year == year,
+      outOfScope = cellIndex >= 10i32 || !valid
+    )
+    val text = if (valid) { pkI32ToString(year) } else { "" }
+    val label = text.share()
+    if (pkCalPeriodCell(ui, view, state.mode, cellIndex, text, label, period, theme)) {
+      next = next.copy(displayYear = year, mode = FluentCalendarMode.Year)
+      ui.markChanged()
+    }
+  }
+}

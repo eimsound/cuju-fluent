@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: theme-per-subtree, derived-theme, and accent-colours card titles, descriptions,
+// and labels are adapted from `ThemesPage` in `samples/Gallery/Gallery/Pages/Styling/ThemesPage.cs`
+// of Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Themes page.
+
+private fun themesModeLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("System")
+  items.push("Light")
+  items.push("Dark")
+  items.push("High contrast")
+  items
+}
+
+/// The same controls under one theme. The panels share what is checked and switched on.
+private fun renderThemesPreviewCard(
+  ui: &mut Ui,
+  id: String,
+  title: String,
+  mode: FluentThemeMode,
+  cardWidth: F32,
+  checked: &mut Bool,
+  on: &mut Bool
+) {
+  ui.withFluentMode(mode) {
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val borderWidth = fluentStrokeWidth(theme.highContrast)
+    val innerWidth = f32Max(150.0f32, cardWidth - 32.0f32)
+    box(
+      "${id}.card",
+      Style(
+        width = cardWidth,
+        bg = colors.solidBackgroundBase,
+        border = colors.cardStrokeDefault,
+        borderWidth = borderWidth,
+        radius = FLUENT_RADIUS_OVERLAY,
+        pad = 16.0f32
+      )
+    ) {
+      column(Style(id = "${id}.col", gap = 12.0f32, width = innerWidth)) {
+        fluentTextBlock("${id}.t", title, FluentTypeRamp.BodyStrong, false)
+        row(Style(id = "${id}.btns", gap = 8.0f32, align = Align.Center)) {
+          {
+            val _ = fluentButton("${id}.std", "Button") {}
+          }
+          {
+            val _ = fluentButton("${id}.acc", "Accent", kind = Some(FluentButtonKind.Accent)) {}
+          }
+        }
+        {
+          val _ = fluentCheckBox("${id}.chk", "Check box", checked)
+        }
+        {
+          val _ = fluentToggleSwitch("${id}.ts", "", on)
+        }
+        fluentProgressBar("${id}.pb", 0.65f32, false, 0u32, width = innerWidth)
+      }
+    }
+  }
+}
+
+private fun renderThemesShadeChip(ui: &mut Ui, id: String, label: String, rgba: U32) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  ui.column(Style(id = "${id}.c", gap = 4.0f32, align = Align.Center)) {
+    box(
+      "${id}.b",
+      Style(
+        width = 76.0f32,
+        height = 36.0f32,
+        bg = rgba,
+        border = colors.controlStrokeDefault,
+        borderWidth = borderWidth,
+        radius = FLUENT_RADIUS_CONTROL
+      )
+    ) {}
+    fluentTextBlock("${id}.l", label, FluentTypeRamp.Caption, false)
+    fluentTextBlock("${id}.h", mlsmArgbHex(rgba), FluentTypeRamp.Caption, true)
+  }
+}
+
+internal fun renderThemesPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(240.0f32, contentWidth - 32.0f32)
+  val modeLabels = themesModeLabels()
+
+  galleryPageHeader(ui, page)
+
+  themesSubtreeCard(ui, state, innerWidth)
+  themesDerivedCard(ui, state, innerWidth)
+  themesAccentCard(ui, state, innerWidth)
+  themesAppTokensCard(ui, state, innerWidth)
+  themesGlobalCard(ui, state, innerWidth, modeLabels)
+}
+
+private fun themesSubtreeCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeThemesSubtree =
+    "wrap(Style(id = \"thm.sub\", gap = 12.0f32, rowGap = 12.0f32, width = availableWidth())) {\n  var checked = rememberBool(\"checked\", false)\n  var on = rememberBool(\"on\", false)\n  for (i in 0u32 until 3u32) {\n    val mode = if (i == 0u32) { FluentThemeMode.Light }\n      else if (i == 1u32) { FluentThemeMode.Dark }\n      else { FluentThemeMode.HighContrast }\n    val title = if (i == 0u32) { \"Light\" } else if (i == 1u32) { \"Dark\" } else { \"High contrast\" }\n    withFluentMode(mode) {\n      val theme = readFluentTheme()\n      val colors = theme.colors\n      box(\"card.\${i}\", Style(width = 240.0f32, bg = colors.solidBackgroundBase,\n        border = colors.cardStrokeDefault, borderWidth = fluentStrokeWidth(theme.highContrast),\n        radius = FLUENT_RADIUS_OVERLAY, pad = 16.0f32)) {\n        column(Style(id = \"col.\${i}\", gap = 12.0f32)) {\n          fluentTextBlock(\"title.\${i}\", title, FluentTypeRamp.BodyStrong)\n          row(Style(id = \"buttons.\${i}\", gap = 8.0f32)) {\n            { val _ = fluentButton(\"std.\${i}\", \"Button\") {} }\n            { val _ = fluentButton(\"acc.\${i}\", \"Accent\", kind = Some(FluentButtonKind.Accent)) {} }\n          }\n          { val _ = fluentCheckBox(\"check.\${i}\", \"Check box\", checked) }\n          { val _ = fluentToggleSwitch(\"switch.\${i}\", \"\", on) }\n          fluentProgressBar(\"progress.\${i}\", 0.65f32, false, 0u32, width = 208.0f32)\n        }\n      }\n    }\n  }\n  saveBool(\"checked\", checked)\n  saveBool(\"on\", on)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "themes-subtree",
+    "A theme per subtree",
+    "The same controls in the light, dark and high contrast themes, whatever the window's theme is.",
+    codeThemesSubtree,
+    state.showExampleCodeByDefault
+  ) {
+    var checked = rememberBool("thm.sub.checked", false)
+    var on = rememberBool("thm.sub.on", false)
+    val cardWidth = if (innerWidth >= 780.0f32) {
+      (innerWidth - 24.0f32) / 3.0f32
+    } else if (innerWidth >= 500.0f32) {
+      (innerWidth - 12.0f32) * 0.5f32
+    } else {
+      innerWidth
+    }
+    wrap(Style(id = "thm.sub.w", gap = 12.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      renderThemesPreviewCard(
+        this, "thm.p.light", "Light", FluentThemeMode.Light, cardWidth, checked, on
+      )
+      renderThemesPreviewCard(
+        this, "thm.p.dark", "Dark", FluentThemeMode.Dark, cardWidth, checked, on
+      )
+      renderThemesPreviewCard(
+        this, "thm.p.hc", "High contrast", FluentThemeMode.HighContrast, cardWidth, checked, on
+      )
+    }
+    saveBool("thm.sub.checked", checked)
+    saveBool("thm.sub.on", on)
+  }
+}
+
+private fun themesDerivedCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeThemesDerived =
+    "column(Style(id = \"thm.der\", gap = 8.0f32)) {\n  var on = rememberBool(\"on\", false)\n  val base = readFluentColors()\n  val derived = base.copy(\n    accentFillDefault = 0x107c_10ffu32,\n    accentFillSecondary = 0x1e8c_1effu32,\n    accentFillTertiary = 0x2a9a_2affu32\n  )\n  val panelBackground = derived.cardBackgroundDefault\n  withFluentColors(derived) {\n    box(\"panel\", Style(bg = panelBackground, radius = FLUENT_RADIUS_OVERLAY, pad = 16.0f32)) {\n      column(Style(id = \"col\", gap = 12.0f32)) {\n        fluentTextBlock(\"text\", \"Inside this panel, accent buttons and switches are green.\", wrap = true)\n        row(Style(id = \"row\", gap = 12.0f32, align = Align.Center)) {\n          { val _ = fluentButton(\"accent\", \"Accent\", kind = Some(FluentButtonKind.Accent)) {} }\n          { val _ = fluentToggleSwitch(\"switch\", \"\", on) }\n        }\n      }\n    }\n  }\n  saveBool(\"on\", on)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "themes-derived",
+    "A derived theme",
+    "Some colours of the theme replaced for a part of the page; the others still follow the theme around it.",
+    codeThemesDerived,
+    state.showExampleCodeByDefault
+  ) {
+    var on = rememberBool("thm.der.on", false)
+    val base = readFluentTheme().colors
+    val derived = base.copy(
+      accentFillDefault = 0x107c_10ffu32,
+      accentFillSecondary = 0x1e8c_1effu32,
+      accentFillTertiary = 0x2a9a_2affu32
+    )
+    val panelBackground = derived.cardBackgroundDefault
+    withFluentColors(derived) {
+      box(
+        "thm.der.panel",
+        Style(
+          width = innerWidth,
+          bg = panelBackground,
+          radius = FLUENT_RADIUS_OVERLAY,
+          pad = 16.0f32
+        )
+      ) {
+        column(Style(
+          id = "thm.der.col",
+          gap = 12.0f32,
+          width = f32Max(120.0f32, innerWidth - 32.0f32)
+        )) {
+          fluentTextBlock(
+            "thm.der.t",
+            "Inside this panel, accent buttons and switches are green.",
+            FluentTypeRamp.Body,
+            false,
+            width = f32Max(120.0f32, innerWidth - 32.0f32),
+            wrap = true
+          )
+          row(Style(id = "thm.der.row", gap = 12.0f32, align = Align.Center)) {
+            {
+              val _ = fluentButton("thm.der.acc", "Accent", kind = Some(FluentButtonKind.Accent)) {}
+            }
+            {
+              val _ = fluentToggleSwitch("thm.der.ts", "", on)
+            }
+          }
+        }
+      }
+    }
+    saveBool("thm.der.on", on)
+  }
+}
+
+private fun themesAccentCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val codeThemesAccent =
+    "column(Style(id = \"thm.acc\", gap = 12.0f32)) {\n  var value = rememberF32(\"value\", 60.0f32)\n  var useEmerald = rememberBool(\"useEmerald\", false)\n  val systemRgba = systemAccentRgba8()\n  val systemPreview = if (rgbaA(systemRgba) != 0u8) { systemRgba } else { FLUENT_DEFAULT_ACCENT_RGBA8 }\n  val emerald = 0x107c_10ffu32\n  val shades = deriveAccentPalette(emerald)\n  row(Style(id = \"sys.row\", gap = 12.0f32, align = Align.Center)) {\n    withFluentAccent(systemPreview) {\n      val _ = fluentButton(\"sys.btn\", \"Accent\", kind = Some(FluentButtonKind.Accent)) {}\n    }\n    val _ = fluentButton(\n      \"sys.use\",\n      if (!useEmerald) { \"Active\" } else { \"Use\" },\n      kind = Some(if (!useEmerald) { FluentButtonKind.Accent } else { FluentButtonKind.Standard })\n    ) { useEmerald = false }\n  }\n  row(Style(id = \"emerald.row\", gap = 12.0f32, align = Align.Center)) {\n    row(Style(id = \"shades\", gap = 2.0f32)) {\n      box(\"dark3\", Style(width = 20.0f32, height = 20.0f32, bg = shades.dark3, radius = 2.0f32)) {}\n      box(\"accent\", Style(width = 20.0f32, height = 20.0f32, bg = shades.accent, radius = 2.0f32)) {}\n      box(\"light3\", Style(width = 20.0f32, height = 20.0f32, bg = shades.light3, radius = 2.0f32)) {}\n    }\n    withFluentAccent(emerald) {\n      { val _ = fluentButton(\"emerald.btn\", \"Accent\", kind = Some(FluentButtonKind.Accent)) {} }\n      { val _ = fluentSlider(\"slider\", value, width = 120.0f32) }\n    }\n    val _ = fluentButton(\n      \"emerald.use\",\n      if (useEmerald) { \"Active\" } else { \"Use\" },\n      kind = Some(if (useEmerald) { FluentButtonKind.Accent } else { FluentButtonKind.Standard })\n    ) { useEmerald = true }\n  }\n  saveF32(\"value\", value)\n  saveBool(\"useEmerald\", useEmerald)\n  setFluentTheme(fluentThemeConfigDefault().copy(\n    useCustomAccent = useEmerald,\n    customAccentRgba8 = emerald\n  ))\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "themes-accent",
+    "Accent colours",
+    "One colour gives the seven shades Fluent uses for accents. Select \"Use\" on any row — including System — to change the gallery's accent, as Settings does.",
+    codeThemesAccent,
+    state.showExampleCodeByDefault
+  ) {
+    val picked = galleryAccentPicker(
+      this,
+      "thm.acc",
+      "themes-accent",
+      state.accent,
+      innerWidth,
+      showPreview = true
+    )
+    if (picked != null) {
+      state = state.copy(accent = picked)
+    }
+  }
+}
+
+private fun themesBrandColor(theme: &FluentTheme): U32 =
+  if (theme.highContrast) {
+    theme.colors.accentFillDefault
+  } else if (theme.isDark) {
+    0xb794_f6ffu32
+  } else {
+    0x6b2f_baffu32
+  }
+
+private fun themesAppTokensCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeThemesAppTokens =
+    "column(Style(id = \"thm.brand.root\", gap = 8.0f32)) {\n  val theme = readFluentTheme()\n  val brand = if (theme.highContrast) { theme.colors.accentFillDefault }\n    else if (theme.isDark) { 0xb794_f6ffu32 } else { 0x6b2f_baffu32 }\n  val width = availableWidth()\n  withFluentColors(theme.colors.copy(textPrimary = theme.colors.textOnAccentPrimary)) {\n    box(\"brand\", Style(width = width, height = 48.0f32, bg = brand, radius = FLUENT_RADIUS_CONTROL)) {\n      row(Style(id = \"row\", width = width, height = 48.0f32, align = Align.Center, justify = Justify.Center)) {\n        fluentTextBlock(\"label\", \"Brand\", FluentTypeRamp.Body)\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "themes-app-tokens",
+    "The application's own colour",
+    "A brand colour of its own for the light and the dark theme; high contrast keeps the theme's highlight colour.",
+    codeThemesAppTokens,
+    state.showExampleCodeByDefault
+  ) {
+    val theme = readFluentTheme()
+    val brand = themesBrandColor(theme)
+    withFluentColors(theme.colors.copy(textPrimary = theme.colors.textOnAccentPrimary)) {
+      box(
+        "thm.brand",
+        Style(width = innerWidth, height = 48.0f32, bg = brand, radius = FLUENT_RADIUS_CONTROL)
+      ) {
+        row(Style(
+          id = "thm.brand.r",
+          width = innerWidth,
+          height = 48.0f32,
+          align = Align.Center,
+          justify = Justify.Center
+        )) {
+          fluentTextBlock("thm.brand.t", "Brand", FluentTypeRamp.Body, false)
+        }
+      }
+    }
+  }
+}
+
+private fun themesModeIndex(mode: FluentThemeMode): U32 = when (mode) {
+  FluentThemeMode.System -> 0u32
+  FluentThemeMode.Light -> 1u32
+  FluentThemeMode.Dark -> 2u32
+  FluentThemeMode.HighContrast -> 3u32
+}
+
+private fun themesModeAt(index: U32): FluentThemeMode =
+  if (index == 1u32) {
+    FluentThemeMode.Light
+  } else if (index == 2u32) {
+    FluentThemeMode.Dark
+  } else if (index == 3u32) {
+    FluentThemeMode.HighContrast
+  } else {
+    FluentThemeMode.System
+  }
+
+private fun themesGlobalCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  modeLabels: &Buf<String>
+) {
+  val codeThemesGlobal =
+    "column(Style(id = \"thm.global\", gap = 12.0f32)) {\n  var labels = Buf<String>()\n  labels.push(\"System\")\n  labels.push(\"Light\")\n  labels.push(\"Dark\")\n  labels.push(\"High contrast\")\n  var modeIndex = rememberI32(\"thm.mode\", 0i32).truncU32()\n  fluentSegmented(\"mode\", labels, modeIndex)\n  saveI32(\"thm.mode\", modeIndex.truncI32())\n  val mode = if (modeIndex == 1u32) {\n    FluentThemeMode.Light\n  } else if (modeIndex == 2u32) {\n    FluentThemeMode.Dark\n  } else if (modeIndex == 3u32) {\n    FluentThemeMode.HighContrast\n  } else {\n    FluentThemeMode.System\n  }\n  setFluentTheme(fluentThemeConfigDefault().copy(mode = mode))\n  val shades = readFluentTheme().accentPalette\n  var names = Buf<String>()\n  names.push(\"Dark 3\")\n  names.push(\"Dark 2\")\n  names.push(\"Dark 1\")\n  names.push(\"Accent\")\n  names.push(\"Light 1\")\n  names.push(\"Light 2\")\n  names.push(\"Light 3\")\n  var colors = Buf<U32>()\n  colors.push(shades.dark3)\n  colors.push(shades.dark2)\n  colors.push(shades.dark1)\n  colors.push(shades.accent)\n  colors.push(shades.light1)\n  colors.push(shades.light2)\n  colors.push(shades.light3)\n  wrap(Style(id = \"ramp\", gap = 10.0f32, rowGap = 10.0f32, width = availableWidth())) {\n    for (i in 0u64 until names.len) {\n      column(Style(id = \"sh.\${i}\", gap = 4.0f32, align = Align.Center)) {\n        box(\"sh.\${i}.b\", Style(width = 76.0f32, height = 36.0f32, bg = colors[i], radius = FLUENT_RADIUS_CONTROL)) {}\n        fluentTextBlock(\"sh.\${i}.l\", names[i].share(), FluentTypeRamp.Caption)\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "themes-global",
+    "The gallery's theme",
+    "Switch the theme of the whole gallery, and see the shades of the accent colour in use.",
+    codeThemesGlobal,
+    state.showExampleCodeByDefault
+  ) {
+    var modeIndex = themesModeIndex(state.themeMode)
+    fluentSegmented("thm.mode", modeLabels, modeIndex, testId = "themes-mode")
+    val mode = themesModeAt(modeIndex)
+    if (mode != state.themeMode) { state = state.copy(themeMode = mode) }
+
+    val palette = readFluentTheme().accentPalette
+    wrap(Style(id = "thm.ramp", gap = 10.0f32, rowGap = 10.0f32, width = innerWidth)) {
+      renderThemesShadeChip(this, "thm.r0", "Dark 3", palette.dark3)
+      renderThemesShadeChip(this, "thm.r1", "Dark 2", palette.dark2)
+      renderThemesShadeChip(this, "thm.r2", "Dark 1", palette.dark1)
+      renderThemesShadeChip(this, "thm.r3", "Accent", palette.accent)
+      renderThemesShadeChip(this, "thm.r4", "Light 1", palette.light1)
+      renderThemesShadeChip(this, "thm.r5", "Light 2", palette.light2)
+      renderThemesShadeChip(this, "thm.r6", "Light 3", palette.light3)
+    }
+  }
+}

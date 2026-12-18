@@ -1,0 +1,800 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: icon browser, sizes/styles, colours, and RTL-mirroring card titles, descriptions,
+// and sample labels are adapted from `IconsPage` in
+// `samples/Gallery/Gallery/Pages/Media/IconsPage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Icons page.
+
+private fun mlsmAsciiLower(byte: U8): U8 =
+  if (byte >= 65u8 && byte <= 90u8) { byte +% 32u8 } else { byte }
+
+private fun mlsmIsSpace(byte: U8): Bool =
+  byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
+
+private fun mlsmBytesContainsFold(
+  haystack: &Bytes,
+  needle: &Bytes,
+  needleStart: U64,
+  needleLength: U64
+): Bool {
+  if (needleLength == 0u64) { return true }
+  if (needleLength > haystack.len) { return false }
+  val limit = haystack.len -% needleLength +% 1u64
+  for (i in 0u64 until limit) {
+    var matched = true
+    for (j in 0u64 until needleLength) {
+      val haystackByte = mlsmAsciiLower(haystack.get(i +% j) ?: 0u8)
+      val needleByte = mlsmAsciiLower(needle.get(needleStart +% j) ?: 0u8)
+      if (haystackByte != needleByte) {
+        matched = false
+        break
+      }
+    }
+    if (matched) { return true }
+  }
+  false
+}
+
+/// Multi-word case-insensitive filter.
+private fun mlsmMatchesWords(text: &String, query: &String): Bool {
+  val raw = query.utf8
+  var position = 0u64
+  while (position < raw.len) decreases (raw.len -% position) {
+    while (position < raw.len && mlsmIsSpace(raw.get(position) ?: 0u8))
+      decreases (raw.len -% position)
+    {
+      position = position +% 1u64
+    }
+    if (position >= raw.len) { break }
+    val start = position
+    while (position < raw.len && !mlsmIsSpace(raw.get(position) ?: 0u8))
+      decreases (raw.len -% position)
+    {
+      position = position +% 1u64
+    }
+    if (!mlsmBytesContainsFold(text.utf8, raw, start, position -% start)) {
+      return false
+    }
+  }
+  true
+}
+
+private fun iconsStyleFilterLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("All")
+  items.push("Regular")
+  items.push("Filled")
+  items.push("Light")
+  items
+}
+
+private fun iconsStyleName(style: FluentSystemIconStyle): String =
+  when (style) {
+    FluentSystemIconStyle.Regular -> "Regular"
+    FluentSystemIconStyle.Filled -> "Filled"
+    FluentSystemIconStyle.Light -> "Light"
+  }
+
+private fun iconsStyleMatches(style: FluentSystemIconStyle, filterIndex: U32): Bool =
+  if (filterIndex == 1u32) {
+    style == FluentSystemIconStyle.Regular
+  } else if (filterIndex == 2u32) {
+    style == FluentSystemIconStyle.Filled
+  } else if (filterIndex == 3u32) {
+    style == FluentSystemIconStyle.Light
+  } else {
+    true
+  }
+
+private fun iconsRememberScroll(ui: &mut Ui, slotId: U64): F32 {
+  val offset = ui.rememberF32ById(slotId, 0.0f32)
+  if (f32IsFinite(offset)) { offset } else { 0.0f32 }
+}
+
+private fun iconsSaveScroll(ui: &mut Ui, slotId: U64, scrollY: F32) {
+  val safeScrollY = if (f32IsFinite(scrollY)) { scrollY } else { 0.0f32 }
+  ui.saveF32ById(slotId, safeScrollY)
+}
+
+private fun iconsUsageSnippet(icon: &FluentSystemIcon): String {
+  val styleName = iconsStyleName(icon.style)
+  val rtlLine = if (icon.mirroredWhenRtl) {
+    "\n  // Mirrors by itself in right-to-left layout"
+  } else {
+    ""
+  }
+  "row(Style(id = \"my.icon.row\", gap = 8.0f32, align = Align.Center)) {\n  // ${icon.name} (${icon.size} px, ${styleName})${rtlLine}\n  val icon = fluentIcon${icon.name}()\n  fluentSystemIcon(\"my.icon\", icon, ${icon.size}.0f32, readFluentColors().textPrimary)\n}"
+}
+
+private fun iconsPaintPreviewTile(
+  ui: &mut Ui,
+  id: String,
+  icon: &FluentSystemIcon,
+  sizePixels: F32,
+  label: String
+) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val captionTypography = fluentTypographyStyle(FluentTypeRamp.Caption, theme.compactDensity)
+  val tileWidth = 68.0f32
+  val tileHeight = 72.0f32
+  val nodeId = ui.childId(id)
+  val rectangle = ui.allocRect(tileWidth, tileHeight)
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(nodeId, rectangle, id.utf8)
+
+  val _ = ui.paintQuad(
+    rectangle,
+    colors.cardBackgroundSecondary,
+    colors.controlStrokeDefault,
+    borderWidth,
+    FLUENT_RADIUS_CONTROL
+  )
+  val iconBox = Rect(
+    rectangle.x + (rectangle.width - sizePixels) * 0.5f32,
+    rectangle.y + 8.0f32 + (36.0f32 - sizePixels) * 0.5f32,
+    sizePixels,
+    sizePixels
+  )
+  ui.fluentSystemIconDrawAt(icon, iconBox, colors.textPrimary)
+  val labelSize = ui.measureText(label, captionTypography.fontSize)
+  val labelX = rectangle.x + f32Max(4.0f32, (rectangle.width - labelSize.width) * 0.5f32)
+  val labelY = rectangle.y + rectangle.height - captionTypography.fontSize - 8.0f32
+  ui.paintText(labelX, labelY, label, captionTypography.fontSize, colors.textSecondary, false)
+
+  if (opened) { ui.endPaintNode() }
+  val finalSpan = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Box,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    f32ToBits(sizePixels).toU64(),
+    rectangle,
+    NODE_NONE
+  )
+  ui.recordChildMeta(arenaIndex, finalSpan)
+}
+
+internal fun renderIconsPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(240.0f32, contentWidth - 32.0f32)
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val rtl = ui.isRtl()
+  val captionTypography = fluentTypographyStyle(FluentTypeRamp.Caption, theme.compactDensity)
+  val totalCatalog = fluentIconCatalogCount()
+
+  galleryPageHeader(ui, page)
+
+  iconsSizesCard(ui, state, innerWidth, colors.textPrimary)
+  iconsColoursCard(ui, state, colors)
+  iconsMirroringCard(ui, state, innerWidth, colors)
+
+  gallerySectionHeading(ui, "icons.every", "Every icon")
+  galleryMutedNote(
+    ui,
+    "Each of the ${totalCatalog} icons is a function, such as fluentIconAdd20Regular(). fluentIconCatalogAt() lists them all."
+  )
+  iconsCatalogCard(
+    ui,
+    state,
+    innerWidth,
+    IconsLook(colors, borderWidth, rtl, captionTypography),
+    totalCatalog
+  )
+  iconsInspectorCard(ui, state, innerWidth, totalCatalog)
+}
+
+/// Catalog entries matching the search box and style filter.
+private data IconsMatches(val useDirectAll: Bool, val indices: Buf<U64>, val count: U64)
+
+private data IconsLook(
+  val colors: FluentColors,
+  val borderWidth: F32,
+  val rtl: Bool,
+  val captionTypography: FluentTypographyStyle
+)
+
+/// Tile metrics of the virtualized catalog grid.
+private data IconsGridLayout(
+  val innerWidth: F32,
+  val tileWidth: F32,
+  val tileHeight: F32,
+  val gapX: F32,
+  val gapY: F32,
+  val paddingX: F32,
+  val paddingY: F32,
+  val barReserve: F32,
+  val columnCount: U64,
+  val rowCount: U64,
+  val strideY: F32,
+  val viewportHeight: F32,
+  val totalHeight: F32,
+  val maxScroll: F32
+)
+
+private fun iconsMatchCatalog(
+  state: &GalleryState,
+  currentFilterIndex: U32,
+  totalCatalog: U64
+): IconsMatches {
+  val useDirectAll = currentFilterIndex == 0u32 && !galleryQueryHasNonSpace(state.iconSearch)
+  var matchedIndices = Buf<U64>()
+  if (!useDirectAll) {
+    for (i in 0u64 until totalCatalog) {
+      val iconOption = fluentIconCatalogAt(i)
+      if (iconOption != null) {
+        if (iconsStyleMatches(iconOption.style, currentFilterIndex) && mlsmMatchesWords(
+          iconOption.name,
+          state.iconSearch
+        )) {
+          matchedIndices.push(i)
+        }
+      }
+    }
+  }
+  val matchedCount: U64 = if (useDirectAll) { totalCatalog } else { matchedIndices.len }
+  IconsMatches(useDirectAll, matchedIndices, matchedCount)
+}
+
+private fun iconsGridLayout(innerWidth: F32, matchedCount: U64): IconsGridLayout {
+  val tileWidth = 108.0f32
+  val tileHeight = 72.0f32
+  val gapX = 8.0f32
+  val gapY = 8.0f32
+  val paddingX = 10.0f32
+  val paddingY = 8.0f32
+  val barReserve = 16.0f32
+  val usableWidth = f32Max(tileWidth, innerWidth - paddingX * 2.0f32 - barReserve)
+  val columnCountFloat = f32Max(1.0f32, f32Floor((usableWidth + gapX) / (tileWidth + gapX)))
+  val columnCount = columnCountFloat.truncU64()
+  val rowCount = (matchedCount +% columnCount -% 1u64) / columnCount
+  val strideY = tileHeight + gapY
+  val viewportHeight = 248.0f32
+  val totalHeight = if (rowCount > 0u64) {
+    paddingY * 2.0f32 + rowCount.toF32() * tileHeight + (rowCount -% 1u64).toF32() * gapY
+  } else {
+    0.0f32
+  }
+  val maxScroll = f32Max(0.0f32, totalHeight - viewportHeight)
+  IconsGridLayout(
+    innerWidth,
+    tileWidth,
+    tileHeight,
+    gapX,
+    gapY,
+    paddingX,
+    paddingY,
+    barReserve,
+    columnCount,
+    rowCount,
+    strideY,
+    viewportHeight,
+    totalHeight,
+    maxScroll
+  )
+}
+
+// Card 1: Searchable & Virtualized Fluent System Icon Catalog (cuju-icons-fluent)
+private fun iconsCatalogCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  look: &IconsLook,
+  totalCatalog: U64
+) {
+  val styleLabels = iconsStyleFilterLabels()
+  val currentFilterIndex =
+    if (state.iconStyleFilterIndex <= 3u32) { state.iconStyleFilterIndex } else { 0u32 }
+  val matches = iconsMatchCatalog(state, currentFilterIndex, totalCatalog)
+  val matchedCount = matches.count
+
+  val codeIconsCatalog =
+    "column(Style(id = \"ic.catalog.root\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val availableWidthValue = availableWidth()\n  var query = String.fromUtf8(rememberBytes(\"ic.q\", Bytes())) ?: \"\"\n  var styleIndex = rememberI32(\"ic.style\", 0i32).truncU32()\n  var selected = rememberI32(\"ic.sel\", 0i32).truncU32()\n  var styleLabels = Buf<String>()\n  styleLabels.push(\"All\")\n  styleLabels.push(\"Regular\")\n  styleLabels.push(\"Filled\")\n  styleLabels.push(\"Light\")\n  wrap(Style(id = \"ic.bar\", gap = 10.0f32, rowGap = 8.0f32, width = availableWidthValue)) {\n    val _ = fluentTextBox(\"ic.search\", query, \"Filter icons (e.g. arrow 20 filled)\",\n      width = f32Min(280.0f32, availableWidthValue))\n    fluentSegmented(\"ic.seg\", styleLabels, styleIndex)\n  }\n  val total = fluentIconCatalogCount()\n  wrap(Style(id = \"ic.catalog\", gap = 8.0f32, rowGap = 8.0f32, width = availableWidthValue)) {\n    var shown = 0u32\n    for (i in 0u64 until total) {\n      if (shown >= 24u32) { break }\n      val icon = fluentIconCatalogAt(i)\n      if (icon != null) {\n        val styleMatches = if (styleIndex == 1u32) { icon.style == FluentSystemIconStyle.Regular }\n          else if (styleIndex == 2u32) { icon.style == FluentSystemIconStyle.Filled }\n          else if (styleIndex == 3u32) { icon.style == FluentSystemIconStyle.Light }\n          else { true }\n        val nameMatches = query.utf8.len == 0u64 || icon.name.startsWith(query)\n        if (styleMatches && nameMatches) {\n          val isSelected = selected.toU64() == i\n          val tint = if (isSelected) { colors.accentTextPrimary } else { colors.textPrimary }\n          val _ = fluentButton(\"ic.\${i}\", icon.name.share(),\n            kind = if (isSelected) { FluentButtonKind.Accent } else { FluentButtonKind.Subtle },\n            compact = true) { selected = i.truncU32() }\n          fluentSystemIcon(\"ic.g.\${i}\", icon, 24.0f32, tint)\n          shown = shown +% 1u32\n        }\n      }\n    }\n  }\n  saveBytes(\"ic.q\", query.utf8)\n  saveI32(\"ic.style\", styleIndex.truncI32())\n  saveI32(\"ic.sel\", selected.truncI32())\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "icons-catalog",
+    "Catalogue",
+    "Search by name, or show one style only. Choose an icon to see it below.",
+    codeIconsCatalog,
+    state.showExampleCodeByDefault
+  ) {
+    iconsCatalogToolbar(
+      this,
+      state,
+      innerWidth,
+      totalCatalog,
+      styleLabels,
+      currentFilterIndex,
+      matchedCount
+    )
+
+    if (matchedCount == 0u64) {
+      galleryMutedNote(
+        this,
+        "No icons match \"${state.iconSearch}\". Try clearing the filter or switching style."
+      )
+    } else {
+      iconsCatalogGrid(this, state, innerWidth, look, matches)
+    }
+  }
+}
+
+private fun iconsCatalogGrid(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  look: &IconsLook,
+  matches: &IconsMatches
+) {
+  val colors = look.colors
+  val borderWidth = look.borderWidth
+  val layout = iconsGridLayout(innerWidth, matches.count)
+  val viewportHeight = layout.viewportHeight
+  val totalHeight = layout.totalHeight
+  val maxScroll = layout.maxScroll
+  val gridNodeId = ui.childId("ic.grid")
+  val scrollSlot = widgetIdMixU64(gridNodeId, 0x4943_4f4eu64)
+  var scrollY = clampF32(iconsRememberScroll(ui, scrollSlot), 0.0f32, maxScroll)
+
+  if (ui.input.hasScroll && !ui.scrollConsumed()) {
+    val previousRectangle = ui.prevNodeBounds(gridNodeId)
+    if (previousRectangle != null && rectContains(
+      previousRectangle,
+      ui.input.scrollX,
+      ui.input.scrollY
+    )) {
+      if (f32IsFinite(ui.input.scrollDeltaY)) {
+        scrollY = clampF32(scrollY + ui.input.scrollDeltaY, 0.0f32, maxScroll)
+      }
+      ui.markScrollConsumed()
+    }
+  }
+
+  val scrollBarStyle = galleryScrollbar(ui)
+  ui.scrollContainer(
+    "ic.grid",
+    innerWidth,
+    viewportHeight,
+    a11yRole = Some(A11yRole.List),
+    a11yLabel = "Fluent System Icons",
+    style = Some(
+      Style(
+        bg = colors.layerFillDefault,
+        border = colors.cardStrokeDefault,
+        borderWidth = borderWidth,
+        radius = FLUENT_RADIUS_CONTROL
+      )
+    )
+  ) {
+    val gridOrigin = peekNextOrigin()
+    val gridRectangle = Rect(gridOrigin.x, gridOrigin.y, innerWidth, viewportHeight)
+
+    // Phase 1: Interactive Fluent ScrollBar step BEFORE icon tiles
+    val scrollBarStep = interactiveScrollBarStep(
+      "vbar",
+      gridRectangle,
+      scrollY,
+      viewportHeight,
+      totalHeight,
+      ScrollBarAxis.Vertical,
+      scrollBarStyle
+    )
+    scrollY = clampF32(scrollBarStep.nextOffset, 0.0f32, maxScroll)
+
+    iconsCatalogRows(this, state, look, layout, matches, gridRectangle, scrollY)
+
+    // Phase 2: Paint interactive Fluent ScrollBar AFTER tile arena nodes
+    interactiveScrollBarPaint(scrollBarStep, gridRectangle, scrollY, totalHeight)
+    iconsSaveScroll(this, scrollSlot, scrollY)
+    markFullRebuild()
+  }
+}
+
+// Render ONLY visible rows intersecting `gridRectangle`
+private fun iconsCatalogRows(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  look: &IconsLook,
+  layout: &IconsGridLayout,
+  matches: &IconsMatches,
+  gridRectangle: Rect,
+  scrollY: F32
+) {
+  val innerWidth = layout.innerWidth
+  val tileWidth = layout.tileWidth
+  val tileHeight = layout.tileHeight
+  val gapX = layout.gapX
+  val paddingX = layout.paddingX
+  val paddingY = layout.paddingY
+  val barReserve = layout.barReserve
+  val columnCount = layout.columnCount
+  val rowCount = layout.rowCount
+  val strideY = layout.strideY
+  val viewportHeight = layout.viewportHeight
+  val rtl = look.rtl
+  val rawFirstRow = f32Max(0.0f32, f32Floor((scrollY - paddingY) / strideY)).truncU64()
+  val firstRow = if (rawFirstRow < rowCount) { rawFirstRow } else { rowCount }
+  val rawEndRow =
+    f32Max(0.0f32, f32Ceil((scrollY + viewportHeight - paddingY) / strideY)).truncU64()
+  val endRow = if (rawEndRow < rowCount) { rawEndRow } else { rowCount }
+
+  val contentStartX =
+    if (rtl) { gridRectangle.x + paddingX + barReserve } else { gridRectangle.x + paddingX }
+  val contentEndX = if (rtl) {
+    gridRectangle.x + innerWidth - paddingX
+  } else {
+    gridRectangle.x + innerWidth - paddingX - barReserve
+  }
+
+  for (rowIndex in firstRow until endRow) {
+    val rowY = gridRectangle.y + paddingY + rowIndex.toF32() * strideY - scrollY
+    if (rowY + tileHeight > gridRectangle.y && rowY < gridRectangle.y + viewportHeight) {
+      for (columnIndex in 0u64 until columnCount) {
+        val matchIndex = rowIndex *% columnCount +% columnIndex
+        if (matchIndex >= matches.count) { break }
+        val catalogIndex = if (matches.useDirectAll) {
+          matchIndex
+        } else {
+          matches.indices.get(matchIndex) ?: 0u64
+        }
+        val iconOption = fluentIconCatalogAt(catalogIndex)
+        if (iconOption != null) {
+          val icon = iconOption
+          val tileX = if (rtl) {
+            contentEndX - (columnIndex +% 1u64).toF32() * tileWidth - columnIndex.toF32() * gapX
+          } else {
+            contentStartX + columnIndex.toF32() * (tileWidth + gapX)
+          }
+          val tileRectangle = Rect(tileX, rowY, tileWidth, tileHeight)
+          iconsCatalogTile(ui, state, look, catalogIndex, icon, tileRectangle, gridRectangle)
+        }
+      }
+    }
+  }
+}
+
+private fun iconsCatalogTile(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  look: &IconsLook,
+  catalogIndex: U64,
+  icon: &FluentSystemIcon,
+  tileRectangle: Rect,
+  gridRectangle: Rect
+) {
+  val colors = look.colors
+  val borderWidth = look.borderWidth
+  val captionTypography = look.captionTypography
+  val visibleTop = f32Max(tileRectangle.y, gridRectangle.y)
+  val visibleBottom =
+    f32Min(tileRectangle.y + tileRectangle.height, gridRectangle.y + gridRectangle.height)
+  val hitRectangle = if (visibleBottom > visibleTop) {
+    Rect(tileRectangle.x, visibleTop, tileRectangle.width, visibleBottom - visibleTop)
+  } else {
+    Rect(tileRectangle.x, tileRectangle.y, 0.0f32, 0.0f32)
+  }
+
+  val clickResult = ui.headlessClickable(
+    "tile.${catalogIndex}",
+    hitRectangle,
+    false,
+    A11yRole.Button,
+    icon.name.share()
+  )
+  if (clickResult.clicked) {
+    state = state.copy(iconSelectedIndex = catalogIndex.truncU32())
+  }
+
+  val isSelected = state.iconSelectedIndex.toU64() == catalogIndex
+  val backgroundColor = if (clickResult.state == InteractionState.Pressed) {
+    colors.subtleFillTertiary
+  } else if (clickResult.state == InteractionState.Hovered || isSelected) {
+    colors.subtleFillSecondary
+  } else {
+    colors.cardBackgroundSecondary
+  }
+  val borderColor = if (isSelected) {
+    colors.accentFillDefault
+  } else {
+    colors.controlStrokeDefault
+  }
+  val tileBorderWidth = if (isSelected) { 1.5f32 } else { borderWidth }
+  val _ = ui.paintQuad(
+    tileRectangle,
+    backgroundColor,
+    borderColor,
+    tileBorderWidth,
+    FLUENT_RADIUS_CONTROL
+  )
+
+  val iconDrawRectangle = Rect(
+    tileRectangle.x + (tileRectangle.width - 24.0f32) * 0.5f32,
+    tileRectangle.y + 12.0f32,
+    24.0f32,
+    24.0f32
+  )
+  val iconColor = if (isSelected) { colors.accentTextPrimary } else { colors.textPrimary }
+  ui.fluentSystemIconDrawAt(icon, iconDrawRectangle, iconColor)
+
+  val maxLabelWidth = f32Max(12.0f32, tileRectangle.width - 12.0f32)
+  val truncatedName =
+    ui.truncateText(icon.name, captionTypography.fontSize, maxLabelWidth, bold = isSelected)
+  val nameWidth = ui.measureText(truncatedName, captionTypography.fontSize, bold = isSelected).width
+  val nameX = tileRectangle.x + f32Max(6.0f32, (tileRectangle.width - nameWidth) * 0.5f32)
+  val nameY = tileRectangle.y + 44.0f32
+  ui.paintTextClipped(
+    nameX,
+    nameY,
+    maxLabelWidth,
+    f32Max(12.0f32, tileRectangle.y + tileRectangle.height - nameY),
+    truncatedName,
+    captionTypography.fontSize,
+    colors.textSecondary,
+    isSelected
+  )
+  if (ui.isFocusVisible(clickResult.nodeId)) {
+    fluentPaintFocusRing(ui, colors, tileRectangle, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+private fun iconsCatalogToolbar(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  totalCatalog: U64,
+  styleLabels: &Buf<String>,
+  currentFilterIndex: U32,
+  matchedCount: U64
+) {
+  ui.wrap(Style(id = "ic.bar", gap = 10.0f32, rowGap = 8.0f32, width = innerWidth)) {
+    var query = state.iconSearch.share()
+    val _ = fluentTextBox(
+      "ic.search",
+      query,
+      "Filter icons (e.g. arrow 20 filled)",
+      width = f32Min(280.0f32, innerWidth),
+      testId = "icons-filter"
+    )
+    if (query.utf8 != state.iconSearch.utf8) {
+      state = state.copy(iconSearch = query)
+    }
+
+    var filterIndex = currentFilterIndex
+    fluentSegmented("ic.style", styleLabels, filterIndex, testId = "icons-style")
+    if (filterIndex != state.iconStyleFilterIndex) {
+      state = state.copy(iconStyleFilterIndex = filterIndex)
+    }
+
+    galleryStatusPill(this, "${matchedCount} / ${totalCatalog} icons")
+  }
+}
+
+// Card 2: Selected Icon Inspector with multi-size previews & copyable Clever snippet
+private fun iconsInspectorCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  totalCatalog: U64
+) {
+  val safeSelectedIndex = if (state.iconSelectedIndex.toU64() < totalCatalog) {
+    state.iconSelectedIndex.toU64()
+  } else {
+    0u64
+  }
+  val selectedIconOption = fluentIconCatalogAt(safeSelectedIndex)
+  val selectedIcon =
+    if (selectedIconOption != null) { selectedIconOption } else { fluentIconStar20Regular() }
+  val selectedName = selectedIcon.name.share()
+  val selectedSize = selectedIcon.size
+  val styleLabel = iconsStyleName(selectedIcon.style)
+  val rtlBadge = if (selectedIcon.mirroredWhenRtl) { "Mirrors in RTL" } else { "Fixed in RTL" }
+  val snippet = iconsUsageSnippet(selectedIcon)
+
+  galleryExampleCardWithCode(
+    ui,
+    "icons.inspector",
+    "Chosen icon",
+    "The icon chosen above at four sizes, and the code that draws it.",
+    snippet,
+    state.showExampleCodeByDefault
+  ) {
+    column(Style(id = "ic.insp.col", gap = 12.0f32, width = innerWidth)) {
+      wrap(Style(id = "ic.insp.meta", gap = 10.0f32, rowGap = 6.0f32, width = innerWidth)) {
+        fluentTextBlock(
+          "ic.insp.name",
+          selectedName,
+          FluentTypeRamp.BodyStrong,
+          false,
+          testId = "icons-selected"
+        )
+        galleryStatusPill(this, "${selectedSize} px · ${styleLabel}")
+        galleryStatusPill(this, rtlBadge)
+      }
+      wrap(Style(id = "ic.insp.sizes", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth)) {
+        iconsPaintPreviewTile(this, "ic.insp.16", selectedIcon, 16.0f32, "16 px")
+        iconsPaintPreviewTile(this, "ic.insp.20", selectedIcon, 20.0f32, "20 px")
+        iconsPaintPreviewTile(this, "ic.insp.24", selectedIcon, 24.0f32, "24 px")
+        iconsPaintPreviewTile(this, "ic.insp.32", selectedIcon, 32.0f32, "32 px")
+      }
+    }
+  }
+}
+
+private fun iconsSizesCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32, color: U32) {
+  val codeIconsSizes =
+    "column(Style(id = \"ic.sz.root\", gap = 16.0f32)) {\n  val color = readFluentColors().textPrimary\n  val availableWidthValue = availableWidth()\n  wrap(Style(id = \"ic.sizes\", gap = 16.0f32, rowGap = 12.0f32, width = availableWidthValue, align = Align.End)) {\n    fluentSystemIcon(\"m12\", fluentIconMail12Regular(), 12.0f32, color)\n    fluentSystemIcon(\"m16\", fluentIconMail16Regular(), 16.0f32, color)\n    fluentSystemIcon(\"m20\", fluentIconMail20Regular(), 20.0f32, color)\n    fluentSystemIcon(\"m24\", fluentIconMail24Regular(), 24.0f32, color)\n    fluentSystemIcon(\"m28\", fluentIconMail28Regular(), 28.0f32, color)\n    fluentSystemIcon(\"m32\", fluentIconMail32Regular(), 32.0f32, color)\n    fluentSystemIcon(\"m48\", fluentIconMail48Regular(), 48.0f32, color)\n  }\n  wrap(Style(id = \"ic.styles\", gap = 16.0f32, rowGap = 8.0f32, width = availableWidthValue, align = Align.Center)) {\n    fluentSystemIcon(\"reg\", fluentIconMail32Regular(), 32.0f32, color, accessibleName = \"Regular\")\n    fluentSystemIcon(\"fil\", fluentIconMail32Filled(), 32.0f32, color, accessibleName = \"Filled\")\n    fluentSystemIcon(\"lgt\", fluentIconMail32Light(), 32.0f32, color, accessibleName = \"Light\")\n    fluentTextBlock(\"lbl\", \"Regular, Filled, Light\", muted = true)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "icons-sizes",
+    "Sizes and styles",
+    "Each size is a drawing of its own, and an icon is sharpest at its own size. The light style exists at 32 px only.",
+    codeIconsSizes,
+    state.showExampleCodeByDefault
+  ) {
+    column(Style(id = "ic.sz.col", gap = 16.0f32, width = innerWidth)) {
+      wrap(Style(
+        id = "ic.sz.r1",
+        gap = 16.0f32,
+        rowGap = 12.0f32,
+        width = innerWidth,
+        align = Align.End
+      )) {
+        fluentSystemIcon("ic.m12", fluentIconMail12Regular(), 12.0f32, color)
+        fluentSystemIcon("ic.m16", fluentIconMail16Regular(), 16.0f32, color)
+        fluentSystemIcon("ic.m20", fluentIconMail20Regular(), 20.0f32, color)
+        fluentSystemIcon("ic.m24", fluentIconMail24Regular(), 24.0f32, color)
+        fluentSystemIcon("ic.m28", fluentIconMail28Regular(), 28.0f32, color)
+        fluentSystemIcon("ic.m32", fluentIconMail32Regular(), 32.0f32, color)
+        fluentSystemIcon("ic.m48", fluentIconMail48Regular(), 48.0f32, color)
+      }
+      wrap(Style(
+        id = "ic.sz.r2",
+        gap = 16.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )) {
+        fluentSystemIcon(
+          "ic.st.reg",
+          fluentIconMail32Regular(),
+          32.0f32, color,
+          accessibleName = "Regular"
+        )
+        fluentSystemIcon(
+          "ic.st.fil",
+          fluentIconMail32Filled(),
+          32.0f32,
+          color,
+          accessibleName = "Filled"
+        )
+        fluentSystemIcon(
+          "ic.st.lgt",
+          fluentIconMail32Light(),
+          32.0f32,
+          color,
+          accessibleName = "Light"
+        )
+        fluentTextBlock("ic.st.lbl", "Regular, Filled, Light", FluentTypeRamp.Body, true)
+      }
+    }
+  }
+}
+
+private fun iconsColoursCard(ui: &mut Ui, state: &GalleryState, colors: &FluentColors) {
+  val code =
+    "row(Style(id = \"ic.col.row\", gap = 16.0f32, align = Align.Center)) {\n  val colors = readFluentColors()\n  fluentSystemIcon(\"heart\", fluentIconHeart20Regular(), 20.0f32, colors.textPrimary)\n  fluentSystemIcon(\"heart.f\", fluentIconHeart20Filled(), 20.0f32, colors.systemCritical)\n  fluentSystemIcon(\"star\", fluentIconStar20Filled(), 20.0f32, colors.accentTextPrimary)\n  fluentSystemIcon(\"settings\", fluentIconSettings20Regular(), 20.0f32, colors.textDisabled)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "icons-colours",
+    "Colour",
+    "An icon is drawn in the one colour it is given.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    row(Style(id = "ic.col.row", gap = 16.0f32, align = Align.Center)) {
+      fluentSystemIcon("ic.col.0", fluentIconHeart20Regular(), 20.0f32, colors.textPrimary)
+      fluentSystemIcon("ic.col.1", fluentIconHeart20Filled(), 20.0f32, colors.systemCritical)
+      fluentSystemIcon("ic.col.2", fluentIconStar20Filled(), 20.0f32, colors.accentTextPrimary)
+      fluentSystemIcon("ic.col.3", fluentIconSettings20Regular(), 20.0f32, colors.textDisabled)
+    }
+  }
+}
+
+private fun iconsMirroringCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  colors: &FluentColors
+) {
+  val codeIconsRtl =
+    "wrap(Style(id = \"ic.rtl.root\", gap = 24.0f32, rowGap = 12.0f32, width = availableWidth())) {\n  val colors = readFluentColors()\n  val color = colors.textPrimary\n  val arrow = fluentIconArrowLeft20Regular()\n  val arrowMirrored = fluentSystemIconWithMirroredRtl(arrow, true)\n  box(\"ltr.box\", Style(width = 140.0f32, bg = colors.subtleFillSecondary,\n    radius = FLUENT_RADIUS_CONTROL, pad = 12.0f32)) {\n    withDirection(false) {\n      column(Style(id = \"ltr.col\", gap = 8.0f32, width = 116.0f32)) {\n        fluentTextBlock(\"ltr.lbl\", \"Left to right\", FluentTypeRamp.Caption)\n        row(Style(id = \"ltr.row\", gap = 12.0f32)) {\n          fluentSystemIcon(\"ltr.send\", fluentIconSend20Regular(), 20.0f32, color)\n          fluentSystemIcon(\"ltr.list\", fluentIconTextBulletList20Regular(), 20.0f32, color)\n          fluentSystemIcon(\"ltr.arrow\", arrow, 20.0f32, color)\n          fluentSystemIcon(\"ltr.arrow.m\", arrowMirrored, 20.0f32, color)\n        }\n      }\n    }\n  }\n  box(\"rtl.box\", Style(width = 140.0f32, bg = colors.subtleFillSecondary,\n    radius = FLUENT_RADIUS_CONTROL, pad = 12.0f32)) {\n    withDirection(true) {\n      column(Style(id = \"rtl.col\", gap = 8.0f32, width = 116.0f32)) {\n        fluentTextBlock(\"rtl.lbl\", \"Right to left\", FluentTypeRamp.Caption)\n        row(Style(id = \"rtl.row\", gap = 12.0f32)) {\n          fluentSystemIcon(\"rtl.send\", fluentIconSend20Regular(), 20.0f32, color)\n          fluentSystemIcon(\"rtl.list\", fluentIconTextBulletList20Regular(), 20.0f32, color)\n          fluentSystemIcon(\"rtl.arrow\", arrow, 20.0f32, color)\n          fluentSystemIcon(\"rtl.arrow.m\", arrowMirrored, 20.0f32, color)\n        }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "icons-mirroring",
+    "Right to left",
+    "Icons that have a direction, such as Send, mirror by themselves in right-to-left layout. Arrows do not, unless fluentSystemIconWithMirroredRtl asks for it.",
+    codeIconsRtl,
+    state.showExampleCodeByDefault
+  ) {
+    val arrowBase = fluentIconArrowLeft20Regular()
+    val arrowMirrored = fluentSystemIconWithMirroredRtl(arrowBase, true)
+    wrap(Style(id = "ic.rtl.wrap", gap = 24.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      iconsMirrorSide(this, "ic.ltr", false, "Left to right", colors, arrowBase, arrowMirrored)
+      iconsMirrorSide(this, "ic.rtl", true, "Right to left", colors, arrowBase, arrowMirrored)
+    }
+  }
+}
+
+private fun iconsMirrorSide(
+  ui: &mut Ui,
+  id: String,
+  rtl: Bool,
+  label: String,
+  colors: &FluentColors,
+  arrowBase: &FluentSystemIcon,
+  arrowMirrored: &FluentSystemIcon
+) {
+  ui.box(
+    "${id}.box",
+    Style(
+      width = 140.0f32,
+      bg = colors.subtleFillSecondary,
+      radius = FLUENT_RADIUS_CONTROL,
+      pad = 12.0f32
+    )
+  ) {
+    withDirection(rtl) {
+      column(Style(id = "${id}.col", gap = 8.0f32, width = 116.0f32)) {
+        fluentTextBlock("${id}.lbl", label, FluentTypeRamp.Caption)
+        row(Style(id = "${id}.row", gap = 12.0f32)) {
+          fluentSystemIcon(
+            "${id}.0",
+            fluentIconSend20Regular(),
+            20.0f32,
+            colors.textPrimary,
+            accessibleName = "Send (mirrors)"
+          )
+          fluentSystemIcon(
+            "${id}.1",
+            fluentIconTextBulletList20Regular(),
+            20.0f32,
+            colors.textPrimary,
+            accessibleName = "List (mirrors)"
+          )
+          fluentSystemIcon(
+            "${id}.2",
+            arrowBase,
+            20.0f32,
+            colors.textPrimary,
+            accessibleName = "Arrow (keeps its shape)"
+          )
+          fluentSystemIcon(
+            "${id}.3",
+            arrowMirrored,
+            20.0f32,
+            colors.textPrimary,
+            accessibleName = "Arrow (mirrored on purpose)"
+          )
+        }
+      }
+    }
+  }
+}

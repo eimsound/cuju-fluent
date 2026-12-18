@@ -1,0 +1,112 @@
+package cuju.fluent
+
+import std.*
+
+// The number in a TableView cell.
+
+private fun colIsDigit(character: U8): Bool = character >= 0x30u8 && character <= 0x39u8
+
+private fun colIsDigitAt(source: &Bytes, at: U64): Bool = at < source.len && colIsDigit(source[at])
+
+private fun colIsAlnumAt(source: &Bytes, at: U64): Bool {
+  if (at >= source.len) { return false }
+  val lower = source[at] | 0x20u8
+  colIsDigit(source[at]) || (lower >= 0x61u8 && lower <= 0x7au8)
+}
+
+private fun colDigitsEnd(source: &Bytes, from: U64): U64 {
+  for (i in from until source.len) {
+    if (!colIsDigit(source[i])) { return i }
+  }
+  source.len
+}
+
+/// Where the number starts: at the first digit, or at a point right before it.
+private fun colNumberStart(source: &Bytes): U64 {
+  for (i in 0u64 until source.len) {
+    if (colIsDigit(source[i])) {
+      val point = i > 0u64 && source[i - 1u64] == 0x2eu8
+      val word = i > 1u64 && colIsAlnumAt(source, i - 2u64)
+      return if (point && !word) { i - 1u64 } else { i }
+    }
+  }
+  source.len
+}
+
+/// Spaces, percent and currency signs may stand between a number and its sign or parentheses.
+private fun colIsNumberFiller(character: U8): Bool =
+  character == 0x20u8 || character == 0x24u8 || character == 0x25u8 || character >= 0x80u8
+
+/// Whether a minus sign precedes the number in `source[start, end)` or parentheses enclose it.
+private fun colNumberIsNegative(source: &Bytes, start: U64, end: U64): Bool {
+  var i = start
+  while (i > 0u64) decreases (i) {
+    i = i - 1u64
+    val character = source[i]
+    if (character == 0x2du8) { return i == 0u64 || !colIsAlnumAt(source, i - 1u64) }
+    // U+2212, the minus sign.
+    if (character == 0x92u8 && i > 1u64 && source[i - 1u64] == 0x88u8 && source[i - 2u64] == 0xe2u8) {
+      return true
+    }
+    if (character == 0x28u8) {
+      for (k in end until source.len) {
+        if (source[k] == 0x29u8) { return true }
+        if (!colIsNumberFiller(source[k])) { return false }
+      }
+      return false
+    }
+    if (!colIsNumberFiller(character)) { return false }
+  }
+  false
+}
+
+/// Appends the digits from `from` without the commas between thousands. Returns where they end.
+private fun colTakeWholeDigits(source: &Bytes, from: U64, number: &mut Buf<U8>): U64 {
+  for (i in from until source.len) {
+    val character = source[i]
+    if (colIsDigit(character)) {
+      number.push(character)
+    } else {
+      val separates = character == 0x2cu8 && i > from && colDigitsEnd(source, i + 1u64) == i + 4u64
+      if (!separates) { return i }
+    }
+  }
+  source.len
+}
+
+/// Appends the digits from `from`. Returns where they end.
+private fun colTakeDigits(source: &Bytes, from: U64, number: &mut Buf<U8>): U64 {
+  val end = colDigitsEnd(source, from)
+  for (i in from until end) { number.push(source[i]) }
+  end
+}
+
+/// Value of the first number in a cell such as "$1,234.50", "-3", "(12.00)" or "1e6 rows", with
+/// a decimal point and commas between thousands. Returns `null` when the text contains no number.
+internal fun colNumericValue(text: &String): F64? {
+  val source = text.utf8
+  val start = colNumberStart(source)
+  var number = b"0"
+  var end = colTakeWholeDigits(source, start, number)
+  if (end < source.len && source[end] == 0x2eu8 && colIsDigitAt(source, end + 1u64)) {
+    number.push(0x2eu8)
+    end = colTakeDigits(source, end + 1u64, number)
+  }
+  if (end == start) { return null }
+  if (end < source.len && (source[end] | 0x20u8) == 0x65u8) {
+    val signed =
+      end + 1u64 < source.len && (source[end + 1u64] == 0x2bu8 || source[end + 1u64] == 0x2du8)
+    val digits = end + (if (signed) { 2u64 } else { 1u64 })
+    if (colIsDigitAt(source, digits)) {
+      number.push(0x65u8)
+      if (signed) { number.push(source[end + 1u64]) }
+      end = colTakeDigits(source, digits, number)
+    }
+  }
+  val parsed = parseF64In(number, 0u64, number.len)
+  val value = when (parsed) {
+    is Ok -> parsed.value
+    is Err -> 0.0
+  }
+  Some(if (colNumberIsNegative(source, start, end)) { -value } else { value })
+}

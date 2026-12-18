@@ -1,0 +1,192 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// WinUI 3 `MenuBar`: row of titles that open MenuFlyouts with hover and arrow-key switching.
+
+private fun ovMenuBarTriggerKey(id: &String, index: U32): String =
+  ovIndexedId(id, ".trigger.", index)
+
+private fun ovMenuBarFocusedTrigger(ui: &Ui, id: &String, count: U32): I32 {
+  var focused = -1i32
+  for (i in 0u32 until count) {
+    if (ui.isFocused(ui.childId(ovMenuBarTriggerKey(id, i)))) {
+      focused = i.truncI32()
+    }
+  }
+  focused
+}
+
+private fun ovMenuBarPopupId(id: &String): String = "${id}.popup"
+
+/// Left / Right move between titles (switching the open menu) unless the open menu needs them for a submenu;
+/// Down opens the focused title.
+private fun ovMenuBarHandleKeys(
+  ui: &mut Ui,
+  id: &String,
+  menus: &Buf<Buf<FluentMenuItem>>,
+  count: U32,
+  openMenuIndex: &mut I32
+) {
+  if (count == 0u32 || !ui.input.keyDown || ui.keyConsumed()) { return }
+  val focusedTrigger = ovMenuBarFocusedTrigger(ui, id, count)
+  if (openMenuIndex < 0i32 && focusedTrigger < 0i32) { return }
+  val keyCode = ui.input.keyDownCode
+  if (openMenuIndex >= 0i32) {
+    val menu = menus.get(openMenuIndex.truncU32().toU64())
+    val popupId = ui.childId(ovMenuBarPopupId(id))
+    if (menu != null && ovMenuUsesArrow(ui, popupId, menu, keyCode)) { return }
+  }
+  if (keyCode == KEY_ARROW_LEFT || keyCode == KEY_ARROW_RIGHT) {
+    val baseIndex =
+      if (openMenuIndex >= 0i32) { openMenuIndex.truncU32() } else { focusedTrigger.truncU32() }
+    val next = menuBarStep(baseIndex, count, keyCode, ui.isRtl())
+    if (next < count) {
+      if (openMenuIndex >= 0i32) {
+        openMenuIndex = next.truncI32()
+      }
+      ui.requestFocus(ui.childId(ovMenuBarTriggerKey(id, next)))
+      ui.markKeyConsumed()
+    }
+  } else if (openMenuIndex < 0i32 && keyCode == KEY_ARROW_DOWN) {
+    openMenuIndex = focusedTrigger
+    ui.markKeyConsumed()
+  }
+}
+
+/// Painted title button; anchors its menu.
+private data OvMenuTrigger(val nodeId: U64, val bounds: Rect)
+
+/// One title at cursor `cursorX`: click toggles its menu, hover switches to it while another is open.
+private fun ovMenuBarTrigger(
+  ui: &mut Ui,
+  id: &String,
+  index: U32,
+  title: String,
+  bar: OvBarMetrics,
+  cursorX: &mut F32,
+  openMenuIndex: &mut I32,
+  theme: &FluentTheme
+): OvMenuTrigger {
+  val textSize = ui.measureText(title, bar.fontSize)
+  val width = f32Max(44.0f32, textSize.width + 24.0f32)
+  val bounds = ovBarButtonRect(ui, bar, cursorX, width)
+  val key = ovMenuBarTriggerKey(id, index)
+  val clickable = ui.headlessClickable(key, bounds, false, A11yRole.MenuItem, title.share())
+  val itemIndex = index.truncI32()
+  if (clickable.clicked || fluentA11yToggles(ui, clickable.nodeId, openMenuIndex == itemIndex)) {
+    openMenuIndex = if (openMenuIndex == itemIndex) { -1i32 } else { itemIndex }
+  } else if (openMenuIndex >= 0i32 && openMenuIndex != itemIndex && clickable.hovered) {
+    openMenuIndex = itemIndex
+  }
+
+  val isMenuOpen = openMenuIndex == itemIndex
+  ovPaintSubtleFill(ui, bounds, clickable.state, isMenuOpen, theme)
+  val foreground = ovSubtleFg(theme.colors, clickable.state, isMenuOpen, theme.highContrast)
+  val textX = bounds.x + (bounds.width - textSize.width) * 0.5f32
+  val textY = bounds.y + (bounds.height - bar.fontSize) * 0.5f32
+  ui.paintText(textX, textY, title, bar.fontSize, foreground, false)
+  if (ui.isFocusVisible(clickable.nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+
+  var a11yFlags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (isMenuOpen) { a11yFlags = a11yFlags | A11Y_FLAG_EXPANDED }
+  ui.pushA11yNode(clickable.nodeId, A11yRole.MenuItem, a11yFlags, bounds, title, "")
+  cursorX = ovBarAdvance(ui, cursorX, width)
+  OvMenuTrigger(clickable.nodeId, bounds)
+}
+
+/// Last frame's final rect of the open title (after ancestor alignment), else this frame's.
+private fun ovMenuBarAnchor(
+  ui: &Ui,
+  triggers: &Buf<OvMenuTrigger>,
+  index: U64,
+  fallback: Rect
+): Rect {
+  val trigger = triggers.get(index) ?: return fallback
+  ovResolvePrevRect(ui, trigger.nodeId, trigger.bounds)
+}
+
+impl Ui {
+  /// WinUI 3 `MenuBar`: horizontal menu trigger strip with toggle click, hover-switch
+  /// while open, keyboard Left/Right switching (RTL-aware), and light-dismiss dropdowns.
+  fun fluentMenuBar(
+    &mut this,
+    id: String,
+    titles: &Buf<String>,
+    menus: &Buf<Buf<FluentMenuItem>>,
+    openMenuIndex: &mut I32,
+    clickedMenuIndex: &mut I32,
+    clickedItemIndex: &mut I32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ) {
+    clickedMenuIndex = -1i32
+    clickedItemIndex = -1i32
+    val theme = readFluentTheme()
+    val count = titles.len.truncU32()
+    if (openMenuIndex >= count.truncI32() || openMenuIndex < -1i32) {
+      openMenuIndex = -1i32
+    }
+
+    val bar = ovAllocBar(this, theme, FluentLayoutProps(width, minWidth, height, compact))
+    val previousMenuSlot = widgetIdMixU64(childId(id), FL_SALT_MENU_BAR_PREV)
+    val previousOpenMenu = rememberI32ById(previousMenuSlot, -1i32)
+    val spanStart = beginSpan()
+    val openKey = (openMenuIndex +% 1i32).truncU32().toU64()
+    val testIdBytes = fluentTestIdBytes(id, testId)
+    val scope = ovOpenBar(this, id, bar, A11yRole.Menu, openKey, testIdBytes, theme.colors)
+    ovMenuBarHandleKeys(this, id, menus, count, openMenuIndex)
+
+    val clip = fluentPushClip(this, bar.bounds, 0.0f32)
+    var triggers = Buf<OvMenuTrigger>.withCapacity(count.toU64())
+    var cursorX = ovBarStartX(this, bar)
+    for (i in 0u32 until count) {
+      val titleOption = titles.get(i.toU64())
+      val title = if (titleOption != null) { titleOption.share() } else { "" }
+      triggers.push(ovMenuBarTrigger(this, id, i, title, bar, cursorX, openMenuIndex, theme))
+    }
+    fluentPopClip(this, clip)
+    fluentCloseInlineNode(this, scope, spanStart)
+
+    // Render active menu dropdown (or keep overlay slot cleanly closed)
+    var popupOpen =
+      openMenuIndex >= 0i32 && openMenuIndex.truncU32() < count &&
+      openMenuIndex.truncU32().toU64() < menus.len
+    val barBelow = Rect(bar.bounds.x, bar.bounds.y + bar.bounds.height, 80.0f32, 1.0f32)
+    var anchorBounds = barBelow
+    var activeMenu = Buf<FluentMenuItem>()
+    if (popupOpen) {
+      val menuIndex = openMenuIndex.truncU32().toU64()
+      anchorBounds = ovMenuBarAnchor(this, triggers, menuIndex, barBelow)
+      val menu = menus.get(menuIndex)
+      if (menu != null) { activeMenu = menu.share() }
+    }
+    var itemClicked = -1i32
+    ovMenuFlyoutImpl(
+      this,
+      ovMenuBarPopupId(id),
+      anchorBounds,
+      activeMenu,
+      popupOpen,
+      itemClicked,
+      openMenuIndex != previousOpenMenu,
+      FluentLayoutProps(compact = bar.compact)
+    )
+    if (itemClicked >= 0i32) {
+      clickedMenuIndex = openMenuIndex
+      clickedItemIndex = itemClicked
+      openMenuIndex = -1i32
+    } else if (!popupOpen) {
+      openMenuIndex = -1i32
+    }
+    // Titles painted before the open menu changed show it in the next frame.
+    if (openMenuIndex != previousOpenMenu) { requestAnimationFrame() }
+    saveI32ById(previousMenuSlot, openMenuIndex)
+  }
+}

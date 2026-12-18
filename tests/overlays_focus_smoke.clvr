@@ -1,0 +1,401 @@
+import cuju.*
+import cuju.fluent.*
+
+// Keyboard smoke of the dialog and the flyout: default button, focus trap, Tab cycling.
+
+private fun ovClickCenter(runtime: &UiRuntime, nodeId: U64): Point? {
+  val index = arenaFindByNodeId(runtime.prevArena, nodeId)
+  if (index == NODE_NONE) { return null }
+  val bounds = rectFromBits(runtime.prevArena.nodes[index.toU64()].boundsBits)
+  Some(Point(bounds.x + bounds.width * 0.5f32, bounds.y + bounds.height * 0.5f32))
+}
+
+private fun ovEncodeClick(output: &mut Buf<U8>, point: Point) {
+  encodeInputEvent(output, InputEvent.PointerMove(point.x, point.y, 0u32))
+  encodeInputEvent(
+    output,
+    InputEvent.PointerDown(point.x, point.y, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(output, InputEvent.PointerUp(point.x, point.y, PointerButton.Primary, 0u32))
+}
+
+private data OvFocusModel(
+  val dialogOpen: Bool,
+  val agreed: Bool,
+  val focusNote: Bool,
+  val primaryEnabled: Bool,
+  val defaultButton: FluentDialogResult,
+  val result: FluentDialogResult,
+  val opened: U32,
+  val flyoutOpen: Bool
+)
+
+private fun ovFocusModel(): OvFocusModel = OvFocusModel(
+  dialogOpen = false,
+  agreed = false,
+  focusNote = false,
+  primaryEnabled = true,
+  defaultButton = FluentDialogResult.Primary,
+  result = FluentDialogResult.None,
+  opened = 0u32,
+  flyoutOpen = false
+)
+
+private data OvFocusIds(
+  val opener: U64,
+  val after: U64,
+  val dialog: U64,
+  val primary: U64,
+  val close: U64,
+  val agree: U64,
+  val note: U64
+)
+
+private fun ovFocusPage(ui: &mut Ui, model: &mut OvFocusModel, ids: &mut OvFocusIds) {
+  var dialogOpen = model.dialogOpen
+  var flyoutOpen = model.flyoutOpen
+  var agreed = model.agreed
+  var result = FluentDialogResult.None
+  var opened = model.opened
+  var note = ""
+  val focusNote = model.focusNote
+  ui.column(Style(id = "focus.root", pad = 8.0f32, gap = 8.0f32)) {
+    ids = OvFocusIds(
+      childId("opener"),
+      childId("after"),
+      childId("dlg"),
+      childId("dlg.primary"),
+      childId("dlg.close"),
+      ids.agree,
+      ids.note
+    )
+    if (fluentButton("opener", "Open") {}) {
+      opened = opened +% 1u32
+      dialogOpen = true
+    }
+    fluentFlyout(
+      "fly",
+      Rect(20.0f32, 100.0f32, 90.0f32, 32.0f32),
+      flyoutOpen,
+      lightDismiss = false
+    ) {
+      { val _ = fluentButton("fly.a", "A") {} }
+      { val _ = fluentButton("fly.b", "B") {} }
+    }
+    fluentContentDialog(
+      "dlg",
+      "Terms",
+      dialogOpen,
+      result,
+      primaryText = "Accept",
+      closeText = "Cancel",
+      primaryEnabled = model.primaryEnabled,
+      defaultButton = Some(model.defaultButton)
+    ) {
+      ids = ids.copy(agree = childId("agree"), note = childId("note"))
+      { val _ = fluentCheckBox("agree", "I agree", agreed) }
+      if (focusNote) { requestFocus(ids.note) }
+      { val _ = fluentTextBox("note", note) }
+    }
+    val _ = fluentButton("after", "After") {}
+  }
+  model = model.copy(
+    dialogOpen = dialogOpen,
+    flyoutOpen = flyoutOpen,
+    agreed = agreed,
+    result = result,
+    opened = opened
+  )
+}
+
+private fun ovFocusStep(
+  runtime: &mut UiRuntime,
+  model: &mut OvFocusModel,
+  events: &Bytes
+): OvFocusIds {
+  var ids = OvFocusIds(0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      ovFocusPage(this, model, ids)
+    }
+  ids
+}
+
+private fun ovFocusKey(
+  runtime: &mut UiRuntime,
+  model: &mut OvFocusModel,
+  key: U32,
+  modifiers: U32 = 0u32,
+  repeat: U32 = 0u32
+): OvFocusIds {
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.KeyDown(key, modifiers, repeat))
+  encodeInputEvent(events, InputEvent.KeyUp(key, modifiers))
+  ovFocusStep(runtime, model, events)
+}
+
+private fun ovFocusClick(
+  runtime: &mut UiRuntime,
+  model: &mut OvFocusModel,
+  point: Point
+): OvFocusIds {
+  var events = Bytes()
+  ovEncodeClick(events, point)
+  ovFocusStep(runtime, model, events)
+}
+
+/// Enter presses the default button once, and the focus returns to the opener.
+private fun ovCheckDefaultButton(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var model = ovFocusModel()
+  val ids = ovFocusStep(runtime, model, Bytes())
+  ovFocusKey(runtime, model, KEY_TAB)
+  if (runtime.focusedId != ids.opener) { return 80i32 }
+  ovFocusKey(runtime, model, KEY_ENTER)
+  if (!model.dialogOpen || model.opened != 1u32) { return 81i32 }
+  ovFocusKey(runtime, model, KEY_ENTER, 0u32, 1u32)
+  if (!model.dialogOpen) { return 82i32 }
+  ovFocusKey(runtime, model, KEY_ENTER)
+  if (model.dialogOpen || model.result != FluentDialogResult.Primary) { return 83i32 }
+  if (model.opened != 1u32 || runtime.focusedId != ids.opener) { return 84i32 }
+
+  model = model.copy(dialogOpen = true, defaultButton = FluentDialogResult.None)
+  ovFocusStep(runtime, model, Bytes())
+  ovFocusKey(runtime, model, KEY_ENTER)
+  if (!model.dialogOpen) { return 85i32 }
+  model = model.copy(defaultButton = FluentDialogResult.Close)
+  ovFocusKey(runtime, model, KEY_ENTER)
+  if (model.dialogOpen || model.result != FluentDialogResult.Close) { return 86i32 }
+  1i32
+}
+
+/// A disabled primary button ignores Enter and clicks; a focused control keeps Enter to itself.
+private fun ovCheckDialogEnterTargets(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var model = ovFocusModel().copy(dialogOpen = true, primaryEnabled = false)
+  val ids = ovFocusStep(runtime, model, Bytes())
+  if (runtime.focusedId != ids.dialog) { return 87i32 }
+  ovFocusKey(runtime, model, KEY_ENTER)
+  val point = ovClickCenter(runtime, ids.primary) ?: return 88i32
+  ovFocusClick(runtime, model, point)
+  if (!model.dialogOpen) { return 89i32 }
+
+  model = model.copy(primaryEnabled = true)
+  ovFocusStep(runtime, model, Bytes())
+  ovFocusKey(runtime, model, KEY_TAB)
+  if (runtime.focusedId != ids.agree) { return 90i32 }
+  ovFocusKey(runtime, model, KEY_ENTER)
+  if (!model.agreed || !model.dialogOpen) { return 91i32 }
+  ovFocusKey(runtime, model, KEY_TAB, MOD_SHIFT)
+  if (runtime.focusedId != ids.close) { return 92i32 }
+  ovFocusKey(runtime, model, KEY_TAB)
+  if (runtime.focusedId != ids.agree) { return 93i32 }
+  ovFocusKey(runtime, model, KEY_ESCAPE)
+  if (model.dialogOpen || model.result != FluentDialogResult.Close) { return 94i32 }
+  1i32
+}
+
+/// Enter with a modifier key is not the default button's; NumLock and CapsLock make no difference.
+private fun ovCheckDialogModifiers(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var model = ovFocusModel().copy(dialogOpen = true)
+  ovFocusStep(runtime, model, Bytes())
+  ovFocusKey(runtime, model, KEY_ENTER, MOD_SHIFT)
+  ovFocusKey(runtime, model, KEY_ENTER, MOD_CONTROL)
+  ovFocusKey(runtime, model, KEY_ENTER, MOD_ALT | MOD_NUM_LOCK)
+  ovFocusKey(runtime, model, KEY_ENTER, MOD_META)
+  if (!model.dialogOpen) { return 102i32 }
+  ovFocusKey(runtime, model, KEY_ENTER, MOD_NUM_LOCK | MOD_CAPS_LOCK)
+  if (model.dialogOpen || model.result != FluentDialogResult.Primary) { return 103i32 }
+  1i32
+}
+
+private fun ovFocusPreedit(
+  runtime: &mut UiRuntime,
+  model: &mut OvFocusModel,
+  preedit: Bytes,
+  thenKey: U32
+): OvFocusIds {
+  var events = Bytes()
+  val caret = preedit.len.truncU32()
+  encodeInputEvent(events, InputEvent.ImePreedit(caret, caret, preedit))
+  encodeInputEvent(events, InputEvent.KeyDown(thenKey, 0u32, 0u32))
+  ovFocusStep(runtime, model, events)
+}
+
+/// Enter and Escape of an IME composition, which spans frames, leave the dialog open. A composition
+/// cut off by closing the dialog is forgotten.
+private fun ovCheckDialogComposition(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var model = ovFocusModel().copy(dialogOpen = true, focusNote = true)
+  ovFocusStep(runtime, model, Bytes())
+  val ids = ovFocusStep(runtime, model, Bytes())
+  if (runtime.focusedId != ids.note) { return 104i32 }
+  ovFocusPreedit(runtime, model, b"ni", KEY_ENTER)
+  ovFocusStep(runtime, model, Bytes())
+  ovFocusKey(runtime, model, KEY_ENTER)
+  ovFocusKey(runtime, model, KEY_ESCAPE)
+  if (!model.dialogOpen) { return 105i32 }
+  ovFocusPreedit(runtime, model, Bytes(), KEY_ENTER)
+  if (!model.dialogOpen) { return 106i32 }
+  ovFocusKey(runtime, model, KEY_ENTER)
+  if (model.dialogOpen || model.result != FluentDialogResult.Primary) { return 107i32 }
+
+  model = model.copy(dialogOpen = true)
+  ovFocusStep(runtime, model, Bytes())
+  ovFocusPreedit(runtime, model, b"ni", KEY_HOME)
+  model = model.copy(dialogOpen = false)
+  ovFocusStep(runtime, model, Bytes())
+  model = model.copy(dialogOpen = true)
+  ovFocusStep(runtime, model, Bytes())
+  ovFocusKey(runtime, model, KEY_ENTER)
+  if (model.dialogOpen) { return 108i32 }
+  1i32
+}
+
+/// Tab cycles inside the flyout, which only Escape closes.
+private fun ovCheckFlyoutKeys(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var model = ovFocusModel().copy(flyoutOpen = true)
+  ovFocusStep(runtime, model, Bytes())
+  ovFocusStep(runtime, model, Bytes())
+  ovFocusClick(runtime, model, Point(600.0f32, 500.0f32))
+  if (!model.flyoutOpen) { return 95i32 }
+  ovFocusKey(runtime, model, KEY_TAB)
+  ovFocusKey(runtime, model, KEY_TAB)
+  val first = runtime.focusedId
+  ovFocusKey(runtime, model, KEY_TAB)
+  val second = runtime.focusedId
+  if (first == second) { return 96i32 }
+  val afterLast = ovFocusKey(runtime, model, KEY_TAB)
+  if (runtime.focusedId != first || first == afterLast.opener) { return 97i32 }
+  ovFocusKey(runtime, model, KEY_TAB, MOD_SHIFT)
+  if (runtime.focusedId != second) { return 98i32 }
+  ovFocusKey(runtime, model, KEY_ESCAPE)
+  if (model.flyoutOpen) { return 99i32 }
+  1i32
+}
+
+/// A flyout that stays open lives beside a light-dismissed one.
+private fun ovCheckStickyFlyout(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var sticky = true
+  var light = true
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var press = Bytes()
+  for (step in 0u32 until 4u32) {
+    if (step == 3u32) { ovEncodeClick(press, Point(700.0f32, 500.0f32)) }
+    val _ =
+      uiStepFast(runtime, press, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+        fluentFlyout("s", Rect(20.0f32, 20.0f32, 90.0f32, 32.0f32), sticky, lightDismiss = false) {
+          text("Sticky")
+        }
+        fluentFlyout("l", Rect(400.0f32, 20.0f32, 90.0f32, 32.0f32), light) {
+          text("Light")
+        }
+      }
+    if (step < 3u32 && !light) { return 100i32 }
+  }
+  if (light || !sticky) { return 101i32 }
+  1i32
+}
+
+private fun ovTextAreaDialogStep(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  dialogOpen: &mut Bool,
+  result: &mut FluentDialogResult,
+  areaText: &mut String,
+  focusArea: Bool
+): U64 {
+  var areaId = 0u64
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ = uiStepFast(
+    runtime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    column(Style(id = "ta.focus.root", pad = 8.0f32, gap = 8.0f32)) {
+      fluentContentDialog("ta.dlg", "Notes", dialogOpen, result, closeText = "Cancel") {
+        areaId = widgetIdMixTag(childId("ta.area__fluent_ta"), "ta.area")
+        if (focusArea) { requestFocus(areaId) }
+        val _ = fluentTextArea("ta.area", areaText, width = 260.0f32, height = 80.0f32)
+      }
+    }
+  }
+  areaId
+}
+
+/// IME composition inside a `fluentTextArea` inside a `ContentDialog` survives intermediate frames
+/// with no preedit event: Escape does not dismiss the dialog until composition ends.
+private fun ovCheckDialogTextAreaComposition(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var dialogOpen = true
+  var result = FluentDialogResult.None
+  var areaText = ""
+  var areaId = 0u64
+
+  // Initial frames: open dialog and focus the `fluentTextArea` inside its body.
+  for (step in 0u32 until 2u32) {
+    areaId = ovTextAreaDialogStep(runtime, Bytes(), dialogOpen, result, areaText, true)
+  }
+  if (areaId == 0u64 || runtime.focusedId != areaId) { return 109i32 }
+
+  // Frame N: IME preedit starts inside `fluentTextArea`.
+  var preeditStart = Bytes()
+  encodeInputEvent(preeditStart, InputEvent.ImePreedit(2u32, 2u32, b"ni"))
+  { val _ = ovTextAreaDialogStep(runtime, preeditStart, dialogOpen, result, areaText, false) }
+  if (!dialogOpen) { return 110i32 }
+
+  // Frame N+1: intermediate frame with NO preedit event + Escape key must keep dialog open.
+  var escapeEvent = Bytes()
+  encodeInputEvent(escapeEvent, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  encodeInputEvent(escapeEvent, InputEvent.KeyUp(KEY_ESCAPE, 0u32))
+  { val _ = ovTextAreaDialogStep(runtime, escapeEvent, dialogOpen, result, areaText, false) }
+  if (!dialogOpen || result != FluentDialogResult.None) { return 111i32 }
+
+  // Frame N+2: IME composition ends (empty preedit) with Escape on same frame keeps dialog open.
+  var preeditEnd = Bytes()
+  encodeInputEvent(preeditEnd, InputEvent.ImePreedit(0u32, 0u32, Bytes()))
+  encodeInputEvent(preeditEnd, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  encodeInputEvent(preeditEnd, InputEvent.KeyUp(KEY_ESCAPE, 0u32))
+  { val _ = ovTextAreaDialogStep(runtime, preeditEnd, dialogOpen, result, areaText, false) }
+  if (!dialogOpen) { return 112i32 }
+
+  // Frame N+3: composition is over, so Escape dismisses the dialog cleanly.
+  { val _ = ovTextAreaDialogStep(runtime, escapeEvent, dialogOpen, result, areaText, false) }
+  if (dialogOpen || result != FluentDialogResult.Close) { return 113i32 }
+  1i32
+}
+
+export fun overlaysFocusSmoke(): I32 {
+  val defaultButtonResult = ovCheckDefaultButton()
+  if (defaultButtonResult != 1i32) { return defaultButtonResult }
+  val enterTargetsResult = ovCheckDialogEnterTargets()
+  if (enterTargetsResult != 1i32) { return enterTargetsResult }
+  val flyoutKeysResult = ovCheckFlyoutKeys()
+  if (flyoutKeysResult != 1i32) { return flyoutKeysResult }
+  val modifiersResult = ovCheckDialogModifiers()
+  if (modifiersResult != 1i32) { return modifiersResult }
+  val compositionResult = ovCheckDialogComposition()
+  if (compositionResult != 1i32) { return compositionResult }
+  val textAreaCompositionResult = ovCheckDialogTextAreaComposition()
+  if (textAreaCompositionResult != 1i32) { return textAreaCompositionResult }
+  ovCheckStickyFlyout()
+}
+
+export fun main(): I32 = overlaysFocusSmoke()

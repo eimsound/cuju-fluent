@@ -1,0 +1,104 @@
+package cuju.fluent
+
+import cuju.*
+
+// The toasts an application has shown and not yet lost: part of its own state.
+
+/// `remainingMilliseconds` is what is left of its time, null when it stays until it is closed.
+/// `lastSeenMilliseconds` is when that was last counted, `0` while the clock stands still.
+data FluentToastItem(
+  val id: U32,
+  val title: String,
+  val message: String,
+  val severity: FluentSeverity,
+  val actionText: String,
+  val remainingMilliseconds: U64?,
+  val lastSeenMilliseconds: U64 = 0u64
+)
+
+/// Oldest first. Show it with `fluentToastHost`.
+data FluentToasts(
+  val items: Buf<FluentToastItem>,
+  val nextId: U32 = 1u32,
+  val pressedId: U32 = 0u32
+)
+
+fun fluentToastsNew(): FluentToasts = FluentToasts(Buf<FluentToastItem>())
+
+private fun toastPush(
+  toasts: &mut FluentToasts,
+  title: String,
+  message: String,
+  severity: FluentSeverity,
+  durationMilliseconds: U64,
+  actionText: String
+): U32 {
+  val id = toasts.nextId
+  val remaining: U64? =
+    if (durationMilliseconds > 0u64) { Some(durationMilliseconds) } else { null }
+  toasts.items.push(FluentToastItem(id, title, message, severity, actionText, remaining))
+  toasts.nextId = if (id == 0xffff_ffffu32) { 1u32 } else { id +% 1u32 }
+  id
+}
+
+/// The toast after a frame at `nowMilliseconds`. Its time stands still while `held`.
+internal fun fbToastCount(
+  item: &FluentToastItem,
+  nowMilliseconds: U64,
+  held: Bool
+): FluentToastItem {
+  val remaining = item.remainingMilliseconds
+  if (remaining == null || nowMilliseconds == 0u64) { return item.share() }
+  val passed = if (item.lastSeenMilliseconds == 0u64) {
+    0u64
+  } else {
+    animElapsedMs(nowMilliseconds, item.lastSeenMilliseconds)
+  }
+  item.share().copy(
+    remainingMilliseconds = Some(if (passed < remaining) { remaining -% passed } else { 0u64 }),
+    lastSeenMilliseconds = if (held) { 0u64 } else { nowMilliseconds }
+  )
+}
+
+impl FluentToasts {
+  /// Adds a toast. It leaves after `durationMilliseconds`, or stays until it is closed when that is `0`.
+  fun show(
+    &mut this,
+    title: String,
+    message: String = "",
+    severity: FluentSeverity? = null,
+    durationMilliseconds: U64 = 7000u64
+  ) {
+    val effectiveSeverity = severity ?: FluentSeverity.Informational
+    val _ = toastPush(this, title, message, effectiveSeverity, durationMilliseconds, "")
+  }
+
+  /// Adds a toast with a button. Give its id, the result, to `takeAction` to learn of a press.
+  fun showWithAction(
+    &mut this,
+    title: String,
+    actionText: String,
+    message: String = "",
+    severity: FluentSeverity? = null,
+    durationMilliseconds: U64 = 7000u64
+  ): U32 =
+    toastPush(
+      this,
+      title,
+      message,
+      severity ?: FluentSeverity.Informational,
+      durationMilliseconds,
+      actionText
+    )
+
+  /// `true` once after the button of toast `id` was pressed, which also closed the toast.
+  fun takeAction(&mut this, id: U32): Bool {
+    if (id == 0u32 || this.pressedId != id) { return false }
+    this.pressedId = 0u32
+    true
+  }
+
+  fun dismissAll(&mut this) {
+    this.items.clear()
+  }
+}

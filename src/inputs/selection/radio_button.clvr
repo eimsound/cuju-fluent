@@ -1,0 +1,178 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// WinUI 3 `RadioButton`.
+
+/// Animated appearance of one radio button.
+private data FlRadioFace(
+  val selected: Bool,
+  val circleBackground: U32,
+  val circleBorder: U32,
+  val dotColor: U32,
+  val labelColor: U32,
+  val dotSize: F32,
+  val focusVisible: Bool
+)
+
+private fun flSelRadioFace(
+  ui: &mut Ui,
+  click: &HeadlessClickableOut,
+  id: &String,
+  selected: Bool,
+  enabled: Bool,
+  theme: &FluentTheme
+): FlRadioFace {
+  val colors = theme.colors
+  val fill = flSelToggleFill(colors, selected, click.state)
+  val circleBackground = ui.useAnimatedColor("${id}.bg", fill, 83u32, EaseCurve.Linear)
+  val targetDot = if (selected) {
+    when (click.state) {
+      InteractionState.Hovered -> 14.0f32
+      InteractionState.Pressed -> 10.0f32
+      InteractionState.Disabled -> 12.0f32
+      InteractionState.Focused -> 12.0f32
+      InteractionState.Idle -> 12.0f32
+    }
+  } else {
+    0.0f32
+  }
+  val dotSize = ui.useAnimatedF32("${id}.dot", targetDot, 167u32, EaseCurve.FastOutSlowIn)
+  FlRadioFace(
+    selected = selected,
+    circleBackground = circleBackground,
+    circleBorder = flSelToggleBorder(theme, selected, enabled, circleBackground),
+    dotColor = if (!enabled) { colors.textOnBrandDisabled } else { colors.textOnBrandPrimary },
+    labelColor = if (!enabled) { colors.textDisabled } else { colors.textPrimary },
+    dotSize = dotSize,
+    focusVisible = enabled && ui.isFocusVisible(click.nodeId)
+  )
+}
+
+private fun flSelRadioLeaf(
+  ui: &Ui,
+  click: &HeadlessClickableOut,
+  face: FlRadioFace,
+  bounds: Rect,
+  label: &String,
+  idBytes: &Bytes
+): FluentLeaf {
+  val flags = (if (face.selected) { 1u64 } else { 0u64 }) |
+    (if (face.focusVisible) { 2u64 } else { 0u64 }) |
+    (if (ui.isRtl()) { 4u64 } else { 0u64 }) |
+    (interactionStateCode(click.state).toU64() << 8u64)
+  val animationHash = flInpHash2(
+    flInpHash2(click.nodeId, flags),
+    face.circleBackground.toU64() | (f32ToBits(face.dotSize).toU64() << 32u64)
+  )
+  val propertiesHash = widgetIdMixBytes(flInpHashStr(animationHash, label), idBytes)
+  val appearanceHash = flInpHashU32x4(
+    FNV1A_OFFSET_64,
+    face.circleBackground,
+    face.circleBorder,
+    face.dotColor,
+    face.labelColor
+  )
+  FluentLeaf(click.nodeId, propertiesHash, appearanceHash, bounds)
+}
+
+private fun flSelPaintRadio(
+  ui: &mut Ui,
+  row: FlSelRow,
+  label: &String,
+  face: FlRadioFace,
+  theme: &FluentTheme
+) {
+  val circle = flSelGlyphRect(ui, row.bounds, label.len > 0u64)
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  {
+    val _ = ui.paintQuad(
+      circle,
+      face.circleBackground,
+      face.circleBorder,
+      borderWidth,
+      FL_SEL_GLYPH_PX * 0.5f32
+    )
+  }
+  if (face.dotSize > 0.1f32) {
+    val dotOffset = (FL_SEL_GLYPH_PX - face.dotSize) * 0.5f32
+    val dotBounds = Rect(circle.x + dotOffset, circle.y + dotOffset, face.dotSize, face.dotSize)
+    val _ = ui.paintQuad(dotBounds, face.dotColor, 0u32, 0.0f32, face.dotSize * 0.5f32)
+  }
+  flSelPaintRowLabel(ui, row, circle.x, label, face.labelColor)
+  if (face.focusVisible) {
+    fluentPaintFocusRing(ui, theme.colors, row.bounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+/// One radio button; returns whether it was chosen this frame.
+internal fun flSelRadio(
+  ui: &mut Ui,
+  id: String,
+  label: String,
+  selected: Bool,
+  enabled: Bool,
+  size: FlInpLayout,
+  tabStop: Bool = true
+): Bool {
+  val theme = ui.readFluentTheme()
+  val row = flSelAllocRow(ui, theme, label, size)
+  val idBytes = fluentTestIdBytes(id, size.testId)
+  val click = ui.headlessClickable(
+    id.share(),
+    row.bounds,
+    !enabled,
+    A11yRole.RadioButton,
+    label.share(),
+    tabStop
+  )
+  val arenaIndex = flInpLastArenaIdx(ui)
+  val effectiveSelected = selected || (click.clicked && enabled)
+  val face = flSelRadioFace(ui, click, id, effectiveSelected, enabled, theme)
+  val leaf = flSelRadioLeaf(ui, click, face, row.bounds, label, idBytes)
+  val span = fluentPaintLeaf(ui, leaf, idBytes) {
+    flSelPaintRadio(this, row, label, face, theme)
+  }
+  ui.recordChildMeta(arenaIndex, span)
+
+  var a11yFlags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (!enabled) { a11yFlags = a11yFlags | A11Y_FLAG_DISABLED }
+  if (effectiveSelected) { a11yFlags = a11yFlags | A11Y_FLAG_CHECKED | A11Y_FLAG_SELECTED }
+  ui.pushA11yNode(
+    click.nodeId,
+    A11yRole.RadioButton,
+    a11yFlags,
+    row.bounds,
+    label,
+    if (effectiveSelected) { "selected" } else { "unselected" }
+  )
+  click.clicked
+}
+
+impl Ui {
+  /// Fluent 2 RadioButton with trailing `once () -> Unit` selection callback. Each is its own Tab stop;
+  /// `fluentRadioGroup` makes one Tab stop of several.
+  fun fluentRadioButton(
+    &mut this,
+    id: String,
+    label: String,
+    selected: Bool,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    onSelect: once() -> Unit
+  ): Bool {
+    val size = FlInpLayout(width, minWidth, height, compact, testId)
+    val clicked = flSelRadio(this, id, label, selected, enabled, size)
+    if (clicked) {
+      onSelect()
+    }
+    clicked
+  }
+}

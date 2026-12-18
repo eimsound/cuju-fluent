@@ -1,0 +1,18 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+// Windows group state.
+
+internal fun galleryWindowTitleDefault(): String = "Cuju Gallery"
+
+data GalleryWindowsState(
+  val backdropMaterial: FluentMaterialKind,
+  val windowTitle: String
+)
+
+fun galleryWindowsStateInit(): GalleryWindowsState = GalleryWindowsState(
+  backdropMaterial = FluentMaterialKind.Mica,
+  windowTitle = galleryWindowTitleDefault()
+)

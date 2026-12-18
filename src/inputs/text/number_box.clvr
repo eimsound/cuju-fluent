@@ -1,0 +1,422 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// WinUI 3 `NumberBox`: numeric parsing, intermediate edits and spin buttons.
+
+internal fun flTxtFormatF32(value: F32): String = flInpFormatF32(value)
+
+internal fun flTxtParseF32(input: &String): F32? {
+  val bytes = input.utf8
+  var index = 0u64
+  while (index < bytes.len && bytes[index] == 32u8) decreases (bytes.len -% index) {
+    index = index +% 1u64
+  }
+  var end = bytes.len
+  while (end > index) decreases (end -% index) {
+    val previous = end -% 1u64
+    if (previous < bytes.len && bytes[previous] == 32u8) {
+      end = previous
+    } else {
+      break
+    }
+  }
+  if (index >= end) { return null }
+  var negative = false
+  if (index < bytes.len && bytes[index] == 45u8) {
+    negative = true
+    index = index +% 1u64
+  } else if (index < bytes.len && bytes[index] == 43u8) {
+    index = index +% 1u64
+  }
+  if (index >= end) { return null }
+  var integerPart = 0.0f32
+  var fractionPart = 0.0f32
+  var fractionScale = 0.1f32
+  var sawDot = false
+  var sawDigit = false
+  while (index < end && index < bytes.len) decreases (end -% index) {
+    val byte = bytes[index]
+    if (byte >= 48u8 && byte <= 57u8) {
+      val digit = (byte -% 48u8).toF32()
+      sawDigit = true
+      if (!sawDot) {
+        integerPart = integerPart * 10.0f32 + digit
+      } else if (fractionScale >= 0.000001f32) {
+        fractionPart = fractionPart + digit * fractionScale
+        fractionScale = fractionScale * 0.1f32
+      }
+    } else if (byte == 46u8 && !sawDot) {
+      sawDot = true
+    } else {
+      return null
+    }
+    index = index +% 1u64
+  }
+  if (!sawDigit) { return null }
+  val result = integerPart + fractionPart
+  if (!f32IsFinite(result)) { return null }
+  val signed = if (negative) { -result } else { result }
+  if (!f32IsFinite(signed)) { return null }
+  Some(signed)
+}
+
+/// Sanitized bounds and step; `enabled` is false when the caller's range is empty or not finite.
+private data FlNumRange(
+  val minimum: F32,
+  val maximum: F32,
+  val step: F32,
+  val enabled: Bool
+)
+
+private fun flNumResolveRange(
+  minValue: F32,
+  maxValue: F32,
+  step: F32,
+  enabled: Bool
+): FlNumRange {
+  val validRange = f32IsFinite(minValue) && f32IsFinite(maxValue) && minValue < maxValue
+  val safeMinimum = if (f32IsFinite(minValue)) { minValue } else { 0.0f32 }
+  FlNumRange(
+    minimum = safeMinimum,
+    maximum = if (validRange) { maxValue } else { safeMinimum },
+    step = if (f32IsFinite(step) && step > 0.0f32) { step } else { 1.0f32 },
+    enabled = enabled && validRange
+  )
+}
+
+/// Working value of this frame and whether it must be written back to the caller.
+private data FlNumValue(val value: F32, val changed: Bool)
+
+private fun flNumInitialValue(value: F32, range: FlNumRange): FlNumValue = FlNumValue(
+  value = if (!f32IsFinite(value)) {
+  range.minimum
+} else {
+  clampF32(value, range.minimum, range.maximum)
+},
+  changed = !f32IsFinite(value) || value < range.minimum || value > range.maximum
+)
+
+/// Stores a stepped value and marks the frame changed. Returns `false` when it equals the current one.
+private fun flNumStepTo(ui: &mut Ui, numberValue: &mut FlNumValue, next: F32): Bool {
+  if (next == numberValue.value) { return false }
+  numberValue = FlNumValue(next, true)
+  ui.markChanged()
+  true
+}
+
+private fun flNumSpinButtonProps(enabled: Bool, height: F32): FlBtnProps =
+  FlBtnProps(
+    kind = FluentButtonKind.Standard,
+    enabled = enabled,
+    minWidth = 30.0f32,
+    height = height,
+    compact = true
+  )
+
+private data FlNumLayout(val fieldBounds: Rect, val upBounds: Rect, val downBounds: Rect)
+
+/// Allocates field and spin button bounds in layout order [field, up, down].
+private fun flNumAllocLayout(
+  ui: &mut Ui,
+  spinProperties: &FlBtnProps,
+  theme: &FluentTheme,
+  width: F32,
+  minWidth: F32
+): FlNumLayout {
+  val spinTypography = fluentTypographyStyle(FluentTypeRamp.Body, true)
+  val spinPaddingX = flBtnPadX(spinProperties, theme.compactDensity)
+  val upWidth = f32Max(
+    spinProperties.minWidth,
+    f32Max(48.0f32, ui.measureText("+", spinTypography.fontSize).width + spinPaddingX * 2.0f32)
+  )
+  val downWidth = f32Max(
+    spinProperties.minWidth,
+    f32Max(48.0f32, ui.measureText("-", spinTypography.fontSize).width + spinPaddingX * 2.0f32)
+  )
+  val autoTotalWidth = 140.0f32 + upWidth + downWidth + 8.0f32
+  val totalWidth = fluentResolveWidth(width, minWidth, autoTotalWidth)
+  val fieldWidth = f32Max(60.0f32, totalWidth - upWidth - downWidth - 8.0f32)
+  val fieldBounds = ui.allocRect(fieldWidth, spinProperties.height)
+  val upBounds = ui.allocRect(upWidth, spinProperties.height)
+  val downBounds = ui.allocRect(downWidth, spinProperties.height)
+  FlNumLayout(fieldBounds, upBounds, downBounds)
+}
+
+/// Last frame's focus and value, used to detect external changes and blur.
+private data FlNumSync(val hasSynchronized: Bool, val focused: Bool, val valueBits: U32)
+
+private fun flNumReadSync(ui: &mut Ui, fieldNodeId: U64): FlNumSync {
+  val raw = ui.rememberBytesById(widgetIdMixU64(fieldNodeId, FL_SALT_NUM_TEXT), Bytes())
+  if (raw.len < 6u64) { return FlNumSync(false, false, 0u32) }
+  FlNumSync(
+    hasSynchronized = (readU8(raw, 0u64) ?: 0u8) != 0u8,
+    focused = (readU8(raw, 1u64) ?: 0u8) != 0u8,
+    valueBits = readU32Le(raw, 2u64) ?: 0u32
+  )
+}
+
+private fun flNumSaveSync(ui: &mut Ui, fieldNodeId: U64, focused: Bool, value: F32) {
+  var next = Bytes.withCapacity(6u64)
+  writeU8(next, 1u8)
+  writeU8(next, if (focused) { 1u8 } else { 0u8 })
+  writeU32Le(next, flNumSyncBits(value))
+  ui.saveBytesById(widgetIdMixU64(fieldNodeId, FL_SALT_NUM_TEXT), next)
+}
+
+/// Bits of `value` with `-0.0` folded to `0.0`.
+private fun flNumSyncBits(value: F32): U32 =
+  f32ToBits(if (value == 0.0f32) { 0.0f32 } else { value })
+
+private enum FlNumKey { None, Stepped, Commit }
+
+/// Up/Down/PageUp/PageDown/Home/End step the value, Enter commits the typed text.
+private fun flNumHandleKeys(
+  ui: &mut Ui,
+  numberValue: &mut FlNumValue,
+  range: FlNumRange
+): FlNumKey {
+  if (!ui.input.keyDown || ui.keyConsumed()) { return FlNumKey.None }
+  val keyCode = ui.input.keyDownCode
+  if (
+    keyCode == KEY_ARROW_UP || keyCode == KEY_ARROW_DOWN || keyCode == KEY_PAGE_UP ||
+      keyCode == KEY_PAGE_DOWN || keyCode == KEY_HOME || keyCode == KEY_END
+  ) {
+    val next = adjustableHandleKeyF32(
+      numberValue.value,
+      range.minimum,
+      range.maximum,
+      range.step,
+      range.step * 10.0f32,
+      keyCode,
+      false
+    )
+    val stepped = flNumStepTo(ui, numberValue, next)
+    ui.markKeyConsumed()
+    return if (stepped) { FlNumKey.Stepped } else { FlNumKey.None }
+  }
+  if (keyCode != KEY_ENTER) { return FlNumKey.None }
+  ui.markKeyConsumed()
+  ui.markChanged()
+  FlNumKey.Commit
+}
+
+/// Accessibility Increment / Decrement. Returns whether the value moved.
+private fun flNumHandleA11yStep(
+  ui: &mut Ui,
+  fieldNodeId: U64,
+  numberValue: &mut FlNumValue,
+  range: FlNumRange
+): Bool {
+  val direction = fluentA11yStep(ui, fieldNodeId)
+  if (!range.enabled || direction == 0i32) { return false }
+  flNumStepTo(
+    ui,
+    numberValue,
+    adjustableStepF32(numberValue.value, range.minimum, range.maximum, range.step, direction)
+  )
+}
+
+/// Parses and clamps the typed text; unparsable text leaves the value alone.
+private fun flNumCommitTypedText(numberValue: &mut FlNumValue, text: &String, range: FlNumRange) {
+  val parsed = flTxtParseF32(text) ?: return
+  val clamped = clampF32(parsed, range.minimum, range.maximum)
+  if (clamped != numberValue.value) {
+    numberValue = FlNumValue(clamped, true)
+  }
+}
+
+/// Click on a spin button. Returns whether it was clicked, even if the value is already at its bound.
+private fun flNumHandleSpinClick(
+  ui: &mut Ui,
+  numberValue: &mut FlNumValue,
+  range: FlNumRange,
+  clicked: Bool,
+  direction: I32
+): Bool {
+  if (!clicked || !range.enabled) { return false }
+  flNumStepTo(
+    ui,
+    numberValue,
+    adjustableStepF32(numberValue.value, range.minimum, range.maximum, range.step, direction)
+  )
+  true
+}
+
+/// Restarts the editor from the committed `text` and republishes the field's accessible value.
+private fun flNumResetField(
+  ui: &mut Ui,
+  editorNodeId: U64,
+  fieldNodeId: U64,
+  fieldBounds: Rect,
+  range: FlNumRange,
+  label: &String,
+  text: &String
+) {
+  ui.headlessTextEditorReset(fieldNodeId)
+  flTxtResetScrollX(ui, fieldNodeId)
+  var a11yFlags = A11Y_FLAG_FOCUSABLE
+  if (!range.enabled) { a11yFlags = a11yFlags | A11Y_FLAG_DISABLED }
+  ui.pushA11yNode(
+    editorNodeId,
+    A11yRole.TextInput,
+    a11yFlags,
+    fieldBounds,
+    label.share(),
+    text.share()
+  )
+}
+
+// Text replaced by the control leaves the cursor at its end.
+private fun flNumFieldCursor(field: FlTxtField, resetText: Bool, textLength: U64): FlTxtField =
+  if (resetText) { field.copy(cursor = textLength, anchor = textLength) } else { field }
+
+private fun flNumHasA11ySet(ui: &Ui, fieldNodeId: U64, range: FlNumRange): Bool =
+  range.enabled && fluentHasA11yAction(ui, fieldNodeId, A11yAction.SetValue)
+
+impl Ui {
+  /// Fluent 2 NumberBox: numeric input + inline spin up/down buttons + keyboard Up/Down + clamping.
+  fun fluentNumberBox(
+    &mut this,
+    id: String,
+    value: &mut F32,
+    minValue: F32 = -1000000.0f32,
+    maxValue: F32 = 1000000.0f32,
+    step: F32 = 1.0f32,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): Bool {
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || compact
+    val typography = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact)
+    val resolvedHeight = fluentResolveHeight(height, 32.0f32, 28.0f32, effectiveCompact, 24.0f32)
+    val range = flNumResolveRange(minValue, maxValue, step, enabled)
+    val initial = flNumInitialValue(value, range)
+    var numberValue = initial
+    val a11yLabel = id.share()
+    val fieldTestIdBytes = fluentTestIdBytes("field", testId)
+
+    row(Style(id = id.share(), gap = 4.0f32, align = Align.Center)) {
+      val spinProperties = flNumSpinButtonProps(range.enabled, resolvedHeight)
+      val layout = flNumAllocLayout(this, spinProperties, theme, width, minWidth)
+      val fieldNodeId = childId("field")
+      val synchronization = flNumReadSync(this, fieldNodeId)
+      val externalChanged =
+        !synchronization.hasSynchronized ||
+        flNumSyncBits(initial.value) != synchronization.valueBits
+
+      val focusedBefore = range.enabled && isFocused(fieldNodeId)
+      val keyAction = if (focusedBefore) {
+        flNumHandleKeys(this, numberValue, range)
+      } else {
+        FlNumKey.None
+      }
+      val a11yStepped = flNumHandleA11yStep(this, fieldNodeId, numberValue, range)
+
+      // Reset headless editor only on external value changes or keyboard/A11y steps;
+      // preserve intermediate typing ("-", "12.", "1.0", "") across frames while focused.
+      if (externalChanged || keyAction == FlNumKey.Stepped || a11yStepped) {
+        headlessTextEditorReset(fieldNodeId)
+        flTxtResetScrollX(this, fieldNodeId)
+      }
+      val previousScrollX = flTxtReadScrollX(this, fieldNodeId)
+      val editor = headlessTextEditorWithUndo(
+        "field",
+        layout.fieldBounds,
+        flTxtFormatF32(numberValue.value),
+        32u32,
+        !range.enabled,
+        false,
+        a11yLabel.share(),
+        fontSize = typography.fontSize,
+        textOriginX = flTxtTextStartX(this, layout.fieldBounds, 0.0f32) - previousScrollX,
+        maskCodepoint = 0u32,
+        hitBounds = Some(flTxtHitRect(this, layout.fieldBounds, 0.0f32)),
+        allowClipboardCopy = true
+      )
+      val fieldArenaIndex = flInpLastArenaIdx(this)
+
+      // Run spin button hit/click logic before painting the field so clicks reflect on the same frame
+      val upClick = headlessClickable("up", layout.upBounds, !range.enabled, A11yRole.Button, "+")
+      val upTarget = flBtnClickTarget(this, upClick, layout.upBounds)
+      val downClick =
+        headlessClickable("down", layout.downBounds, !range.enabled, A11yRole.Button, "-")
+      val downTarget = flBtnClickTarget(this, downClick, layout.downBounds)
+
+      val focused = range.enabled && isFocused(editor.nodeId)
+      val blurred = synchronization.focused && !focused
+      val committed =
+        keyAction == FlNumKey.Commit || blurred || flNumHasA11ySet(this, fieldNodeId, range)
+      if (editor.changed || committed) {
+        flNumCommitTypedText(numberValue, editor.text, range)
+      }
+      val spunUp = flNumHandleSpinClick(this, numberValue, range, upClick.clicked, 1i32)
+      val spunDown = flNumHandleSpinClick(this, numberValue, range, downClick.clicked, -1i32)
+      val resetText = committed || spunUp || spunDown
+      val text = if (resetText || !focused) {
+        flTxtFormatF32(numberValue.value)
+      } else {
+        editor.text.share()
+      }
+      if (resetText) {
+        flNumResetField(
+          this,
+          editor.nodeId,
+          fieldNodeId,
+          layout.fieldBounds,
+          range,
+          a11yLabel,
+          text
+        )
+      }
+      flNumSaveSync(this, fieldNodeId, focused, numberValue.value)
+
+      // Paint & recordChildMeta in exact layout order [field, up, down]
+      val textLength = text.len
+      val editorField = flTxtEditorField(
+        this,
+        editor,
+        fieldArenaIndex,
+        layout.fieldBounds,
+        typography.fontSize,
+        range.enabled,
+        textLength == 0u64
+      )
+      val baseField = flNumFieldCursor(editorField, resetText, textLength)
+      val textBytes = flInpCopyBytes(text.utf8)
+      val baseScrollX = if (resetText) { 0.0f32 } else { previousScrollX }
+      val scrollX = flTxtUpdateScrollX(
+        this,
+        baseField,
+        textBytes,
+        FlTxtTrailingAction.None,
+        baseScrollX,
+        editor.changed || resetText
+      )
+      val field = baseField.copy(scrollX = scrollX)
+      flTxtPaintFieldSurface(
+        this,
+        field,
+        text,
+        textBytes,
+        FlTxtTrailingAction.None,
+        fieldTestIdBytes,
+        theme
+      )
+      flBtnPaintClickableButton(this, upTarget, b"up", "+", spinProperties)
+      flBtnPaintClickableButton(this, downTarget, b"down", "-", spinProperties)
+    }
+
+    if (numberValue.changed) {
+      value = numberValue.value
+    }
+    numberValue.changed
+  }
+}

@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: grid tracks, form, size limits, and per-axis gaps card titles, descriptions, and
+// labels are adapted from `GridPage` in `samples/Gallery/Gallery/Pages/Layout/GridPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Grid page.
+
+private fun gridColLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("2 columns")
+  items.push("3 columns")
+  items.push("4 columns")
+  items
+}
+
+private fun gridResolveCols(columns: U32): U32 =
+  if (columns == 2u32) {
+    2u32
+  } else if (columns == 4u32) {
+    4u32
+  } else {
+    3u32
+  }
+
+internal fun renderGridPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(240.0f32, contentWidth - 32.0f32)
+  val columnLabels = gridColLabels()
+
+  galleryPageHeader(ui, page)
+
+  gridTracksCard(ui, state, innerWidth)
+  gridFormCard(ui, state, innerWidth)
+  gridLimitsCard(ui, state, innerWidth)
+  gridGapsCard(ui, state, innerWidth)
+  gridUniformCard(ui, state, innerWidth, columnLabels)
+}
+
+// Example 1: Kinds of track
+private fun gridTracksCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"gr.trk.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  var tracks = Buf<GridTrack>()\n  tracks.push(gridTrackFixed(80.0f32))\n  tracks.push(gridTrackStar(1.0f32, 0.0f32, f32PosInf()))\n  tracks.push(gridTrackStar(2.0f32, 0.0f32, f32PosInf()))\n  box(\"area\", Style(width = availableWidth(), pad = 10.0f32,\n    bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n    borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n    gridTracks(tracks, Style(id = \"gr.trk\", gap = 8.0f32, rowGap = 8.0f32)) {\n      // In a cell, availableWidth() is the width of its column\n      box(\"t0\", Style(width = availableWidth(), pad = 8.0f32,\n        bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"t0.l\", \"80\")\n      }\n      box(\"t1\", Style(width = availableWidth(), pad = 8.0f32,\n        bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"t1.l\", \"Star\")\n      }\n      box(\"t2\", Style(width = availableWidth(), pad = 8.0f32,\n        bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"t2.l\", \"2 * Star\")\n      }\n      box(\"a\", Style(width = availableWidth(), pad = 8.0f32,\n        bg = colors.cardBackgroundDefault, border = colors.cardStrokeDefault,\n        borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"a.l\", \"A\")\n      }\n      box(\"b\", Style(width = availableWidth(), pad = 8.0f32,\n        bg = colors.cardBackgroundDefault, border = colors.cardStrokeDefault,\n        borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"b.l\", \"B\")\n      }\n      box(\"c\", Style(width = availableWidth(), pad = 8.0f32,\n        bg = colors.cardBackgroundDefault, border = colors.cardStrokeDefault,\n        borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"c.l\", \"C\")\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "grid-tracks",
+    "Kinds of track",
+    "A fixed 80, then Star and 2 * Star sharing the rest one to two.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var tracks = Buf<GridTrack>()
+    tracks.push(gridTrackFixed(80.0f32))
+    tracks.push(gridTrackStar(1.0f32, 0.0f32, f32PosInf()))
+    tracks.push(gridTrackStar(2.0f32, 0.0f32, f32PosInf()))
+    box("gr.trk.area", mlsmAreaStyle(this, width = innerWidth)) {
+      gridTracks(tracks, Style(id = "gr.trk.g", gap = 8.0f32, rowGap = 8.0f32)) {
+        mlsmSwatch(this, "gr.t0", "80", availableWidth())
+        mlsmSwatch(this, "gr.t1", "Star", availableWidth())
+        mlsmSwatch(this, "gr.t2", "2 * Star", availableWidth())
+        mlsmSwatch(this, "gr.t3", "A", availableWidth(), 0.0f32, 1u32)
+        mlsmSwatch(this, "gr.t4", "B", availableWidth(), 0.0f32, 1u32)
+        mlsmSwatch(this, "gr.t5", "C", availableWidth(), 0.0f32, 1u32)
+      }
+    }
+  }
+}
+
+// A label in the form's first column, at the end and centred vertically.
+private fun gridFormLabel(ui: &mut Ui, id: String, label: String, labelWidth: F32) {
+  val rowId = id.share()
+  val textId = "${id}.t"
+  ui.row(
+    Style(
+      id = rowId,
+      width = labelWidth,
+      height = 32.0f32,
+      align = Align.Center,
+      justify = Justify.End
+    )
+  ) {
+    fluentTextBlock(textId, label, FluentTypeRamp.Body, false)
+  }
+}
+
+// Example 2: A form
+private fun gridFormCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"gr.form.root\", gap = 8.0f32)) {\n  val theme = readFluentTheme()\n  val bodySize = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity).fontSize\n  val labelWidth = f32Max(measureText(\"Name\", bodySize).width,\n    measureText(\"Email address\", bodySize).width) + 2.0f32\n  val containerWidth = availableWidth()\n  val minStarWidth = f32Min(160.0f32, f32Max(80.0f32, containerWidth - labelWidth - 12.0f32))\n  var tracks = Buf<GridTrack>()\n  tracks.push(gridTrackFixed(labelWidth))\n  tracks.push(gridTrackStar(1.0f32, minStarWidth, 360.0f32))\n  var name = String.fromUtf8(rememberBytes(\"gr.form.name\", Bytes())) ?: \"\"\n  var email = String.fromUtf8(rememberBytes(\"gr.form.email\", Bytes())) ?: \"\"\n  gridTracks(tracks, Style(id = \"gr.form\", gap = 12.0f32, rowGap = 8.0f32, width = containerWidth)) {\n    row(Style(id = \"name.l\", width = labelWidth, height = 32.0f32, align = Align.Center, justify = Justify.End)) {\n      fluentTextBlock(\"name.t\", \"Name\")\n    }\n    { val _ = fluentTextBox(\"name\", name, width = availableWidth()) }\n    row(Style(id = \"email.l\", width = labelWidth, height = 32.0f32, align = Align.Center, justify = Justify.End)) {\n      fluentTextBlock(\"email.t\", \"Email address\")\n    }\n    { val _ = fluentTextBox(\"email\", email, width = availableWidth()) }\n    box(\"spacer\", Style(width = labelWidth, height = 1.0f32)) {}\n    row(Style(id = \"btns\", gap = 8.0f32)) {\n      { val _ = fluentButton(\"submit\", \"Submit\", kind = FluentButtonKind.Accent) {} }\n      { val _ = fluentButton(\"cancel\", \"Cancel\") {} }\n    }\n  }\n  saveBytes(\"gr.form.name\", name.utf8)\n  saveBytes(\"gr.form.email\", email.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "grid-form",
+    "A form",
+    "Labels in a column as wide as the longest one, fields in a Star column limited to between 160 and 360.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val theme = readFluentTheme()
+    val bodySize = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity).fontSize
+    val labelWidth =
+      f32Max(measureText("Name", bodySize).width, measureText("Email address", bodySize).width) +
+      2.0f32
+    val minStarWidth = f32Min(160.0f32, f32Max(80.0f32, innerWidth - labelWidth - 12.0f32))
+    var tracks = Buf<GridTrack>()
+    tracks.push(gridTrackFixed(labelWidth))
+    tracks.push(gridTrackStar(1.0f32, minStarWidth, 360.0f32))
+
+    val nameSlot = childId("gr.form.name.state")
+    val emailSlot = childId("gr.form.email.state")
+    var name = String.fromUtf8(rememberBytesById(nameSlot, Bytes())) ?: ""
+    var email = String.fromUtf8(rememberBytesById(emailSlot, Bytes())) ?: ""
+    gridTracks(tracks, Style(id = "gr.form", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      gridFormLabel(this, "gr.form.name.l", "Name", labelWidth)
+      {
+        val _ =
+          fluentTextBox("gr.form.name", name, width = availableWidth(), testId = "grid-form-name")
+      }
+      gridFormLabel(this, "gr.form.email.l", "Email address", labelWidth)
+      {
+        val _ = fluentTextBox(
+          "gr.form.email",
+          email,
+          width = availableWidth(),
+          testId = "grid-form-email"
+        )
+      }
+      box("gr.form.spacer", Style(width = labelWidth, height = 1.0f32)) {}
+      row(Style(id = "gr.form.btns", gap = 8.0f32)) {
+        { val _ = fluentButton("gr.form.submit", "Submit", kind = FluentButtonKind.Accent) {} }
+        { val _ = fluentButton("gr.form.cancel", "Cancel") {} }
+      }
+    }
+    saveBytesById(nameSlot, name.utf8)
+    saveBytesById(emailSlot, email.utf8)
+  }
+}
+
+// Example 3: Limits
+private fun gridLimitsCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"gr.lim.root\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  var width = clampF32(rememberF32(\"gr.lim.w\", 400.0f32), 200.0f32, 600.0f32)\n  val _ = fluentSlider(\"w\", width, 200.0f32, 600.0f32, width = 240.0f32)\n  saveF32(\"gr.lim.w\", width)\n  var tracks = Buf<GridTrack>()\n  tracks.push(gridTrackStar(1.0f32, 120.0f32, 240.0f32)) // never below 120 or above 240\n  tracks.push(gridTrackStar(1.0f32, 0.0f32, f32PosInf()))\n  box(\"area\", Style(width = width, pad = 10.0f32, bg = colors.cardBackgroundSecondary,\n    border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n    gridTracks(tracks, Style(id = \"gr.lim\", gap = 8.0f32)) {\n      box(\"a\", Style(width = availableWidth(), pad = 8.0f32,\n        bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"a.t\", \"120 to 240\")\n      }\n      box(\"b\", Style(width = availableWidth(), pad = 8.0f32,\n        bg = colors.cardBackgroundDefault, border = colors.cardStrokeDefault,\n        borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"b.t\", \"The rest\")\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "grid-limits",
+    "Limits",
+    "Drag to change the grid's width: the first column never goes below 120 or above 240.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val widthSlot = childId("gr.lim.w.state")
+    var width = clampF32(rememberF32ById(widthSlot, 400.0f32), 200.0f32, 600.0f32)
+    val _ = fluentSlider(
+      "gr.lim.sl",
+      width,
+      200.0f32,
+      600.0f32,
+      1.0f32,
+      width = 240.0f32,
+      testId = "grid-limits-width"
+    )
+    saveF32ById(widthSlot, width)
+    val areaWidth = f32Min(width, innerWidth)
+    var tracks = Buf<GridTrack>()
+    tracks.push(gridTrackStar(1.0f32, 120.0f32, 240.0f32))
+    tracks.push(gridTrackStar(1.0f32, 0.0f32, f32PosInf()))
+    box("gr.lim.area", mlsmAreaStyle(this, width = areaWidth)) {
+      gridTracks(tracks, Style(id = "gr.lim.g", gap = 8.0f32)) {
+        mlsmSwatch(this, "gr.lim.a", "120 to 240", availableWidth())
+        mlsmSwatch(this, "gr.lim.b", "The rest", availableWidth(), 0.0f32, 1u32)
+      }
+    }
+  }
+}
+
+// Example 4: Gaps per axis
+private fun gridGapsCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"gr.gap.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  box(\"area\", Style(width = availableWidth(), pad = 10.0f32,\n    bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n    borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n    grid(3u32, Style(id = \"gr.gap\", gap = 24.0f32, rowGap = 4.0f32)) {\n      for (i in 1u32 until 7u32) {\n        val background = if (i > 3u32) { colors.cardBackgroundDefault } else { colors.accentFillDefault }\n        box(\"g.\${i}\", Style(width = availableWidth(), pad = 8.0f32,\n          bg = background, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"g.t.\${i}\", \"\${i}\")\n        }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "grid-gaps",
+    "Gaps per axis",
+    "gap is the space between the columns, rowGap the space between the rows.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    box("gr.gap.area", mlsmAreaStyle(this, width = innerWidth)) {
+      grid(3u32, Style(id = "gr.gap.g", gap = 24.0f32, rowGap = 4.0f32)) {
+        for (i in 1u32 until 7u32) {
+          val variant = if (i > 3u32) { 1u32 } else { 0u32 }
+          mlsmSwatch(this, "gr.g${i}", "${i}", availableWidth(), 0.0f32, variant)
+        }
+      }
+    }
+  }
+}
+
+// Example 5: Uniform Multi-Column Grid (`ui.grid`)
+private fun gridUniformCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  columnLabels: &Buf<String>
+) {
+  val codeGridUniform =
+    "column(Style(id = \"gr.uni.root\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val containerWidth = availableWidth()\n  var labels = Buf<String>()\n  labels.push(\"2 columns\")\n  labels.push(\"3 columns\")\n  labels.push(\"4 columns\")\n  var segmentIndex = rememberI32(\"gr.cols\", 1i32).truncU32()\n  val columns = if (segmentIndex == 0u32) { 2u32 } else if (segmentIndex == 2u32) { 4u32 } else { 3u32 }\n  wrap(Style(id = \"gr.bar\", gap = 12.0f32, rowGap = 8.0f32, width = containerWidth, align = Align.Center)) {\n    fluentSegmented(\"gr.seg\", labels, segmentIndex)\n    box(\"gr.pill\", Style(pad = 6.0f32, bg = colors.subtleFillSecondary,\n      border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n      fluentTextBlock(\"gr.pill.t\", \"\${columns} columns\", FluentTypeRamp.Caption, muted = true)\n    }\n  }\n  saveI32(\"gr.cols\", segmentIndex.truncI32())\n  box(\"area\", Style(width = containerWidth, pad = 10.0f32,\n    bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n    borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n    grid(columns, Style(id = \"gr.uni\", gap = 10.0f32, rowGap = 10.0f32)) {\n      for (i in 1u32 until 9u32) {\n        val background = if ((i & 1u32) == 1u32) { colors.accentFillDefault } else { colors.cardBackgroundDefault }\n        box(\"cell.\${i}\", Style(width = availableWidth(), height = 40.0f32, pad = 8.0f32,\n          bg = background, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"cell.t.\${i}\", \"Cell \${i}\")\n        }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "grid-uniform",
+    "Uniform columns",
+    "Switch between 2, 3, and 4 equal columns laid out by ui.grid.",
+    codeGridUniform,
+    state.showExampleCodeByDefault
+  ) {
+    wrap(Style(
+      id = "gr.bar",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )) {
+      val initialColumns = gridResolveCols(state.gridColumns)
+      val initialSegment =
+        if (initialColumns == 2u32) { 0u32 } else if (initialColumns == 4u32) { 2u32 } else { 1u32 }
+      var segmentIndex = initialSegment
+      fluentSegmented("gr.cols", columnLabels, segmentIndex, testId = "grid-cols")
+      if (segmentIndex != initialSegment) {
+        val nextColumns =
+          if (segmentIndex == 0u32) { 2u32 } else if (segmentIndex == 2u32) { 4u32 } else { 3u32 }
+        state = state.copy(gridColumns = nextColumns)
+      }
+      val pillColumns = gridResolveCols(state.gridColumns)
+      galleryStatusPill(this, "${pillColumns} columns")
+    }
+
+    val effectiveColumns = gridResolveCols(state.gridColumns)
+    box("gr.uni.area", mlsmAreaStyle(this, width = innerWidth)) {
+      grid(effectiveColumns, Style(id = "gr.uni.g", gap = 10.0f32, rowGap = 10.0f32)) {
+        for (i in 1u32 until 9u32) {
+          mlsmSwatch(
+            this,
+            "gr.u.${i}",
+            "Cell ${i}",
+            availableWidth(),
+            40.0f32,
+            if ((i & 1u32) == 1u32) { 0u32 } else { 1u32 }
+          )
+        }
+      }
+    }
+  }
+}

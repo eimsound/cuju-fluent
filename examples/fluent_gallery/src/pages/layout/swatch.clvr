@@ -1,0 +1,196 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// The coloured boxes the layout pages arrange: the
+// gallery's own swatches, so that a page shows the layout, not a control.
+
+/// Caption font size used by the swatch labels.
+internal fun mlsmCaptionSize(ui: &Ui): F32 {
+  val theme = ui.fluentTheme()
+  fluentTypographyStyle(FluentTypeRamp.Caption, theme.compactDensity).fontSize
+}
+
+/// Accent fill at a strength that tells boxes apart.
+internal fun mlsmShadeFill(colors: &FluentColors, shade: U32): U32 =
+  if (shade == 1u32) {
+    colors.accentFillSecondary
+  } else if (shade == 2u32) {
+    colors.accentFillTertiary
+  } else {
+    colors.accentFillDefault
+  }
+
+/// A painted block with one or more lines of text, used by the swatches and by
+/// the pages that need a coloured text node (custom colour or font size).
+/// `paddingStart` is measured from the start edge, so it mirrors right to left;
+/// `centered` centres every line horizontally instead.
+internal fun mlsmPaintedBlock(
+  ui: &mut Ui,
+  id: String,
+  a11yLabel: String,
+  lines: &Buf<String>,
+  width: F32,
+  height: F32,
+  background: U32,
+  foreground: U32,
+  fontSize: F32,
+  lineHeight: F32,
+  radii: CornerRadii,
+  paddingStart: F32 = 8.0f32,
+  centered: Bool = true,
+  bold: Bool = false,
+  stroke: U32 = 0u32,
+  strokeWidth: F32 = 0.0f32
+) {
+  val rtl = ui.isRtl()
+  val nodeId = ui.childId(id)
+  val bounds = ui.allocRect(width, height)
+  val propertiesHash = widgetIdMixU64(nodeId, f32ToBits(fontSize).toU64())
+  val appearanceHash = widgetIdMixU64(background.toU64(), foreground.toU64())
+
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(nodeId, bounds, id.utf8)
+  val _ = fluentPaintElevationSurface(
+    ui,
+    bounds,
+    background,
+    stroke,
+    stroke,
+    FluentStrokeEdge.None,
+    strokeWidth,
+    strokeWidth,
+    radii,
+    strokeWidth > 0.0f32
+  )
+  val totalHeight = lineHeight * lines.len.toF32()
+  val scaledSize = ui.scaledFontSize(fontSize)
+  var y = bounds.y + f32Max(0.0f32, (bounds.height - totalHeight) * 0.5f32) +
+    f32Max(0.0f32, (lineHeight - scaledSize) * 0.5f32)
+  val maxY = bounds.y + bounds.height
+  val effectivePadding = if (centered) {
+    f32Min(4.0f32, bounds.width * 0.1f32)
+  } else {
+    f32Min(paddingStart, bounds.width * 0.25f32)
+  }
+  val maxWidth = f32Max(1.0f32, bounds.width - effectivePadding * 2.0f32)
+  for (i in 0u64 until lines.len) {
+    if (y < maxY) {
+      val line = lines.get(i) ?: ""
+      val shown = ui.truncateText(line, fontSize, maxWidth, bold = bold)
+      if (shown.len > 0u64) {
+        val textWidth = ui.measureText(shown, fontSize, bold = bold).width
+        val maxHeight = f32Max(1.0f32, f32Min(lineHeight, maxY - y))
+        if (centered) {
+          val offset = f32Max(0.0f32, (maxWidth - textWidth) * 0.5f32)
+          val textX = bounds.x + effectivePadding + offset
+          val drawWidth = f32Max(1.0f32, maxWidth - offset)
+          ui.paintTextClipped(textX, y, drawWidth, maxHeight, shown, fontSize, foreground, bold)
+        } else if (rtl) {
+          val x = bounds.x + effectivePadding
+          val textX = f32Max(x, x + maxWidth - textWidth)
+          val drawWidth = f32Min(maxWidth, f32Max(1.0f32, x + maxWidth - textX + 1.0f32))
+          ui.paintTextClipped(textX, y, drawWidth, maxHeight, shown, fontSize, foreground, bold)
+        } else {
+          ui.paintTextClipped(
+            bounds.x + effectivePadding,
+            y,
+            maxWidth,
+            maxHeight,
+            shown,
+            fontSize,
+            foreground,
+            bold
+          )
+        }
+      }
+    }
+    y = y + lineHeight
+  }
+  if (opened) { ui.endPaintNode() }
+  val finalSpan = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  ui.recordMemoEntry(nodeId, propertiesHash, appearanceHash, bounds, finalSpan)
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Box,
+    NODE_FLAG_VISIBLE,
+    propertiesHash,
+    appearanceHash,
+    bounds,
+    NODE_NONE
+  )
+  ui.recordChildMeta(arenaIndex, finalSpan)
+  ui.pushA11yNode(nodeId, A11yRole.Group, 0u32, bounds, a11yLabel, "")
+}
+
+/// A box with a label, filled with the accent at a strength that tells boxes
+/// apart: caption text on accent, at least 32 x 32, padding 8 x 4, control
+/// corner radius. `variant` is the shade (0 to 2); `width`/`height` of 0 mean the
+/// natural size.
+internal fun mlsmSwatch(
+  ui: &mut Ui,
+  id: String,
+  label: String,
+  width: F32 = 0.0f32,
+  height: F32 = 0.0f32,
+  variant: U32 = 0u32
+) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val fontSize = mlsmCaptionSize(ui)
+  val textWidth = ui.measureText(label, fontSize).width
+  val effectiveWidth = if (width > 0.0f32) { width } else { f32Max(32.0f32, textWidth + 16.0f32) }
+  val effectiveHeight = if (height > 0.0f32) { height } else { 32.0f32 }
+  val highContrastStroke =
+    if (theme.highContrast) { colors.controlStrokeOnAccentDefault } else { 0u32 }
+  val highContrastWidth = if (theme.highContrast) { fluentStrokeWidth(true) } else { 0.0f32 }
+  var lines = Buf<String>()
+  lines.push(label.share())
+  mlsmPaintedBlock(
+    ui,
+    id,
+    label,
+    lines,
+    effectiveWidth,
+    effectiveHeight,
+    mlsmShadeFill(colors, variant),
+    colors.textOnAccentPrimary,
+    fontSize,
+    fontSize + 4.0f32,
+    cornerRadiiUniform(FLUENT_RADIUS_CONTROL),
+    stroke = highContrastStroke,
+    strokeWidth = highContrastWidth
+  )
+}
+
+/// The area a layout example is drawn in, so that its bounds are visible
+/// with padding 8, subtle fill, card stroke, control radius.
+internal fun mlsmAreaStyle(
+  ui: &Ui,
+  width: F32 = 0.0f32,
+  height: F32 = 0.0f32,
+  id: String = "",
+  clip: Bool = false
+): Style {
+  val theme = ui.fluentTheme()
+  Style(
+    id = id,
+    width = width,
+    height = height,
+    pad = 8.0f32,
+    bg = theme.colors.subtleFillSecondary,
+    border = theme.colors.cardStrokeDefault,
+    borderWidth = fluentStrokeWidth(theme.highContrast),
+    radius = FLUENT_RADIUS_CONTROL,
+    clip = clip
+  )
+}
+
+/// Inner extent of an area of the given outer extent.
+internal fun mlsmAreaInner(ui: &Ui, outer: F32): F32 {
+  val theme = ui.fluentTheme()
+  f32Max(0.0f32, outer - 16.0f32 - 2.0f32 * fluentStrokeWidth(theme.highContrast))
+}

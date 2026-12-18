@@ -1,0 +1,45 @@
+package cuju.fluent
+
+import cuju.*
+import cuju.icons.fluent.*
+
+// NavigationView smoke: the wheel over a pane on a page that scrolls.
+
+/// At its end the pane leaves the wheel to the page.
+internal fun navCheckPaneWheel(): I32 {
+  var items = Buf<FluentNavItem>()
+  for (i in 0u32 until 20u32) {
+    items.push(fluentNavItem("item${i}", "Item ${i}", fluentIconHome20Regular(), 0u32))
+  }
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var selected = 0u32
+  var open = true
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val wheels = [0.0f32, 100.0f32, 5000.0f32, 0.0f32, 50.0f32, 0.0f32]
+  for (k in 0u64 until 6u64) {
+    var events = Bytes()
+    encodeInputEvent(events, InputEvent.Scroll(60.0f32, 150.0f32, 0.0f32, wheels[k], 0u32))
+    var pageY = 0.0f32
+    val _ =
+      uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+        pageY = scrollView("page", 600.0f32, 300.0f32) {
+          fluentNavigationView(
+            "nv",
+            items,
+            selected,
+            open,
+            paneMode = FluentNavPaneMode.Left,
+            width = 560.0f32,
+            height = 280.0f32
+          ) {}
+          val _ = allocRect(500.0f32, 800.0f32)
+        }
+      }
+    if (k < 4u64 && pageY != 0.0f32) { return 90i32 }
+    if (k == 5u64 && pageY != 50.0f32) { return 91i32 }
+  }
+  1i32
+}

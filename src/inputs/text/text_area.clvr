@@ -1,0 +1,299 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Fluent styling and wrappers for Cuju's virtualized multi-line `TextArea` / `TextDocument`.
+
+/// Builds a Fluent Design 2 `TextAreaStyle` mapped from the active `FluentTheme`.
+/// Maps semantic fills (`controlFillDefault`, `controlFillSecondary`,
+/// `controlFillInputActive`, `controlFillDisabled`), text tokens (`textPrimary`,
+/// `textSecondary`, `textDisabled`), strokes (`controlStrokeDefault`,
+/// `accentFillDefault`), semantic selection/caret colors, and Fluent scrollbars.
+fun fluentTextAreaStyle(
+  theme: &FluentTheme,
+  focused: Bool,
+  readOnly: Bool,
+  compact: Bool = false
+): TextAreaStyle {
+  val effectiveCompact = theme.compactDensity || compact
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact)
+  val colors = theme.colors
+  val baseStrokeWidth = fluentStrokeWidth(theme.highContrast)
+  val focusBorder = if (theme.highContrast) { colors.textPrimary } else { colors.accentFillDefault }
+  val restBorder = if (focused) { focusBorder } else { colors.controlStrokeDefault }
+  val borderWidth = if (theme.highContrast || focused) { 2.0f32 } else { baseStrokeWidth }
+  val selectionAlpha = if (theme.highContrast) { 0x99u8 } else { 0x66u8 }
+  TextAreaStyle(
+    fontSize = typography.fontSize,
+    lineHeight = typography.lineHeight,
+    paddingX = if (effectiveCompact) { 8.0f32 } else { 10.0f32 },
+    paddingY = if (effectiveCompact) { 6.0f32 } else { 8.0f32 },
+    background = colors.controlFillDefault,
+    backgroundHover =
+      if (readOnly) { colors.controlFillDefault } else { colors.controlFillSecondary },
+    backgroundFocused =
+      if (readOnly) { colors.controlFillDefault } else { colors.controlFillInputActive },
+    backgroundDisabled = colors.controlFillDisabled,
+    border = restBorder,
+    borderFocused = focusBorder,
+    borderWidth = borderWidth,
+    radius = FLUENT_RADIUS_CONTROL,
+    textColor = colors.textPrimary,
+    placeholderColor = colors.textSecondary,
+    disabledTextColor = colors.textDisabled,
+    selectionBackground = withAlphaRgba8(colors.accentFillSelectedTextBackground, selectionAlpha),
+    caretColor = if (readOnly) { colors.textSecondary } else { colors.textPrimary },
+    focusRingColor = colors.focusStrokeOuter,
+    scrollbar = Some(flScrollbarStyle(theme))
+  )
+}
+
+private fun flTaResolveWidth(ui: &Ui, width: F32): F32 {
+  val available = ui.availableWidth()
+  val autoWidth = if (f32IsFinite(available) && available > 80.0f32) { available } else { 320.0f32 }
+  f32Max(80.0f32, fluentResolveWidth(width, 0.0f32, autoWidth))
+}
+
+private fun flTaResolveHeight(height: F32, compact: Bool): F32 =
+  fluentResolveHeight(height, 140.0f32, 112.0f32, compact, 44.0f32)
+
+/// Paints the optional WinUI 3 TextControl header label above the TextArea,
+/// respecting RTL alignment, compact typography, and disabled foreground color.
+private fun flTaPaintHeader(
+  ui: &mut Ui,
+  id: &String,
+  header: &String,
+  theme: &FluentTheme,
+  width: F32,
+  disabled: Bool,
+  compact: Bool
+) {
+  if (header.len == 0u64) { return }
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, compact)
+  val color = if (disabled) { theme.colors.textDisabled } else { theme.colors.textPrimary }
+  val measured = ui.measureText(header, typography.fontSize)
+  val scale = ui.fontScale()
+  val scaledLineHeight =
+    if (scale == 1.0f32) { typography.lineHeight } else { typography.lineHeight * scale }
+  val height = f32Max(scaledLineHeight, measured.height)
+  val bounds = ui.allocRect(width, height)
+  val headerId = "${id}__header"
+  val nodeId = ui.childId(headerId)
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(nodeId, bounds, headerId.utf8)
+  val textX = if (ui.isRtl()) {
+    bounds.x + f32Max(0.0f32, bounds.width - measured.width)
+  } else {
+    bounds.x
+  }
+  val clipWidth = if (ui.isRtl()) {
+    f32Min(bounds.width, f32Max(1.0f32, measured.width))
+  } else {
+    f32Max(1.0f32, bounds.width)
+  }
+  val scaledSize = ui.scaledFontSize(typography.fontSize)
+  val textY = bounds.y + f32Max(0.0f32, (bounds.height - scaledSize) * 0.5f32)
+  ui.paintTextClipped(
+    textX,
+    textY,
+    clipWidth,
+    bounds.height,
+    header,
+    typography.fontSize,
+    color,
+    false
+  )
+  if (opened) { ui.endPaintNode() }
+  val span = ui.endSpan(spanStart)
+  val propertiesHash = widgetIdMixTag(nodeId, header) ^ (if (disabled) { 1u64 } else { 0u64 }) ^
+    (if (ui.isRtl()) { 2u64 } else { 0u64 })
+  val appearanceHash = widgetIdMixU64(FNV1A_OFFSET_64, color.toU64())
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Text,
+    NODE_FLAG_VISIBLE,
+    propertiesHash,
+    appearanceHash,
+    bounds,
+    spanStart.quadStart
+  )
+  ui.recordChildMeta(arenaIndex, span)
+  ui.pushA11yNode(nodeId, A11yRole.Label, 0u32, bounds, header.share(), "")
+}
+
+/// Paints the WinUI 3 curved split-stroke TextControl border overlay (matching
+/// `fluentTextBox`): 1px `controlStrokeDefault` on
+/// left/top/right + curved 1px `controlStrongStrokeDefault` bottom at rest,
+/// transitioning to a curved 2px `accentFillDefault` bottom focus bar when
+/// focused, and uniform 2px strokes in High Contrast / disabled states.
+private fun flTaPaintBorderChrome(
+  ui: &mut Ui,
+  theme: &FluentTheme,
+  bounds: Rect,
+  disabled: Bool,
+  focused: Bool,
+  radius: F32
+) {
+  val enabled = !disabled
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val borderColor = if (enabled && focused && theme.highContrast) {
+    theme.colors.textPrimary
+  } else {
+    theme.colors.controlStrokeDefault
+  }
+  val edgeColor = if (!enabled) {
+    0u32
+  } else if (focused) {
+    theme.colors.accentFillDefault
+  } else if (theme.highContrast) {
+    0u32
+  } else {
+    theme.colors.controlStrongStrokeDefault
+  }
+  val edgeSide = if (!enabled) {
+    FluentStrokeEdge.None
+  } else if (focused) {
+    FluentStrokeEdge.Bottom
+  } else if (theme.highContrast) {
+    FluentStrokeEdge.None
+  } else {
+    FluentStrokeEdge.Bottom
+  }
+  val mainThickness = borderWidth
+  val edgeThickness = if (enabled && focused) { 2.0f32 } else { borderWidth }
+  val safeRadius = fluentSanitizeDim(radius)
+  val _ = fluentPaintElevationSurface(
+    ui,
+    bounds,
+    0u32,
+    borderColor,
+    edgeColor,
+    edgeSide,
+    mainThickness,
+    edgeThickness,
+    cornerRadiiUniform(safeRadius),
+    true
+  )
+}
+
+impl Ui {
+  /// Fluent Design 2 multi-line virtualized TextArea bound directly to a `TextDocument`.
+  /// Applies Fluent 2 semantic theme tokens, curved 2px accent bottom focus highlight,
+  /// Fluent interactive scrollbars, and optional header label.
+  fun fluentTextAreaDoc(
+    &mut this,
+    id: String,
+    document: &mut TextDocument,
+    width: F32 = 320.0f32,
+    height: F32 = 0.0f32,
+    wrap: Bool = true,
+    readOnly: Bool = false,
+    enabled: Bool = true,
+    placeholder: String = "",
+    header: String = "",
+    compact: Bool = false,
+    styleOverride: TextAreaStyle? = null
+  ): TextAreaResult {
+    val disabled = !enabled
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || compact
+    val effectiveReadOnly = readOnly || document.readOnly
+    val effectiveWidth = flTaResolveWidth(this, width)
+    val effectiveHeight = flTaResolveHeight(height, effectiveCompact)
+    val hasOverride = styleOverride != null
+    val baseStyle =
+      styleOverride ?: fluentTextAreaStyle(theme, false, effectiveReadOnly, effectiveCompact)
+    val baseRadius = baseStyle.radius
+    val innerStyle = if (hasOverride) { baseStyle } else { baseStyle.copy(borderWidth = 0.0f32) }
+    val wrapGap = if (header.len > 0u64) { 4.0f32 } else { 0.0f32 }
+    val wrapId = "${id}__fluent_ta"
+    var result = TextAreaResult(
+      changed = false,
+      focused = false,
+      cursor = 0u64,
+      anchor = 0u64,
+      scrollX = 0.0f32,
+      scrollY = 0.0f32,
+      visibleFirstLine = 0u64,
+      visibleLastLine = 0u64,
+      lineCount = textDocLineCount(document)
+    )
+    column(Style(id = wrapId, gap = wrapGap, width = effectiveWidth)) {
+      flTaPaintHeader(this, id, header, theme, effectiveWidth, disabled, effectiveCompact)
+      val textAreaNodeId = childId(id)
+      result = textAreaDoc(
+        id.share(),
+        document,
+        effectiveWidth,
+        effectiveHeight,
+        wrap,
+        readOnly,
+        enabled = enabled,
+        placeholder = placeholder.share(),
+        style = Some(innerStyle)
+      )
+      if (!hasOverride) {
+        val bounds = nodeBounds(textAreaNodeId)
+        if (bounds != null) {
+          flTaPaintBorderChrome(this, theme, bounds, disabled, result.focused, baseRadius)
+        }
+      }
+    }
+    result
+  }
+
+  /// Fluent Design 2 multi-line TextArea bound to a `&mut String` with SlotTable
+  /// undo/redo history, curved 2px accent bottom focus highlight, Fluent scrollbars,
+  /// and optional header label. Returns `true` when text changed this frame.
+  fun fluentTextArea(
+    &mut this,
+    id: String,
+    text: &mut String,
+    width: F32 = 320.0f32,
+    height: F32 = 0.0f32,
+    wrap: Bool = true,
+    readOnly: Bool = false,
+    enabled: Bool = true,
+    placeholder: String = "",
+    header: String = "",
+    compact: Bool = false,
+    styleOverride: TextAreaStyle? = null
+  ): Bool {
+    val disabled = !enabled
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || compact
+    val effectiveWidth = flTaResolveWidth(this, width)
+    val effectiveHeight = flTaResolveHeight(height, effectiveCompact)
+    val hasOverride = styleOverride != null
+    val baseStyle = styleOverride ?: fluentTextAreaStyle(theme, false, readOnly, effectiveCompact)
+    val baseRadius = baseStyle.radius
+    val innerStyle = if (hasOverride) { baseStyle } else { baseStyle.copy(borderWidth = 0.0f32) }
+    val wrapGap = if (header.len > 0u64) { 4.0f32 } else { 0.0f32 }
+    val wrapId = "${id}__fluent_ta"
+    var changed = false
+    column(Style(id = wrapId, gap = wrapGap, width = effectiveWidth)) {
+      flTaPaintHeader(this, id, header, theme, effectiveWidth, disabled, effectiveCompact)
+      val textAreaNodeId = childId(id)
+      changed = textArea(
+        id.share(),
+        text,
+        effectiveWidth,
+        effectiveHeight,
+        wrap,
+        readOnly,
+        enabled = enabled,
+        placeholder = placeholder.share(),
+        style = Some(innerStyle)
+      )
+      if (!hasOverride) {
+        val focusedNow = enabled && isFocused(textAreaNodeId)
+        val bounds = nodeBounds(textAreaNodeId)
+        if (bounds != null) {
+          flTaPaintBorderChrome(this, theme, bounds, disabled, focusedNow, baseRadius)
+        }
+      }
+    }
+    changed
+  }
+}

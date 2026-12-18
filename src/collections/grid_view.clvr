@@ -1,0 +1,139 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Fluent styling and `Ui` wrappers for the virtualized `GridView`.
+
+/// Builds a Fluent Design 2 `GridViewStyle` mapped from the active `FluentTheme`.
+/// Maps Fluent 2 subtle hover/pressed/selected tile fills, `accentFillDefault`
+/// 2px selection border, `accentFillDefault`/`textOnAccentPrimary` 18x18 top-end
+/// checkmark badge, High Contrast system tokens, and Fluent scrollbar colors.
+fun fluentGridViewStyle(
+  theme: &FluentTheme,
+  itemWidth: F32 = 160.0f32,
+  itemHeight: F32 = 120.0f32,
+  spacing: F32 = 8.0f32,
+  disabled: Bool = false,
+  compact: Bool = false,
+  bordered: Bool = false,
+  overscanRows: U32 = 1u32,
+  scrollbarMode: ScrollBarMode? = null
+): GridViewStyle {
+  val effectiveCompact = theme.compactDensity || compact
+  val colors = theme.colors
+  val effectiveSpacing = if (effectiveCompact && spacing == GRID_VIEW_DEFAULT_SPACING) {
+    4.0f32
+  } else {
+    spacing
+  }
+  val tileRest = if (theme.highContrast) {
+    colors.solidBackgroundBase
+  } else {
+    colors.subtleFillTransparent
+  }
+  val tileHover = if (theme.highContrast) {
+    colors.controlFillSecondary
+  } else {
+    colors.subtleFillSecondary
+  }
+  val tilePressed = if (theme.highContrast) {
+    colors.controlFillTertiary
+  } else {
+    colors.subtleFillTertiary
+  }
+  val tileSelected = if (theme.highContrast) {
+    colors.solidBackgroundBase
+  } else {
+    colors.subtleFillSecondary
+  }
+  val selectionBorder = if (disabled) {
+    if (theme.highContrast) { colors.textDisabled } else { colors.accentFillDisabled }
+  } else {
+    colors.accentFillDefault
+  }
+  val badgeDisabledForeground = if (theme.highContrast) {
+    colors.textDisabled
+  } else {
+    colors.textOnAccentDisabled
+  }
+  val containerBackground = if (bordered) { colors.layerFillDefault } else { 0u32 }
+  val containerBorder = if (bordered) { colors.cardStrokeDefault } else { 0u32 }
+  val containerBorderWidth = if (bordered) { fluentStrokeWidth(theme.highContrast) } else { 0.0f32 }
+  val containerRadius = if (bordered) { FLUENT_RADIUS_CONTROL } else { 0.0f32 }
+  GridViewStyle(
+    itemWidth = itemWidth,
+    itemHeight = itemHeight,
+    spacing = effectiveSpacing,
+    tileRadius = FLUENT_RADIUS_CONTROL,
+    tileRestBackground = tileRest,
+    tileHoverBackground = tileHover,
+    tilePressedBackground = tilePressed,
+    tileSelectedBackground = tileSelected,
+    selectionBorderColor = selectionBorder,
+    selectionBadgeBackground = selectionBorder,
+    selectionBadgeForeground = colors.textOnAccentPrimary,
+    selectionBadgeDisabledForeground = badgeDisabledForeground,
+    focusRingColor = colors.focusStrokeOuter,
+    containerBackground = containerBackground,
+    containerBorder = containerBorder,
+    containerBorderWidth = containerBorderWidth,
+    containerRadius = containerRadius,
+    disabled = disabled,
+    overscanRows = overscanRows,
+    scrollbar = Some(flScrollbarStyle(theme, scrollbarMode))
+  )
+}
+
+impl Ui {
+  /// Fluent Design 2 styled virtualized `GridView` delegating to `gridView`
+  /// with active `FluentTheme` semantic tokens and Fluent scrollbar styling.
+  /// Pass an explicit `style` to override the generated `fluentGridViewStyle`, and `itemLabels` (one per item)
+  /// to name the tiles and let typing find them.
+  fun fluentGridView(
+    &mut this,
+    id: String,
+    itemCount: U32,
+    viewportWidth: F32,
+    viewportHeight: F32,
+    selection: &mut SelectionModel,
+    itemWidth: F32 = 160.0f32,
+    itemHeight: F32 = 120.0f32,
+    spacing: F32 = 8.0f32,
+    enabled: Bool = true,
+    compact: Bool = false,
+    bordered: Bool = false,
+    overscanRows: U32 = 1u32,
+    scrollbarMode: ScrollBarMode? = null,
+    style: GridViewStyle? = null,
+    itemLabels: Buf<String>? = null,
+    itemBuilder: (&mut Ui).(U32, Rect, Bool) -> Unit
+  ): GridViewResult {
+    val effectiveStyle = if (style != null) {
+      style
+    } else {
+      val theme = readFluentTheme()
+      fluentGridViewStyle(
+        theme,
+        itemWidth,
+        itemHeight,
+        spacing,
+        !enabled,
+        compact,
+        bordered,
+        overscanRows,
+        scrollbarMode
+      )
+    }
+    gridView(
+      id,
+      itemCount,
+      viewportWidth,
+      viewportHeight,
+      selection,
+      effectiveStyle,
+      itemLabels,
+      itemBuilder
+    )
+  }
+}

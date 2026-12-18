@@ -1,0 +1,221 @@
+import cuju.*
+import cuju.fluent.*
+
+// Controlled and uncontrolled `ratio` parameter smoke for `fluentSplitPanel`.
+
+private fun nearF32(first: F32, second: F32, epsilon: F32 = 0.01f32): Bool =
+  (first - second).abs() <= epsilon
+
+private fun nodeRect(runtime: &UiRuntime, nodeId: U64): Rect? {
+  val index = arenaFindByNodeId(runtime.prevArena, nodeId)
+  if (index == NODE_NONE) { return null }
+  Some(rectFromBits(runtime.prevArena.nodes[index.toU64()].boundsBits))
+}
+
+private fun stepSplit(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  events: &Bytes,
+  controlledRatio: F32?,
+  initialRatio: F32,
+  dividerIdOut: &mut U64
+): F32 {
+  var fastRatio = 0.0f32
+  var naiveRatio = 0.0f32
+  var dividerId = 0u64
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "sp.ctrl.root", width = 408.0f32)) {
+          dividerId = childId("sp.divider")
+          fastRatio = fluentSplitPanel(
+            "sp",
+            orientation = Some(FluentOrientation.Horizontal),
+            initialRatio = initialRatio,
+            minFirst = 80.0f32,
+            minSecond = 80.0f32,
+            dividerSize = 8.0f32,
+            width = 408.0f32,
+            height = 120.0f32,
+            ratio = controlledRatio,
+            first = { text("First") },
+            second = { text("Second") }
+          )
+        }
+      }
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveRuntime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "sp.ctrl.root", width = 408.0f32)) {
+          naiveRatio = fluentSplitPanel(
+            "sp",
+            orientation = Some(FluentOrientation.Horizontal),
+            initialRatio = initialRatio,
+            minFirst = 80.0f32,
+            minSecond = 80.0f32,
+            dividerSize = 8.0f32,
+            width = 408.0f32,
+            height = 120.0f32,
+            ratio = controlledRatio,
+            first = { text("First") },
+            second = { text("Second") }
+          )
+        }
+      }
+    }
+  }
+  dividerIdOut = dividerId
+  if (!nearF32(fastRatio, naiveRatio, 0.0001f32)) { return -1.0f32 }
+  fastRatio
+}
+
+private fun sameParity(fastRuntime: &UiRuntime, naiveRuntime: &UiRuntime): Bool =
+  arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) &&
+  scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+
+private fun checkControlledOverrideAndDrag(): I32 {
+  var fastRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var dividerId = 0u64
+
+  // Frame 1: explicit controlled ratio overrides `initialRatio = 0.5f32`.
+  var ratio = stepSplit(fastRuntime, naiveRuntime, Bytes(), Some(0.35f32), 0.5f32, dividerId)
+  if (!nearF32(ratio, 0.35f32) || !sameParity(fastRuntime, naiveRuntime)) { return 10i32 }
+  val firstDivider = nodeRect(fastRuntime, dividerId) ?: return 11i32
+  if (!nearF32(firstDivider.x, 140.0f32, 1.5f32)) { return 12i32 }
+
+  // Frame 2: programmatic jump to 0.70 moves divider immediately without touching internal slots.
+  ratio = stepSplit(fastRuntime, naiveRuntime, Bytes(), Some(0.70f32), 0.5f32, dividerId)
+  if (!nearF32(ratio, 0.70f32) || !sameParity(fastRuntime, naiveRuntime)) { return 13i32 }
+  val secondDivider = nodeRect(fastRuntime, dividerId) ?: return 14i32
+  if (!nearF32(secondDivider.x, 280.0f32, 1.5f32)) { return 15i32 }
+
+  // Frame 3-5: controlled mode still allows interactive dragging when caller feeds back the return value.
+  val startX = secondDivider.x + secondDivider.width * 0.5f32
+  val centerY = secondDivider.y + secondDivider.height * 0.5f32
+  var press = Bytes()
+  encodeInputEvent(press, InputEvent.PointerMove(startX, centerY, 0u32))
+  encodeInputEvent(
+    press,
+    InputEvent.PointerDown(startX, centerY, PointerButton.Primary, 1u32, 0u32)
+  )
+  ratio = stepSplit(fastRuntime, naiveRuntime, press, Some(ratio), 0.5f32, dividerId)
+  if (!sameParity(fastRuntime, naiveRuntime)) { return 16i32 }
+
+  var dragMove = Bytes()
+  encodeInputEvent(dragMove, InputEvent.PointerMove(startX - 80.0f32, centerY, 0u32))
+  ratio = stepSplit(fastRuntime, naiveRuntime, dragMove, Some(ratio), 0.5f32, dividerId)
+  if (!nearF32(ratio, 0.50f32, 0.02f32) || !sameParity(fastRuntime, naiveRuntime)) { return 17i32 }
+
+  var release = Bytes()
+  encodeInputEvent(
+    release,
+    InputEvent.PointerUp(startX - 80.0f32, centerY, PointerButton.Primary, 0u32)
+  )
+  ratio = stepSplit(fastRuntime, naiveRuntime, release, Some(ratio), 0.5f32, dividerId)
+  if (!nearF32(ratio, 0.50f32, 0.02f32) || !sameParity(fastRuntime, naiveRuntime)) { return 18i32 }
+
+  // Frame 6: clamping respects minFirst (80 / 400 = 0.20) and minSecond (320 / 400 = 0.80).
+  val clampedLow = stepSplit(fastRuntime, naiveRuntime, Bytes(), Some(0.02f32), 0.5f32, dividerId)
+  if (!nearF32(clampedLow, 0.20f32) || !sameParity(fastRuntime, naiveRuntime)) { return 19i32 }
+  val clampedHigh = stepSplit(fastRuntime, naiveRuntime, Bytes(), Some(0.99f32), 0.5f32, dividerId)
+  if (!nearF32(clampedHigh, 0.80f32) || !sameParity(fastRuntime, naiveRuntime)) { return 20i32 }
+
+  // Frame 7: non-finite controlled ratio falls back cleanly to `initialRatio`.
+  val nonFinite =
+    stepSplit(fastRuntime, naiveRuntime, Bytes(), Some(0.0f32 / 0.0f32), 0.45f32, dividerId)
+  if (!nearF32(nonFinite, 0.45f32) || !sameParity(fastRuntime, naiveRuntime)) { return 21i32 }
+
+  // Frame 8: switching from controlled (`Some(0.65)`) to uncontrolled (`null`) keeps the synced ratio.
+  val synced = stepSplit(fastRuntime, naiveRuntime, Bytes(), Some(0.65f32), 0.5f32, dividerId)
+  if (!nearF32(synced, 0.65f32)) { return 22i32 }
+  val continued = stepSplit(fastRuntime, naiveRuntime, Bytes(), null, 0.5f32, dividerId)
+  if (!nearF32(continued, 0.65f32) || !sameParity(fastRuntime, naiveRuntime)) { return 23i32 }
+
+  1i32
+}
+
+private fun checkUncontrolledDrag(): I32 {
+  var fastRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var dividerId = 0u64
+
+  val initial = stepSplit(fastRuntime, naiveRuntime, Bytes(), null, 0.5f32, dividerId)
+  if (!nearF32(initial, 0.5f32) || !sameParity(fastRuntime, naiveRuntime)) { return 30i32 }
+  val divider = nodeRect(fastRuntime, dividerId) ?: return 31i32
+  val startX = divider.x + divider.width * 0.5f32
+  val centerY = divider.y + divider.height * 0.5f32
+
+  var press = Bytes()
+  encodeInputEvent(press, InputEvent.PointerMove(startX, centerY, 0u32))
+  encodeInputEvent(
+    press,
+    InputEvent.PointerDown(startX, centerY, PointerButton.Primary, 1u32, 0u32)
+  )
+  val _ = stepSplit(fastRuntime, naiveRuntime, press, null, 0.5f32, dividerId)
+
+  var move = Bytes()
+  encodeInputEvent(move, InputEvent.PointerMove(startX + 60.0f32, centerY, 0u32))
+  val dragged = stepSplit(fastRuntime, naiveRuntime, move, null, 0.5f32, dividerId)
+  if (!nearF32(
+    dragged,
+    0.65f32,
+    0.02f32
+  ) || !sameParity(fastRuntime, naiveRuntime)) { return 32i32 }
+
+  var release = Bytes()
+  encodeInputEvent(
+    release,
+    InputEvent.PointerUp(startX + 60.0f32, centerY, PointerButton.Primary, 0u32)
+  )
+  val settled = stepSplit(fastRuntime, naiveRuntime, release, null, 0.5f32, dividerId)
+  if (!nearF32(
+    settled,
+    0.65f32,
+    0.02f32
+  ) || !sameParity(fastRuntime, naiveRuntime)) { return 33i32 }
+
+  // Subsequent idle frame preserves dragged ratio even when `initialRatio` stays 0.5.
+  val persisted = stepSplit(fastRuntime, naiveRuntime, Bytes(), null, 0.5f32, dividerId)
+  if (!nearF32(
+    persisted,
+    0.65f32,
+    0.02f32
+  ) || !sameParity(fastRuntime, naiveRuntime)) { return 34i32 }
+
+  1i32
+}
+
+export fun splitPanelControlledRatioSmoke(): I32 {
+  val controlled = checkControlledOverrideAndDrag()
+  if (controlled != 1i32) { return controlled }
+  checkUncontrolledDrag()
+}
+
+export fun main(): I32 = splitPanelControlledRatioSmoke()

@@ -1,0 +1,291 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import cuju.icons.fluent.*
+
+// WinUI 3 `TeachingTip`: anchored callout with title, body, action and close button.
+
+private data OvTipLayout(
+  val width: F32,
+  val height: F32,
+  val fontSize: F32,
+  val lineHeight: F32,
+  val subtitleStartY: F32,
+  val titleLines: Buf<String>,
+  val subtitleLines: Buf<String>
+)
+
+private fun ovTipLayout(
+  ui: &Ui,
+  title: &String,
+  subtitle: &String,
+  hasFooter: Bool,
+  size: &FluentLayoutProps
+): OvTipLayout {
+  val safeViewportWidth = ovFiniteClamp(ui.viewportWidth(), 800.0f32, 220.0f32, OV_MAX_COORD)
+  val safeViewportHeight = ovFiniteClamp(ui.viewportHeight(), 600.0f32, 80.0f32, OV_MAX_COORD)
+  val autoWidth = f32Min(320.0f32, f32Max(220.0f32, safeViewportWidth - 16.0f32))
+  val teachingTipWidth =
+    f32Min(safeViewportWidth, fluentResolveWidth(size.width, size.minWidth, autoWidth))
+  val maxTextWidth = f32Max(40.0f32, teachingTipWidth - 44.0f32 - 40.0f32)
+  val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, size.compact).fontSize
+  val scaledFontSize = ui.scaledFontSize(fontSize)
+  val lineHeight =
+    f32Max(if (size.compact) { 18.0f32 } else { 20.0f32 }, scaledFontSize + 6.0f32)
+  val titleLines = fluentWrapLines(title, maxTextWidth, scaledFontSize, ui.textFace(true))
+  val subtitleLines = if (subtitle.len > 0u64) {
+    fluentWrapLines(subtitle, maxTextWidth, scaledFontSize, ui.textFace(false))
+  } else {
+    Buf<String>()
+  }
+  val titleLineCount = if (titleLines.len > 0u64) { titleLines.len.toF32() } else { 1.0f32 }
+  val subtitleStartY = 18.0f32 + titleLineCount * lineHeight + 4.0f32
+  val contentEndY = if (subtitleLines.len > 0u64) {
+    subtitleStartY + subtitleLines.len.toF32() * lineHeight
+  } else {
+    18.0f32 + titleLineCount * lineHeight
+  }
+  val neededHeight = contentEndY + (if (hasFooter) { 58.0f32 } else { 16.0f32 })
+  val defaultHeight = f32Max(if (hasFooter) { 126.0f32 } else { 88.0f32 }, neededHeight)
+  val compactHeight = f32Max(if (hasFooter) { 112.0f32 } else { 76.0f32 }, neededHeight)
+  val teachingTipHeight = f32Min(
+    safeViewportHeight,
+    fluentResolveHeight(size.height, defaultHeight, compactHeight, size.compact, 64.0f32)
+  )
+  OvTipLayout(
+    teachingTipWidth,
+    teachingTipHeight,
+    fontSize,
+    lineHeight,
+    subtitleStartY,
+    titleLines,
+    subtitleLines
+  )
+}
+
+private fun ovOpenTipSurface(
+  ui: &mut Ui,
+  title: &String,
+  subtitle: &String,
+  bounds: Rect,
+  testIdBytes: &Bytes,
+  theme: &FluentTheme
+): FluentNodeScope {
+  val teachingTipId = ui.childId("tip")
+  val opened = ui.beginPaintNode(teachingTipId, bounds, testIdBytes)
+  val _ =
+    fluentPaintOverlayChrome(ui, theme, bounds, FluentElevation.Flyout, FLUENT_RADIUS_OVERLAY)
+  val arenaIndex = ui.pushArenaNode(
+    teachingTipId,
+    NodeKind.Popup,
+    NODE_FLAG_VISIBLE,
+    teachingTipId,
+    0u64,
+    bounds,
+    NODE_NONE
+  )
+  ui.pushA11yNode(
+    teachingTipId,
+    A11yRole.Dialog,
+    A11Y_FLAG_EXPANDED,
+    bounds,
+    title.share(),
+    subtitle.share()
+  )
+  fluentEnterNodeScope(ui, teachingTipId, arenaIndex, bounds, opened)
+}
+
+/// Wrapped text lines starting after the leading icon and clipped before the dismiss button.
+private fun ovTipPaintLines(
+  ui: &mut Ui,
+  lines: &Buf<String>,
+  bounds: Rect,
+  startY: F32,
+  maxY: F32,
+  lineHeight: F32,
+  fontSize: F32,
+  color: U32,
+  bold: Bool
+) {
+  val rtl = ui.isRtl()
+  val maxTextWidth = bounds.width - 44.0f32 - 40.0f32
+  if (!(maxTextWidth > 1.0f32)) { return }
+  val textX = if (rtl) { bounds.x + 40.0f32 } else { bounds.x + 44.0f32 }
+  for (i in 0u64 until lines.len) {
+    val lineY = bounds.y + startY + i.toF32() * lineHeight
+    if (lineY >= maxY) { break }
+    val lineOption = lines.get(i)
+    if (lineOption != null && lineOption.len > 0u64) {
+      val maxLineHeight = f32Max(1.0f32, f32Min(lineHeight, maxY - lineY))
+      fluentPaintClippedText(
+        ui,
+        textX,
+        lineY,
+        maxTextWidth,
+        maxLineHeight,
+        lineOption,
+        fontSize,
+        color,
+        bold,
+        rtl
+      )
+    }
+  }
+}
+
+private fun ovTipPaintText(
+  ui: &mut Ui,
+  layout: &OvTipLayout,
+  bounds: Rect,
+  hasFooter: Bool,
+  colors: &FluentColors
+) {
+  val iconX =
+    if (ui.isRtl()) { bounds.x + bounds.width - 36.0f32 } else { bounds.x + 16.0f32 }
+  val iconBounds = Rect(iconX, bounds.y + 16.0f32, 20.0f32, 20.0f32)
+  fluentSystemIconPaintAt(ui, fluentIconInfo20Regular(), iconBounds, colors.accentTextPrimary)
+  val maxY =
+    if (hasFooter) { bounds.y + bounds.height - 52.0f32 } else { bounds.y + bounds.height - 8.0f32 }
+  ovTipPaintLines(
+    ui,
+    layout.titleLines,
+    bounds,
+    18.0f32,
+    maxY,
+    layout.lineHeight,
+    layout.fontSize,
+    colors.textPrimary,
+    true
+  )
+  if (layout.subtitleLines.len > 0u64) {
+    ovTipPaintLines(
+      ui,
+      layout.subtitleLines,
+      bounds,
+      layout.subtitleStartY,
+      maxY,
+      layout.lineHeight,
+      layout.fontSize,
+      colors.textSecondary,
+      false
+    )
+  }
+}
+
+/// Top-end dismiss button. Returns `true` on click.
+private fun ovTipDismissButton(ui: &mut Ui, teachingTipBounds: Rect, theme: &FluentTheme): Bool {
+  val x = if (ui.isRtl()) {
+    teachingTipBounds.x + 8.0f32
+  } else {
+    teachingTipBounds.x + teachingTipBounds.width - 36.0f32
+  }
+  val bounds = fluentSnapRect(ui, Rect(x, teachingTipBounds.y + 10.0f32, 28.0f32, 28.0f32))
+  val clickable = ui.headlessClickable("dismiss", bounds, false, A11yRole.Button, "Close")
+  val iconBounds = Rect(bounds.x + 8.0f32, bounds.y + 8.0f32, 12.0f32, 12.0f32)
+  ovPaintIconButton(ui, clickable, bounds, fluentIconDismiss12Regular(), iconBounds, false, theme)
+  clickable.clicked
+}
+
+/// Action and close buttons; a single one spans the footer.
+private fun ovTipFooter(
+  ui: &mut Ui,
+  bounds: Rect,
+  actionLabel: &String,
+  closeLabel: &String,
+  actionFired: &mut Bool,
+  closedByButton: &mut Bool,
+  theme: &FluentTheme
+) {
+  val hasAction = actionLabel.len > 0u64
+  val hasClose = closeLabel.len > 0u64
+  val buttonY = bounds.y + bounds.height - 46.0f32
+  val startX = bounds.x + 16.0f32
+  var buttonWidth = f32Max(80.0f32, bounds.width - 32.0f32)
+  var actionX = startX
+  var closeX = startX
+  if (hasAction && hasClose) {
+    buttonWidth = (buttonWidth - 8.0f32) * 0.5f32
+    val endX = startX + buttonWidth + 8.0f32
+    if (ui.isRtl()) { actionX = endX } else { closeX = endX }
+  }
+  if (hasAction) {
+    val actionBounds = fluentSnapRect(ui, Rect(actionX, buttonY, buttonWidth, 30.0f32))
+    if (ovPaintActionButton(ui, "action", actionBounds, actionLabel, true, theme)) {
+      actionFired = true
+    }
+  }
+  if (hasClose) {
+    val closeBounds = fluentSnapRect(ui, Rect(closeX, buttonY, buttonWidth, 30.0f32))
+    if (ovPaintActionButton(ui, "close", closeBounds, closeLabel, false, theme)) {
+      closedByButton = true
+    }
+  }
+}
+
+impl Ui {
+  /// WinUI 3 `TeachingTip`: elevated callout card with leading info icon, title + subtitle,
+  /// optional Accent action button + Standard close button, viewport-clamped via `computeOverlayRect`.
+  fun fluentTeachingTip(
+    &mut this,
+    id: String,
+    title: String,
+    anchorBounds: Rect,
+    isOpen: &mut Bool,
+    actionClicked: &mut Bool,
+    subtitle: String = "",
+    actionLabel: String = "",
+    closeLabel: String = "Close",
+    lightDismiss: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ) {
+    actionClicked = false
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || compact
+    val hasFooter = actionLabel.len > 0u64 || closeLabel.len > 0u64
+    val anchor = ovSanitizeAnchor(anchorBounds)
+    val layout = ovTipLayout(
+      this,
+      title,
+      subtitle,
+      hasFooter,
+      FluentLayoutProps(width, minWidth, height, effectiveCompact)
+    )
+    val bounds = ovComputeRect(this, anchor, layout.width, layout.height, OverlaySide.Bottom)
+    val testIdBytes = fluentTestIdBytes(id, testId)
+
+    var actionFired = false
+    var closedByButton = false
+    val overlay = headlessOverlayScope(
+      id.share(),
+      isOpen,
+      anchor,
+      layout.width,
+      layout.height,
+      OverlaySide.Bottom,
+      lightDismiss
+    ) {
+      val scope = ovOpenTipSurface(this, title, subtitle, bounds, testIdBytes, theme)
+      ovTipPaintText(this, layout, bounds, hasFooter, theme.colors)
+      if (ovTipDismissButton(this, bounds, theme)) {
+        closedByButton = true
+      }
+      if (hasFooter) {
+        ovTipFooter(this, bounds, actionLabel, closeLabel, actionFired, closedByButton, theme)
+      }
+      ovCloseSurface(this, scope, bounds)
+    }
+
+    if (actionFired) {
+      actionClicked = true
+    }
+    if (closedByButton || overlay.dismissed) {
+      isOpen = false
+    }
+  }
+}

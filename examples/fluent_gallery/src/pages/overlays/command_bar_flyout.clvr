@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: standard and context `CommandBarFlyout` card titles, descriptions, and
+// command/context labels are adapted from `CommandBarFlyoutPage` in
+// `samples/Gallery/Gallery/Pages/Overlays/CommandBarFlyoutPage.cs` and `MenusPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// CommandBarFlyout page.
+
+private fun cbfFormatItems(bold: Bool, italic: Bool): Buf<FluentCommandItem> {
+  var items = Buf<FluentCommandItem>()
+  items.push(fluentCommandToggle("bold", "Bold", bold, fluentIconTextBold20Regular()))
+  items.push(fluentCommandToggle("italic", "Italic", italic, fluentIconTextItalic20Regular()))
+  items.push(fluentCommandSeparator("sep"))
+  items.push(fluentCommandItem("copy", "Copy", fluentIconCopy16Regular()))
+  items.push(fluentCommandItem("paste", "Paste", fluentIconClipboardPaste16Regular()))
+  items.push(fluentCommandItem("rename", "Rename", fluentIconRename16Regular(), primary = false))
+  items.push(fluentCommandItem("delete", "Delete", fluentIconDelete16Regular(), primary = false))
+  items
+}
+
+private fun cbfContextItems(): Buf<FluentCommandItem> {
+  var items = Buf<FluentCommandItem>()
+  items.push(fluentCommandItem("cut", "Cut", fluentIconCut16Regular()))
+  items.push(fluentCommandItem("copy", "Copy", fluentIconCopy16Regular()))
+  items.push(
+    fluentCommandItem("refresh", "Refresh", fluentIconArrowClockwise16Regular(), primary = false)
+  )
+  items.push(fluentCommandItem("props", "Properties", primary = false))
+  items
+}
+
+internal fun renderCommandBarFlyoutPage(ui: &mut Ui, state: &mut GalleryState) {
+  cbfStandardCard(ui, state)
+  cbfContextCard(ui, state)
+}
+
+private fun cbfStandardCard(ui: &mut Ui, state: &mut GalleryState) {
+  val code =
+    "column(Style(id = \"cbf.std.col\", gap = 8.0f32)) {\n  var isOpen = rememberBool(\"cbf.open\", false)\n  var bold = rememberBool(\"cbf.bold\", false)\n  var italic = rememberBool(\"cbf.italic\", false)\n  var last = String.fromUtf8(rememberBytes(\"cbf.last\", \"none\".utf8)) ?: \"none\"\n  fluentButton(\"cbf.open.btn\", \"Open CommandBarFlyout\") { isOpen = !isOpen }\n  var items = Buf<FluentCommandItem>()\n  items.push(fluentCommandToggle(\"bold\", \"Bold\", bold, fluentIconTextBold20Regular()))\n  items.push(fluentCommandToggle(\"italic\", \"Italic\", italic, fluentIconTextItalic20Regular()))\n  items.push(fluentCommandSeparator(\"sep\"))\n  items.push(fluentCommandItem(\"copy\", \"Copy\", fluentIconCopy16Regular()))\n  items.push(fluentCommandItem(\"paste\", \"Paste\", fluentIconClipboardPaste16Regular()))\n  items.push(fluentCommandItem(\"rename\", \"Rename\", fluentIconRename16Regular(), primary = false))\n  items.push(fluentCommandItem(\"delete\", \"Delete\", fluentIconDelete16Regular(), primary = false))\n  val anchor = Rect(0.0f32, 0.0f32, 180.0f32, 32.0f32)\n  var clicked = -1i32\n  fluentCommandBarFlyout(\"format\", anchor, items, isOpen, clicked)\n  val item = items.get(clicked.truncU32().toU64())\n  if (clicked >= 0i32 && item != null) {\n    if (item.id == \"bold\") { bold = !bold }\n    else if (item.id == \"italic\") { italic = !italic }\n    else { last = item.label.share() }\n  }\n  val boldText = if (bold) { \"on\" } else { \"off\" }\n  val italicText = if (italic) { \"on\" } else { \"off\" }\n  fluentTextBlock(\n    \"cbf.status\",\n    \"Bold \${boldText}, italic \${italicText}. Last command: \${last}\",\n    width = availableWidth(),\n    wrap = true\n  )\n  saveBool(\"cbf.open\", isOpen)\n  saveBool(\"cbf.bold\", bold)\n  saveBool(\"cbf.italic\", italic)\n  saveBytes(\"cbf.last\", last.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "command-bar-flyout-standard",
+    "Standard flyout",
+    "Bold and Italic are toggles and leave the flyout open. Left and Right move along the row, Down goes into the menu.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var isOpen = state.commandBarFlyoutOpen
+    var bold = rememberBool("cbf.bold.state", false)
+    var italic = rememberBool("cbf.italic.state", false)
+    var last = state.commandBarFlyoutLast.share()
+
+    val buttonId = childId("cbf.open.btn")
+    val _ = fluentButton("cbf.open.btn", "Open CommandBarFlyout", testId = "cbf-open") {
+      isOpen = !isOpen
+    }
+    val anchor = galleryNodeRect(this, buttonId) ?: Rect(0.0f32, 0.0f32, 180.0f32, 32.0f32)
+    val items = cbfFormatItems(bold, italic)
+    var clicked = -1i32
+    fluentCommandBarFlyout("cbf.popup", anchor, items, isOpen, clicked, testId = "cbf-surface")
+    val item = items.get(clicked.truncU32().toU64())
+    if (clicked >= 0i32 && item != null) {
+      if (item.id == "bold") {
+        bold = !bold
+      } else if (item.id == "italic") {
+        italic = !italic
+      } else {
+        last = item.label.share()
+      }
+    }
+    val boldText = if (bold) { "on" } else { "off" }
+    val italicText = if (italic) { "on" } else { "off" }
+    fluentTextBlock(
+      "cbf.status",
+      "Bold ${boldText}, italic ${italicText}. Last command: ${last}",
+      FluentTypeRamp.Body,
+      width = soInnerWidth(this),
+      testId = "cbf-status",
+      wrap = true
+    )
+    saveBool("cbf.bold.state", bold)
+    saveBool("cbf.italic.state", italic)
+    if (isOpen != state.commandBarFlyoutOpen || last.utf8 != state.commandBarFlyoutLast.utf8) {
+      state = state.copy(commandBarFlyoutOpen = isOpen, commandBarFlyoutLast = last)
+    }
+  }
+}
+
+private fun cbfContextCard(ui: &mut Ui, state: &GalleryState) {
+  val areaWidth = f32Max(200.0f32, galleryContentWidth(ui) - 32.0f32)
+  val code =
+    "column(Style(id = \"cbf.ctx.col\", gap = 8.0f32)) {\n  var lastIndex = rememberI32(\"cbf.ctx.last\", -1i32)\n  val areaId = childId(\"cbf.area\")\n  // Registering areaId as focusable enables Menu key and Shift+F10\n  registerFocusable(areaId, false)\n  box(\"cbf.area\", Style(width = availableWidth(), height = 80.0f32, pad = 12.0f32)) {\n    fluentTextBlock(\"cbf.area.t\", \"Right-click here\", muted = true)\n  }\n  var items = Buf<FluentCommandItem>()\n  items.push(fluentCommandItem(\"cut\", \"Cut\", fluentIconCut16Regular()))\n  items.push(fluentCommandItem(\"copy\", \"Copy\", fluentIconCopy16Regular()))\n  items.push(fluentCommandItem(\"refresh\", \"Refresh\", fluentIconArrowClockwise16Regular(), primary = false))\n  items.push(fluentCommandItem(\"props\", \"Properties\", primary = false))\n  // areaId is the node the flyout belongs to; the flyout opens by itself\n  var clicked = -1i32\n  fluentCommandBarFlyoutFor(\"area.commands\", areaId, items, clicked, expanded = false)\n  if (clicked >= 0i32) { lastIndex = clicked }\n  val last = items.get(lastIndex.truncU32().toU64())\n  val lastText = if (last != null) { last.label.share() } else { \"none\" }\n  fluentTextBlock(\"cbf.ctx.status\", \"Last command: \${lastText}\", width = availableWidth(), wrap = true)\n  saveI32(\"cbf.ctx.last\", lastIndex)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "command-bar-flyout-context",
+    "As a context menu, opened collapsed",
+    "Right-click the area, or focus it and press the Menu key or Shift+F10. The more button or Down shows the rest.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var lastIndex = rememberI32("cbf.ctx.last", -1i32)
+
+    val areaId = galleryContextArea(
+      this,
+      "cbf.ctx.area",
+      "Right-click here",
+      areaWidth,
+      80.0f32,
+      "cbf-context-target"
+    )
+    val items = cbfContextItems()
+    var clicked = -1i32
+    fluentCommandBarFlyoutFor(
+      "cbf.ctx.popup",
+      areaId,
+      items,
+      clicked,
+      testId = "cbf-context-surface",
+      expanded = false
+    )
+    if (clicked >= 0i32) { lastIndex = clicked }
+    val last = items.get(lastIndex.truncU32().toU64())
+    val lastText = if (last != null) { last.label.share() } else { "none" }
+    fluentTextBlock(
+      "cbf.ctx.status",
+      "Last command: ${lastText}",
+      FluentTypeRamp.Body,
+      width = soInnerWidth(this),
+      wrap = true
+    )
+
+    saveI32("cbf.ctx.last", lastIndex)
+  }
+}

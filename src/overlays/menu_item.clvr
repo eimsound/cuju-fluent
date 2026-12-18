@@ -1,0 +1,181 @@
+package cuju.fluent
+
+import cuju.*
+import cuju.icons.fluent.*
+
+// Menu item model. A menu is one list: a submenu item is followed by its own items, one level deeper.
+
+enum FluentMenuItemKind {
+  Command,
+  Check,
+  Radio,
+  Header,
+  Separator,
+  Submenu
+}
+
+data FluentMenuItem(
+  val id: String,
+  val label: String,
+  val shortcutText: String,
+  val icon: FluentSystemIcon?,
+  val kind: FluentMenuItemKind,
+  val enabled: Bool,
+  val checked: Bool,
+  val level: U32
+)
+
+/// A command, or with `checked` a check item that is on.
+fun fluentMenuItem(
+  id: String,
+  label: String,
+  shortcutText: String = "",
+  icon: FluentSystemIcon? = null,
+  enabled: Bool = true,
+  checked: Bool = false
+): FluentMenuItem {
+  val kind = if (checked) { FluentMenuItemKind.Check } else { FluentMenuItemKind.Command }
+  FluentMenuItem(id, label, shortcutText, icon, kind, enabled, checked, 0u32)
+}
+
+/// An item that shows whether something is on.
+fun fluentMenuCheckItem(
+  id: String,
+  label: String,
+  checked: Bool,
+  shortcutText: String = "",
+  icon: FluentSystemIcon? = null,
+  enabled: Bool = true
+): FluentMenuItem =
+  FluentMenuItem(
+    id,
+    label,
+    shortcutText,
+    icon,
+    FluentMenuItemKind.Check,
+    enabled,
+    checked,
+    0u32
+  )
+
+/// One choice of a group; the application keeps which is `selected`.
+fun fluentMenuRadioItem(
+  id: String,
+  label: String,
+  selected: Bool,
+  shortcutText: String = "",
+  enabled: Bool = true
+): FluentMenuItem =
+  FluentMenuItem(
+    id,
+    label,
+    shortcutText,
+    null,
+    FluentMenuItemKind.Radio,
+    enabled,
+    selected,
+    0u32
+  )
+
+/// A title for the items after it. It cannot be chosen.
+fun fluentMenuHeader(id: String, label: String): FluentMenuItem =
+  FluentMenuItem(id, label, "", null, FluentMenuItemKind.Header, false, false, 0u32)
+
+fun fluentMenuSeparator(id: String): FluentMenuItem =
+  FluentMenuItem(id, "", "", null, FluentMenuItemKind.Separator, false, false, 0u32)
+
+/// Appends an item that opens `children` as a submenu. The children are appended to `items` too, so a clicked
+/// index always indexes `items`.
+fun fluentMenuAddSubmenu(
+  items: &mut Buf<FluentMenuItem>,
+  id: String,
+  label: String,
+  children: &Buf<FluentMenuItem>,
+  icon: FluentSystemIcon? = null,
+  enabled: Bool = true
+) {
+  items.push(
+    FluentMenuItem(id, label, "", icon, FluentMenuItemKind.Submenu, enabled, false, 0u32)
+  )
+  for (i in 0u64 until children.len) {
+    val child = children[i].share()
+    items.push(
+      FluentMenuItem(
+        child.id.share(),
+        child.label.share(),
+        child.shortcutText.share(),
+        child.icon.share(),
+        child.kind,
+        child.enabled,
+        child.checked,
+        child.level +% 1u32
+      )
+    )
+  }
+}
+
+/// Id of the item at a clicked index, or `""` when nothing was clicked.
+fun fluentMenuClickedId(items: &Buf<FluentMenuItem>, clickedIndex: I32): String {
+  val item = ovMenuItemAt(items, clickedIndex) ?: return ""
+  item.id.share()
+}
+
+internal fun ovMenuItemAt(items: &Buf<FluentMenuItem>, index: I32): FluentMenuItem? {
+  if (index < 0i32) { return null }
+  val item = items.get(index.truncU32().toU64()) ?: return null
+  Some(item.share())
+}
+
+/// Submenu item each item belongs to, `-1` for the items of the menu itself.
+internal fun ovMenuParents(items: &Buf<FluentMenuItem>): Buf<I32> {
+  var output = Buf<I32>.withCapacity(items.len)
+  for (i in 0u64 until items.len) {
+    val level = items[i].level
+    var parent = i.truncI32() -% 1i32
+    for (step in 0u64 until i) {
+      if (parent < 0i32) { break }
+      val parentIndex = parent.truncU32().toU64()
+      if (items[parentIndex].level < level) { break }
+      parent = output[parentIndex]
+    }
+    output.push(parent)
+  }
+  output
+}
+
+internal fun ovMenuParent(parents: &Buf<I32>, index: I32): I32 {
+  if (index < 0i32) { return -1i32 }
+  parents.get(index.truncU32().toU64()) ?: -1i32
+}
+
+/// Indices of the items shown together under `parent`.
+internal fun ovMenuSiblings(parents: &Buf<I32>, parent: I32): Buf<U32> {
+  var output = Buf<U32>()
+  for (i in 0u32 until parents.len.truncU32()) {
+    if (parents[i.toU64()] == parent) { output.push(i) }
+  }
+  output
+}
+
+/// Whether the submenu of `index` shows while `open` is the innermost open one. `-1`, the menu itself, always does.
+internal fun ovMenuShows(parents: &Buf<I32>, open: I32, index: I32): Bool {
+  if (index < 0i32) { return true }
+  var current = open
+  for (step in 0u64 until parents.len) {
+    if (current < 0i32) { return false }
+    if (current == index) { return true }
+    current = ovMenuParent(parents, current)
+  }
+  false
+}
+
+internal fun ovMenuSelectable(items: &Buf<FluentMenuItem>, index: I32): Bool {
+  val item = ovMenuItemAt(items, index) ?: return false
+  item.enabled && item.kind != FluentMenuItemKind.Header &&
+    item.kind != FluentMenuItemKind.Separator
+}
+
+internal fun ovMenuOpens(items: &Buf<FluentMenuItem>, index: I32): Bool {
+  val item = ovMenuItemAt(items, index) ?: return false
+  item.enabled && item.kind == FluentMenuItemKind.Submenu
+}

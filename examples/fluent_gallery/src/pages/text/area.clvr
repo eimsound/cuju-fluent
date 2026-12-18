@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: bound, shared-`TextDocument`, read-only/unwrapped, and 100,000-line text-area card
+// titles, descriptions, and labels are adapted from `TextAreaPage` in
+// `samples/Gallery/Gallery/Pages/Text/TextAreaPage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// TextArea page.
+
+internal fun renderTextAreaPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState,
+  page: &GalleryPageMeta
+) {
+  galleryPageHeader(ui, page)
+  var boundNotes = textState.textAreaBoundNotes.share()
+  var sharedDocument = textState.textAreaSharedDocument.share()
+  var sharedInsertCount = textState.textAreaSharedInsertCount
+  var unwrappedText = textState.textAreaUnwrappedText.share()
+  var largeLoaded = textState.textAreaLargeLoaded
+  var largeDocument = textState.textAreaLargeDocument.share()
+
+  textAreaBoundCard(ui, compact, showCodeByDefault, boundNotes)
+  textAreaDocumentCard(ui, compact, showCodeByDefault, sharedDocument, sharedInsertCount)
+  textAreaReadOnlyCard(ui, compact, showCodeByDefault, unwrappedText)
+  textAreaLargeCard(ui, compact, showCodeByDefault, largeLoaded, largeDocument)
+
+  textState = taWithTextArea(
+    textState,
+    boundNotes,
+    sharedDocument,
+    sharedInsertCount,
+    unwrappedText,
+    largeLoaded,
+    largeDocument
+  )
+}
+
+// Example 1: Bound string fluentTextArea
+private fun textAreaBoundCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  boundNotes: &mut String
+) {
+  val codeBound =
+    "column(Style(id = \"ta.bound.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var notes = String.fromUtf8(rememberBytes(\"ta.bound.text\", b\"First line\\nSecond line\")) ?: \"\"\n  val _ = fluentTextArea(\n    \"ta.bound\",\n    notes,\n    width = innerWidth,\n    height = 120.0f32,\n    placeholder = \"Write multi-line notes...\",\n    header = \"Notes\"\n  )\n  var lines = 1u32\n  val notesBytes = notes.utf8\n  for (i in 0u64 until notesBytes.len) {\n    if ((notesBytes.get(i) ?: 0u8) == 10u8) { lines = lines +% 1u32 }\n  }\n  wrap(Style(id = \"ta.bound.meta\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {\n    fluentTextBlock(\"ta.bound.count\", \"\${notesBytes.len} bytes, \${lines} lines\")\n    if (notes.len > 0u64) {\n      val _ = fluentButton(\"ta.bound.clr\", \"Clear notes\", kind = Some(FluentButtonKind.Subtle), compact = true) {\n        notes = \"\"\n      }\n    } else {\n      val _ = fluentButton(\"ta.bound.rst\", \"Restore sample\", kind = Some(FluentButtonKind.Subtle), compact = true) {\n        notes = \"First line\\nSecond line\"\n      }\n    }\n  }\n  saveBytes(\"ta.bound.text\", notes.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-area-bound",
+    "A text area bound to a string",
+    "Enter inserts a line break; the count below follows.",
+    codeBound,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val _ = fluentTextArea(
+      "ta.bound",
+      boundNotes,
+      width = innerWidth,
+      height = 120.0f32,
+      wrap = true,
+      readOnly = false,
+      enabled = true,
+      placeholder = "Write multi-line notes...",
+      header = "Notes",
+      compact = compact
+    )
+    val characterCount = taUtf16Len(boundNotes)
+    val lines = taCountLines(boundNotes)
+    wrap(Style(id = "ta.bound.meta", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      fluentTextBlock(
+        "ta.bound.count",
+        "${characterCount} characters, ${lines} lines",
+        testId = "text-area-count"
+      )
+      if (boundNotes.len > 0u64) {
+        val _ = fluentButton(
+          "ta.bound.clr",
+          "Clear notes",
+          kind = Some(FluentButtonKind.Subtle),
+          compact = true
+        ) {
+          boundNotes = ""
+        }
+      } else {
+        val _ = fluentButton(
+          "ta.bound.rst",
+          "Restore sample",
+          kind = Some(FluentButtonKind.Subtle),
+          compact = true
+        ) {
+          boundNotes = "First line\nSecond line"
+        }
+      }
+    }
+  }
+}
+
+// Example 2: Shared TextDocument with two synchronized fluentTextAreaDoc views
+private fun textAreaDocumentCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  sharedDocument: &mut TextDocument,
+  sharedInsertCount: &mut U32
+) {
+  val codeDocument =
+    "column(Style(id = \"ta.doc.col\", gap = 12.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val paneWidth = if (innerWidth >= 460.0f32) { f32Max(180.0f32, (innerWidth - 12.0f32) * 0.5f32) } else { innerWidth }\n  // Keep document in your app model across frames so typing and Undo/Redo persist across both views; initialized here so the example compiles standalone\n  var document = textDocNew(\"- milk\\n- bread\\n\")\n  wrap(Style(id = \"ta.doc.views\", gap = 12.0f32, rowGap = 12.0f32, width = innerWidth)) {\n    { val _ = fluentTextAreaDoc(\"ta.doc.v1\", document, width = paneWidth, height = 140.0f32, header = \"First view\") }\n    { val _ = fluentTextAreaDoc(\"ta.doc.v2\", document, width = paneWidth, height = 140.0f32, header = \"Second view\") }\n  }\n  wrap(Style(id = \"ta.doc.actions\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    { val _ = fluentButton(\"ta.undo\", \"Undo\", enabled = textDocCanUndo(document), compact = true) {\n      val _ = textDocUndo(document)\n    } }\n    { val _ = fluentButton(\"ta.redo\", \"Redo\", enabled = textDocCanRedo(document), compact = true) {\n      val _ = textDocRedo(document)\n    } }\n    { val _ = fluentButton(\"ta.ins\", \"Add a line at the top\", compact = true) {\n      val _ = textDocInsert(document, 0u64, \"- eggs\\n\")\n    } }\n    { val _ = fluentButton(\"ta.clr\", \"Clear\", kind = Some(FluentButtonKind.Subtle), compact = true) {\n      val totalLength = textDocLength(document)\n      if (totalLength > 0u64) { val _ = textDocDelete(document, 0u64, totalLength) }\n    } }\n    fluentTextBlock(\"ta.doc.lines\", \"\${textDocLineCount(document)} lines, \${textDocLength(document)} bytes\")\n    fluentTextBlock(\"ta.doc.ver\", \"v\${textDocVersion(document)}\", FluentTypeRamp.Caption, muted = true)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-area-document",
+    "Two text areas over one TextDocument",
+    "Type in either: both follow, and undo (from the keyboard or the buttons) undoes the last edit wherever it was made.",
+    codeDocument,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val twoColumns = innerWidth >= 460.0f32
+    val paneWidth = if (twoColumns) {
+      f32Max(180.0f32, (innerWidth - 12.0f32) * 0.5f32)
+    } else {
+      innerWidth
+    }
+
+    wrap(Style(id = "ta.doc.views", gap = 12.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      {
+        val _ = fluentTextAreaDoc(
+          "ta.doc.first",
+          sharedDocument,
+          width = paneWidth,
+          height = 140.0f32,
+          wrap = true,
+          readOnly = false,
+          enabled = true,
+          placeholder = "Shared document (view 1)",
+          header = "First view",
+          compact = compact
+        )
+      }
+      {
+        val _ = fluentTextAreaDoc(
+          "ta.doc.second",
+          sharedDocument,
+          width = paneWidth,
+          height = 140.0f32,
+          wrap = true,
+          readOnly = false,
+          enabled = true,
+          placeholder = "Shared document (view 2)",
+          header = "Second view",
+          compact = compact
+        )
+      }
+    }
+
+    val canUndo = textDocCanUndo(sharedDocument)
+    val canRedo = textDocCanRedo(sharedDocument)
+    wrap(
+      Style(
+        id = "ta.doc.actions",
+        gap = 8.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      {
+        val _ = fluentButton(
+          "ta.doc.undo",
+          "Undo",
+          enabled = canUndo,
+          compact = true,
+          testId = "text-area-undo"
+        ) {
+          val _ = textDocUndo(sharedDocument)
+        }
+      }
+      {
+        val _ = fluentButton(
+          "ta.doc.redo",
+          "Redo",
+          enabled = canRedo,
+          compact = true,
+          testId = "text-area-redo"
+        ) {
+          val _ = textDocRedo(sharedDocument)
+        }
+      }
+      {
+        val _ = fluentButton(
+          "ta.doc.ins",
+          "Add a line at the top",
+          compact = true,
+          testId = "text-area-insert"
+        ) {
+          sharedInsertCount = sharedInsertCount +% 1u32
+          val _ = textDocInsert(sharedDocument, 0u64, "- eggs\n")
+        }
+      }
+      {
+        val _ = fluentButton(
+          "ta.doc.clear",
+          "Clear",
+          kind = Some(FluentButtonKind.Subtle),
+          compact = true,
+          testId = "text-area-clear"
+        ) {
+          val totalLength = textDocLength(sharedDocument)
+          if (totalLength > 0u64) {
+            val _ = textDocDelete(sharedDocument, 0u64, totalLength)
+          }
+        }
+      }
+      val documentText = textDocToString(sharedDocument)
+      fluentTextBlock(
+        "ta.doc.lines",
+        "${textDocLineCount(sharedDocument)} lines, ${taUtf16Len(documentText)} characters",
+        testId = "text-area-lines"
+      )
+      galleryStatusPill(this, "v${textDocVersion(sharedDocument)}")
+    }
+  }
+}
+
+// Example 3: Read-only, unwrapped (wrap = false), and disabled
+private fun textAreaReadOnlyCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  unwrappedText: &mut String
+) {
+  val codeReadOnly =
+    "column(Style(id = \"ta.ro.col\", gap = 10.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var readOnlyLog = \"2026-04-12 09:00:01 [info] ready\"\n  { val _ = fluentTextArea(\n    \"ta.ro\",\n    readOnlyLog,\n    width = innerWidth,\n    height = 90.0f32,\n    readOnly = true,\n    header = \"Read-only (select and copy)\"\n  ) }\n  var unwrapped = String.fromUtf8(rememberBytes(\"ta.nowrap.text\", b\"A long line that scrolls horizontally.\")) ?: \"\"\n  { val _ = fluentTextArea(\n    \"ta.nowrap\",\n    unwrapped,\n    width = innerWidth,\n    height = 90.0f32,\n    wrap = false,\n    header = \"Without wrapping\"\n  ) }\n  saveBytes(\"ta.nowrap.text\", unwrapped.utf8)\n  var disabledText = \"Disabled\"\n  { val _ = fluentTextArea(\n    \"ta.dis\",\n    disabledText,\n    width = innerWidth,\n    height = 60.0f32,\n    enabled = false,\n    header = \"Disabled\"\n  ) }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-area-read-only",
+    "Read-only, and without wrapping",
+    "",
+    codeReadOnly,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    var readOnlyText = taLogSample()
+    {
+      val _ = fluentTextArea(
+        "ta.ro",
+        readOnlyText,
+        width = innerWidth,
+        height = 90.0f32,
+        wrap = true,
+        readOnly = true,
+        enabled = true,
+        header = "Read-only (select and copy)",
+        compact = compact
+      )
+    }
+    {
+      val _ = fluentTextArea(
+        "ta.nowrap",
+        unwrappedText,
+        width = innerWidth,
+        height = 90.0f32,
+        wrap = false,
+        readOnly = false,
+        enabled = true,
+        header = "Without wrapping",
+        compact = compact
+      )
+    }
+    var disabledText = "Disabled"
+    {
+      val _ = fluentTextArea(
+        "ta.dis",
+        disabledText,
+        width = innerWidth,
+        height = 60.0f32,
+        wrap = true,
+        readOnly = false,
+        enabled = false,
+        header = "Disabled",
+        compact = compact
+      )
+    }
+  }
+}
+
+// Example 4: Large 100,000-line virtualized TextDocument
+private fun textAreaLargeCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  largeLoaded: &mut Bool,
+  largeDocument: &mut TextDocument
+) {
+  val codeLarge =
+    "column(Style(id = \"ta.large.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var loaded = rememberBool(\"ta.large.loaded\", false)\n  // Keep document in your app model across frames so the 100,000-line document is built once; initialized here so the example compiles standalone\n  var document = textDocNew(\"\")\n  if (!loaded) {\n    wrap(Style(id = \"ta.large.init\", gap = 10.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n      val _ = fluentButton(\"ta.make\", \"Make a document of 100,000 lines\") {\n        loaded = true\n        document = textDocRepeatLine(\"One line of a hundred thousand, shaped only while it is in view.\", 100_000u64)\n      }\n      fluentTextBlock(\"ta.large.none\", \"No document yet\", FluentTypeRamp.Caption, muted = true)\n    }\n  } else {\n    // Only lines result.visibleFirstLine to result.visibleLastLine are shaped\n    val result = fluentTextAreaDoc(\"ta.large\", document, width = innerWidth, height = 240.0f32, wrap = false, header = \"Large document\")\n    val summary = \"\${result.lineCount} lines · visible \${result.visibleFirstLine +% 1u64}–\${result.visibleLastLine +% 1u64}\"\n    val summaryWidth = f32Min(measureText(summary, 12.0f32).width + 4.0f32, innerWidth)\n    wrap(Style(id = \"ta.large.meta\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n      fluentTextBlock(\"ta.large.info\", summary, FluentTypeRamp.Caption, muted = true, width = summaryWidth, wrap = true)\n      val _ = fluentButton(\"ta.unload\", \"Unload\", kind = Some(FluentButtonKind.Subtle), compact = true) {\n        loaded = false\n        document = textDocEmpty()\n      }\n    }\n  }\n  saveBool(\"ta.large.loaded\", loaded)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-area-large",
+    "A large document",
+    "A hundred thousand lines: only the lines in view are shaped.",
+    codeLarge,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    if (!largeLoaded) {
+      wrap(
+        Style(
+          id = "ta.large.init",
+          gap = 10.0f32,
+          rowGap = 8.0f32,
+          width = innerWidth,
+          align = Align.Center
+        )
+      ) {
+        val _ = fluentButton(
+          "ta.large.make",
+          "Make a document of 100,000 lines",
+          testId = "text-area-make-large"
+        ) {
+          largeLoaded = true
+          largeDocument = taMakeLargeDoc()
+        }
+        galleryStatusPill(this, "No document yet")
+      }
+    } else {
+      if (textDocLength(largeDocument) == 0u64 && textDocVersion(largeDocument) == 0u64) {
+        largeDocument = taMakeLargeDoc()
+      }
+      val result = fluentTextAreaDoc(
+        "ta.large.view",
+        largeDocument,
+        width = innerWidth,
+        height = 240.0f32,
+        wrap = false,
+        readOnly = false,
+        enabled = true,
+        header = "Large document",
+        compact = compact
+      )
+      val summary =
+        "${result.lineCount} lines · visible ${result.visibleFirstLine +% 1u64}–${result.visibleLastLine +% 1u64}"
+      val summaryWidth = f32Min(measureText(summary, 12.0f32).width + 4.0f32, innerWidth)
+      wrap(
+        Style(
+          id = "ta.large.meta",
+          gap = 8.0f32,
+          rowGap = 8.0f32,
+          width = innerWidth,
+          align = Align.Center
+        )
+      ) {
+        fluentTextBlock(
+          "ta.large.info",
+          summary,
+          FluentTypeRamp.Caption,
+          true,
+          width = summaryWidth,
+          wrap = true
+        )
+        val _ = fluentButton(
+          "ta.large.unload",
+          "Unload",
+          kind = Some(FluentButtonKind.Subtle),
+          compact = true
+        ) {
+          largeLoaded = false
+          largeDocument = textDocEmpty()
+        }
+      }
+    }
+  }
+}

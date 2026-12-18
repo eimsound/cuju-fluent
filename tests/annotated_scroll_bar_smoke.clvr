@@ -1,0 +1,659 @@
+import cuju.*
+import cuju.fluent.*
+
+// AnnotatedScrollBar: pure math, label jumps, scrubbing callout, keyboard, RTL and shifted layouts.
+
+private fun scClickRectEvents(output: &mut Buf<U8>, bounds: Rect) {
+  val centerX = bounds.x + bounds.width * 0.5f32
+  val centerY = bounds.y + bounds.height * 0.5f32
+  encodeInputEvent(output, InputEvent.PointerMove(centerX, centerY, 0u32))
+  encodeInputEvent(
+    output,
+    InputEvent.PointerDown(centerX, centerY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(output, InputEvent.PointerUp(centerX, centerY, PointerButton.Primary, 0u32))
+}
+
+private fun scVerifyPaintSinkBalance(bytes: &Bytes, requirePath: Bool): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var sawDrawPath = false
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.BeginNode -> nodeDepth = nodeDepth +% 1i32
+      is PaintOp.EndNode -> {
+        nodeDepth = nodeDepth -% 1i32
+        if (nodeDepth < 0i32) { return false }
+      }
+      is PaintOp.PushClip -> clipDepth = clipDepth +% 1i32
+      is PaintOp.PopClip -> {
+        clipDepth = clipDepth -% 1i32
+        if (clipDepth < 0i32) { return false }
+      }
+      is PaintOp.DrawPath -> sawDrawPath = true
+      else -> {}
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32 && (!requirePath || sawDrawPath)
+}
+
+private fun scFindNode(arena: &UiArena, nodeId: U64): UiNode? {
+  val index = arenaFindByNodeId(arena, nodeId)
+  if (index == NODE_NONE) { return null }
+  val node = arena.nodes.get(index.toU64()) ?: return null
+  Some(node.share())
+}
+
+private fun scSampleLabels(): Buf<FluentAnnotatedScrollBarLabel> {
+  var labels = Buf<FluentAnnotatedScrollBarLabel>()
+  labels.push(FluentAnnotatedScrollBarLabel("Jan", 0.0f32))
+  labels.push(FluentAnnotatedScrollBarLabel("Mar", 250.0f32))
+  labels.push(FluentAnnotatedScrollBarLabel("Jun", 500.0f32))
+  labels.push(FluentAnnotatedScrollBarLabel("Sep", 750.0f32))
+  labels.push(FluentAnnotatedScrollBarLabel("Dec", 1000.0f32))
+  labels
+}
+
+private fun testAnnotatedPureMath(): U32 {
+  val notANumber = 0.0f32 / 0.0f32
+  val positiveInfinity = 1.0f32 / 0.0f32
+  val negativeInfinity = -1.0f32 / 0.0f32
+
+  // Empty labels -> -1
+  val emptyLabels = Buf<FluentAnnotatedScrollBarLabel>()
+  if (fluentAnnotatedActiveLabelIndex(emptyLabels, 0.0f32) != -1i32) { return 100u32 }
+  if (fluentAnnotatedActiveLabelIndex(emptyLabels, notANumber) != -1i32) { return 101u32 }
+
+  // Labels starting after 0 -> offset before first returns 0
+  var shifted = Buf<FluentAnnotatedScrollBarLabel>()
+  shifted.push(FluentAnnotatedScrollBarLabel("B", 100.0f32))
+  shifted.push(FluentAnnotatedScrollBarLabel("C", 250.0f32))
+  shifted.push(FluentAnnotatedScrollBarLabel("D", 250.0f32))
+  shifted.push(FluentAnnotatedScrollBarLabel("E", 500.0f32))
+  if (fluentAnnotatedActiveLabelIndex(shifted, 0.0f32) != 0i32) { return 102u32 }
+  if (fluentAnnotatedActiveLabelIndex(shifted, -50.0f32) != 0i32) { return 103u32 }
+  if (fluentAnnotatedActiveLabelIndex(shifted, 99.5f32) != 0i32) { return 104u32 }
+  if (fluentAnnotatedActiveLabelIndex(shifted, 100.0f32) != 0i32) { return 105u32 }
+  // Duplicate offset returns LAST matching index (2)
+  if (fluentAnnotatedActiveLabelIndex(shifted, 250.0f32) != 2i32) { return 106u32 }
+  if (fluentAnnotatedActiveLabelIndex(shifted, 600.0f32) != 3i32) { return 107u32 }
+  // NaN / Inf safety
+  if (fluentAnnotatedActiveLabelIndex(shifted, notANumber) != 0i32) { return 108u32 }
+  if (fluentAnnotatedActiveLabelIndex(shifted, positiveInfinity) != 0i32) { return 109u32 }
+  if (fluentAnnotatedActiveLabelIndex(shifted, negativeInfinity) != 0i32) { return 110u32 }
+
+  // Thumb metrics: normal ratio
+  // trackH=300, pad=4 => trackSpan=292; viewport=300, max=900 => ratio=0.25 => thumbH=73, travel=219
+  val middleMetrics = fluentAnnotatedThumbMetrics(300.0f32, 300.0f32, 900.0f32, 450.0f32)
+  if ((middleMetrics.thumbHeight - 73.0f32).abs() > 0.01f32) { return 111u32 }
+  if ((middleMetrics.travel - 219.0f32).abs() > 0.01f32) { return 112u32 }
+  if ((middleMetrics.thumbTop - 113.5f32).abs() > 0.01f32) { return 113u32 }
+
+  // Minimum thumb length clamp (30px) on huge maxOffset
+  val minimumMetrics = fluentAnnotatedThumbMetrics(300.0f32, 200.0f32, 100000.0f32, 100000.0f32)
+  if ((minimumMetrics.thumbHeight - 30.0f32).abs() > 0.01f32) { return 114u32 }
+  if ((minimumMetrics.travel - 262.0f32).abs() > 0.01f32) { return 115u32 }
+  if ((minimumMetrics.thumbTop - 266.0f32).abs() > 0.01f32) { return 116u32 }
+
+  // Zero maxOffset & zero trackH & NaN/Inf safety
+  val zeroMaximumMetrics = fluentAnnotatedThumbMetrics(300.0f32, 300.0f32, 0.0f32, 50.0f32)
+  if (
+    (zeroMaximumMetrics.thumbHeight - 292.0f32).abs() > 0.01f32 ||
+      zeroMaximumMetrics.travel != 0.0f32
+  ) {
+    return 117u32
+  }
+  val zeroHeightMetrics = fluentAnnotatedThumbMetrics(0.0f32, 300.0f32, 500.0f32, 100.0f32)
+  if (
+    zeroHeightMetrics.thumbHeight != 0.0f32 || zeroHeightMetrics.travel != 0.0f32 ||
+      zeroHeightMetrics.thumbTop != 0.0f32
+  ) {
+    return 118u32
+  }
+  val nonFiniteMetrics =
+    fluentAnnotatedThumbMetrics(notANumber, positiveInfinity, notANumber, negativeInfinity)
+  if (
+    !f32IsFinite(nonFiniteMetrics.thumbTop) || !f32IsFinite(nonFiniteMetrics.thumbHeight) ||
+      !f32IsFinite(nonFiniteMetrics.travel)
+  ) {
+    return 119u32
+  }
+
+  // Offset from pointer Y: top / middle / bottom / out-of-range / NaN / zero
+  val topOffset = fluentAnnotatedOffsetFromPointerY(0.0f32, 300.0f32, 60.0f32, 1000.0f32)
+  val middleOffset = fluentAnnotatedOffsetFromPointerY(150.0f32, 300.0f32, 60.0f32, 1000.0f32)
+  val bottomOffset = fluentAnnotatedOffsetFromPointerY(300.0f32, 300.0f32, 60.0f32, 1000.0f32)
+  if (topOffset.abs() > 0.01f32) { return 120u32 }
+  if ((middleOffset - 500.0f32).abs() > 0.01f32) { return 121u32 }
+  if ((bottomOffset - 1000.0f32).abs() > 0.01f32) { return 122u32 }
+  if (fluentAnnotatedOffsetFromPointerY(150.0f32, 300.0f32, 60.0f32, 0.0f32) != 0.0f32) {
+    return 123u32
+  }
+  if (fluentAnnotatedOffsetFromPointerY(notANumber, 300.0f32, 60.0f32, 1000.0f32) != 0.0f32) {
+    return 124u32
+  }
+  if (
+    fluentAnnotatedOffsetFromPointerY(150.0f32, positiveInfinity, 60.0f32, 1000.0f32) != 0.0f32
+  ) {
+    return 125u32
+  }
+
+  0u32
+}
+
+private data AsbIds(
+  val barId: U64 = 0u64,
+  val trackId: U64 = 0u64,
+  val label0Id: U64 = 0u64,
+  val label2Id: U64 = 0u64,
+  val calloutId: U64 = 0u64
+)
+
+private data AsbSize(
+  val width: F32 = 60.0f32,
+  val height: F32 = 300.0f32,
+  val labelAreaWidth: F32 = 48.0f32
+)
+
+private fun asbSized(): AsbSize =
+  AsbSize(width = 64.0f32, height = 260.0f32, labelAreaWidth = 52.0f32)
+
+/// One bar anchored away from the left edge, so the LTR callout fits left of it.
+private fun asbPage(
+  ui: &mut Ui,
+  labels: &Buf<FluentAnnotatedScrollBarLabel>,
+  offset: F32,
+  size: AsbSize,
+  ids: &mut AsbIds,
+  focusBar: Bool
+): FluentAnnotatedScrollBarResult {
+  var result = FluentAnnotatedScrollBarResult(0.0f32, false, -1i32, "", false)
+  ui.column(Style(id = "asb.root", pad = 120.0f32)) {
+    if (focusBar) { requestFocusVisible(childId("asb")) }
+    ids = AsbIds(
+      barId = childId("asb"),
+      trackId = childId("asb.track"),
+      label0Id = childId("asb.label.0"),
+      label2Id = childId("asb.label.2"),
+      calloutId = childId("asb.callout")
+    )
+    result = fluentAnnotatedScrollBar(
+      "asb",
+      labels,
+      offset,
+      1000.0f32,
+      200.0f32,
+      width = size.width,
+      height = size.height,
+      labelAreaWidth = size.labelAreaWidth
+    )
+  }
+  result
+}
+
+private fun stepAsb(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  labels: &Buf<FluentAnnotatedScrollBarLabel>,
+  offset: F32,
+  size: AsbSize,
+  ids: &mut AsbIds,
+  focusBar: Bool = false
+): FluentAnnotatedScrollBarResult {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var result = FluentAnnotatedScrollBarResult(0.0f32, false, -1i32, "", false)
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      result = asbPage(this, labels, offset, size, ids, focusBar)
+    }
+  result
+}
+
+private fun testAsbLabelJump(
+  runtime: &mut UiRuntime,
+  labels: &Buf<FluentAnnotatedScrollBarLabel>,
+  ids: &mut AsbIds,
+  offset: &mut F32
+): U32 {
+  // Click label 2 ("Jun", scrollOffset = 500) -> jumps to 500 with changed == true
+  val label2Node = scFindNode(runtime.prevArena, ids.label2Id) ?: return 204u32
+  var labelClickEvents = Bytes()
+  scClickRectEvents(labelClickEvents, rectFromBits(label2Node.boundsBits))
+  val jump = stepAsb(runtime, labelClickEvents, labels, offset, asbSized(), ids)
+  if (!jump.changed || (jump.scrollOffset - 500.0f32).abs() > 0.01f32) { return 205u32 }
+  if (jump.activeLabelIndex != 2i32 || jump.activeLabelText != "Jun") { return 206u32 }
+  offset = jump.scrollOffset
+  0u32
+}
+
+/// Scrubs the track: callout overlay while held, hidden again on release.
+private fun testAsbTrackDrag(
+  runtime: &mut UiRuntime,
+  labels: &Buf<FluentAnnotatedScrollBarLabel>,
+  ids: &mut AsbIds,
+  trackBounds: Rect,
+  offset: &mut F32
+): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // Drag track: PointerDown near bottom -> scrubs & shows floating detail callout overlay
+  val dragX = trackBounds.x + trackBounds.width * 0.5f32
+  val dragStartY = trackBounds.y + trackBounds.height * 0.80f32
+  var pointerDownEvents = Bytes()
+  encodeInputEvent(pointerDownEvents, InputEvent.PointerMove(dragX, dragStartY, 0u32))
+  encodeInputEvent(
+    pointerDownEvents,
+    InputEvent.PointerDown(dragX, dragStartY, PointerButton.Primary, 1u32, 0u32)
+  )
+  val down = stepAsb(runtime, pointerDownEvents, labels, offset, asbSized(), ids)
+  if (!down.isScrubbing || !down.changed || !(down.scrollOffset > 650.0f32)) { return 207u32 }
+  offset = down.scrollOffset
+
+  // Verify floating detail callout overlay exists with NODE_FLAG_OVERLAY and sits LEFT of bar in LTR
+  val calloutNode = scFindNode(runtime.prevArena, ids.calloutId) ?: return 208u32
+  if ((calloutNode.flags & NODE_FLAG_OVERLAY) == 0u32) { return 209u32 }
+  val barNode = scFindNode(runtime.prevArena, ids.barId) ?: return 210u32
+  val barBounds = rectFromBits(barNode.boundsBits)
+  val calloutBounds = rectFromBits(calloutNode.boundsBits)
+  if (!(calloutBounds.x + calloutBounds.width <= barBounds.x)) { return 211u32 }
+
+  // Drag Move upward while held -> smooth continuous scrubbing across frames
+  val dragEndY = trackBounds.y + trackBounds.height * 0.25f32
+  var pointerMoveEvents = Bytes()
+  encodeInputEvent(pointerMoveEvents, InputEvent.PointerMove(dragX, dragEndY, 0u32))
+  val moved = stepAsb(runtime, pointerMoveEvents, labels, offset, asbSized(), ids)
+  if (!moved.isScrubbing || !(moved.scrollOffset < 350.0f32)) { return 212u32 }
+  offset = moved.scrollOffset
+
+  // Verify PaintSink balance while scrubbing with floating overlay open
+  val _ =
+    uiStepFast(runtime, Bytes(), RenderMode.PaintSink.discriminant, scene, paint, commands, a11y) {
+      val _ = asbPage(this, labels, offset, asbSized(), ids, false)
+    }
+  if (!scVerifyPaintSinkBalance(paint, false)) { return 213u32 }
+
+  // PointerUp ends scrubbing and hides detail callout overlay
+  var pointerUpEvents = Bytes()
+  encodeInputEvent(
+    pointerUpEvents,
+    InputEvent.PointerUp(dragX, dragEndY, PointerButton.Primary, 0u32)
+  )
+  val up = stepAsb(runtime, pointerUpEvents, labels, offset, asbSized(), ids)
+  if (up.isScrubbing) { return 214u32 }
+  if (scFindNode(runtime.prevArena, ids.calloutId) != null) { return 215u32 }
+  0u32
+}
+
+private fun testAsbKeyboard(
+  runtime: &mut UiRuntime,
+  labels: &Buf<FluentAnnotatedScrollBarLabel>,
+  ids: &mut AsbIds
+): U32 {
+  // Keyboard navigation while focused: Down (+20), Up (-20), PageDown (+200), PageUp (-200), End (1000), Home (0)
+  var offset = 300.0f32
+  var downKeyEvents = Bytes()
+  encodeInputEvent(downKeyEvents, InputEvent.KeyDown(KEY_ARROW_DOWN, 0u32, 0u32))
+  val downKey = stepAsb(runtime, downKeyEvents, labels, offset, AsbSize(), ids, true)
+  if (!downKey.changed || (downKey.scrollOffset - 320.0f32).abs() > 0.01f32) { return 216u32 }
+  offset = downKey.scrollOffset
+
+  var upKeyEvents = Bytes()
+  encodeInputEvent(upKeyEvents, InputEvent.KeyDown(KEY_ARROW_UP, 0u32, 0u32))
+  val upKey = stepAsb(runtime, upKeyEvents, labels, offset, AsbSize(), ids)
+  if (!upKey.changed || (upKey.scrollOffset - 300.0f32).abs() > 0.01f32) { return 217u32 }
+  offset = upKey.scrollOffset
+
+  var pageDownKeyEvents = Bytes()
+  encodeInputEvent(pageDownKeyEvents, InputEvent.KeyDown(KEY_PAGE_DOWN, 0u32, 0u32))
+  val pageDown = stepAsb(runtime, pageDownKeyEvents, labels, offset, AsbSize(), ids)
+  if (!pageDown.changed || (pageDown.scrollOffset - 500.0f32).abs() > 0.01f32) { return 218u32 }
+  offset = pageDown.scrollOffset
+
+  var pageUpKeyEvents = Bytes()
+  encodeInputEvent(pageUpKeyEvents, InputEvent.KeyDown(KEY_PAGE_UP, 0u32, 0u32))
+  val pageUp = stepAsb(runtime, pageUpKeyEvents, labels, offset, AsbSize(), ids)
+  if (!pageUp.changed || (pageUp.scrollOffset - 300.0f32).abs() > 0.01f32) { return 219u32 }
+  offset = pageUp.scrollOffset
+
+  var endKeyEvents = Bytes()
+  encodeInputEvent(endKeyEvents, InputEvent.KeyDown(KEY_END, 0u32, 0u32))
+  val endKey = stepAsb(runtime, endKeyEvents, labels, offset, AsbSize(), ids)
+  if (
+    !endKey.changed || (endKey.scrollOffset - 1000.0f32).abs() > 0.01f32 ||
+      endKey.activeLabelText != "Dec"
+  ) {
+    return 220u32
+  }
+  offset = endKey.scrollOffset
+
+  var homeKeyEvents = Bytes()
+  encodeInputEvent(homeKeyEvents, InputEvent.KeyDown(KEY_HOME, 0u32, 0u32))
+  val homeKey = stepAsb(runtime, homeKeyEvents, labels, offset, AsbSize(), ids)
+  if (!homeKey.changed || homeKey.scrollOffset.abs() > 0.01f32 || homeKey.activeLabelText != "Jan") {
+    return 221u32
+  }
+  0u32
+}
+
+private fun testAsbRtl(labels: &Buf<FluentAnnotatedScrollBarLabel>): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // RTL mirroring: track on LEFT, labels on RIGHT, floating callout on RIGHT of bar
+  var rtlRuntime = uiRuntimeNew(640u32, 420u32, 1.0f32, ThemeMode.Dark)
+  var rtlBarId = 0u64
+  var rtlTrackId = 0u64
+  var rtlLabel0Id = 0u64
+  var rtlCalloutId = 0u64
+  val rtlOffset = 250.0f32
+  {
+    val _ = uiStepFast(
+      rtlRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      setRtl(true)
+      column(Style(id = "asb.rtl.root", pad = 80.0f32)) {
+        rtlBarId = childId("asb.rtl")
+        rtlTrackId = childId("asb.rtl.track")
+        rtlLabel0Id = childId("asb.rtl.label.0")
+        rtlCalloutId = childId("asb.rtl.callout")
+        val _ = fluentAnnotatedScrollBar(
+          "asb.rtl",
+          labels,
+          rtlOffset,
+          1000.0f32,
+          200.0f32,
+          width = 64.0f32,
+          height = 260.0f32,
+          labelAreaWidth = 52.0f32
+        )
+      }
+    }
+  }
+  val rtlTrackNode = scFindNode(rtlRuntime.prevArena, rtlTrackId) ?: return 222u32
+  val rtlLabel0Node = scFindNode(rtlRuntime.prevArena, rtlLabel0Id) ?: return 223u32
+  val rtlBarNode = scFindNode(rtlRuntime.prevArena, rtlBarId) ?: return 224u32
+  val rtlTrackBounds = rectFromBits(rtlTrackNode.boundsBits)
+  val rtlLabel0Bounds = rectFromBits(rtlLabel0Node.boundsBits)
+  val rtlBarBounds = rectFromBits(rtlBarNode.boundsBits)
+  if (!(rtlTrackBounds.x + rtlTrackBounds.width <= rtlLabel0Bounds.x + 0.5f32)) { return 225u32 }
+
+  // Scrub RTL track -> callout appears RIGHT of bar
+  var rtlDownEvents = Bytes()
+  val rtlDragX = rtlTrackBounds.x + rtlTrackBounds.width * 0.5f32
+  val rtlDragY = rtlTrackBounds.y + rtlTrackBounds.height * 0.5f32
+  encodeInputEvent(rtlDownEvents, InputEvent.PointerMove(rtlDragX, rtlDragY, 0u32))
+  encodeInputEvent(
+    rtlDownEvents,
+    InputEvent.PointerDown(rtlDragX, rtlDragY, PointerButton.Primary, 1u32, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      rtlRuntime,
+      rtlDownEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      setRtl(true)
+      column(Style(id = "asb.rtl.root", pad = 80.0f32)) {
+        val _ = fluentAnnotatedScrollBar(
+          "asb.rtl",
+          labels,
+          rtlOffset,
+          1000.0f32,
+          200.0f32,
+          width = 64.0f32,
+          height = 260.0f32,
+          labelAreaWidth = 52.0f32
+        )
+      }
+    }
+  }
+  val rtlCalloutNode = scFindNode(rtlRuntime.prevArena, rtlCalloutId) ?: return 226u32
+  val rtlCalloutBounds = rectFromBits(rtlCalloutNode.boundsBits)
+  if (!(rtlCalloutBounds.x >= rtlBarBounds.x + rtlBarBounds.width)) { return 227u32 }
+  0u32
+}
+
+private fun testAsbEdgeInputs(labels: &Buf<FluentAnnotatedScrollBarLabel>): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // NaN / zero-maxOffset & dense collision culling safety
+  val notANumber = 0.0f32 / 0.0f32
+  var dense = Buf<FluentAnnotatedScrollBarLabel>()
+  for (i in 0u32 until 20u32) {
+    dense.push(FluentAnnotatedScrollBarLabel("L", i.toF32() * 10.0f32))
+  }
+  var edgeRuntime = uiRuntimeNew(400u32, 300u32, 1.0f32, ThemeMode.HighContrast)
+  val _ = uiStepFast(
+    edgeRuntime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    column(Style(id = "asb.edge", pad = 8.0f32)) {
+      val nonFiniteResult =
+        fluentAnnotatedScrollBar("asb.nan", labels, notANumber, 0.0f32, notANumber)
+      if (!f32IsFinite(nonFiniteResult.scrollOffset) || nonFiniteResult.scrollOffset != 0.0f32) {
+        markChanged()
+      }
+      val _ = fluentAnnotatedScrollBar(
+        "asb.dense",
+        dense,
+        0.0f32,
+        190.0f32,
+        80.0f32,
+        height = 100.0f32
+      )
+    }
+  }
+  if (!scVerifyPaintSinkBalance(paint, false)) { return 228u32 }
+  var denseEmitted = 0u32
+  for (i in 0u64 until edgeRuntime.prevA11y.nodes.len) {
+    val a11yNode = edgeRuntime.prevA11y.nodes[i].share()
+    if (a11yNode.label == "L") {
+      denseEmitted = denseEmitted +% 1u32
+    }
+  }
+  if (denseEmitted == 0u32 || denseEmitted >= 20u32) { return 229u32 }
+  0u32
+}
+
+private fun testAsbThumbTap(
+  runtime: &mut UiRuntime,
+  labels: &Buf<FluentAnnotatedScrollBarLabel>,
+  ids: &mut AsbIds
+): U32 {
+  // Single-frame tap directly on the thumb (off-center) must NOT jump scrollOffset
+  val offset = 500.0f32
+  val currentTrackNode = scFindNode(runtime.prevArena, ids.trackId) ?: return 230u32
+  val currentTrackBounds = rectFromBits(currentTrackNode.boundsBits)
+  val thumbMetrics =
+    fluentAnnotatedThumbMetrics(currentTrackBounds.height, 200.0f32, 1000.0f32, offset)
+  val thumbTapX = currentTrackBounds.x + currentTrackBounds.width * 0.5f32
+  val thumbTapY = currentTrackBounds.y + thumbMetrics.thumbTop + 2.0f32
+  var thumbTapEvents = Bytes()
+  encodeInputEvent(thumbTapEvents, InputEvent.PointerMove(thumbTapX, thumbTapY, 0u32))
+  encodeInputEvent(
+    thumbTapEvents,
+    InputEvent.PointerDown(thumbTapX, thumbTapY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    thumbTapEvents,
+    InputEvent.PointerUp(thumbTapX, thumbTapY, PointerButton.Primary, 0u32)
+  )
+  val tap = stepAsb(runtime, thumbTapEvents, labels, offset, AsbSize(), ids)
+  if (tap.changed || tap.isScrubbing || (tap.scrollOffset - 500.0f32).abs() > 1.0e-5f32) {
+    return 239u32
+  }
+  0u32
+}
+
+private fun testAnnotatedScrubbingAndKeyboard(): U32 {
+  val labels = scSampleLabels()
+  var runtime = uiRuntimeNew(640u32, 420u32, 1.0f32, ThemeMode.Light)
+  var offset = 0.0f32
+  var ids = AsbIds()
+
+  // Frame 0: initial layout (anchored away from left edge so LTR callout fits left of bar)
+  val rest = stepAsb(runtime, Bytes(), labels, offset, asbSized(), ids)
+  if (rest.activeLabelIndex != 0i32 || rest.activeLabelText != "Jan" || rest.isScrubbing) {
+    return 200u32
+  }
+
+  // Verify LTR ordering: label column is LEFT of vertical track rail
+  val trackNode0 = scFindNode(runtime.prevArena, ids.trackId) ?: return 201u32
+  val label0Node = scFindNode(runtime.prevArena, ids.label0Id) ?: return 202u32
+  val trackBounds = rectFromBits(trackNode0.boundsBits)
+  val label0Bounds = rectFromBits(label0Node.boundsBits)
+  if (!(label0Bounds.x + label0Bounds.width <= trackBounds.x + 0.5f32)) { return 203u32 }
+
+  val jumpResult = testAsbLabelJump(runtime, labels, ids, offset)
+  if (jumpResult != 0u32) { return jumpResult }
+  val dragResult = testAsbTrackDrag(runtime, labels, ids, trackBounds, offset)
+  if (dragResult != 0u32) { return dragResult }
+  val keyboardResult = testAsbKeyboard(runtime, labels, ids)
+  if (keyboardResult != 0u32) { return keyboardResult }
+  val rtlResult = testAsbRtl(labels)
+  if (rtlResult != 0u32) { return rtlResult }
+  val edgeResult = testAsbEdgeInputs(labels)
+  if (edgeResult != 0u32) { return edgeResult }
+  testAsbThumbTap(runtime, labels, ids)
+}
+
+// Justify.End shifted layout: scrubbing detail callout overlay must anchor to post-shift barHitRect
+private fun testAnnotatedShiftedCallout(): U32 {
+  val labels = scSampleLabels()
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var endRuntime = uiRuntimeNew(640u32, 360u32, 1.0f32, ThemeMode.Light)
+  var endBarId = 0u64
+  var endTrackId = 0u64
+  var endCalloutId = 0u64
+  val endOffset = 500.0f32
+  var endResult = FluentAnnotatedScrollBarResult(0.0f32, false, -1i32, "", false)
+  {
+    val _ = uiStepFast(
+      endRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      row(Style(id = "asb.end.row", width = 600.0f32, height = 300.0f32, justify = Justify.End)) {
+        endBarId = childId("asb.end")
+        endTrackId = childId("asb.end.track")
+        endCalloutId = childId("asb.end.callout")
+        endResult = fluentAnnotatedScrollBar(
+          "asb.end",
+          labels,
+          endOffset,
+          1000.0f32,
+          200.0f32,
+          width = 64.0f32,
+          height = 260.0f32,
+          labelAreaWidth = 52.0f32
+        )
+      }
+    }
+  }
+  val endBarNode = scFindNode(endRuntime.prevArena, endBarId) ?: return 231u32
+  val endTrackNode = scFindNode(endRuntime.prevArena, endTrackId) ?: return 232u32
+  val endBarBounds = rectFromBits(endBarNode.boundsBits)
+  val endTrackBounds = rectFromBits(endTrackNode.boundsBits)
+  if (!(endBarBounds.x > 450.0f32)) { return 233u32 }
+
+  var endDownEvents = Bytes()
+  val endDragX = endTrackBounds.x + endTrackBounds.width * 0.5f32
+  val endDragY = endTrackBounds.y + endTrackBounds.height * 0.5f32
+  encodeInputEvent(endDownEvents, InputEvent.PointerMove(endDragX, endDragY, 0u32))
+  encodeInputEvent(
+    endDownEvents,
+    InputEvent.PointerDown(endDragX, endDragY, PointerButton.Primary, 1u32, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      endRuntime,
+      endDownEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      row(Style(id = "asb.end.row", width = 600.0f32, height = 300.0f32, justify = Justify.End)) {
+        endResult = fluentAnnotatedScrollBar(
+          "asb.end",
+          labels,
+          endOffset,
+          1000.0f32,
+          200.0f32,
+          width = 64.0f32,
+          height = 260.0f32,
+          labelAreaWidth = 52.0f32
+        )
+      }
+    }
+  }
+  if (!endResult.isScrubbing) { return 234u32 }
+  val endCalloutNode = scFindNode(endRuntime.prevArena, endCalloutId) ?: return 235u32
+  if ((endCalloutNode.flags & NODE_FLAG_OVERLAY) == 0u32) { return 236u32 }
+  val endCalloutBounds = rectFromBits(endCalloutNode.boundsBits)
+  if (
+    !(endCalloutBounds.x > 300.0f32) ||
+      !(endCalloutBounds.x + endCalloutBounds.width <= endBarBounds.x)
+  ) {
+    return 237u32
+  }
+  if (((endBarBounds.x - 8.0f32 - endCalloutBounds.width) - endCalloutBounds.x).abs() > 1.5f32) {
+    return 238u32
+  }
+
+  0u32
+}
+
+private fun testAnnotatedScrollBarInteractions(): U32 {
+  val scrubbingResult = testAnnotatedScrubbingAndKeyboard()
+  if (scrubbingResult != 0u32) { return scrubbingResult }
+  val shiftedResult = testAnnotatedShiftedCallout()
+  if (shiftedResult != 0u32) { return shiftedResult }
+  0u32
+}
+
+export fun annotatedScrollBarSmoke(): U32 {
+  val pureMathResult = testAnnotatedPureMath()
+  if (pureMathResult != 0u32) { return pureMathResult }
+  val interactionsResult = testAnnotatedScrollBarInteractions()
+  if (interactionsResult != 0u32) { return interactionsResult }
+  1u32
+}

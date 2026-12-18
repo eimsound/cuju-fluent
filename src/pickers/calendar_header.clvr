@@ -1,0 +1,163 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// CalendarView header: drill-out title button, previous / next buttons and divider.
+
+private const PK_CAL_HDR_PAD_START: F32 = 8.0f32
+private const PK_CAL_HDR_PAD_END: F32 = 4.0f32
+private const PK_CAL_HDR_GAP: F32 = 4.0f32
+
+/// What the header offers and what was clicked this frame.
+internal data PkCalHeader(
+  val drillOut: Bool,
+  val canNavigatePrevious: Bool,
+  val canNavigateNext: Bool,
+  val previousClicked: Bool,
+  val nextClicked: Bool,
+  val hasFocus: Bool
+)
+
+private fun pkCalTitleButton(
+  ui: &mut Ui,
+  view: &PkCalView,
+  label: &String,
+  enabled: Bool,
+  theme: &FluentTheme
+): HeadlessClickableOut {
+  val navigationSize = view.metrics.navigationButtonSize
+  val xOffset = if (ui.isRtl()) {
+    PK_CAL_HDR_PAD_END + navigationSize * 2.0f32 + PK_CAL_HDR_GAP * 2.0f32
+  } else {
+    PK_CAL_HDR_PAD_START
+  }
+  val titleWidth = f32Max(
+    40.0f32,
+    view.metrics.cardWidth - PK_CAL_HDR_PAD_START - PK_CAL_HDR_PAD_END - navigationSize * 2.0f32 -
+      PK_CAL_HDR_GAP * 2.0f32
+  )
+  val bounds = pkPlaceIn(
+    ui,
+    view.frame,
+    Rect(xOffset, (view.metrics.headerHeight - navigationSize) * 0.5f32, titleWidth, navigationSize)
+  )
+  val clickResult =
+    ui.headlessClickable(
+      "${view.id}.hdr",
+      bounds,
+      !enabled,
+      A11yRole.Button,
+      label.share()
+    )
+  val background = pkSubtleBg(theme.colors, clickResult.state, theme.highContrast)
+  if (background != 0u32) {
+    val _ = ui.paintQuad(bounds, background, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  val foreground = pkSubtleFg(theme.colors, clickResult.state, false, theme.highContrast)
+  val textWidth = ui.measureText(label, view.bodyFontSize).width
+  val textX = if (ui.isRtl()) {
+    bounds.x + f32Max(6.0f32, bounds.width - 8.0f32 - textWidth)
+  } else {
+    bounds.x + 8.0f32
+  }
+  val textY = bounds.y + (bounds.height - ui.scaledFontSize(view.bodyFontSize)) * 0.5f32
+  ui.paintText(textX, textY, label, view.bodyFontSize, foreground, false)
+  if (enabled && ui.isFocusVisible(clickResult.nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+  clickResult
+}
+
+/// Square icon button at `xOffset` from the card's left edge.
+private fun pkCalNavButton(
+  ui: &mut Ui,
+  view: &PkCalView,
+  keySuffix: String,
+  label: String,
+  icon: &FluentSystemIcon,
+  xOffset: F32,
+  enabled: Bool,
+  theme: &FluentTheme
+): HeadlessClickableOut {
+  val navigationSize = view.metrics.navigationButtonSize
+  val yOffset = (view.metrics.headerHeight - navigationSize) * 0.5f32
+  val bounds = pkPlaceIn(ui, view.frame, Rect(xOffset, yOffset, navigationSize, navigationSize))
+  pkIconButton(ui, "${view.id}${keySuffix}", bounds, icon, 12.0f32, label, enabled, theme)
+}
+
+private fun pkCalPaintDivider(ui: &mut Ui, view: &PkCalView, theme: &FluentTheme) {
+  val card = view.frame
+  val bounds = Rect(
+    card.x + 1.0f32,
+    card.y + view.metrics.headerHeight,
+    f32Max(1.0f32, card.width - 2.0f32),
+    1.0f32
+  )
+  val _ = ui.paintQuad(
+    fluentSnapRect(ui, bounds),
+    theme.colors.dividerStrokeDefault,
+    0u32,
+    0.0f32,
+    0.0f32
+  )
+}
+
+internal fun pkCalendarHeader(
+  ui: &mut Ui,
+  view: &PkCalView,
+  state: PkCalState,
+  theme: &FluentTheme
+): PkCalHeader {
+  val label = pkCalFormatHeader(state.displayYear, state.displayMonth, state.mode)
+  val canDrillOut = view.enabled && state.mode != FluentCalendarMode.Decade
+  val title = pkCalTitleButton(ui, view, label, canDrillOut, theme)
+
+  val navigationSize = view.metrics.navigationButtonSize
+  val canNavigatePrevious =
+    view.enabled && pkCalCanPrev(state.displayYear, state.displayMonth, state.mode, view.minDate)
+  val previousX = if (ui.isRtl()) {
+    PK_CAL_HDR_PAD_END + navigationSize + PK_CAL_HDR_GAP
+  } else {
+    view.metrics.cardWidth - PK_CAL_HDR_PAD_END - navigationSize * 2.0f32 - PK_CAL_HDR_GAP
+  }
+  val previous = pkCalNavButton(
+    ui,
+    view,
+    ".prev",
+    "Previous",
+    fluentIconChevronUp12Regular(),
+    previousX,
+    canNavigatePrevious,
+    theme
+  )
+
+  val canNavigateNext =
+    view.enabled && pkCalCanNext(state.displayYear, state.displayMonth, state.mode, view.maxDate)
+  val nextX = if (ui.isRtl()) {
+    PK_CAL_HDR_PAD_END
+  } else {
+    view.metrics.cardWidth - PK_CAL_HDR_PAD_END - navigationSize
+  }
+  val next = pkCalNavButton(
+    ui,
+    view,
+    ".next",
+    "Next",
+    fluentIconChevronDown12Regular(),
+    nextX,
+    canNavigateNext,
+    theme
+  )
+  pkCalPaintDivider(ui, view, theme)
+  PkCalHeader(
+    drillOut = title.clicked && canDrillOut,
+    canNavigatePrevious = canNavigatePrevious,
+    canNavigateNext = canNavigateNext,
+    previousClicked = previous.clicked && canNavigatePrevious,
+    nextClicked = next.clicked && canNavigateNext,
+    hasFocus =
+      ui.isFocused(title.nodeId) || ui.isFocused(previous.nodeId) || ui.isFocused(next.nodeId)
+  )
+}

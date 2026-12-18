@@ -1,0 +1,633 @@
+import cuju.*
+import cuju.fluent.*
+
+// IME caret tracking, multi-frame preedit persistence, focus-shift reset, post-scroll re-claim,
+// PasswordBox safety (IME kept enabled for Wayland dead keys while never drawing cleartext
+// preedit when masked), PaintSink balance, and fast == naive parity.
+
+private data ImeFrameSummary(
+  val enabledCount: U32,
+  val disabledCount: U32,
+  val disabledBeforeEnabled: Bool,
+  val imeBounds: Rect?,
+  val underlineCount: U64,
+  val spriteCount: U64
+)
+
+private fun imeEncodeEvent(event: InputEvent): Bytes {
+  var output = Bytes()
+  encodeInputEvent(output, event)
+  output
+}
+
+private fun imeEncodeKey(keyCode: U32, modifiers: U32 = 0u32): Bytes =
+  imeEncodeEvent(InputEvent.KeyDown(keyCode, modifiers, 0u32))
+
+private fun imeEncodeClick(x: F32, y: F32): Bytes {
+  var output = Bytes()
+  encodeInputEvent(output, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(output, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  encodeInputEvent(output, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+  output
+}
+
+private fun imeReadFrame(runtime: &UiRuntime, commands: &Bytes): ImeFrameSummary {
+  var enabledCount = 0u32
+  var disabledCount = 0u32
+  var disabledBeforeEnabled = false
+  var imeBounds: Rect? = null
+  var offset = 0u64
+  while (offset < commands.len) decreases (commands.len - offset) {
+    val decoded = decodePlatformCmd(commands, offset) ?: break
+    val command = decoded.command.share()
+    when (command) {
+      is PlatformCmd.SetImeEnabled -> {
+        if (command.enabled != 0u32) {
+          enabledCount = enabledCount +% 1u32
+          imeBounds = Some(Rect(command.x, command.y, command.width, command.height))
+        } else {
+          if (enabledCount == 0u32) { disabledBeforeEnabled = true }
+          disabledCount = disabledCount +% 1u32
+        }
+      }
+      else -> {}
+    }
+    offset = decoded.nextOffset
+  }
+  ImeFrameSummary(
+    enabledCount = enabledCount,
+    disabledCount = disabledCount,
+    disabledBeforeEnabled = disabledBeforeEnabled,
+    imeBounds = imeBounds,
+    underlineCount = runtime.prevScene.underlines.len,
+    spriteCount = runtime.prevScene.monoSprites.len
+  )
+}
+
+private fun imeFindA11yNode(runtime: &UiRuntime, role: A11yRole, label: &Bytes): A11yNode? {
+  var found: A11yNode? = null
+  for (index in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[index].share()
+    if (node.role == role && node.label.utf8 == label) {
+      found = Some(node)
+    }
+  }
+  found
+}
+
+private fun imeStepSingle(
+  runtime: &mut UiRuntime,
+  text: &mut String,
+  secret: &mut String,
+  events: &Bytes,
+  fieldWidth: F32,
+  includePassword: Bool
+): ImeFrameSummary {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ = uiStepFast(
+    runtime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "ime_single", pad = 12.0f32, gap = 8.0f32)) {
+        { val _ = fluentTextBox("ime_text", text, "Name", width = fieldWidth) }
+        if (includePassword) {
+          { val _ = fluentPasswordBox("ime_password", secret, "Password", width = fieldWidth) }
+        }
+      }
+    }
+  }
+  imeReadFrame(runtime, commands)
+}
+
+private fun imeStepTwoTextBoxes(
+  runtime: &mut UiRuntime,
+  firstText: &mut String,
+  secondText: &mut String,
+  events: &Bytes
+): ImeFrameSummary {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ = uiStepFast(
+    runtime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "ime_two", pad = 12.0f32, gap = 8.0f32)) {
+        { val _ = fluentTextBox("first", firstText, "First", width = 320.0f32) }
+        { val _ = fluentTextBox("second", secondText, "Second", width = 320.0f32) }
+      }
+    }
+  }
+  imeReadFrame(runtime, commands)
+}
+
+/// 1. 1px caret-tracking IME rectangle follows typing and caret motion in `fluentTextBox`.
+private fun imeCheckCaretTracking(): U32 {
+  var runtime = uiRuntimeNew(400u32, 300u32, 1.0f32, ThemeMode.Light)
+  var text = ""
+  var secret = ""
+  { val _ = imeStepSingle(runtime, text, secret, Bytes(), 320.0f32, false) }
+  val fieldNode = imeFindA11yNode(runtime, A11yRole.TextInput, b"Name") ?: return 10u32
+  val fieldBounds = rectFromBits(fieldNode.boundsBits)
+
+  val focusedFrame = imeStepSingle(runtime, text, secret, imeEncodeKey(KEY_TAB), 320.0f32, false)
+  val initialIme = focusedFrame.imeBounds ?: return 11u32
+  if (
+    focusedFrame.enabledCount != 1u32 || focusedFrame.disabledCount != 0u32 ||
+      (initialIme.width - 1.0f32).abs() > 1.0e-2f32 ||
+      (initialIme.height - fieldBounds.height).abs() > 1.0e-2f32 ||
+      (initialIme.y - fieldBounds.y).abs() > 1.0e-2f32
+  ) {
+    return 12u32
+  }
+
+  val typedFrame =
+    imeStepSingle(
+      runtime,
+      text,
+      secret,
+      imeEncodeEvent(InputEvent.TextInput(b"hello")),
+      320.0f32,
+      false
+    )
+  val typedIme = typedFrame.imeBounds ?: return 13u32
+  if (typedIme.x <= initialIme.x + 15.0f32 || (typedIme.width - 1.0f32).abs() > 1.0e-2f32) {
+    return 14u32
+  }
+
+  val leftFrame =
+    imeStepSingle(runtime, text, secret, imeEncodeKey(KEY_ARROW_LEFT), 320.0f32, false)
+  val leftIme = leftFrame.imeBounds ?: return 15u32
+  if (!(leftIme.x < typedIme.x && leftIme.x > initialIme.x)) { return 16u32 }
+
+  val homeFrame = imeStepSingle(runtime, text, secret, imeEncodeKey(KEY_HOME), 320.0f32, false)
+  val homeIme = homeFrame.imeBounds ?: return 17u32
+  if ((homeIme.x - initialIme.x).abs() > 0.5f32) { return 18u32 }
+  0u32
+}
+
+/// 2. Multi-frame persistent preedit display in `fluentTextBox`:
+///    drawn on preedit frame AND subsequent idle frame, updated, cleared on empty preedit,
+///    commit (`TextInput`), and blur.
+private fun imeCheckPersistentPreedit(): U32 {
+  var runtime = uiRuntimeNew(400u32, 300u32, 1.0f32, ThemeMode.Light)
+  var text = "hi"
+  var secret = ""
+  { val _ = imeStepSingle(runtime, text, secret, Bytes(), 320.0f32, false) }
+  val focusedFrame = imeStepSingle(runtime, text, secret, imeEncodeKey(KEY_TAB), 320.0f32, false)
+  val restSprites = focusedFrame.spriteCount
+  if (focusedFrame.underlineCount != 0u64) { return 20u32 }
+
+  // Preedit starts -> drawn with underline and additional glyph sprites
+  val startPreedit = imeEncodeEvent(InputEvent.ImePreedit(0u32, 2u32, b"ni"))
+  val startedFrame = imeStepSingle(runtime, text, secret, startPreedit, 320.0f32, false)
+  if (startedFrame.underlineCount == 0u64 || startedFrame.spriteCount <= restSprites) {
+    return 21u32
+  }
+
+  // Subsequent idle Tick frame (no ImePreedit event) -> stays drawn identically
+  val tickEvent = imeEncodeEvent(InputEvent.Tick(2000u64))
+  val keptFrame = imeStepSingle(runtime, text, secret, tickEvent, 320.0f32, false)
+  if (
+    keptFrame.underlineCount != startedFrame.underlineCount ||
+      keptFrame.spriteCount != startedFrame.spriteCount
+  ) {
+    return 22u32
+  }
+
+  // Preedit updates to longer text -> sprite count increases
+  val updatePreedit = imeEncodeEvent(InputEvent.ImePreedit(0u32, 5u32, b"nihao"))
+  val updatedFrame = imeStepSingle(runtime, text, secret, updatePreedit, 320.0f32, false)
+  if (
+    updatedFrame.underlineCount == 0u64 || updatedFrame.spriteCount <= startedFrame.spriteCount
+  ) {
+    return 23u32
+  }
+
+  // Empty preedit cancels composition -> underline cleared and sprites return to rest count
+  val cancelPreedit = imeEncodeEvent(InputEvent.ImePreedit(0u32, 0u32, Bytes()))
+  val cancelledFrame = imeStepSingle(runtime, text, secret, cancelPreedit, 320.0f32, false)
+  if (cancelledFrame.underlineCount != 0u64 || cancelledFrame.spriteCount != restSprites) {
+    return 24u32
+  }
+
+  // Re-start preedit then commit via TextInput -> clears preedit and commits text
+  val restartedFrame = imeStepSingle(runtime, text, secret, startPreedit, 320.0f32, false)
+  if (restartedFrame.underlineCount == 0u64) { return 25u32 }
+  val committedFrame =
+    imeStepSingle(
+      runtime,
+      text,
+      secret,
+      imeEncodeEvent(InputEvent.TextInput(b"!")),
+      320.0f32,
+      false
+    )
+  if (committedFrame.underlineCount != 0u64 || text.utf8 != b"hi!") { return 26u32 }
+
+  // Re-start preedit then blur -> clears preedit and disables IME
+  val beforeBlur = imeStepSingle(runtime, text, secret, startPreedit, 320.0f32, false)
+  if (beforeBlur.underlineCount == 0u64) { return 27u32 }
+  val fieldNode = imeFindA11yNode(runtime, A11yRole.TextInput, b"Name") ?: return 28u32
+  val blurEvent = imeEncodeEvent(InputEvent.A11yAction(fieldNode.nodeId, A11yAction.Blur, Bytes()))
+  val blurredFrame = imeStepSingle(runtime, text, secret, blurEvent, 320.0f32, false)
+  if (
+    blurredFrame.underlineCount != 0u64 || blurredFrame.disabledCount != 1u32 ||
+      runtime.prevImeActive
+  ) {
+    return 29u32
+  }
+  0u32
+}
+
+/// 3. Caret IME rect is re-claimed after horizontal scroll on the SAME frame (no 1-frame lag).
+private fun imeCheckPostScrollReclaim(): U32 {
+  var runtime = uiRuntimeNew(400u32, 300u32, 1.0f32, ThemeMode.Light)
+  var text = "abcdefghij"
+  var secret = ""
+  { val _ = imeStepSingle(runtime, text, secret, Bytes(), 120.0f32, false) }
+  val fieldNode = imeFindA11yNode(runtime, A11yRole.TextInput, b"Name") ?: return 30u32
+  val fieldBounds = rectFromBits(fieldNode.boundsBits)
+
+  { val _ = imeStepSingle(runtime, text, secret, imeEncodeKey(KEY_TAB), 120.0f32, false) }
+  { val _ = imeStepSingle(runtime, text, secret, imeEncodeKey(KEY_END), 120.0f32, false) }
+  val longPreedit = imeEncodeEvent(InputEvent.ImePreedit(0u32, 13u32, b"zhongwenshuru"))
+  val scrolledFrame = imeStepSingle(runtime, text, secret, longPreedit, 120.0f32, false)
+  val scrolledIme = scrolledFrame.imeBounds ?: return 31u32
+  if (
+    !(scrolledIme.x >= fieldBounds.x && scrolledIme.x < fieldBounds.x + 60.0f32) ||
+      (scrolledIme.width - 1.0f32).abs() > 1.0e-2f32
+  ) {
+    return 32u32
+  }
+  // Subsequent idle frame must emit NO corrective SetImeEnabled (proves zero 1-frame lag).
+  val settleFrame =
+    imeStepSingle(runtime, text, secret, imeEncodeEvent(InputEvent.Tick(2000u64)), 120.0f32, false)
+  if (settleFrame.imeBounds != null || settleFrame.enabledCount != 0u32) { return 33u32 }
+  0u32
+}
+
+/// 4. Focus move between two `fluentTextBox` fields clears old preedit, emits
+///    `SetImeEnabled(0)` BEFORE `SetImeEnabled(1, secondCaretBounds)`, and never adopts a stale
+///    same-frame `ImePreedit` across Tab or click focus switches (nor on subsequent idle frames).
+private fun imeCheckFocusMoveBetweenBoxes(): U32 {
+  var runtime = uiRuntimeNew(400u32, 300u32, 1.0f32, ThemeMode.Light)
+  var firstText = ""
+  var secondText = ""
+  { val _ = imeStepTwoTextBoxes(runtime, firstText, secondText, Bytes()) }
+  { val _ = imeStepTwoTextBoxes(runtime, firstText, secondText, imeEncodeKey(KEY_TAB)) }
+  val preeditEvent = imeEncodeEvent(InputEvent.ImePreedit(0u32, 2u32, b"ni"))
+  if (imeStepTwoTextBoxes(runtime, firstText, secondText, preeditEvent).underlineCount == 0u64) {
+    return 40u32
+  }
+  val movedFrame = imeStepTwoTextBoxes(runtime, firstText, secondText, imeEncodeKey(KEY_TAB))
+  val secondIme = movedFrame.imeBounds ?: return 41u32
+  if (
+    movedFrame.disabledCount != 1u32 || movedFrame.enabledCount != 1u32 ||
+      !movedFrame.disabledBeforeEnabled || movedFrame.underlineCount != 0u64 ||
+      (secondIme.width - 1.0f32).abs() > 1.0e-2f32
+  ) {
+    return 42u32
+  }
+  val cleanSecondSprites = movedFrame.spriteCount
+  val firstTick = imeEncodeEvent(InputEvent.Tick(2000u64))
+  val secondTick = imeEncodeEvent(InputEvent.Tick(4000u64))
+
+  // Tab focus switch with a stale same-frame ImePreedit from box A must NOT leak into box B
+  // on the switch frame or on subsequent idle Tick frames.
+  var tabRuntime = uiRuntimeNew(400u32, 300u32, 1.0f32, ThemeMode.Light)
+  var tabFirstText = ""
+  var tabSecondText = ""
+  { val _ = imeStepTwoTextBoxes(tabRuntime, tabFirstText, tabSecondText, Bytes()) }
+  val tabSecondNode = imeFindA11yNode(tabRuntime, A11yRole.TextInput, b"Second") ?: return 43u32
+  val tabSecondBounds = rectFromBits(tabSecondNode.boundsBits)
+  { val _ = imeStepTwoTextBoxes(tabRuntime, tabFirstText, tabSecondText, imeEncodeKey(KEY_TAB)) }
+  if (
+    imeStepTwoTextBoxes(tabRuntime, tabFirstText, tabSecondText, preeditEvent).underlineCount ==
+      0u64
+  ) {
+    return 43u32
+  }
+  var tabWithStalePreedit = imeEncodeKey(KEY_TAB)
+  encodeInputEvent(tabWithStalePreedit, InputEvent.ImePreedit(0u32, 2u32, b"ni"))
+  val tabMovedFrame =
+    imeStepTwoTextBoxes(tabRuntime, tabFirstText, tabSecondText, tabWithStalePreedit)
+  val tabMovedIme = tabMovedFrame.imeBounds ?: return 44u32
+  if (
+    tabMovedFrame.disabledCount != 1u32 || tabMovedFrame.enabledCount != 1u32 ||
+      !tabMovedFrame.disabledBeforeEnabled || tabMovedFrame.underlineCount != 0u64 ||
+      tabMovedFrame.spriteCount != cleanSecondSprites ||
+      (tabMovedIme.width - 1.0f32).abs() > 1.0e-2f32 ||
+      (tabMovedIme.y - tabSecondBounds.y).abs() > 1.0e-2f32
+  ) {
+    return 44u32
+  }
+  val tabIdleFirst = imeStepTwoTextBoxes(tabRuntime, tabFirstText, tabSecondText, firstTick)
+  val tabIdleSecond = imeStepTwoTextBoxes(tabRuntime, tabFirstText, tabSecondText, secondTick)
+  if (
+    tabIdleFirst.underlineCount != 0u64 || tabIdleFirst.spriteCount != cleanSecondSprites ||
+      tabIdleSecond.underlineCount != 0u64 || tabIdleSecond.spriteCount != cleanSecondSprites ||
+      !tabRuntime.prevImeActive
+  ) {
+    return 45u32
+  }
+
+  // Click focus switch with a stale same-frame ImePreedit from box A must NOT leak into box B
+  // on the switch frame or on subsequent idle Tick frames.
+  var clickRuntime = uiRuntimeNew(400u32, 300u32, 1.0f32, ThemeMode.Light)
+  var clickFirstText = ""
+  var clickSecondText = ""
+  { val _ = imeStepTwoTextBoxes(clickRuntime, clickFirstText, clickSecondText, Bytes()) }
+  val clickSecondNode = imeFindA11yNode(clickRuntime, A11yRole.TextInput, b"Second") ?: return 46u32
+  val clickSecondBounds = rectFromBits(clickSecondNode.boundsBits)
+  { val _ = imeStepTwoTextBoxes(
+    clickRuntime,
+    clickFirstText,
+    clickSecondText,
+    imeEncodeKey(KEY_TAB)
+  ) }
+  if (
+    imeStepTwoTextBoxes(clickRuntime, clickFirstText, clickSecondText, preeditEvent)
+      .underlineCount == 0u64
+  ) {
+    return 46u32
+  }
+  var clickWithStalePreedit =
+    imeEncodeClick(
+      clickSecondBounds.x + 12.0f32,
+      clickSecondBounds.y + clickSecondBounds.height * 0.5f32
+    )
+  encodeInputEvent(clickWithStalePreedit, InputEvent.ImePreedit(0u32, 2u32, b"ni"))
+  val clickMovedFrame =
+    imeStepTwoTextBoxes(clickRuntime, clickFirstText, clickSecondText, clickWithStalePreedit)
+  val clickMovedIme = clickMovedFrame.imeBounds ?: return 47u32
+  if (
+    clickMovedFrame.disabledCount != 1u32 || clickMovedFrame.enabledCount != 1u32 ||
+      !clickMovedFrame.disabledBeforeEnabled || clickMovedFrame.underlineCount != 0u64 ||
+      clickMovedFrame.spriteCount != cleanSecondSprites ||
+      (clickMovedIme.width - 1.0f32).abs() > 1.0e-2f32 ||
+      (clickMovedIme.y - clickSecondBounds.y).abs() > 1.0e-2f32
+  ) {
+    return 47u32
+  }
+  val clickIdleFirst = imeStepTwoTextBoxes(clickRuntime, clickFirstText, clickSecondText, firstTick)
+  val clickIdleSecond =
+    imeStepTwoTextBoxes(clickRuntime, clickFirstText, clickSecondText, secondTick)
+  if (
+    clickIdleFirst.underlineCount != 0u64 || clickIdleFirst.spriteCount != cleanSecondSprites ||
+      clickIdleSecond.underlineCount != 0u64 || clickIdleSecond.spriteCount != cleanSecondSprites ||
+      !clickRuntime.prevImeActive
+  ) {
+    return 48u32
+  }
+  0u32
+}
+
+/// 5. `fluentPasswordBox` safety:
+///    - Keeps IME ENABLED (1px caret rect) for Wayland dead keys / accents, both masked & revealed
+///    - When masked: NEVER paints uncommitted IME preedit in cleartext (preedit frame OR idle frame)
+///    - Toggling reveal after masked preedit never leaks suppressed preedit; hiding clears preedit
+///    - Blocks clipboard copy and reports `A11yRole.PasswordInput` with empty value `""`
+private fun imeCheckPasswordBoxSafety(): U32 {
+  var runtime = uiRuntimeNew(400u32, 300u32, 1.0f32, ThemeMode.Light)
+  var text = ""
+  var secret = "ab"
+  { val _ = imeStepSingle(runtime, text, secret, Bytes(), 320.0f32, true) }
+  { val _ = imeStepSingle(runtime, text, secret, imeEncodeKey(KEY_TAB), 320.0f32, true) }
+  val preeditNi = imeEncodeEvent(InputEvent.ImePreedit(0u32, 2u32, b"ni"))
+  if (imeStepSingle(runtime, text, secret, preeditNi, 320.0f32, true).underlineCount == 0u64) {
+    return 50u32
+  }
+
+  // Move focus from TextBox to masked PasswordBox -> resets IME (0 then 1 at 1px caret rect)
+  val movedFrame = imeStepSingle(runtime, text, secret, imeEncodeKey(KEY_TAB), 320.0f32, true)
+  val passwordIme = movedFrame.imeBounds ?: return 51u32
+  val passwordNode = imeFindA11yNode(runtime, A11yRole.PasswordInput, b"Password") ?: return 52u32
+  val passwordBounds = rectFromBits(passwordNode.boundsBits)
+  if (
+    movedFrame.disabledCount != 1u32 || movedFrame.enabledCount != 1u32 ||
+      !movedFrame.disabledBeforeEnabled || !runtime.prevImeActive ||
+      movedFrame.underlineCount != 0u64 ||
+      (passwordIme.width - 1.0f32).abs() > 1.0e-2f32 ||
+      (passwordIme.y - passwordBounds.y).abs() > 1.0e-2f32 ||
+      passwordNode.value.len != 0u64
+  ) {
+    return 53u32
+  }
+  val restSprites = movedFrame.spriteCount
+
+  // Send uncommitted ImePreedit("secret") on masked PasswordBox -> ZERO cleartext drawn, IME stays on
+  val secretPreedit = imeEncodeEvent(InputEvent.ImePreedit(0u32, 6u32, b"secret"))
+  val composingFrame = imeStepSingle(runtime, text, secret, secretPreedit, 320.0f32, true)
+  if (
+    !runtime.prevImeActive || composingFrame.underlineCount != 0u64 ||
+      composingFrame.spriteCount != restSprites
+  ) {
+    return 54u32
+  }
+
+  // Idle Tick frame -> still ZERO cleartext drawn and IME stays enabled
+  val tickEvent = imeEncodeEvent(InputEvent.Tick(2000u64))
+  val afterTickFrame = imeStepSingle(runtime, text, secret, tickEvent, 320.0f32, true)
+  if (
+    !runtime.prevImeActive || afterTickFrame.underlineCount != 0u64 ||
+      afterTickFrame.spriteCount != restSprites
+  ) {
+    return 55u32
+  }
+
+  // Committed character (e.g. dead-key accented character or ASCII) still arrives and stays masked
+  val typedFrame =
+    imeStepSingle(runtime, text, secret, imeEncodeEvent(InputEvent.TextInput(b"c")), 320.0f32, true)
+  if (secret.utf8 != b"abc" || text.len != 0u64 || !runtime.prevImeActive) { return 56u32 }
+  val typedIme = typedFrame.imeBounds ?: return 57u32
+  if (typedIme.x <= passwordIme.x) { return 58u32 }
+
+  // Ctrl+A + Ctrl+C on masked PasswordBox never copies to clipboard
+  { val _ = imeStepSingle(runtime, text, secret, imeEncodeKey(KEY_A, MOD_CONTROL), 320.0f32, true) }
+  { val _ = imeStepSingle(runtime, text, secret, imeEncodeKey(KEY_C, MOD_CONTROL), 320.0f32, true) }
+  if (runtime.clipboardText.len != 0u64) { return 59u32 }
+
+  // Clicking reveal toggle after a masked preedit frame must NEVER leak suppressed preedit;
+  // IME stays enabled while revealed and A11y remains PasswordInput with empty value.
+  val eyeX = passwordBounds.x + passwordBounds.width - 14.0f32
+  val eyeY = passwordBounds.y + passwordBounds.height * 0.5f32
+  val revealedFrame =
+    imeStepSingle(runtime, text, secret, imeEncodeClick(eyeX, eyeY), 320.0f32, true)
+  val revealedNode = imeFindA11yNode(runtime, A11yRole.PasswordInput, b"Password") ?: return 60u32
+  if (
+    !runtime.prevImeActive || revealedFrame.underlineCount != 0u64 ||
+      revealedNode.value.len != 0u64
+  ) {
+    return 61u32
+  }
+
+  // Hide again after revealing -> any preedit while revealed is cleared immediately when masked
+  val revealedPreedit = imeStepSingle(runtime, text, secret, preeditNi, 320.0f32, true)
+  if (revealedPreedit.underlineCount == 0u64) { return 62u32 }
+  val hiddenAgainFrame =
+    imeStepSingle(runtime, text, secret, imeEncodeClick(eyeX, eyeY), 320.0f32, true)
+  if (hiddenAgainFrame.underlineCount != 0u64 || !runtime.prevImeActive) { return 63u32 }
+  0u32
+}
+
+private fun imeVerifyPaintStreamBalanced(paintStream: &Bytes): Bool {
+  var offset = 0u64
+  var nodeDepth = 0u32
+  var clipDepth = 0u32
+  while (offset < paintStream.len) decreases (paintStream.len - offset) {
+    val decoded = decodePaintOp(paintStream, offset) ?: return false
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.BeginNode -> nodeDepth = nodeDepth +% 1u32
+      PaintOp.EndNode -> {
+        if (nodeDepth == 0u32) { return false }
+        nodeDepth = nodeDepth -% 1u32
+      }
+      is PaintOp.PushClip -> clipDepth = clipDepth +% 1u32
+      PaintOp.PopClip -> {
+        if (clipDepth == 0u32) { return false }
+        clipDepth = clipDepth -% 1u32
+      }
+      else -> {}
+    }
+    offset = decoded.nextOffset
+  }
+  offset == paintStream.len && nodeDepth == 0u32 && clipDepth == 0u32
+}
+
+/// 6. `uiStepFast == uiStepNaive` parity across GpuScene and balanced `PaintSink` stream.
+private fun imeCheckParityAndPaintSink(): U32 {
+  var fastRuntime = uiRuntimeNew(420u32, 300u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(420u32, 300u32, 1.0f32, ThemeMode.Light)
+  var paintRuntime = uiRuntimeNew(420u32, 300u32, 1.0f32, ThemeMode.Light)
+  var fastText = "ab"
+  var naiveText = "ab"
+  var paintText = "ab"
+  var fastSecret = "xy"
+  var naiveSecret = "xy"
+  var paintSecret = "xy"
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  var paintScene = Bytes()
+  var paintStream = Bytes()
+  var paintCommands = Bytes()
+  var paintA11y = Bytes()
+
+  var steps = Buf<Bytes>()
+  steps.push(Bytes())
+  steps.push(imeEncodeKey(KEY_TAB))
+  steps.push(imeEncodeEvent(InputEvent.ImePreedit(0u32, 2u32, b"ni")))
+  steps.push(imeEncodeEvent(InputEvent.Tick(2000u64)))
+  steps.push(imeEncodeEvent(InputEvent.TextInput(b"!")))
+  steps.push(imeEncodeKey(KEY_TAB))
+  steps.push(imeEncodeEvent(InputEvent.ImePreedit(0u32, 6u32, b"secret")))
+  steps.push(imeEncodeEvent(InputEvent.Tick(3000u64)))
+
+  for (stepIndex in 0u64 until steps.len) {
+    val events = steps[stepIndex].share()
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        events,
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaint,
+        fastCommands,
+        fastA11y
+      ) {
+        withFluentMode(FluentThemeMode.Light) {
+          column(Style(id = "ime_parity", pad = 12.0f32, gap = 8.0f32)) {
+            { val _ = fluentTextBox("parity_text", fastText, "Name", width = 240.0f32) }
+            { val _ = fluentPasswordBox("parity_pwd", fastSecret, "Password", width = 240.0f32) }
+          }
+        }
+      }
+    }
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        events,
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaint,
+        naiveCommands,
+        naiveA11y
+      ) {
+        withFluentMode(FluentThemeMode.Light) {
+          column(Style(id = "ime_parity", pad = 12.0f32, gap = 8.0f32)) {
+            { val _ = fluentTextBox("parity_text", naiveText, "Name", width = 240.0f32) }
+            { val _ = fluentPasswordBox("parity_pwd", naiveSecret, "Password", width = 240.0f32) }
+          }
+        }
+      }
+    }
+    {
+      val _ = uiStepFast(
+        paintRuntime,
+        events,
+        RenderMode.PaintSink.discriminant,
+        paintScene,
+        paintStream,
+        paintCommands,
+        paintA11y
+      ) {
+        withFluentMode(FluentThemeMode.Light) {
+          column(Style(id = "ime_parity", pad = 12.0f32, gap = 8.0f32)) {
+            { val _ = fluentTextBox("parity_text", paintText, "Name", width = 240.0f32) }
+            { val _ = fluentPasswordBox("parity_pwd", paintSecret, "Password", width = 240.0f32) }
+          }
+        }
+      }
+    }
+    if (
+      !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) ||
+        !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene) ||
+        fastText.utf8 != naiveText.utf8 || fastSecret.utf8 != naiveSecret.utf8
+    ) {
+      return 70u32 +% stepIndex.truncU32()
+    }
+    if (!psIsBalanced(paintRuntime.prevPaintSink) || !imeVerifyPaintStreamBalanced(paintStream)) {
+      return 80u32 +% stepIndex.truncU32()
+    }
+  }
+  0u32
+}
+
+export fun textImeSmoke(): U32 {
+  val caretResult = imeCheckCaretTracking()
+  if (caretResult != 0u32) { return caretResult }
+  val preeditResult = imeCheckPersistentPreedit()
+  if (preeditResult != 0u32) { return preeditResult }
+  val scrollResult = imeCheckPostScrollReclaim()
+  if (scrollResult != 0u32) { return scrollResult }
+  val focusMoveResult = imeCheckFocusMoveBetweenBoxes()
+  if (focusMoveResult != 0u32) { return focusMoveResult }
+  val passwordResult = imeCheckPasswordBoxSafety()
+  if (passwordResult != 0u32) { return passwordResult }
+  val parityResult = imeCheckParityAndPaintSink()
+  if (parityResult != 0u32) { return parityResult }
+  1u32
+}

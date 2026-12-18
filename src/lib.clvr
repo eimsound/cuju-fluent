@@ -1,0 +1,15 @@
+package cuju.fluent
+
+// `cuju.fluent` Public Facade (ADR-011)
+// Independent Fluent Design 2 / WinUI 3 design system for Cuju.
+
+public import self.theming.*
+public import self.primitives.*
+public import cuju.icons.fluent.*
+public import self.inputs.*
+public import self.navigation.*
+public import self.feedback.*
+public import self.overlays.*
+public import self.collections.*
+public import self.pickers.*
+public import self.composites.*

@@ -1,0 +1,235 @@
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Keyboard smoke: Ctrl+Tab in both tab views, the keys and icons of a selector bar.
+
+private fun navEncodeClick(output: &mut Buf<U8>, point: Point) {
+  encodeInputEvent(output, InputEvent.PointerMove(point.x, point.y, 0u32))
+  encodeInputEvent(
+    output,
+    InputEvent.PointerDown(point.x, point.y, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(output, InputEvent.PointerUp(point.x, point.y, PointerButton.Primary, 0u32))
+}
+
+private data NavKeysModel(
+  val tabIndex: U32,
+  val tabKey: String,
+  val selectorIndex: U32,
+  val ids: NavKeysIds
+)
+
+private data NavKeysIds(
+  val tab0: U64,
+  val inner: U64,
+  val keyedInner: U64,
+  val selector0: U64,
+  val selector2: U64
+)
+
+private fun navKeysTabs(): Buf<FluentKeyedTabItem> {
+  var items = Buf<FluentKeyedTabItem>()
+  for (i in 0u32 until 6u32) {
+    items.push(FluentKeyedTabItem("k${i}", "Tab ${i}"))
+  }
+  items
+}
+
+private fun navKeysSelectorItems(): Buf<FluentSelectorBarItem> {
+  var items = Buf<FluentSelectorBarItem>()
+  items.push(FluentSelectorBarItem("Recent", Some(fluentIconHome20Regular())))
+  items.push(FluentSelectorBarItem("Archive", enabled = false))
+  items.push(FluentSelectorBarItem("Shared", Some(fluentIconMail20Regular())))
+  items
+}
+
+private fun navKeysPage(ui: &mut Ui, model: &mut NavKeysModel) {
+  var labels = Buf<String>()
+  labels.push("One")
+  labels.push("Two")
+  labels.push("Three")
+  val items = navKeysSelectorItems()
+  var tabIndex = model.tabIndex
+  var tabKey = model.tabKey.share()
+  var selectorIndex = model.selectorIndex
+  var closeIndex = -1i32
+  var inner = 0u64
+  var keyedInner = 0u64
+  var ids = model.ids
+  ui.column(Style(id = "keys.root", pad = 8.0f32, gap = 8.0f32, width = 480.0f32)) {
+    fluentTabView("tabs", labels, tabIndex, closeIndex) {
+      inner = childId("inner")
+      val _ = fluentButton("inner", "Inner") {}
+    }
+    val result = fluentKeyedTabViewPanel("keyed", navKeysTabs(), tabKey.share()) {
+      keyedInner = childId("inner")
+      val _ = fluentButton("inner", "Inner") {}
+    }
+    tabKey = result.selectedKey.share()
+    fluentSelectorBarItems("sel", items, selectorIndex)
+    ids = NavKeysIds(
+      childId("tabs.tab.0"),
+      inner,
+      keyedInner,
+      childId("sel.sel.0"),
+      childId("sel.sel.2")
+    )
+  }
+  model = NavKeysModel(tabIndex, tabKey, selectorIndex, ids)
+}
+
+private fun navKeysStep(runtime: &mut UiRuntime, model: &mut NavKeysModel, events: &Bytes) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      navKeysPage(this, model)
+    }
+}
+
+/// Focuses `nodeId`, then presses the key.
+private fun navKeysPress(
+  runtime: &mut UiRuntime,
+  model: &mut NavKeysModel,
+  nodeId: U64,
+  key: U32,
+  modifiers: U32
+) {
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.A11yAction(nodeId, A11yAction.Focus, Bytes()))
+  encodeInputEvent(events, InputEvent.KeyDown(key, modifiers, 0u32))
+  navKeysStep(runtime, model, events)
+}
+
+private fun navKeysRect(runtime: &UiRuntime, label: &String): Rect {
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == A11yRole.Tab && node.label.utf8 == label.utf8) {
+      return rectFromBits(node.boundsBits)
+    }
+  }
+  rectZero()
+}
+
+private fun navCheckCtrlTab(runtime: &mut UiRuntime, model: &mut NavKeysModel): I32 {
+  val ids = model.ids
+  navKeysPress(runtime, model, ids.inner, KEY_TAB, MOD_CONTROL)
+  if (model.tabIndex != 1u32 || model.tabKey.utf8 != b"k0") { return 70i32 }
+  if (runtime.focusedId == ids.inner) { return 71i32 }
+  navKeysPress(runtime, model, ids.tab0, KEY_TAB, MOD_CONTROL | MOD_SHIFT)
+  navKeysPress(runtime, model, ids.inner, KEY_TAB, MOD_CONTROL | MOD_SHIFT)
+  if (model.tabIndex != 2u32) { return 72i32 }
+  navKeysPress(runtime, model, ids.inner, KEY_TAB, MOD_CONTROL)
+  if (model.tabIndex != 0u32) { return 73i32 }
+  navKeysPress(runtime, model, ids.selector0, KEY_TAB, MOD_CONTROL)
+  if (model.tabIndex != 0u32 || model.tabKey.utf8 != b"k0") { return 74i32 }
+
+  navKeysPress(runtime, model, ids.keyedInner, KEY_TAB, MOD_CONTROL | MOD_SHIFT)
+  if (model.tabKey.utf8 != b"k5" || model.tabIndex != 0u32) { return 75i32 }
+  navKeysStep(runtime, model, Bytes())
+  val last = navKeysRect(runtime, "Tab 5")
+  if (last.width < 100.0f32 || last.x + last.width > 480.0f32) { return 76i32 }
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.KeyDown(KEY_TAB, MOD_CONTROL, 0u32))
+  navKeysStep(runtime, model, events)
+  if (model.tabKey.utf8 != b"k0") { return 77i32 }
+  1i32
+}
+
+private fun navCheckSelectorKeys(runtime: &mut UiRuntime, model: &mut NavKeysModel): I32 {
+  navKeysPress(runtime, model, model.ids.selector0, KEY_ARROW_RIGHT, 0u32)
+  if (model.selectorIndex != 2u32) { return 80i32 }
+  val archive = navKeysRect(runtime, "Archive")
+  var events = Bytes()
+  navEncodeClick(events, Point(archive.x + 20.0f32, archive.y + 10.0f32))
+  navKeysStep(runtime, model, events)
+  if (archive.width < 48.0f32 || model.selectorIndex != 2u32) { return 81i32 }
+  navKeysPress(runtime, model, model.ids.selector0, KEY_HOME, 0u32)
+  if (model.selectorIndex != 0u32) { return 82i32 }
+  navKeysPress(runtime, model, model.ids.selector0, KEY_ARROW_RIGHT, MOD_CONTROL)
+  navKeysPress(runtime, model, model.ids.selector0, KEY_END, MOD_SHIFT)
+  navKeysPress(runtime, model, model.ids.selector0, KEY_ARROW_LEFT, MOD_ALT)
+  navKeysPress(runtime, model, model.ids.selector0, KEY_END, MOD_META | MOD_NUM_LOCK)
+  if (model.selectorIndex != 0u32) { return 83i32 }
+  navKeysPress(runtime, model, model.ids.selector0, KEY_END, MOD_NUM_LOCK | MOD_CAPS_LOCK)
+  if (model.selectorIndex != 2u32 || runtime.focusedId != model.ids.selector2) { return 84i32 }
+  1i32
+}
+
+/// Tab leaves the bar from the selected item, Shift+Tab comes back to it.
+private fun navCheckSelectorTabStop(runtime: &mut UiRuntime, model: &mut NavKeysModel): I32 {
+  val ids = model.ids
+  navKeysPress(runtime, model, ids.selector2, KEY_TAB, 0u32)
+  if (runtime.focusedId == ids.selector0 || runtime.focusedId == ids.selector2 || runtime.focusedId == 0u64) {
+    return 85i32
+  }
+  navKeysPress(runtime, model, runtime.focusedId, KEY_TAB, MOD_SHIFT)
+  if (runtime.focusedId != ids.selector2) { return 86i32 }
+  navKeysPress(runtime, model, ids.selector2, KEY_TAB, MOD_SHIFT)
+  if (runtime.focusedId == ids.selector0 || runtime.focusedId == 0u64) { return 87i32 }
+  1i32
+}
+
+/// Centre of a painted icon; null for any other paint op.
+private fun navIconCenter(operation: &PaintOp): Point? = when (operation) {
+  is PaintOp.DrawPath -> Some(
+    Point(
+      operation.bounds.x + operation.bounds.width * 0.5f32,
+      operation.bounds.y + operation.bounds.height * 0.5f32
+    )
+  )
+  else -> null
+}
+
+private fun navCountIcons(paint: &Bytes, bounds: Rect): U32 {
+  var count = 0u32
+  var offset = 0u64
+  while (offset < paint.len) decreases (paint.len -% offset) {
+    val decoded = decodePaintOp(paint, offset) ?: return 0u32
+    val center = navIconCenter(decoded.operation)
+    if (center != null && rectContains(bounds, center.x, center.y)) { count = count +% 1u32 }
+    offset = decoded.nextOffset
+  }
+  count
+}
+
+/// Items with an icon paint it, the one without does not.
+private fun navCheckSelectorIcons(): I32 {
+  var runtime = uiRuntimeNew(800u32, 200u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var selectorIndex = 0u32
+  val _ =
+    uiStepFast(runtime, Bytes(), RenderMode.PaintSink.discriminant, scene, paint, commands, a11y) {
+      fluentSelectorBarItems("sel", navKeysSelectorItems(), selectorIndex)
+    }
+  if (!psIsBalanced(runtime.prevPaintSink)) { return 88i32 }
+  if (
+    navCountIcons(paint, navKeysRect(runtime, "Recent")) == 0u32 ||
+      navCountIcons(paint, navKeysRect(runtime, "Shared")) == 0u32 ||
+      navCountIcons(paint, navKeysRect(runtime, "Archive")) != 0u32
+  ) {
+    return 89i32
+  }
+  1i32
+}
+
+export fun tabKeysSmoke(): I32 {
+  var runtime = uiRuntimeNew(800u32, 700u32, 1.0f32, ThemeMode.Light)
+  var model = NavKeysModel(0u32, "k0", 0u32, NavKeysIds(0u64, 0u64, 0u64, 0u64, 0u64))
+  navKeysStep(runtime, model, Bytes())
+  val controlTabResult = navCheckCtrlTab(runtime, model)
+  if (controlTabResult != 1i32) { return controlTabResult }
+  val keys = navCheckSelectorKeys(runtime, model)
+  if (keys != 1i32) { return keys }
+  val tabStop = navCheckSelectorTabStop(runtime, model)
+  if (tabStop != 1i32) { return tabStop }
+  navCheckSelectorIcons()
+}
+
+export fun main(): I32 = tabKeysSmoke()

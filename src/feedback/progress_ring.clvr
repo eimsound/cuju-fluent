@@ -1,0 +1,111 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+
+// WinUI 3 `ProgressRing`: determinate and indeterminate ring stroked as a vector path.
+
+private fun fbRingPathId(nodeId: U64, isArc: Bool): U32 {
+  val salt = if (isArc) { FL_SALT_RING_ARC } else { FL_SALT_RING_TRACK }
+  val mixed = widgetIdMixU64(nodeId, salt)
+  val folded = (mixed ^ (mixed >> 32u64)).truncU32()
+  // High bit set -> always != 0u32 and strictly disjoint from FLUENT_ICON_PATH_BASE (0x4649_0000..+64).
+  // Low bit partitions track (0) vs arc (1) so they never collide for any nodeId.
+  val arcBit = if (isArc) { 1u32 } else { 0u32 }
+  (folded & 0x7fff_fffeu32) | 0x8000_0000u32 | arcBit
+}
+
+/// Diameter: the smaller explicit dimension, else `sizePixels` (default 32, or 24 when compact).
+private fun fbRingSize(width: F32, height: F32, sizePixels: F32, compact: Bool): F32 {
+  val effectiveWidth = fluentSanitizeDim(width)
+  val effectiveHeight = fluentSanitizeDim(height)
+  if (effectiveWidth > 0.0f32 && effectiveHeight > 0.0f32) {
+    return f32Max(16.0f32, f32Min(effectiveWidth, effectiveHeight))
+  }
+  if (effectiveWidth > 0.0f32) { return f32Max(16.0f32, effectiveWidth) }
+  if (effectiveHeight > 0.0f32) { return f32Max(16.0f32, effectiveHeight) }
+  fluentResolveHeight(sizePixels, 32.0f32, 24.0f32, compact, 16.0f32)
+}
+
+private data FbRingArc(val startDegrees: F32, val sweepDegrees: F32)
+
+/// Indeterminate arc at loop phase `phase`: spins while growing 30° -> 180° and shrinking back.
+private fun fbRingSpinArc(phase: F32, reducedMotion: Bool): FbRingArc {
+  if (reducedMotion) { return FbRingArc(0.0f32, 120.0f32) }
+  val breath = if (phase < 0.5f32) {
+    evalEase(EaseCurve.EasyEase, phase * 2.0f32)
+  } else {
+    1.0f32 - evalEase(EaseCurve.EasyEase, (phase - 0.5f32) * 2.0f32)
+  }
+  FbRingArc(phase * 900.0f32, 30.0f32 + breath * 150.0f32)
+}
+
+impl Ui {
+  /// WinUI 3 `ProgressRing`: circular vector arc progress ring (determinate 0..1 sweep or
+  /// deterministic spinning indeterminate arc) rendered via vector paths on both `GpuScene`
+  /// and `PaintSink`. `label` says to a screen reader what is in progress.
+  fun fluentProgressRing(
+    &mut this,
+    id: String,
+    progress: F32 = 0.0f32,
+    sizePixels: F32 = 0.0f32,
+    indeterminate: Bool = false,
+    width: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    label: String = ""
+  ) {
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || compact
+    val diameter = fbRingSize(width, height, sizePixels, effectiveCompact)
+    val strokeWidth = f32Max(2.0f32, diameter * (3.0f32 / 32.0f32))
+    val bounds = allocRect(diameter, diameter)
+    val nodeId = childId(id)
+    val spanStart = beginSpan()
+    val opened = beginPaintNode(nodeId, bounds, fluentTestIdBytes(id, testId))
+
+    val center = diameter * 0.5f32
+    val radius = f32Max(2.0f32, (diameter - strokeWidth) * 0.5f32 - 0.5f32)
+    val trackSvg = fluentBuildCircleSvg(center, center, radius)
+    val trackColor = theme.colors.dividerStrokeDefault
+    fluentEmitVectorStroke(
+      this,
+      fbRingPathId(nodeId, false),
+      trackSvg,
+      bounds,
+      strokeWidth,
+      trackColor
+    )
+
+    var a11yValue = "indeterminate"
+    var arc = FbRingArc(0.0f32, 0.0f32)
+    if (!indeterminate) {
+      val clampedProgress = fbClampProgress(progress)
+      val animatedProgress =
+        useAnimatedF32("${id}.prog", clampedProgress, 250u32, EaseCurve.FastOutSlowIn)
+      arc = FbRingArc(0.0f32, animatedProgress * 360.0f32)
+      a11yValue = fbFormatPercent(clampedProgress)
+    } else {
+      val phase = useLoopProgress("${id}.indet", 2000u32, true)
+      arc = fbRingSpinArc(phase, reducedMotion())
+    }
+    if (arc.sweepDegrees > 0.5f32) {
+      val arcSvg = fluentBuildArcSvg(center, center, radius, arc.startDegrees, arc.sweepDegrees)
+      val arcColor = theme.colors.accentFillDefault
+      fluentEmitVectorStroke(
+        this,
+        fbRingPathId(nodeId, true),
+        arcSvg,
+        bounds,
+        strokeWidth,
+        arcColor
+      )
+    }
+
+    val key =
+      widgetIdMixU64(f32ToBits(arc.startDegrees).toU64(), f32ToBits(arc.sweepDegrees).toU64())
+    fbCloseProgress(this, id, NodeKind.Path, key, bounds, opened, spanStart, label, a11yValue)
+  }
+}

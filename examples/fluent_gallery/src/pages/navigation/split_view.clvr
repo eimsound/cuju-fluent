@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: interactive split-view card title, descriptions, mode/placement labels, and pane
+// text are adapted from `SplitViewPage` in
+// `samples/Gallery/Gallery/Pages/Navigation/SplitViewPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// SplitView page.
+
+private const NAV_SV_PANE_W: F32 = 220.0f32
+
+/// In the order of `FluentPaneDisplayMode`.
+private fun navSplitViewModes(): Buf<String> {
+  var modes = Buf<String>()
+  modes.push("Overlay")
+  modes.push("Inline")
+  modes.push("Compact overlay")
+  modes.push("Compact inline")
+  modes
+}
+
+private fun navSplitViewText(isOpen: Bool, mode: FluentPaneDisplayMode): String {
+  if (!isOpen) { return "The pane is closed. Open it with the button above." }
+  when (mode) {
+    FluentPaneDisplayMode.Overlay -> "The pane lies over the content. Press beside it, or Escape, to close it."
+    FluentPaneDisplayMode.CompactOverlay -> "The pane lies over the content. Press beside it, or Escape, to close it down to its rail."
+    FluentPaneDisplayMode.Inline -> "The pane pushes the content aside."
+    FluentPaneDisplayMode.CompactInline -> "The pane pushes the content aside, and leaves a rail when it closes."
+  }
+}
+
+/// One entry of the pane. Its icon lies on the rail that a compact mode leaves.
+private fun navSplitViewEntry(ui: &mut Ui, id: String, label: String, icon: FluentSystemIcon) {
+  val color = ui.readFluentTheme().colors.textPrimary
+  ui.row(Style(id = id, gap = 14.0f32, align = Align.Center)) {
+    fluentSystemIcon("icon", icon, 20.0f32, color)
+    fluentTextBlock("label", label)
+  }
+}
+
+internal fun renderSplitViewPage(ui: &mut Ui, state: &mut GalleryState) {
+  splitViewInteractiveCard(ui, state)
+}
+
+private fun splitViewInteractiveCard(ui: &mut Ui, state: &mut GalleryState) {
+  val innerWidth = navInnerWidth(ui)
+  val codeSplitView =
+    "column(Style(id = \"sv.demo\", gap = 8.0f32)) {\n  val width = f32Max(160.0f32, availableWidth())\n  val paneWidth = f32Min(220.0f32, f32Max(120.0f32, width * 0.55f32))\n  val colors = readFluentTheme().colors\n  var modeLabels = Buf<String>()\n  modeLabels.push(\"Overlay\")\n  modeLabels.push(\"Inline\")\n  modeLabels.push(\"Compact overlay\")\n  modeLabels.push(\"Compact inline\")\n  var isOpen = rememberBool(\"sv.open.v\", true)\n  var modeIndex = rememberI32(\"sv.mode.v\", 1i32).truncU32()\n  var placeEnd = rememberBool(\"sv.end.v\", false)\n  var shouldDimContent = rememberBool(\"sv.dim.v\", true)\n  wrap(Style(id = \"sv.controls\", gap = 12.0f32, rowGap = 8.0f32, width = width)) {\n    { val _ = fluentToggleButton(\"sv.open\", \"Pane open\", isOpen) }\n    fluentSegmented(\"sv.mode\", modeLabels, modeIndex, width = f32Min(width, 540.0f32))\n    { val _ = fluentCheckBox(\"sv.end\", \"Place at end\", placeEnd) }\n    { val _ = fluentCheckBox(\"sv.dim\", \"Dim content\", shouldDimContent) }\n  }\n  val mode = FluentPaneDisplayMode.fromDiscriminant(modeIndex.truncU8()) ?: FluentPaneDisplayMode.Inline\n  val text = if (!isOpen) { \"The pane is closed.\" } else { \"The pane is open.\" }\n  fluentCollapsiblePane(\n    \"sv.view\", isOpen, mode,\n    placeEnd = placeEnd, dimContent = shouldDimContent, paneWidth = paneWidth,\n    width = width, height = 240.0f32,\n    pane = {\n      column(Style(id = \"sv.pane\", pad = 14.0f32, gap = 20.0f32, width = paneWidth)) {\n        row(Style(id = \"home\", gap = 14.0f32, align = Align.Center)) {\n          fluentSystemIcon(\"home.i\", fluentIconHome20Regular(), 20.0f32, colors.textPrimary)\n          fluentTextBlock(\"home.t\", \"Home\")\n        }\n        row(Style(id = \"settings\", gap = 14.0f32, align = Align.Center)) {\n          fluentSystemIcon(\"settings.i\", fluentIconSettings20Regular(), 20.0f32, colors.textPrimary)\n          fluentTextBlock(\"settings.t\", \"Settings\")\n        }\n      }\n    },\n    content = {\n      column(Style(id = \"sv.content\", pad = 20.0f32, width = availableWidth())) {\n        fluentTextBlock(\"sv.text\", text, wrap = true)\n      }\n    }\n  )\n  saveBool(\"sv.open.v\", isOpen)\n  saveI32(\"sv.mode.v\", modeIndex.truncI32())\n  saveBool(\"sv.end.v\", placeEnd)\n  saveBool(\"sv.dim.v\", shouldDimContent)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "split-view-interactive",
+    "Display modes and placement",
+    "The pane slides over the content or pushes it aside, from the start or the end. The compact modes leave a rail of icons when it closes.",
+    codeSplitView,
+    state.showExampleCodeByDefault
+  ) {
+    val endSlot = navSlot(this, "sv.end")
+    val dimContentSlot = navSlot(this, "sv.dim")
+    var isOpen = state.splitViewOpen
+    var modeIndex = state.splitViewMode
+    var placeEnd = rememberBoolById(endSlot, false)
+    var shouldDimContent = rememberBoolById(dimContentSlot, true)
+
+    wrap(
+      Style(
+        id = "sv.controls",
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      {
+        val _ =
+          fluentToggleButton("sv.open.toggle", "Pane open", isOpen, testId = "split-view-toggle")
+      }
+      fluentSegmented(
+        "sv.mode.seg",
+        navSplitViewModes(),
+        modeIndex,
+        width = f32Min(innerWidth, 540.0f32),
+        testId = "split-view-mode"
+      )
+      { val _ = fluentCheckBox("sv.end", "Place at end", placeEnd, testId = "split-view-end") }
+      {
+        val _ =
+          fluentCheckBox("sv.dim", "Dim content", shouldDimContent, testId = "split-view-dim")
+      }
+    }
+
+    val mode =
+      FluentPaneDisplayMode.fromDiscriminant(modeIndex.truncU8()) ?: FluentPaneDisplayMode.Inline
+    val text = navSplitViewText(isOpen, mode)
+    val paneWidth = f32Min(NAV_SV_PANE_W, f32Max(120.0f32, innerWidth * 0.55f32))
+    fluentCollapsiblePane(
+      "sv.view",
+      isOpen,
+      mode,
+      placeEnd = placeEnd,
+      dimContent = shouldDimContent,
+      paneWidth = paneWidth,
+      width = innerWidth,
+      height = 240.0f32,
+      testId = "split-view",
+      pane = {
+      column(Style(id = "sv.pane", pad = 14.0f32, gap = 20.0f32, width = paneWidth)) {
+        navSplitViewEntry(this, "home", "Home", fluentIconHome20Regular())
+        navSplitViewEntry(this, "settings", "Settings", fluentIconSettings20Regular())
+      }
+    },
+      content = {
+      column(Style(id = "sv.content", pad = 20.0f32, width = availableWidth())) {
+        fluentTextBlock("sv.text", text, wrap = true)
+      }
+    }
+    )
+
+    saveBoolById(endSlot, placeEnd)
+    saveBoolById(dimContentSlot, shouldDimContent)
+    if (isOpen != state.splitViewOpen || modeIndex != state.splitViewMode) {
+      state = state.copy(splitViewOpen = isOpen, splitViewMode = modeIndex)
+    }
+  }
+}

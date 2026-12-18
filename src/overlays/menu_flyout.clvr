@@ -1,0 +1,203 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// WinUI 3 `MenuFlyout`: the popup of a menu with its cascading submenus.
+
+/// Shared by MenuFlyout, context menus, MenuBar and CommandBar. `resetActive` starts over as if just opened.
+internal fun ovMenuFlyoutImpl(
+  ui: &mut Ui,
+  id: String,
+  anchorBounds: Rect,
+  items: &Buf<FluentMenuItem>,
+  isOpen: &mut Bool,
+  clickedIndex: &mut I32,
+  resetActive: Bool,
+  size: FluentLayoutProps
+) {
+  clickedIndex = -1i32
+  val theme = ui.readFluentTheme()
+  val compact = theme.compactDensity || size.compact
+  val testId = if (size.testId.len > 0u64) { size.testId.share() } else { id.share() }
+  val frame = ovMenuFrame(ui, anchorBounds, size, compact)
+  val overlayId = ui.childId(id)
+  val slot = ovMenuStateSlot(overlayId)
+  val parents = ovMenuParents(items)
+  if (resetActive) { ui.headlessTypeAheadReset(overlayId) }
+  var state = if (isOpen && !resetActive) {
+    ovMenuStateLoad(ui, slot, items, parents)
+  } else {
+    ovMenuStateNew()
+  }
+  val level = ovMenuParent(parents, state.active)
+  if (isOpen) { ovMenuHandleEscape(ui, overlayId, parents, state) }
+  val before = ovPlaceMenu(ui, items, parents, state.open, frame)
+  val root = before[0u64].share()
+
+  val label = id.share()
+  var selected = -1i32
+  ui.beginPopupInput()
+  val overMenu = ovMenuPanelAt(before, ui.input.pointerX, ui.input.pointerY) >= 0i32
+  ui.endPopupInput()
+  val overlay = ui.headlessOverlayScope(
+    id.share(),
+    isOpen,
+    frame.anchor,
+    root.bounds.width,
+    root.bounds.height,
+    OverlaySide.Bottom,
+    true,
+    overMenu
+  ) {
+    ovMenuResolveActive(this, overlayId, items, parents, state)
+    ovMenuHandlePointer(this, overlayId, items, parents, before, state)
+    ovMenuHandleTyping(this, overlayId, items, parents, state)
+    selected = ovMenuHandleKeys(this, overlayId, items, parents, state)
+
+    val panels = ovPlaceMenu(this, items, parents, state.open, frame)
+    val clicked = ovPaintMenu(this, label, items, parents, panels, state, testId, theme)
+    if (ovMenuOpens(items, clicked)) {
+      ovMenuClickSubmenu(this, parents, state, clicked)
+      requestAnimationFrame()
+    } else if (clicked >= 0i32) {
+      selected = clicked
+    }
+  }
+
+  if (selected >= 0i32) {
+    clickedIndex = selected
+    ui.requestAnimationFrame()
+  }
+  if (selected >= 0i32 || overlay.dismissed) { isOpen = false }
+  val closed = !isOpen || !overlay.isOpen
+  if (closed || ovMenuParent(parents, state.active) != level) {
+    ui.headlessTypeAheadReset(overlayId)
+  }
+  if (closed) {
+    state = ovMenuStateNew()
+  } else if (state.pending) {
+    val now = ui.timestampMs()
+    ui.requestNextFrame(
+      if (state.dueMilliseconds > now) {
+      state.dueMilliseconds -% now
+    } else {
+      OV_SUBMENU_DELAY_MS
+    }
+    )
+  }
+  ovMenuStateSave(ui, slot, state)
+}
+
+/// Paints the popups of an open menu, root first. Returns the clicked item, or `-1`.
+private fun ovPaintMenu(
+  ui: &mut Ui,
+  label: &String,
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>,
+  panels: &Buf<OvMenuPanel>,
+  state: OvMenuState,
+  testId: &String,
+  theme: &FluentTheme
+): I32 {
+  val top = ovMenuPanelAt(panels, ui.pointerX(), ui.pointerY())
+  var clicked = -1i32
+  for (k in 0u32 until panels.len.truncU32()) {
+    val panel = panels[k.toU64()].share()
+    val owner = ovMenuItemAt(items, panel.parent)
+    val scope = if (owner == null) {
+      ovOpenMenuSurface(
+        ui,
+        "menu",
+        label.share(),
+        panel.rows.len,
+        panel.bounds,
+        testId.utf8,
+        theme
+      )
+    } else {
+      val submenuTestId = "${testId}.${owner.id}"
+      ovOpenMenuSurface(
+        ui,
+        ovIndexedId("menu", ".", panel.parent.truncU32()),
+        owner.label.share(),
+        panel.rows.len,
+        panel.bounds,
+        submenuTestId.utf8,
+        theme
+      )
+    }
+    val row = ovMenuRows(ui, items, parents, panel, state, k.truncI32() < top, theme)
+    if (row >= 0i32) { clicked = row }
+    fluentLeaveNodeScope(ui, scope)
+  }
+  for (k in 0u64 until panels.len) {
+    ovCapturePress(ui, panels[k].bounds)
+  }
+  ui.markFullRebuild()
+  clicked
+}
+
+/// Opens the popup surface `tag` with a menu role. Close with `ovCloseSurface`.
+internal fun ovOpenMenuSurface(
+  ui: &mut Ui,
+  tag: String,
+  label: String,
+  itemCount: U64,
+  bounds: Rect,
+  testIdBytes: &Bytes,
+  theme: &FluentTheme
+): FluentNodeScope {
+  val nodeId = ui.childId(tag)
+  val opened = ui.beginPaintNode(nodeId, bounds, testIdBytes)
+  val _ = fluentPaintOverlayChrome(
+    ui,
+    theme,
+    bounds,
+    FluentElevation.Flyout,
+    FLUENT_RADIUS_OVERLAY
+  )
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Popup,
+    NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE,
+    nodeId,
+    itemCount,
+    bounds,
+    NODE_NONE
+  )
+  ui.pushA11yNode(nodeId, A11yRole.Menu, A11Y_FLAG_EXPANDED, bounds, label, "")
+  fluentEnterNodeScope(ui, nodeId, arenaIndex, bounds, opened)
+}
+
+impl Ui {
+  /// WinUI 3 `MenuFlyout` under `anchorBounds`, closed by choosing an item, Escape or a press outside.
+  /// `clickedIndex` is the index in `items` of the chosen item, else `-1`; `fluentMenuClickedId` names it.
+  ///
+  /// Submenus (`fluentMenuAddSubmenu`) open after the pointer rests on their item, on a click, or with the
+  /// arrow towards the end; the arrow back or Escape closes them. Typing jumps to an item.
+  fun fluentMenuFlyout(
+    &mut this,
+    id: String,
+    anchorBounds: Rect,
+    items: &Buf<FluentMenuItem>,
+    isOpen: &mut Bool,
+    clickedIndex: &mut I32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ) {
+    ovMenuFlyoutImpl(
+      this,
+      id,
+      anchorBounds,
+      items,
+      isOpen,
+      clickedIndex,
+      false,
+      FluentLayoutProps(width, minWidth, height, compact, testId)
+    )
+  }
+}

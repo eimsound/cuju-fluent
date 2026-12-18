@@ -1,0 +1,242 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Scrolling row viewport shared by the list, tree and table views: metrics, node, scroll input and row chrome.
+
+/// Row metrics and scroll position of a virtualized view. `viewBounds` is the area rows scroll in.
+/// Views that also scroll sideways set `maxScrollX`.
+internal data ColRows(
+  val viewBounds: Rect,
+  val viewHeight: F32,
+  val rowHeight: F32,
+  val fontSize: F32,
+  val count: U32,
+  val totalHeight: F32,
+  val maxScroll: F32,
+  val scrollY: F32,
+  val maxScrollX: F32 = 0.0f32,
+  val scrollX: F32 = 0.0f32
+)
+
+/// Updates the content height and scroll range for `count` rows. Keeps `scrollY`.
+internal fun colSetRowCount(rows: &mut ColRows, count: U32) {
+  val totalHeight =
+    colFiniteClamp(count.toF32() * rows.rowHeight, 0.0f32, 0.0f32, COL_MAX_SCROLL)
+  rows = rows.copy(
+    count = count,
+    totalHeight = totalHeight,
+    maxScroll = f32Max(0.0f32, totalHeight - rows.viewHeight)
+  )
+}
+
+/// Rows of height `rowHeight` at the scroll position saved in `scrollSlot`.
+internal fun colReadRows(
+  ui: &mut Ui,
+  viewBounds: Rect,
+  viewHeight: F32,
+  rowHeight: F32,
+  fontSize: F32,
+  count: U32,
+  scrollSlot: U64
+): ColRows {
+  var rows =
+    ColRows(viewBounds, viewHeight, rowHeight, fontSize, count, 0.0f32, 0.0f32, 0.0f32)
+  colSetRowCount(rows, count)
+  val saved = colReadScroll(ui, scrollSlot)
+  rows.copy(scrollY = colFiniteClamp(saved, 0.0f32, 0.0f32, rows.maxScroll))
+}
+
+/// Applies a wheel event over the control, using its bounds from the previous frame. A view that
+/// is already at its limit leaves the event to an outer scroller. Right to left, `scrollX` grows
+/// leftwards.
+internal fun colStepWheel(ui: &mut Ui, nodeId: U64, bounds: Rect, rows: &mut ColRows) {
+  val hitBounds = colScrollHitRect(ui, nodeId, bounds)
+  if (
+    !ui.input.hasScroll || ui.scrollConsumed() ||
+      !rectContains(hitBounds, ui.input.scrollX, ui.input.scrollY)
+  ) {
+    return
+  }
+  val delta = ui.wheelDelta()
+  val dx = if (ui.isRtl()) { -delta.x } else { delta.x }
+  val nextX = colFiniteClamp(rows.scrollX + dx, rows.scrollX, 0.0f32, rows.maxScrollX)
+  val nextY = colFiniteClamp(rows.scrollY + delta.y, rows.scrollY, 0.0f32, rows.maxScroll)
+  if (nextX != rows.scrollX || nextY != rows.scrollY) {
+    rows = rows.copy(scrollX = nextX, scrollY = nextY)
+    ui.markScrollConsumed()
+  }
+}
+
+/// Opens the bordered List node. `value` is its accessibility value.
+internal fun colOpenView(
+  ui: &mut Ui,
+  id: &String,
+  nodeId: U64,
+  bounds: Rect,
+  count: U32,
+  value: String,
+  testIdBytes: &Bytes,
+  theme: &FluentTheme
+): FluentNodeScope {
+  val opened = ui.beginPaintNode(nodeId, bounds, testIdBytes)
+  val _ = ui.paintQuad(
+    bounds,
+    theme.colors.layerFillDefault,
+    theme.colors.cardStrokeDefault,
+    fluentStrokeWidth(theme.highContrast),
+    FLUENT_RADIUS_CONTROL
+  )
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Scroll,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    count.toU64(),
+    bounds,
+    NODE_NONE
+  )
+  ui.pushA11yNode(nodeId, A11yRole.List, 0u32, bounds, id.share(), value)
+  fluentEnterNodeScope(ui, nodeId, arenaIndex, bounds, opened)
+}
+
+/// Scroll bar input. Runs before the rows so the bar consumes the pointer first; paint it after them.
+internal fun colStepScrollBar(
+  ui: &mut Ui,
+  id: &String,
+  rows: &mut ColRows,
+  theme: &FluentTheme
+): InteractiveScrollBarStep {
+  val step = ui.interactiveScrollBarStep(
+    "${id}.vbar",
+    rows.viewBounds,
+    rows.scrollY,
+    rows.viewHeight,
+    rows.totalHeight,
+    ScrollBarAxis.Vertical,
+    colScrollbarStyle(theme)
+  )
+  rows = rows.copy(
+    scrollY = colFiniteClamp(step.nextOffset, rows.scrollY, 0.0f32, rows.maxScroll)
+  )
+  step
+}
+
+internal fun colVisibleRows(rows: ColRows): VisibleRange {
+  val rowHeightPixels =
+    colFiniteClamp(f32Round(rows.rowHeight), rows.rowHeight, 1.0f32, COL_MAX_DIM).truncU32()
+  val viewHeightPixels =
+    colFiniteClamp(f32Ceil(rows.viewHeight), rows.viewHeight, 1.0f32, COL_MAX_DIM).truncU32()
+  val scrollPixels =
+    colFiniteClamp(f32Floor(rows.scrollY), 0.0f32, 0.0f32, COL_MAX_SCROLL).truncU32()
+  virtualListVisibleRange(rows.count, rowHeightPixels, scrollPixels, viewHeightPixels, 1u32)
+}
+
+internal fun colScrollToRow(rows: &mut ColRows, rowIndex: U32) {
+  rows = rows.copy(
+    scrollY = colEnsureRowVisible(
+      rows.scrollY,
+      rowIndex,
+      rows.rowHeight,
+      rows.viewHeight,
+      rows.maxScroll
+    )
+  )
+}
+
+/// Focused `.row.` widget among the visible rows, else the active row if focused, else `INDEX_NONE`.
+internal fun colFocusedRow(ui: &Ui, id: &String, rows: ColRows, activeRow: U32): U32 {
+  val range = colVisibleRows(rows)
+  var focused = INDEX_NONE
+  for (index in range.startIndex until range.endIndex) {
+    if (ui.isFocused(ui.childId(colIndexedId(id, ".row.", index)))) {
+      focused = index
+    }
+  }
+  if (
+    focused == INDEX_NONE && activeRow < rows.count &&
+      ui.isFocused(ui.childId(colIndexedId(id, ".row.", activeRow)))
+  ) {
+    focused = activeRow
+  }
+  focused
+}
+
+/// Row reached from `from` with Up / Down / Home / End, or `INDEX_NONE` for other keys.
+internal fun colRowForKey(keyCode: U32, from: U32, count: U32): U32 =
+  if (keyCode == KEY_HOME) {
+    0u32
+  } else if (keyCode == KEY_END) {
+    count -% 1u32
+  } else if (keyCode == KEY_ARROW_DOWN) {
+    rovingTabIndexStep(from, count, 1i32, false)
+  } else if (keyCode == KEY_ARROW_UP) {
+    rovingTabIndexStep(from, count, -1i32, false)
+  } else {
+    INDEX_NONE
+  }
+
+internal fun colPaintRowBackground(
+  ui: &mut Ui,
+  bounds: Rect,
+  state: InteractionState,
+  selected: Bool,
+  alternate: Bool,
+  radius: F32,
+  theme: &FluentTheme
+) {
+  val fill = colRowFill(theme.colors, state, selected, theme.highContrast, alternate)
+  if (fill != 0u32) {
+    val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, radius)
+  }
+  if (selected) {
+    val rtl = ui.isRtl()
+    colPaintSelectionPill(ui, theme.colors, bounds, rtl, theme.highContrast)
+  }
+}
+
+/// Text at `x`, clipped to `maxWidth` and vertically centered in `bounds`.
+internal fun colPaintRowText(
+  ui: &mut Ui,
+  bounds: Rect,
+  x: F32,
+  maxWidth: F32,
+  text: &String,
+  fontSize: F32,
+  color: U32,
+  bold: Bool
+) {
+  val y = bounds.y + (bounds.height - fontSize) * 0.5f32
+  val maxHeight = f32Max(1.0f32, bounds.y + bounds.height - y)
+  val rtl = ui.isRtl()
+  colPaintCellTextClipped(ui, x, y, maxWidth, maxHeight, text, fontSize, color, bold, rtl)
+}
+
+internal fun colPushRowA11y(
+  ui: &mut Ui,
+  nodeId: U64,
+  bounds: Rect,
+  label: String,
+  selected: Bool,
+  expanded: Bool
+) {
+  var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (selected) { flags = flags | A11Y_FLAG_SELECTED }
+  if (expanded) { flags = flags | A11Y_FLAG_EXPANDED }
+  ui.pushA11yNode(nodeId, A11yRole.ListItem, flags, bounds, label, "")
+}
+
+/// Paints the scroll bar over the rows, saves the scroll position and closes the node.
+internal fun colCloseView(
+  ui: &mut Ui,
+  scrollBar: &InteractiveScrollBarStep,
+  rows: ColRows,
+  scrollSlot: U64,
+  scope: FluentNodeScope,
+  spanStart: PrimitiveSpan
+) {
+  ui.interactiveScrollBarPaint(scrollBar, rows.viewBounds, rows.scrollY, rows.totalHeight)
+  colWriteScroll(ui, scrollSlot, rows.scrollY, rows.totalHeight)
+  fluentCloseInlineNode(ui, scope, spanStart)
+}

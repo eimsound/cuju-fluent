@@ -1,0 +1,1110 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: article, nested-quotation, joined-area, non-text-participant (`Swatches`), and
+// Markdown-list (`Steps`) card titles, descriptions, and sample prose are adapted from
+// `SelectionAreaPage` (`Article`, `Nested`, `Joined`, `Swatches`, `Steps`) in
+// `samples/Gallery/Gallery/Pages/Text/SelectionAreaPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// SelectionArea page.
+
+// --- Gallery-local persistence of a SelectionAreaState in a UI slot ---
+// The page's persisted model keeps only each area's last copied text, so the live selection
+// (anchor, focus, drag and the previous frame's participants) is kept in a slot of the UI.
+
+private fun selpWriteBool(output: &mut Buf<U8>, value: Bool) {
+  writeU8(output, if (value) { 1u8 } else { 0u8 })
+}
+
+private fun selpWriteStr(output: &mut Buf<U8>, text: &String) {
+  writeU32Le(output, text.utf8.len.truncU32())
+  output.append(text.utf8)
+}
+
+private fun selpTakeU8(bytes: &Bytes, cursor: &mut U64): U8? {
+  if (cursor >= bytes.len) { return null }
+  val value = readU8(bytes, cursor) ?: return null
+  cursor = cursor +% 1u64
+  value
+}
+
+private fun selpTakeBool(bytes: &Bytes, cursor: &mut U64): Bool? {
+  val value = selpTakeU8(bytes, cursor) ?: return null
+  value != 0u8
+}
+
+private fun selpTakeU32(bytes: &Bytes, cursor: &mut U64): U32? {
+  if (cursor > bytes.len || 4u64 > bytes.len -% cursor) { return null }
+  val value = readU32Le(bytes, cursor) ?: return null
+  cursor = cursor +% 4u64
+  value
+}
+
+private fun selpTakeU64(bytes: &Bytes, cursor: &mut U64): U64? {
+  if (cursor > bytes.len || 8u64 > bytes.len -% cursor) { return null }
+  val value = readU64Le(bytes, cursor) ?: return null
+  cursor = cursor +% 8u64
+  value
+}
+
+private fun selpTakeF32(bytes: &Bytes, cursor: &mut U64): F32? {
+  val bits = selpTakeU32(bytes, cursor) ?: return null
+  bitsToF32(bits)
+}
+
+private fun selpTakeStr(bytes: &Bytes, cursor: &mut U64): String? {
+  val length = (selpTakeU32(bytes, cursor) ?: return null).toU64()
+  if (cursor > bytes.len || length > bytes.len -% cursor) { return null }
+  var raw = Bytes.withCapacity(length)
+  for (i in 0u64 until length) {
+    raw.push(readU8(bytes, cursor +% i) ?: return null)
+  }
+  cursor = cursor +% length
+  String.fromUtf8(raw)
+}
+
+private fun selpEncode(state: &SelectionAreaState): Bytes {
+  var output = Bytes()
+  selpWriteBool(output, state.hasSelection)
+  writeU32Le(output, state.anchorParticipant)
+  writeU64Le(output, state.anchorOffset)
+  writeU32Le(output, state.focusParticipant)
+  writeU64Le(output, state.focusOffset)
+  selpWriteBool(output, state.dragging)
+  writeU8(output, state.dragGranularity.discriminant)
+  writeU32Le(output, state.dragAnchorParticipant)
+  writeU64Le(output, state.dragAnchorLow)
+  writeU64Le(output, state.dragAnchorHigh)
+  selpWriteBool(output, state.focused)
+  selpWriteStr(output, state.lastCopied)
+  writeU64Le(output, state.areaNodeId)
+  val participants = if (state.participants.len > 0u64) {
+    state.participants.share()
+  } else {
+    state.previousParticipants.share()
+  }
+  writeU32Le(output, participants.len.truncU32())
+  for (i in 0u64 until participants.len) {
+    val participant = participants[i].share()
+    selpWriteStr(output, participant.id)
+    selpWriteStr(output, participant.text)
+    selpWriteStr(output, participant.copyText)
+    writeF32Bits(output, participant.bounds.x)
+    writeF32Bits(output, participant.bounds.y)
+    writeF32Bits(output, participant.bounds.width)
+    writeF32Bits(output, participant.bounds.height)
+    writeF32Bits(output, participant.fontSize)
+    writeF32Bits(output, participant.lineHeight)
+    writeF32Bits(output, participant.maxWidth)
+    selpWriteBool(output, participant.excluded)
+    selpWriteBool(output, participant.atomic)
+    selpWriteBool(output, participant.isRtl)
+  }
+  output
+}
+
+private fun selpDecodePart(bytes: &Bytes, cursor: &mut U64): SelectionParticipantRecord? {
+  val id = selpTakeStr(bytes, cursor) ?: return null
+  val text = selpTakeStr(bytes, cursor) ?: return null
+  val copyText = selpTakeStr(bytes, cursor) ?: return null
+  val x = selpTakeF32(bytes, cursor) ?: return null
+  val y = selpTakeF32(bytes, cursor) ?: return null
+  val width = selpTakeF32(bytes, cursor) ?: return null
+  val height = selpTakeF32(bytes, cursor) ?: return null
+  val fontSize = selpTakeF32(bytes, cursor) ?: return null
+  val lineHeight = selpTakeF32(bytes, cursor) ?: return null
+  val maxWidth = selpTakeF32(bytes, cursor) ?: return null
+  val excluded = selpTakeBool(bytes, cursor) ?: return null
+  val atomic = selpTakeBool(bytes, cursor) ?: return null
+  val isRtl = selpTakeBool(bytes, cursor) ?: return null
+  Some(
+    SelectionParticipantRecord(
+      id = id,
+      text = text,
+      copyText = copyText,
+      bounds = Rect(x, y, width, height),
+      fontSize = fontSize,
+      lineHeight = lineHeight,
+      maxWidth = maxWidth,
+      excluded = excluded,
+      atomic = atomic,
+      isRtl = isRtl
+    )
+  )
+}
+
+private fun selpDecode(bytes: &Bytes): SelectionAreaState? {
+  var cursor = 0u64
+  val hasSelection = selpTakeBool(bytes, cursor) ?: return null
+  val anchorParticipant = selpTakeU32(bytes, cursor) ?: return null
+  val anchorOffset = selpTakeU64(bytes, cursor) ?: return null
+  val focusParticipant = selpTakeU32(bytes, cursor) ?: return null
+  val focusOffset = selpTakeU64(bytes, cursor) ?: return null
+  val dragging = selpTakeBool(bytes, cursor) ?: return null
+  val granularity =
+    DragGranularity.fromDiscriminant(selpTakeU8(bytes, cursor) ?: return null) ?: return null
+  val dragAnchorParticipant = selpTakeU32(bytes, cursor) ?: return null
+  val dragAnchorLow = selpTakeU64(bytes, cursor) ?: return null
+  val dragAnchorHigh = selpTakeU64(bytes, cursor) ?: return null
+  val focused = selpTakeBool(bytes, cursor) ?: return null
+  val lastCopied = selpTakeStr(bytes, cursor) ?: return null
+  val areaNodeId = selpTakeU64(bytes, cursor) ?: return null
+  val count = selpTakeU32(bytes, cursor) ?: return null
+  var participants = Buf<SelectionParticipantRecord>()
+  for (i in 0u32 until count) {
+    participants.push(selpDecodePart(bytes, cursor) ?: return null)
+  }
+  Some(
+    SelectionAreaState(
+      hasSelection = hasSelection,
+      anchorParticipant = anchorParticipant,
+      anchorOffset = anchorOffset,
+      focusParticipant = focusParticipant,
+      focusOffset = focusOffset,
+      dragging = dragging,
+      dragGranularity = granularity,
+      dragAnchorParticipant = dragAnchorParticipant,
+      dragAnchorLow = dragAnchorLow,
+      dragAnchorHigh = dragAnchorHigh,
+      focused = focused,
+      excludeDepth = 0u32,
+      lastCopied = lastCopied,
+      participants = Buf<SelectionParticipantRecord>(),
+      previousParticipants = participants,
+      areaNodeId = areaNodeId
+    )
+  )
+}
+
+/// Restores an area's live selection from its UI slot, or `fallback` on the first frame.
+internal fun selpLoad(ui: &mut Ui, tag: String, fallback: &SelectionAreaState): SelectionAreaState {
+  val raw = ui.rememberBytesById(ui.childId(tag), Bytes())
+  if (raw.len == 0u64) { return fallback.share() }
+  selpDecode(raw) ?: fallback.share()
+}
+
+internal fun selpSave(ui: &mut Ui, tag: String, state: &SelectionAreaState) {
+  val encoded = selpEncode(state)
+  ui.saveBytesById(ui.childId(tag), encoded)
+}
+
+internal fun renderSelectionAreaPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState,
+  page: &GalleryPageMeta
+) {
+  galleryPageHeader(ui, page)
+  galleryMutedNote(
+    ui,
+    "Text inside ui.selectionArea(...) is one selection, in the order of the tree, copied with a line break between texts. Text in controls that take a press (buttons, links, check boxes) and in text boxes is not part of it, nor a block inside ui.selectionExcluded(...)."
+  )
+
+  selectionArticleCard(ui, compact, showCodeByDefault, textState)
+  selectionNestedCard(ui, showCodeByDefault, textState)
+  selectionJoinedCard(ui, showCodeByDefault)
+  selectionParticipantCard(ui, showCodeByDefault, textState)
+  selectionCustomContentCard(ui, showCodeByDefault, textState)
+  selectionListCard(ui, showCodeByDefault)
+}
+
+// Example 1: An article in a scroll view: link and button keep their clicks, the sponsored block is excluded
+private fun selectionArticleCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  val codeArticle =
+    "column(Style(id = \"sel.art.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val contentWidth = f32Max(160.0f32, innerWidth - 12.0f32)\n  // Keep selection in your app model across frames; initialized here so the example compiles standalone\n  var selection = selectionAreaStateNew()\n  var downloads = rememberI32(\"sel.art.dl\", 0i32)\n  var search = String.fromUtf8(rememberBytes(\"sel.art.q\", b\"Search the notes\")) ?: \"\"\n  val _ = scrollView(\"sel.article.scroll\", innerWidth, 220.0f32) {\n    val _ = selectionArea(\"sel.article\", selection, Style(id = \"sel.article\", gap = 12.0f32, width = contentWidth)) { scope ->\n      { val _ = selectableParagraph(scope, \"title\", \"Release notes\", contentWidth, 20.0f32, bold = true) }\n      wrap(Style(id = \"p1.wrap\", width = contentWidth, align = Align.Center)) {\n        { val _ = selectableParagraph(scope, \"p1a\", \"Version 2 lets the reader select across paragraphs. See \", contentWidth) }\n        { val _ = fluentHyperlinkButton(\"guide\", \"the guide\") {} }\n        { val _ = selectableParagraph(scope, \"p1b\", \" for the details.\", contentWidth) }\n      }\n      { val _ = selectableParagraph(scope, \"p2\", \"A double click selects a word and a triple click a paragraph.\", contentWidth) }\n      wrap(Style(id = \"dl.row\", gap = 12.0f32, rowGap = 6.0f32, width = contentWidth, align = Align.Center)) {\n        { val _ = fluentButton(\"dl\", \"Download\") { downloads = downloads +% 1i32 } }\n        { val _ = selectableParagraph(scope, \"dl.t\", \"Downloaded \${downloads} times\", f32Max(80.0f32, contentWidth - 110.0f32)) }\n      }\n      { val _ = fluentTextBox(\"search\", search, width = contentWidth) }\n      selectionExcluded(scope) { excludedScope ->\n        val _ = selectableParagraph(excludedScope, \"ad\", \"Sponsored: this block is not part of the selection.\", contentWidth)\n      }\n      { val _ = selectableParagraph(scope, \"p3\", \"Ctrl+A selects everything in the area, and Ctrl+C copies it.\", contentWidth) }\n    }\n  }\n  saveI32(\"sel.art.dl\", downloads)\n  saveBytes(\"sel.art.q\", search.utf8)\n  var copy = false\n  wrap(Style(id = \"sel.art.btns\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    { val _ = fluentButton(\"all\", \"Select all\") { selectionAreaSelectAll(selection) } }\n    { val _ = fluentButton(\"clr\", \"Clear\") { selectionAreaClear(selection) } }\n    { val _ = fluentButton(\"copy\", \"Copy\") { copy = true } }\n  }\n  if (copy) {\n    val copied = selectionAreaSelectedText(selection)\n    emitPlatformCmd(PlatformCmd.SetClipboard(copied.utf8))\n  }\n  fluentTextBlock(\"sel.art.prev\", \"Selected: \${selectionAreaSelectedText(selection)}\", FluentTypeRamp.Caption, width = innerWidth, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "selection-article",
+    "An article",
+    "Drag across the paragraphs. The link and the button keep their clicks; the sponsored block is left out.",
+    codeArticle,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    var selection = selpLoad(this, "sel.article.live", textState.selectionArticle)
+    var downloads = textState.selectionArticleDownloads
+    var linkClicks = textState.selectionArticleLinkClicks
+
+    val _ = scrollView("sel.article.scroll", innerWidth, 220.0f32) {
+      selectionArticleScope(
+        this,
+        compact,
+        f32Max(160.0f32, innerWidth - 12.0f32),
+        colors,
+        selection,
+        downloads,
+        linkClicks
+      )
+    }
+
+    selectionArticleButtons(this, innerWidth, selection)
+
+    val liveSelection = selectionAreaSelectedText(selection)
+    selectionArticlePreview(this, innerWidth, colors, selection, liveSelection)
+
+    selpSave(this, "sel.article.live", selection)
+    val outerSelection = textState.selectionNestedOuter.share()
+    val innerSelection = textState.selectionNestedInner.share()
+    val swatchesSelection = textState.selectionSwatches.share()
+    val stepsSelection = textState.selectionSteps.share()
+    textState = taWithSelection(
+      textState,
+      selection,
+      downloads,
+      linkClicks,
+      outerSelection,
+      innerSelection,
+      swatchesSelection,
+      stepsSelection
+    )
+  }
+}
+
+private fun selectionArticleScope(
+  ui: &mut Ui,
+  compact: Bool,
+  innerWidth: F32,
+  colors: &FluentColors,
+  selection: &mut SelectionAreaState,
+  downloads: &mut U32,
+  linkClicks: &mut U32
+) {
+  val searchSlot = ui.childId("sel.art.search.text")
+  var search = String.fromUtf8(ui.rememberBytesById(searchSlot, b"Search the notes")) ?: ""
+  val _ = ui.selectionArea(
+    "sel.article.scope",
+    selection,
+    Style(id = "sel.article.scope", gap = 12.0f32, width = innerWidth)
+  ) { scope ->
+      {
+        val _ = selectableParagraph(
+          scope,
+          "sel.art.title",
+          "Release notes",
+          innerWidth,
+          20.0f32,
+          colors.textPrimary,
+          true
+        )
+      }
+    wrap(Style(id = "sel.art.p1.wrap", width = innerWidth, align = Align.Center)) {
+      {
+        val _ = selectableParagraph(
+          scope,
+          "sel.art.p1a",
+          "Version 2 lets the reader select across paragraphs. See ",
+          innerWidth,
+          14.0f32,
+          colors.textPrimary,
+          false
+        )
+      }
+      {
+        val _ =
+          fluentHyperlinkButton("sel.art.guide", "the guide", height = 20.0f32, compact = compact) {
+            linkClicks = linkClicks +% 1u32
+          }
+      }
+      {
+        val _ = selectableParagraph(
+          scope,
+          "sel.art.p1b",
+          " for the details.",
+          innerWidth,
+          14.0f32,
+          colors.textPrimary,
+          false
+        )
+      }
+    }
+    {
+      val _ = selectableParagraph(
+        scope,
+        "sel.art.p2",
+        "A double click selects a word and a triple click a paragraph; dragging after either goes on by words or paragraphs.",
+        innerWidth,
+        14.0f32,
+        colors.textPrimary,
+        false
+      )
+    }
+    wrap(
+      Style(
+        id = "sel.art.actions.in",
+        gap = 12.0f32,
+        rowGap = 6.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      {
+        val _ = fluentButton(
+          "sel.art.dl",
+          "Download",
+          compact = compact,
+          testId = "selection-article-download"
+        ) {
+          downloads = downloads +% 1u32
+        }
+      }
+      {
+        val _ = selectableParagraph(
+          scope,
+          "sel.art.dl.t",
+          "Downloaded ${downloads} times",
+          f32Max(80.0f32, innerWidth - 110.0f32),
+          14.0f32,
+          colors.textPrimary,
+          false
+        )
+      }
+    }
+    {
+      val _ = fluentTextBox("sel.art.search", search, width = innerWidth, compact = compact)
+    }
+    selectionArticleExcludedNote(this, scope, innerWidth, colors)
+    {
+      val _ = selectableParagraph(
+        scope,
+        "sel.art.p3",
+        "Shift with the arrow keys moves the selection's end from one paragraph into the next.",
+        innerWidth,
+        14.0f32,
+        colors.textPrimary,
+        false
+      )
+    }
+    {
+      val _ = selectableParagraph(
+        scope,
+        "sel.art.p4",
+        "Ctrl+A (Cmd+A on macOS) selects everything in the area, and Ctrl+C copies it.",
+        innerWidth,
+        14.0f32,
+        colors.textPrimary,
+        false
+      )
+    }
+    {
+      val _ = selectableParagraph(
+        scope,
+        "sel.art.p5",
+        "The end of the notes.",
+        innerWidth,
+        14.0f32,
+        colors.textPrimary,
+        false
+      )
+    }
+  }
+  ui.saveBytesById(searchSlot, search.utf8)
+}
+
+private fun selectionArticleExcludedNote(
+  ui: &mut Ui,
+  selection: &mut SelectionAreaState,
+  innerWidth: F32,
+  colors: &FluentColors
+) {
+  ui.selectionExcluded(selection) { excludedSelection ->
+      box(
+        "sel.art.ad.box",
+        Style(
+          width = innerWidth,
+          bg = colors.subtleFillSecondary,
+          pad = 8.0f32
+        )
+      ) {
+        val _ = selectableParagraph(
+          excludedSelection,
+          "sel.art.ad",
+          "Sponsored: this block is not part of the selection.",
+          f32Max(120.0f32, innerWidth - 16.0f32),
+          14.0f32,
+          colors.textPrimary,
+          false
+        )
+      }
+  }
+}
+
+private fun selectionArticleButtons(
+  ui: &mut Ui,
+  innerWidth: F32,
+  selection: &mut SelectionAreaState
+) {
+  ui.wrap(
+    Style(
+      id = "sel.art.btns",
+      gap = 8.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    {
+      val _ = fluentButton(
+        "sel.art.all",
+        "Select all",
+        testId = "selection-select-all"
+      ) {
+        selectionAreaSelectAll(selection)
+      }
+    }
+    {
+      val _ = fluentButton("sel.art.clr", "Clear") {
+        selectionAreaClear(selection)
+      }
+    }
+    var shouldCopyArticle = false
+    {
+      val _ = fluentButton(
+        "sel.art.copy",
+        "Copy",
+        testId = "selection-copy"
+      ) {
+        shouldCopyArticle = true
+      }
+    }
+    if (shouldCopyArticle) {
+      val copied = selectionAreaSelectedText(selection)
+      if (copied.len > 0u64) {
+        taCopyToClipboard(this, copied)
+        selection = selection.copy(lastCopied = copied)
+      }
+    }
+  }
+}
+
+// Cuju-only: a readout of the live selection and the last copy.
+private fun selectionArticlePreview(
+  ui: &mut Ui,
+  innerWidth: F32,
+  colors: &FluentColors,
+  selection: &SelectionAreaState,
+  liveSelection: &String
+) {
+  ui.box(
+    "sel.art.preview",
+    Style(
+      width = innerWidth,
+      bg = colors.layerFillDefault,
+      border = colors.cardStrokeDefault,
+      borderWidth = 1.0f32,
+      radius = FLUENT_RADIUS_CONTROL,
+      pad = 10.0f32
+    )
+  ) {
+    val previewWidth = f32Max(120.0f32, innerWidth - 20.0f32)
+    column(Style(
+      id = "sel.art.prev.col",
+      gap = 4.0f32,
+      width = previewWidth
+    )) {
+      fluentTextBlock(
+        "sel.art.prev.sel",
+        "Selected: ${taPreviewSingleLine(liveSelection, 110u64)}",
+        FluentTypeRamp.Caption,
+        false,
+        width = previewWidth,
+        wrap = true
+      )
+      fluentTextBlock(
+        "sel.art.prev.clip",
+        "Last copied: ${taPreviewSingleLine(selection.lastCopied, 110u64)}",
+        FluentTypeRamp.Caption,
+        true,
+        width = previewWidth,
+        wrap = true
+      )
+    }
+  }
+}
+
+// Example 2: Nested independent SelectionArea
+private fun selectionNestedCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  val codeNested =
+    "column(Style(id = \"sel.nest.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val quoteWidth = f32Max(160.0f32, innerWidth - 26.0f32)\n  val colors = readFluentColors()\n  // Keep outerSelection and innerSelection in your app model across frames; initialized here so the example compiles standalone\n  var outerSelection = selectionAreaStateNew()\n  var innerSelection = selectionAreaStateNew()\n  val _ = selectionArea(\"sel.outer\", outerSelection, Style(id = \"sel.outer\", gap = 12.0f32, width = innerWidth)) { outerScope ->\n    { val _ = selectableParagraph(outerScope, \"out1\", \"The outer text before the quotation.\", innerWidth) }\n    selectionExcluded(outerScope) { _ ->\n      box(\"quote\", Style(width = innerWidth, pad = 12.0f32, border = colors.cardStrokeDefault, borderWidth = 1.0f32)) {\n        val _ = selectionArea(\"sel.inner\", innerSelection, Style(id = \"sel.inner\", gap = 4.0f32, width = quoteWidth)) { innerScope ->\n          { val _ = selectableParagraph(innerScope, \"q1\", \"“A quotation with a selection of its own.”\", quoteWidth) }\n          { val _ = selectableParagraph(innerScope, \"q2\", \"— Its author\", quoteWidth, textColor = colors.textSecondary) }\n        }\n      }\n    }\n    { val _ = selectableParagraph(outerScope, \"out2\", \"The outer text after it.\", innerWidth) }\n  }\n  wrap(Style(id = \"sel.nest.btns\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    { val _ = fluentButton(\"sel.nest.out.all\", \"Select outer\", compact = true) { selectionAreaSelectAll(outerSelection) } }\n    { val _ = fluentButton(\"sel.nest.in.all\", \"Select quotation\", compact = true) { selectionAreaSelectAll(innerSelection) } }\n    { val _ = fluentButton(\"sel.nest.clr\", \"Clear both\", kind = Some(FluentButtonKind.Subtle), compact = true) {\n      selectionAreaClear(outerSelection)\n      selectionAreaClear(innerSelection)\n    } }\n    fluentTextBlock(\n      \"sel.nest.bytes\",\n      \"Outer: \${selectionAreaSelectedText(outerSelection).len}B · Inner: \${selectionAreaSelectedText(innerSelection).len}B\",\n      FluentTypeRamp.Caption, true\n    )\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "selection-nested",
+    "A nested area",
+    "The quotation is an area of its own: a selection made in it is separate from the one around it, which passes over it.",
+    codeNested,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val quoteWidth = f32Max(160.0f32, innerWidth - 26.0f32)
+    val colors = readFluentColors()
+    var outer = selpLoad(this, "sel.nested.outer.live", textState.selectionNestedOuter)
+    var inner = selpLoad(this, "sel.nested.inner.live", textState.selectionNestedInner)
+
+    selectionNestedScope(this, innerWidth, quoteWidth, colors, outer, inner)
+
+    selectionNestedButtons(this, innerWidth, outer, inner)
+
+    selpSave(this, "sel.nested.outer.live", outer)
+    selpSave(this, "sel.nested.inner.live", inner)
+    val articleSelection = textState.selectionArticle.share()
+    val articleDownloads = textState.selectionArticleDownloads
+    val articleLinkClicks = textState.selectionArticleLinkClicks
+    val swatchesSelection = textState.selectionSwatches.share()
+    val stepsSelection = textState.selectionSteps.share()
+    textState = taWithSelection(
+      textState,
+      articleSelection,
+      articleDownloads,
+      articleLinkClicks,
+      outer,
+      inner,
+      swatchesSelection,
+      stepsSelection
+    )
+  }
+}
+
+private fun selectionNestedScope(
+  ui: &mut Ui,
+  innerWidth: F32,
+  quoteWidth: F32,
+  colors: &FluentColors,
+  outer: &mut SelectionAreaState,
+  inner: &mut SelectionAreaState
+) {
+  val _ = ui.selectionArea(
+    "sel.nested.outer",
+    outer,
+    Style(id = "sel.nested.outer", gap = 12.0f32, width = innerWidth)
+  ) { outerScope ->
+      {
+        val _ = selectableParagraph(
+          outerScope,
+          "sel.nest.o1",
+          "The outer text before the quotation.",
+          innerWidth,
+          14.0f32,
+          colors.textPrimary,
+          false
+        )
+      }
+    selectionExcluded(outerScope) { _ ->
+        box(
+          "sel.nested.quote",
+          Style(
+            width = innerWidth,
+            pad = 12.0f32,
+            border = colors.cardStrokeDefault,
+            borderWidth = 1.0f32
+          )
+        ) {
+          val _ = selectionArea(
+            "sel.nested.inner",
+            inner,
+            Style(id = "sel.nested.inner", width = quoteWidth, gap = 4.0f32)
+          ) { innerScope ->
+              {
+                val _ = selectableParagraph(
+                  innerScope,
+                  "sel.nest.q1",
+                  "“A quotation with a selection of its own.”",
+                  quoteWidth,
+                  14.0f32,
+                  colors.textPrimary,
+                  false
+                )
+              }
+            {
+              val _ = selectableParagraph(
+                innerScope,
+                "sel.nest.q2",
+                "— Its author",
+                quoteWidth,
+                14.0f32,
+                colors.textSecondary,
+                false
+              )
+            }
+          }
+        }
+    }
+    {
+      val _ = selectableParagraph(
+        outerScope,
+        "sel.nest.o2",
+        "The outer text after it.",
+        innerWidth,
+        14.0f32,
+        colors.textPrimary,
+        false
+      )
+    }
+  }
+}
+
+// Cuju-only: buttons that act on either area.
+private fun selectionNestedButtons(
+  ui: &mut Ui,
+  innerWidth: F32,
+  outer: &mut SelectionAreaState,
+  inner: &mut SelectionAreaState
+) {
+  ui.wrap(
+    Style(
+      id = "sel.nest.btns",
+      gap = 8.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    {
+      val _ = fluentButton("sel.nest.out.all", "Select outer", compact = true) {
+        selectionAreaSelectAll(outer)
+      }
+    }
+    {
+      val _ = fluentButton("sel.nest.in.all", "Select quotation", compact = true) {
+        selectionAreaSelectAll(inner)
+      }
+    }
+    {
+      val _ = fluentButton(
+        "sel.nest.clr",
+        "Clear both",
+        kind = Some(FluentButtonKind.Subtle),
+        compact = true
+      ) {
+        selectionAreaClear(outer)
+        selectionAreaClear(inner)
+      }
+    }
+    galleryStatusPill(
+      this,
+      "Outer: ${selectionAreaSelectedText(outer).len}B · Inner: ${selectionAreaSelectedText(inner).len}B"
+    )
+  }
+}
+
+// Example 3: A card that is an area of its own, or joins the area around it
+private fun selectionJoinedCardBody(
+  ui: &mut Ui,
+  selection: &mut SelectionAreaState,
+  prefix: String,
+  width: F32,
+  colors: &FluentColors
+) {
+  {
+    val _ = ui.selectableParagraph(
+      selection,
+      "${prefix}.t",
+      "Release 2",
+      width,
+      14.0f32,
+      colors.textPrimary,
+      true
+    )
+  }
+  {
+    val _ = ui.selectableParagraph(
+      selection,
+      "${prefix}.b",
+      "Selection across paragraphs.",
+      width,
+      14.0f32,
+      colors.textPrimary,
+      false
+    )
+  }
+}
+
+private fun selectionJoinedCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  val codeJoined =
+    "val innerWidth = f32Max(200.0f32, availableWidth())\nval columnWidth = if (innerWidth >= 460.0f32) { (innerWidth - 24.0f32) * 0.5f32 } else { innerWidth }\nval cardWidth = f32Max(100.0f32, columnWidth - 26.0f32)\nval stroke = readFluentColors().cardStrokeDefault\n// Keep ownSelection and pageSelection in your app model across frames; initialized here so the example compiles standalone\nvar ownSelection = selectionAreaStateNew()\nvar pageSelection = selectionAreaStateNew()\nwrap(Style(id = \"sel.joined.wrap\", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {\n  // On its own: the card is an area of its own\n  column(Style(id = \"sel.joined.left\", gap = 12.0f32, width = columnWidth)) {\n    fluentTextBlock(\"own.hdr\", \"On its own (no area around it):\", width = columnWidth, wrap = true)\n    box(\"own.card\", Style(width = columnWidth, pad = 12.0f32, border = stroke, borderWidth = 1.0f32)) {\n      val _ = selectionArea(\"own\", ownSelection, Style(id = \"own\", gap = 4.0f32, width = cardWidth)) { scope ->\n        { val _ = selectableParagraph(scope, \"own.t\", \"Release 2\", cardWidth, bold = true) }\n        { val _ = selectableParagraph(scope, \"own.b\", \"Selection across paragraphs.\", cardWidth) }\n      }\n    }\n  }\n  // Joined: the card's paragraphs take part in the area around it\n  val _ = selectionArea(\"page\", pageSelection, Style(id = \"page\", gap = 12.0f32, width = columnWidth)) { scope ->\n    { val _ = selectableParagraph(scope, \"before\", \"Inside an area, before the card.\", columnWidth) }\n    box(\"page.card\", Style(width = columnWidth, pad = 12.0f32, border = stroke, borderWidth = 1.0f32)) {\n      column(Style(id = \"page.card.col\", gap = 4.0f32, width = cardWidth)) {\n        { val _ = selectableParagraph(scope, \"page.t\", \"Release 2\", cardWidth, bold = true) }\n        { val _ = selectableParagraph(scope, \"page.b\", \"Selection across paragraphs.\", cardWidth) }\n      }\n    }\n    { val _ = selectableParagraph(scope, \"after\", \"And after it.\", columnWidth) }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "selection-joined",
+    "An area that joins the one around it",
+    "The card is selectable wherever it is put: on the left it is an area of its own, on the right it is part of the page's area, so a drag runs from the text above it through it to the text below.",
+    codeJoined,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    val columnWidth =
+      if (innerWidth >= 460.0f32) { (innerWidth - 24.0f32) * 0.5f32 } else { innerWidth }
+    val cardWidth = f32Max(100.0f32, columnWidth - 26.0f32)
+    val fresh = selectionAreaStateNew()
+    var ownSelection = selpLoad(this, "sel.joined.own.live", fresh)
+    var pageSelection = selpLoad(this, "sel.joined.page.live", fresh)
+    wrap(Style(id = "sel.joined.row", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {
+      column(Style(id = "sel.joined.left", gap = 12.0f32, width = columnWidth)) {
+        fluentTextBlock(
+          "sel.joined.left.t",
+          "On its own (no area around it):",
+          FluentTypeRamp.Body,
+          false,
+          width = columnWidth,
+          wrap = true
+        )
+        box(
+          "sel.joined.own.box",
+          Style(
+            width = columnWidth,
+            pad = 12.0f32,
+            border = colors.cardStrokeDefault,
+            borderWidth = 1.0f32
+          )
+        ) {
+          val _ = selectionArea(
+            "sel.joined.own",
+            ownSelection,
+            Style(id = "sel.joined.own", width = cardWidth, gap = 4.0f32)
+          ) { scope ->
+              selectionJoinedCardBody(this, scope, "sel.joined.own.card", cardWidth, colors)
+          }
+        }
+      }
+      val _ = selectionArea(
+        "sel.joined.page",
+        pageSelection,
+        Style(id = "sel.joined.page", gap = 12.0f32, width = columnWidth)
+      ) { scope ->
+          {
+            val _ = selectableParagraph(
+              scope,
+              "sel.joined.before",
+              "Inside an area, before the card.",
+              columnWidth,
+              14.0f32,
+              colors.textPrimary,
+              false
+            )
+          }
+        box(
+          "sel.joined.card",
+          Style(
+            width = columnWidth,
+            pad = 12.0f32,
+            border = colors.cardStrokeDefault,
+            borderWidth = 1.0f32
+          )
+        ) {
+          column(Style(id = "sel.joined.card.col", gap = 4.0f32, width = cardWidth)) {
+            selectionJoinedCardBody(this, scope, "sel.joined.page.card", cardWidth, colors)
+          }
+        }
+        {
+          val _ = selectableParagraph(
+            scope,
+            "sel.joined.after",
+            "And after it.",
+            columnWidth,
+            14.0f32,
+            colors.textPrimary,
+            false
+          )
+        }
+      }
+    }
+    selpSave(this, "sel.joined.own.live", ownSelection)
+    selpSave(this, "sel.joined.page.live", pageSelection)
+  }
+}
+
+// Example 4: Atomic non-text participants (colour chips copying their codes)
+private fun selectionParticipantCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  val codeSwatches =
+    "column(Style(id = \"sel.sw.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  // Keep swatches in your app model across frames; initialized here so the example compiles standalone\n  var swatches = selectionAreaStateNew()\n  val _ = selectionArea(\"sel.swatches\", swatches, Style(id = \"sel.swatches\", gap = 8.0f32, width = innerWidth)) { scope ->\n    val _ = selectableParagraph(scope, \"sw.hdr\", \"The accent colours\", innerWidth)\n    row(Style(id = \"sw.blue.row\", gap = 8.0f32, align = Align.Center)) {\n      // Takes part in the selection as one unit and copies as its colour's code\n      { val _ = selectableParticipant(scope, \"sw.blue\", 24.0f32, 24.0f32, \"#0078D4\", backgroundColor = 0x0078_d4ffu32) }\n      { val _ = selectableParagraph(scope, \"sw.blue.t\", \"Blue\", 160.0f32) }\n    }\n    row(Style(id = \"sw.green.row\", gap = 8.0f32, align = Align.Center)) {\n      { val _ = selectableParticipant(scope, \"sw.green\", 24.0f32, 24.0f32, \"#107C10\", backgroundColor = 0x107c_10ffu32) }\n      { val _ = selectableParagraph(scope, \"sw.green.t\", \"Green\", 160.0f32) }\n    }\n    row(Style(id = \"sw.red.row\", gap = 8.0f32, align = Align.Center)) {\n      { val _ = selectableParticipant(scope, \"sw.red\", 24.0f32, 24.0f32, \"#C42B1C\", backgroundColor = 0xc42b_1cffu32) }\n      { val _ = selectableParagraph(scope, \"sw.red.t\", \"Red\", 160.0f32) }\n    }\n  }\n  wrap(Style(id = \"sel.sw.btns\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    { val _ = fluentButton(\"sel.sw.all\", \"Select all swatches\", compact = true) { selectionAreaSelectAll(swatches) } }\n    var doCopy = false\n    { val _ = fluentButton(\"sel.sw.copy\", \"Copy hex codes\", enabled = selectionAreaHasSelection(swatches), compact = true) {\n      doCopy = true\n    } }\n    if (doCopy) {\n      emitPlatformCmd(PlatformCmd.SetClipboard(selectionAreaSelectedText(swatches).utf8))\n    }\n    { val _ = fluentButton(\"sel.sw.clr\", \"Clear\", kind = Some(FluentButtonKind.Subtle), compact = true) { selectionAreaClear(swatches) } }\n  }\n  fluentTextBlock(\"sel.sw.prev\", selectionAreaSelectedText(swatches), FluentTypeRamp.Caption, true, width = innerWidth, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "selection-participant",
+    "Something other than text",
+    "Each colour chip takes part with ui.selectableParticipant(...) and copies as its colour's code.",
+    codeSwatches,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    var swatches = selpLoad(this, "sel.swatches.live", textState.selectionSwatches)
+
+    selectionSwatchScope(this, innerWidth, colors, swatches)
+
+    selectionSwatchButtons(this, innerWidth, swatches)
+
+    selpSave(this, "sel.swatches.live", swatches)
+    val articleSelection = textState.selectionArticle.share()
+    val articleDownloads = textState.selectionArticleDownloads
+    val articleLinkClicks = textState.selectionArticleLinkClicks
+    val outerSelection = textState.selectionNestedOuter.share()
+    val innerSelection = textState.selectionNestedInner.share()
+    val stepsSelection = textState.selectionSteps.share()
+    textState = taWithSelection(
+      textState,
+      articleSelection,
+      articleDownloads,
+      articleLinkClicks,
+      outerSelection,
+      innerSelection,
+      swatches,
+      stepsSelection
+    )
+  }
+}
+
+private fun selectionSwatchChip(
+  ui: &mut Ui,
+  selection: &mut SelectionAreaState,
+  id: String,
+  name: String,
+  rgba: U32,
+  code: String
+) {
+  ui.row(Style(id = "${id}.row", gap = 8.0f32, align = Align.Center)) {
+    {
+      val _ =
+        selectableParticipant(selection, id.share(), 24.0f32, 24.0f32, code, "", rgba, 0u32, 4.0f32)
+    }
+    {
+      val _ = selectableParagraph(selection, "${id}.t", name, 160.0f32, 14.0f32, 0u32, false)
+    }
+  }
+}
+
+private fun selectionSwatchScope(
+  ui: &mut Ui,
+  innerWidth: F32,
+  colors: &FluentColors,
+  swatches: &mut SelectionAreaState
+) {
+  val _ = ui.selectionArea(
+    "sel.swatches.scope",
+    swatches,
+    Style(id = "sel.swatches.scope", gap = 8.0f32, width = innerWidth)
+  ) { scope ->
+      val _ = selectableParagraph(
+        scope,
+        "sel.sw.hdr",
+        "The accent colours",
+        innerWidth,
+        14.0f32,
+        colors.textPrimary,
+        false
+      )
+    selectionSwatchChip(this, scope, "sel.sw.blue", "Blue", 0x0078_d4ffu32, "#0078D4")
+    selectionSwatchChip(this, scope, "sel.sw.green", "Green", 0x107c_10ffu32, "#107C10")
+    selectionSwatchChip(this, scope, "sel.sw.red", "Red", 0xc42b_1cffu32, "#C42B1C")
+  }
+}
+
+// Cuju-only: buttons and a readout of what the chips copy.
+private fun selectionSwatchButtons(
+  ui: &mut Ui,
+  innerWidth: F32,
+  swatches: &mut SelectionAreaState
+) {
+  ui.wrap(
+    Style(
+      id = "sel.sw.btns",
+      gap = 8.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    {
+      val _ = fluentButton("sel.sw.all", "Select all swatches", compact = true) {
+        selectionAreaSelectAll(swatches)
+      }
+    }
+    var shouldCopySwatches = false
+    {
+      val _ = fluentButton(
+        "sel.sw.copy",
+        "Copy hex codes",
+        enabled = selectionAreaHasSelection(swatches),
+        compact = true
+      ) {
+        shouldCopySwatches = true
+      }
+    }
+    if (shouldCopySwatches) {
+      val copied = selectionAreaSelectedText(swatches)
+      if (copied.len > 0u64) {
+        taCopyToClipboard(this, copied)
+        swatches = swatches.copy(lastCopied = copied)
+      }
+    }
+    {
+      val _ = fluentButton(
+        "sel.sw.clr",
+        "Clear",
+        kind = Some(FluentButtonKind.Subtle),
+        compact = true
+      ) {
+        selectionAreaClear(swatches)
+      }
+    }
+    val preview = taPreviewSingleLine(selectionAreaSelectedText(swatches), 56u64)
+    val previewWidth = f32Min(measureText(preview, 12.0f32).width + 4.0f32, innerWidth)
+    fluentTextBlock(
+      "sel.sw.preview",
+      preview,
+      FluentTypeRamp.Caption,
+      true,
+      width = previewWidth,
+      wrap = true
+    )
+  }
+}
+
+// Example 5: A list that copies as Markdown when the whole of it is selected
+private fun selectionCustomContentCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  val codeSteps =
+    "column(Style(id = \"sel.steps.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  // Keep steps in your app model across frames; initialized here so the example compiles standalone\n  var steps = selectionAreaStateNew()\n  val _ = selectionArea(\"sel.steps\", steps, Style(id = \"sel.steps\", gap = 8.0f32, width = innerWidth)) { scope ->\n    { val _ = selectableParagraph(scope, \"st.h\", \"Steps\", innerWidth) }\n    // copyText is what the paragraph copies as when all of it is selected\n    { val _ = selectableParagraph(\n      scope, \"st.list\", \"• Open the file\\n• Select the paragraphs\\n• Copy them\", innerWidth,\n      copyText = \"- Open the file\\n- Select the paragraphs\\n- Copy them\"\n    ) }\n    { val _ = selectableParagraph(scope, \"st.after\", \"After the list.\", innerWidth) }\n  }\n  wrap(Style(id = \"sel.st.btns\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    { val _ = fluentButton(\"sel.st.all\", \"Select all\", compact = true) { selectionAreaSelectAll(steps) } }\n    var doCopy = false\n    { val _ = fluentButton(\"sel.st.copy\", \"Copy\", enabled = selectionAreaHasSelection(steps), compact = true) {\n      doCopy = true\n    } }\n    if (doCopy) {\n      emitPlatformCmd(PlatformCmd.SetClipboard(selectionAreaSelectedText(steps).utf8))\n    }\n  }\n  fluentTextBlock(\"sel.st.prev\", selectionAreaSelectedText(steps), FluentTypeRamp.Caption, true, width = innerWidth, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "selection-content",
+    "Copied as something else",
+    "Select the whole list and copy: it is copied as a Markdown list. Part of it copies as the text it shows.",
+    codeSteps,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    var steps = selpLoad(this, "sel.steps.live", textState.selectionSteps)
+    val _ = selectionArea(
+      "sel.steps.scope",
+      steps,
+      Style(id = "sel.steps.scope", gap = 8.0f32, width = innerWidth)
+    ) { scope ->
+        {
+          val _ =
+            selectableParagraph(
+              scope,
+              "sel.st.h",
+              "Steps",
+              innerWidth,
+              14.0f32,
+              colors.textPrimary,
+              false
+            )
+        }
+      {
+        val _ = selectableParagraph(
+          scope,
+          "sel.st.body",
+          "• Open the file\n• Select the paragraphs\n• Copy them",
+          innerWidth,
+          14.0f32,
+          colors.textPrimary,
+          false,
+          1.45f32,
+          "- Open the file\n- Select the paragraphs\n- Copy them"
+        )
+      }
+      {
+        val _ = selectableParagraph(
+          scope,
+          "sel.st.after",
+          "After the list.",
+          innerWidth,
+          14.0f32,
+          colors.textPrimary,
+          false
+        )
+      }
+    }
+
+    // Cuju-only: buttons and a readout of what would be copied.
+    wrap(
+      Style(
+        id = "sel.st.btns",
+        gap = 8.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      {
+        val _ = fluentButton("sel.st.all", "Select all", compact = true) {
+          selectionAreaSelectAll(steps)
+        }
+      }
+      var shouldCopySteps = false
+      {
+        val _ = fluentButton(
+          "sel.st.copy",
+          "Copy",
+          enabled = selectionAreaHasSelection(steps),
+          compact = true
+        ) {
+          shouldCopySteps = true
+        }
+      }
+      if (shouldCopySteps) {
+        val copied = selectionAreaSelectedText(steps)
+        if (copied.len > 0u64) {
+          taCopyToClipboard(this, copied)
+          steps = steps.copy(lastCopied = copied)
+        }
+      }
+      val preview = taPreviewSingleLine(selectionAreaSelectedText(steps), 72u64)
+      val previewWidth = f32Min(measureText(preview, 12.0f32).width + 4.0f32, innerWidth)
+      fluentTextBlock(
+        "sel.st.preview",
+        preview,
+        FluentTypeRamp.Caption,
+        true,
+        width = previewWidth,
+        wrap = true
+      )
+    }
+
+    selpSave(this, "sel.steps.live", steps)
+    val articleSelection = textState.selectionArticle.share()
+    val articleDownloads = textState.selectionArticleDownloads
+    val articleLinkClicks = textState.selectionArticleLinkClicks
+    val outerSelection = textState.selectionNestedOuter.share()
+    val innerSelection = textState.selectionNestedInner.share()
+    val swatchesSelection = textState.selectionSwatches.share()
+    textState = taWithSelection(
+      textState,
+      articleSelection,
+      articleDownloads,
+      articleLinkClicks,
+      outerSelection,
+      innerSelection,
+      swatchesSelection,
+      steps
+    )
+  }
+}

@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: gallery page titles, descriptions, and search keywords for the Media, Layout,
+// Styling, and Motion groups are adapted from `[GalleryPage]` metadata attributes in
+// `samples/Gallery/Gallery/Pages/{Media,Layout,Styling,Motion}/*.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Page registry rows: media, layout, styling and motion.
+
+internal fun galleryAddMediaPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 7: Media, icons and paths
+  pages.push(
+    GalleryPageMeta(
+      id = "images",
+      title = "Images",
+      groupId = GalleryGroup.Media,
+      groupTitle = "Media, icons and paths",
+      description =
+        "Picture files decoded by ui.loadImage and drawn by ui.image: fit, alignment, scaling, corners and opacity.",
+      keywords =
+        "image images picture photo png jpeg jpg webp fit fill contain cover align crop corner radius circle opacity pixel decode error",
+      icon = fluentIconImage20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "icons",
+      title = "Icons",
+      groupId = GalleryGroup.Media,
+      groupTitle = "Media, icons and paths",
+      description =
+        "The Fluent icons of cuju-icons-fluent, drawn by ui.fluentSystemIcon: sizes, styles, colours and mirroring.",
+      keywords =
+        "icons icon svg vector glyph fluent system regular filled light mirrored rtl catalog browser search",
+      icon = fluentIconIcons20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "paths",
+      title = "Vector paths",
+      groupId = GalleryGroup.Media,
+      groupTitle = "Media, icons and paths",
+      description =
+        "Shapes drawn from SVG path data on ui.customCanvas: fills, strokes, fill rules, drawings of several paths, and a chart.",
+      keywords =
+        "vector paths path svg geometry shape drawing canvas customcanvas fill stroke even-odd chart",
+      icon = fluentIconEdit20Regular()
+    )
+  )
+}
+
+internal fun galleryAddFlowLayoutPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 8: Layout (order follows Fuju's `Order`)
+  pages.push(
+    GalleryPageMeta(
+      id = "stacks",
+      title = "Rows, columns and stacks",
+      groupId = GalleryGroup.Layout,
+      groupTitle = "Layout",
+      description =
+        "A row and a column lay children out along an axis, with a gap, alignment across the axis and justification along it; a stack overlays them, and tracks share a row's width. Padding is inside a box.",
+      keywords =
+        "stacks row column stack gap padding align justify tracks share fill space layout linear flex",
+      icon = fluentIconLayoutColumnTwo20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "grid",
+      title = "Grid",
+      groupId = GalleryGroup.Layout,
+      groupTitle = "Layout",
+      description =
+        "A grid places its children in columns and rows, in order: columns of one width, of fixed widths, or sharing what is left by weight.",
+      keywords =
+        "grid track star fixed column row gap form columns tracks rows cells layout",
+      icon = fluentIconGrid20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "wrap",
+      title = "Wrap",
+      groupId = GalleryGroup.Layout,
+      groupTitle = "Layout",
+      description =
+        "Wrap flows children along a line and starts a new one when the next child does not fit, with gaps between items and between lines, justified along the line and mirrored right to left.",
+      keywords =
+        "wrap flow tags chips line gap justify responsive lines layout",
+      icon = fluentIconTextWrap20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "scroll-view",
+      title = "Scroll view",
+      groupId = GalleryGroup.Layout,
+      groupTitle = "Layout",
+      description =
+        "ScrollView shows part of larger content and scrolls it with the wheel, the trackpad, the keyboard and scroll bars.",
+      keywords =
+        "scroll scrollview scroller scrollbar overflow wheel trackpad nested scrollto scrollby smooth horizontal both axes keyboard page viewport layout",
+      icon = fluentIconArrowSort20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "sizing",
+      title = "Sizing",
+      groupId = GalleryGroup.Layout,
+      groupTitle = "Layout",
+      description =
+        "A box is as large as its content, as the width and height it is given, or as its aspect ratio makes it, within its minimum and maximum size. Change the values and watch the box.",
+      keywords =
+        "size sizing width height min max minwidth maxwidth aspect ratio constraints limits fixed padding box layout",
+      icon = fluentIconResizeLarge20Regular()
+    )
+  )
+}
+
+internal fun galleryAddPositionedLayoutPages(pages: &mut Buf<GalleryPageMeta>) {
+  pages.push(
+    GalleryPageMeta(
+      id = "direction",
+      title = "Layout direction",
+      groupId = GalleryGroup.Layout,
+      groupTitle = "Layout",
+      description =
+        "Layout is written in start and end, so one description serves left-to-right and right-to-left languages. A window starts in one direction; any subtree can take another with ui.withDirection(...). Settings > Layout direction switches the whole gallery, which is the same scope on the shell's root.",
+      keywords =
+        "direction rtl ltr right to left mirror mirroring arabic hebrew start end bidi layout",
+      icon = fluentIconTextDirectionHorizontalRight20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "viewbox",
+      title = "Viewbox",
+      groupId = GalleryGroup.Layout,
+      groupTitle = "Layout",
+      description =
+        "Viewbox measures its single child at its natural size and scales it uniformly to fit or fill the space given, only up or only down if asked to.",
+      keywords = "viewbox scale uniform zoom stretch direction aspect hit test layout",
+      icon = fluentIconZoomFit20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "relative-panel",
+      title = "RelativePanel",
+      groupId = GalleryGroup.Layout,
+      groupTitle = "Layout",
+      description =
+        "RelativePanel positions and sizes children relative to the panel's edges or sibling nodes, resolving dependencies and mirroring start and end right to left.",
+      keywords =
+        "relative panel constraint constraints sibling start end above below align anchor endof startof layout",
+      icon = fluentIconGrid20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "absolute",
+      title = "Absolute",
+      groupId = GalleryGroup.Layout,
+      groupTitle = "Layout",
+      description =
+        "Absolute places children at explicit coordinates or at offsets from the edges, as WinUI's Canvas does, in a stacking order.",
+      keywords =
+        "absolute canvas position coordinates x y zindex z-index top start end bottom anchor edges stretch layer overlay layout",
+      icon = fluentIconPositionBackward20Regular()
+    )
+  )
+}
+
+internal fun galleryAddStylingPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 9: Styling and themes
+  pages.push(
+    GalleryPageMeta(
+      id = "tokens",
+      title = "Theme tokens",
+      groupId = GalleryGroup.Styling,
+      groupTitle = "Styling and themes",
+      description =
+        "Fluent's design values: colours, the type ramp, corner radii, borders and elevations. The colours come from the theme in use, so they follow light, dark and high contrast.",
+      keywords =
+        "token tokens color colors colour palette type ramp text style metric corner radius stroke strokes elevation shadow fluent",
+      icon = fluentIconBraces20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "state-styles",
+      title = "State styles and effects",
+      groupId = GalleryGroup.Styling,
+      groupTitle = "Styling and themes",
+      description =
+        "How a control looks while it is hovered, pressed, focused or disabled, one style for several controls, and painting with an opacity, an offset or a scale.",
+      keywords =
+        "state styles style hover pressed focused focus visible disabled shared opacity translate scale border",
+      icon = fluentIconCursorHover20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "themes",
+      title = "Themes and accent colours",
+      groupId = GalleryGroup.Styling,
+      groupTitle = "Styling and themes",
+      description =
+        "Light, dark and high contrast for the whole window or for a part of it, themes with some colours replaced, the accent colour, and a colour of the application's own.",
+      keywords =
+        "theme themes dark light high contrast variant accent palette colours colors system derive application brand",
+      icon = fluentIconColor20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "control-family",
+      title = "A custom control family",
+      groupId = GalleryGroup.Styling,
+      groupTitle = "Styling and themes",
+      description =
+        "Controls of the application's own, painted with the theme's colours so that they follow light, dark and high contrast, with keyboard support and accessible names.",
+      keywords =
+        "custom control filter chip pill soft outline button family theme checkable",
+      icon = fluentIconPuzzlePiece20Regular()
+    )
+  )
+}
+
+internal fun galleryAddMotionPages(pages: &mut Buf<GalleryPageMeta>) {
+  // Group 10: Motion
+  pages.push(
+    GalleryPageMeta(
+      id = "transitions",
+      title = "Transitions",
+      groupId = GalleryGroup.Motion,
+      groupTitle = "Motion",
+      description =
+        "A value that changes is animated from where it is to where it is going: positions, opacity, scale and colours, over Fluent's durations, with easings and springs. With reduced motion (Settings) it jumps.",
+      keywords =
+        "transitions transition animate motion easing duration fluent motion token hover fade slide scale reduce motion tween bezier color",
+      icon = fluentIconSlideTransition20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "enter-exit",
+      title = "Enter and exit",
+      groupId = GalleryGroup.Motion,
+      groupTitle = "Motion",
+      description =
+        "Content that animates in when it is shown and stays on screen while it animates out: a message, the items of a list, and the steps of a form. An exit that is interrupted turns back from where it is.",
+      keywords =
+        "enter exit appear disappear show list add remove stagger delay timing storyboard crossfade presence mount unmount fade slide motion",
+      icon = fluentIconPlay20Regular()
+    )
+  )
+  pages.push(
+    GalleryPageMeta(
+      id = "animated",
+      title = "Animated values",
+      groupId = GalleryGroup.Motion,
+      groupTitle = "Motion",
+      description =
+        "Values that animations drive, read once per frame while they move: colours, sizes and corner radii, springs that keep their velocity, sequences of steps, and a loop.",
+      keywords =
+        "animated animate value spring tween play stop retarget velocity sequence width size color colour corner radius values springs bouncy physics loop motion",
+      icon = fluentIconSparkle20Regular()
+    )
+  )
+}

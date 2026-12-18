@@ -1,0 +1,195 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.buttons.*
+import self.inputs.shared.*
+import self.navigation.*
+import self.overlays.*
+
+// Overlays smoke: what works while a dialog is open, and menus opened near the end of a scroll view.
+
+private data OvModalRun(
+  val runtime: UiRuntime,
+  val open: Bool = true,
+  val nested: Bool = false,
+  val menuOpen: Bool = false,
+  val page: Bool = false,
+  val more: Bool = false,
+  val toast: Bool = false,
+  val picked: I32 = -1i32,
+  val result: FluentDialogResult? = null,
+  val inner: FluentDialogResult? = null,
+  val commands: Bytes = Bytes()
+)
+
+/// A title bar and a button, behind a dialog with a button that opens a menu, a second dialog and a toast.
+private fun ovModalStep(run: &mut OvModalRun, input: &Bytes) {
+  var runtime = run.runtime.share()
+  var open = run.open
+  var nested = run.nested
+  var menuOpen = run.menuOpen
+  var page = false
+  var more = false
+  var toast = false
+  var picked = -1i32
+  var result = FluentDialogResult.None
+  var inner = FluentDialogResult.None
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, input, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      fluentTitleBar("bar", "App", width = 800.0f32) {}
+      page = fluentButton("page", "Page") {}
+      fluentContentDialog("dlg", "First", open, result, "Save", closeText = "Cancel") {
+        more = fluentButton("more", "More") {}
+        if (more) { menuOpen = true }
+        val anchor = Rect(300.0f32, 300.0f32, 60.0f32, 30.0f32)
+        fluentMenuFlyout("menu", anchor, ovMakeSampleMenu(), menuOpen, picked)
+      }
+      fluentContentDialog("inner", "Second", nested, inner, "Yes", closeText = "No") {}
+      beginOverlay()
+      val bounds = Rect(650.0f32, 540.0f32, 100.0f32, 40.0f32)
+      toast = headlessClickable("toast", bounds, a11yLabel = "Toast").clicked
+      endOverlay()
+    }
+  run =
+    OvModalRun(runtime, open, nested, menuOpen, page, more, toast, picked, result, inner, commands)
+}
+
+private fun ovModalNew(nested: Bool = false): OvModalRun {
+  var run =
+    OvModalRun(uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light), nested = nested)
+  ovModalStep(run, Bytes())
+  ovModalStep(run, Bytes())
+  run
+}
+
+private fun ovModalNode(run: &OvModalRun, label: &Bytes): A11yNode? {
+  var found: A11yNode? = null
+  for (i in 0u64 until run.runtime.prevA11y.nodes.len) {
+    val node = run.runtime.prevA11y.nodes[i].share()
+    if (node.label.utf8 == label) { found = Some(node.share()) }
+  }
+  found
+}
+
+/// Presses the node `label` in one frame and lets go in the next.
+private fun ovModalClick(run: &mut OvModalRun, label: &Bytes) {
+  val node = ovModalNode(run, label) ?: return
+  val bounds = rectFromBits(node.boundsBits)
+  val x = bounds.x + bounds.width * 0.5f32
+  val y = bounds.y + bounds.height * 0.5f32
+  ovModalStep(run, flInpSmokePress(x, y))
+  ovModalStep(run, flInpSmokeRelease(x, y))
+}
+
+private fun ovModalAsk(run: &mut OvModalRun, label: &Bytes) {
+  val node = ovModalNode(run, label) ?: return
+  val none = Bytes()
+  ovModalStep(run, flInpSmokeEvent(InputEvent.A11yAction(node.nodeId, A11yAction.Click, none)))
+}
+
+private fun ovModalWindowAction(run: &OvModalRun): I32 {
+  var offset = 0u64
+  while (offset < run.commands.len) decreases (run.commands.len - offset) {
+    val decoded = decodePlatformCmd(run.commands, offset) ?: return -1i32
+    val code = navCmdWindowActionCode(decoded.command)
+    if (code >= 0i32) { return code }
+    if (decoded.nextOffset <= offset) { return -1i32 }
+    offset = decoded.nextOffset
+  }
+  -1i32
+}
+
+private fun ovCheckModalInput(): I32 {
+  var run = ovModalNew()
+  ovModalClick(run, b"Page")
+  if (run.page || !run.open) { return 1i32 }
+  ovModalAsk(run, b"Page")
+  if (run.page) { return 2i32 }
+  ovModalClick(run, b"Toast")
+  if (!run.toast) { return 3i32 }
+  ovModalClick(run, b"Minimize")
+  if (ovModalWindowAction(run) != WindowActionKind.Minimize.discriminant.truncI32()) { return 4i32 }
+  var drag = flInpSmokePress(300.0f32, 10.0f32)
+  ovModalStep(run, drag)
+  if (ovModalWindowAction(run) != WindowActionKind.BeginDrag.discriminant.truncI32()) { return 5i32 }
+  ovModalStep(run, flInpSmokeRelease(300.0f32, 10.0f32))
+
+  // A menu in the dialog.
+  ovModalClick(run, b"More")
+  if (!run.menuOpen) { return 6i32 }
+  ovModalStep(run, Bytes())
+  ovModalClick(run, b"Rename")
+  if (run.picked != 4i32 || run.menuOpen || !run.open) { return 7i32 }
+
+  ovModalStep(run, Bytes())
+  ovModalAsk(run, b"Save")
+  if (run.result != FluentDialogResult.Primary || run.open) { return 8i32 }
+  ovModalStep(run, Bytes())
+  ovModalClick(run, b"Page")
+  if (!run.page) { return 9i32 }
+  0i32
+}
+
+/// Only the dialog in front works, and Escape closes that one alone.
+private fun ovCheckNestedDialogs(): I32 {
+  var run = ovModalNew(true)
+  ovModalAsk(run, b"Save")
+  if (run.result != FluentDialogResult.None || !run.open) { return 1i32 }
+  ovModalAsk(run, b"Page")
+  if (run.page) { return 2i32 }
+  ovModalClick(run, b"Toast")
+  if (!run.toast) { return 3i32 }
+  ovModalStep(run, ovKey(KEY_ESCAPE))
+  if (run.nested || !run.open || run.inner != FluentDialogResult.Close) { return 4i32 }
+  ovModalStep(run, Bytes())
+  ovModalAsk(run, b"Cancel")
+  if (run.open || run.result != FluentDialogResult.Close) { return 5i32 }
+  0i32
+}
+
+/// A menu opened in a scroll view works where it reaches out of that view.
+private fun ovCheckMenuInScrollView(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var open = true
+  var picked = -1i32
+  var rowId = 0u64
+  for (frame in 0u32 until 3u32) {
+    var events = Bytes()
+    if (frame == 2u32) {
+      val row = ovClickCenter(runtime, rowId) ?: return 1i32
+      if (row.y < 100.0f32) { return 2i32 }
+      ovEncodeClick(events, row)
+    }
+    var scene = Bytes()
+    var paint = Bytes()
+    var commands = Bytes()
+    var a11y = Bytes()
+    val _ =
+      uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+        val _ = scrollView("view", 300.0f32, 100.0f32) {
+          val anchor = allocRect(100.0f32, 30.0f32)
+          rowId = ovMenuRowId(childId("menu"), 4i32)
+          fluentMenuFlyout("menu", anchor, ovMakeSampleMenu(), open, picked)
+        }
+      }
+  }
+  if (picked != 4i32 || open) { return 3i32 }
+  0i32
+}
+
+export fun overlaysModalSmoke(): I32 {
+  val input = ovCheckModalInput()
+  if (input != 0i32) { return 930i32 +% input }
+  val nested = ovCheckNestedDialogs()
+  if (nested != 0i32) { return 940i32 +% nested }
+  val menu = ovCheckMenuInScrollView()
+  if (menu != 0i32) { return 950i32 +% menu }
+  1i32
+}
+
+export fun main(): I32 = overlaysModalSmoke()

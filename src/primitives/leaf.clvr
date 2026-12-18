@@ -1,0 +1,59 @@
+package cuju.fluent
+
+import cuju.*
+
+// Shared leaf memoization, hashing, and arena helpers for `cuju-fluent` controls.
+// Depends only on `cuju.*` (zero widget dependencies).
+
+/// Retained identity of one leaf: what `decideLeafUpdate` compares and `recordMemoEntry` stores.
+internal data FluentLeaf(
+  val nodeId: U64,
+  val propertiesHash: U64,
+  val appearanceHash: U64,
+  val bounds: Rect
+)
+
+@noabort
+internal fun flHash2(first: U64, second: U64): U64 = widgetIdMixU64(first, second)
+
+internal fun flHashStr(seed: U64, text: &String): U64 = widgetIdMixTag(seed, text)
+
+@noabort
+internal fun flHashU32x4(seed: U64, first: U32, second: U32, third: U32, fourth: U32): U64 {
+  val firstHash = widgetIdMixU64(seed, first.toU64() | (second.toU64() << 32u64))
+  widgetIdMixU64(firstHash, third.toU64() | (fourth.toU64() << 32u64))
+}
+
+internal fun flCopyBytes(source: &Bytes): Bytes {
+  var output = Bytes.withCapacity(source.len)
+  output.append(source)
+  output
+}
+
+@noabort
+internal fun flLastArenaIdx(ui: &Ui): U32 = ui.lastArenaIndex()
+
+/// Replays (GPU) or retains (paint sink) last frame's output. `null` means the leaf must repaint.
+internal fun fluentTryReuseLeaf(ui: &mut Ui, leaf: FluentLeaf): PrimitiveSpan? =
+  ui.tryReuseLeaf(leaf.nodeId, leaf.propertiesHash, leaf.appearanceHash, leaf.bounds)
+
+/// Runs `paint` inside the leaf's paint node and returns the primitives it produced.
+internal fun fluentRepaintLeaf(
+  ui: &mut Ui,
+  leaf: FluentLeaf,
+  idBytes: &Bytes,
+  paint: once(&mut Ui).() -> Unit
+): PrimitiveSpan = ui.repaintLeaf(leaf.nodeId, leaf.bounds, idBytes, paint)
+
+internal fun fluentRecordLeaf(ui: &mut Ui, leaf: FluentLeaf, span: PrimitiveSpan) {
+  ui.recordMemoEntry(leaf.nodeId, leaf.propertiesHash, leaf.appearanceHash, leaf.bounds, span)
+}
+
+/// Reuses the leaf when nothing changed, otherwise repaints it, and records the memo entry either way.
+internal fun fluentPaintLeaf(
+  ui: &mut Ui,
+  leaf: FluentLeaf,
+  idBytes: &Bytes,
+  paint: once(&mut Ui).() -> Unit
+): PrimitiveSpan =
+  ui.paintLeaf(leaf.nodeId, leaf.propertiesHash, leaf.appearanceHash, leaf.bounds, idBytes, paint)

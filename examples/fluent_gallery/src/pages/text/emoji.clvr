@@ -1,0 +1,589 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: the opening emoji font note, sample emoji/skin-tone/ZWJ/flag/keycap strings,
+// Windows Segoe UI Emoji flags note, presentation-selector rows, running-text/selection/truncation
+// prose (`InText`), text-field editing card (`InField`), size ramp, and opacity sample lines
+// (`Faded`) are adapted from `EmojiPage` (`Build`, `Single`, `SkinTones`, `Sequences`, `Flags`,
+// `Keycaps`, `Presentation`, `InText`, `InField`, `Sizes`, `Faded`) in
+// `samples/Gallery/Gallery/Pages/Text/EmojiPage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Emoji page.
+
+private fun renderEmojiPresentationRow(
+  ui: &mut Ui,
+  id: String,
+  name: String,
+  baseCharacter: String,
+  innerWidth: F32
+) {
+  val colors = ui.readFluentColors()
+  val fe0f = taAppendPresentation(baseCharacter, 0x8fu8)
+  val fe0e = taAppendPresentation(baseCharacter, 0x8eu8)
+  val fe0fClusterCount = taGraphemeCount(fe0f)
+  val fe0eClusterCount = taGraphemeCount(fe0e)
+  if (innerWidth >= 440.0f32) {
+    ui.row(Style(id = "${id}.row", gap = 8.0f32, align = Align.Center)) {
+      box("${id}.name", Style(width = 120.0f32)) {
+        fluentTextBlock("${id}.name.t", name, FluentTypeRamp.Body, false)
+      }
+      box("${id}.alone", Style(width = 52.0f32)) {
+        text(baseCharacter, 24.0f32, colors.textPrimary, false, false, "${id}.alone.t")
+      }
+      box("${id}.fe0f", Style(width = 52.0f32)) {
+        text(fe0f, 24.0f32, colors.textPrimary, false, false, "${id}.fe0f.t")
+      }
+      box("${id}.fe0e", Style(width = 52.0f32)) {
+        text(fe0e, 24.0f32, colors.textPrimary, false, false, "${id}.fe0e.t")
+      }
+      galleryStatusPill(this, "FE0F:${fe0fClusterCount} · FE0E:${fe0eClusterCount}")
+    }
+  } else {
+    ui.column(Style(id = "${id}.compact", gap = 4.0f32, width = innerWidth)) {
+      wrap(Style(
+        id = "${id}.c.hdr",
+        gap = 8.0f32,
+        rowGap = 4.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )) {
+        fluentTextBlock("${id}.name.t", name, FluentTypeRamp.BodyStrong, false)
+        galleryStatusPill(this, "FE0F:${fe0fClusterCount} · FE0E:${fe0eClusterCount}")
+      }
+      wrap(Style(
+        id = "${id}.c.vals",
+        gap = 12.0f32,
+        rowGap = 4.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )) {
+        row(Style(id = "${id}.c.a", gap = 4.0f32, align = Align.Center)) {
+          fluentTextBlock("${id}.c.al", "Alone", FluentTypeRamp.Caption, true)
+          text(baseCharacter, 24.0f32, colors.textPrimary, false, false, "${id}.alone.t")
+        }
+        row(Style(id = "${id}.c.f", gap = 4.0f32, align = Align.Center)) {
+          fluentTextBlock("${id}.c.fl", "FE0F", FluentTypeRamp.Caption, true)
+          text(fe0f, 24.0f32, colors.textPrimary, false, false, "${id}.fe0f.t")
+        }
+        row(Style(id = "${id}.c.e", gap = 4.0f32, align = Align.Center)) {
+          fluentTextBlock("${id}.c.el", "FE0E", FluentTypeRamp.Caption, true)
+          text(fe0e, 24.0f32, colors.textPrimary, false, false, "${id}.fe0e.t")
+        }
+      }
+    }
+  }
+}
+
+private fun renderEmojiSizeTile(ui: &mut Ui, id: String, sizePixels: F32) {
+  val colors = ui.readFluentColors()
+  ui.column(Style(id = "${id}.col", gap = 4.0f32)) {
+    text("😀👍🏽🏳️‍🌈", sizePixels, colors.textPrimary, false, false, "${id}.glyph")
+    fluentTextBlock("${id}.cap", "${sizePixels.truncU32()} px", FluentTypeRamp.Caption, true)
+  }
+}
+
+// Large emoji that wrap with the card.
+private fun renderEmojiLine(ui: &mut Ui, id: String, content: String) {
+  val colors = ui.readFluentColors()
+  val innerWidth = f32Max(200.0f32, ui.availableWidth())
+  var spans = Buf<RichTextSpan>()
+  spans.push(richSpan(content))
+  val _ = ui.richText(
+    id,
+    spans,
+    maxWidth = innerWidth,
+    fontSize = 24.0f32,
+    textColor = colors.textPrimary
+  )
+}
+
+internal fun renderEmojiPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState,
+  page: &GalleryPageMeta
+) {
+  galleryPageHeader(ui, page)
+  galleryMutedNote(
+    ui,
+    "Emoji are drawn in colour by the system's emoji font (Apple Color Emoji on macOS, Segoe UI Emoji on Windows, Noto Color Emoji on Linux), so they look as they do in the system's own applications. Cuju uses graphemeFindBoundaries (UAX #29) so skin-tone modifiers, ZWJ joined sequences, regional flags, keycaps, and variation selectors move, select, wrap, and delete as single grapheme clusters."
+  )
+
+  emojiSingleCard(ui, showCodeByDefault)
+  emojiSkinToneCard(ui, showCodeByDefault)
+  emojiSequencesCard(ui, showCodeByDefault)
+  emojiFlagsCard(ui, showCodeByDefault)
+  emojiKeycapsCard(ui, showCodeByDefault)
+  emojiPresentationCard(ui, showCodeByDefault)
+  emojiInTextCard(ui, compact, showCodeByDefault, textState)
+  emojiFieldCard(ui, compact, showCodeByDefault, textState)
+  emojiSizesCard(ui, showCodeByDefault)
+  emojiOpacityCard(ui, compact, showCodeByDefault, textState)
+}
+
+// Example 1: Single emoji
+private fun emojiSingleCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  galleryExampleCardWithCode(
+    ui,
+    "emoji-single",
+    "Single emoji",
+    "",
+    "column(Style(id = \"em.single.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  var spans = Buf<RichTextSpan>()\n  spans.push(richSpan(\"😀 😂 🥰 😎 🤔 🙃 👍 👋 🎉 🔥 ⭐ 🍕 🐱 🌍 🚀 💡 ✅ ❌\"))\n  val _ = richText(\"single\", spans, maxWidth = innerWidth, fontSize = 24.0f32, textColor = colors.textPrimary)\n}",
+    showCodeByDefault
+  ) {
+    renderEmojiLine(this, "em.single", "😀 😂 🥰 😎 🤔 🙃 👍 👋 🎉 🔥 ⭐ 🍕 🐱 🌍 🚀 💡 ✅ ❌")
+  }
+}
+
+// Example 2: Skin tones, with cuju's grapheme cluster readout
+private fun emojiSkinToneCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  galleryExampleCardWithCode(
+    ui,
+    "emoji-skin-tones",
+    "Skin tones",
+    "A hand followed by each of the five skin tone modifiers: each pair is one glyph.",
+    "column(Style(id = \"em.skin.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  var waveSpans = Buf<RichTextSpan>()\n  waveSpans.push(richSpan(\"👋 👋🏻 👋🏼 👋🏽 👋🏾 👋🏿\"))\n  { val _ = richText(\"em.wave\", waveSpans, maxWidth = innerWidth, fontSize = 24.0f32, textColor = colors.textPrimary) }\n  var thumbSpans = Buf<RichTextSpan>()\n  thumbSpans.push(richSpan(\"👍 👍🏻 👍🏼 👍🏽 👍🏾 👍🏿\"))\n  { val _ = richText(\"em.thumb\", thumbSpans, maxWidth = innerWidth, fontSize = 24.0f32, textColor = colors.textPrimary) }\n  val one = \"👍🏽\"\n  val clusters = graphemeFindBoundaries(one.utf8).len -% 1u64\n  fluentTextBlock(\"em.skin.cnt\", \"👍🏽 → \${clusters} cluster (\${one.utf8.len} UTF-8 bytes)\", FluentTypeRamp.Caption, true)\n}",
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val thumbs = "👍 👍🏻 👍🏼 👍🏽 👍🏾 👍🏿"
+    val thumbsLine = thumbs.share()
+    val oneSkin = "👍🏽"
+    column(Style(id = "em.skin.col", gap = 8.0f32, width = innerWidth)) {
+      renderEmojiLine(this, "em.skin.wave", "👋 👋🏻 👋🏼 👋🏽 👋🏾 👋🏿")
+      renderEmojiLine(this, "em.skin.thumb", thumbsLine)
+    }
+    wrap(Style(id = "em.skin.pills", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      galleryStatusPill(
+        this,
+        "👍🏽 → ${taGraphemeCount(oneSkin)} cluster (${oneSkin.utf8.len} UTF-8 bytes)"
+      )
+      galleryStatusPill(this, "Skin-tone row: ${taGraphemeCount(thumbs)} clusters")
+    }
+  }
+}
+
+// Example 3: ZWJ sequences, with cuju's grapheme cluster readout
+private fun emojiSequencesCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  galleryExampleCardWithCode(
+    ui,
+    "emoji-sequences",
+    "Joined sequences",
+    "People, families and flags joined with ZERO WIDTH JOINER (U+200D): each sequence is one glyph and one caret stop.",
+    "column(Style(id = \"em.seq.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  var familySpans = Buf<RichTextSpan>()\n  familySpans.push(richSpan(\"👨‍👩‍👧‍👦 👩‍👩‍👦 👨‍👨‍👧‍👧 👩‍👧\"))\n  { val _ = richText(\"em.fam\", familySpans, maxWidth = innerWidth, fontSize = 24.0f32, textColor = colors.textPrimary) }\n  var peopleSpans = Buf<RichTextSpan>()\n  peopleSpans.push(richSpan(\"🧑‍💻 👩🏽‍🚀 🧑🏿‍🔬 👨🏻‍🍳 🏃‍♀️ 🧑‍🤝‍🧑\"))\n  { val _ = richText(\"em.ppl\", peopleSpans, maxWidth = innerWidth, fontSize = 24.0f32, textColor = colors.textPrimary) }\n  var otherSpans = Buf<RichTextSpan>()\n  otherSpans.push(richSpan(\"🏳️‍🌈 🏳️‍⚧️ 🏴‍☠️ ❤️‍🔥 🐻‍❄️\"))\n  { val _ = richText(\"em.misc\", otherSpans, maxWidth = innerWidth, fontSize = 24.0f32, textColor = colors.textPrimary) }\n  val developer = \"👩‍💻\"\n  val family = \"👨‍👩‍👧‍👦\"\n  val developerClusters = graphemeFindBoundaries(developer.utf8).len -% 1u64\n  val familyClusters = graphemeFindBoundaries(family.utf8).len -% 1u64\n  wrap(Style(id = \"em.seq.pills\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {\n    fluentTextBlock(\"em.seq.p1\", \"👩‍💻: \${developerClusters} cluster (\${developer.utf8.len}B)\", FluentTypeRamp.Caption, true)\n    fluentTextBlock(\"em.seq.p2\", \"👨‍👩‍👧‍👦: \${familyClusters} cluster (\${family.utf8.len}B)\", FluentTypeRamp.Caption, true)\n  }\n}",
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    column(Style(id = "em.seq.col", gap = 8.0f32, width = innerWidth)) {
+      renderEmojiLine(this, "em.zwj.fam", "👨‍👩‍👧‍👦 👩‍👩‍👦 👨‍👨‍👧‍👧 👩‍👧")
+      renderEmojiLine(this, "em.zwj.ppl", "🧑‍💻 👩🏽‍🚀 🧑🏿‍🔬 👨🏻‍🍳 🏃‍♀️ 🧑‍🤝‍🧑")
+      renderEmojiLine(this, "em.zwj.misc", "🏳️‍🌈 🏳️‍⚧️ 🏴‍☠️ ❤️‍🔥 🐻‍❄️")
+    }
+    val developerEmoji = "👩‍💻"
+    val familyEmoji = "👨‍👩‍👧‍👦"
+    wrap(Style(id = "em.seq.pills", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      galleryStatusPill(
+        this,
+        "👩‍💻: ${taGraphemeCount(developerEmoji)} cluster (${developerEmoji.utf8.len}B)"
+      )
+      galleryStatusPill(
+        this,
+        "👨‍👩‍👧‍👦: ${taGraphemeCount(familyEmoji)} cluster (${familyEmoji.utf8.len}B)"
+      )
+    }
+  }
+}
+
+// Example 4: Flags
+private fun emojiFlagsCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  galleryExampleCardWithCode(
+    ui,
+    "emoji-flags",
+    "Flags",
+    "Pairs of regional indicator letters, and a subdivision flag written with tag characters.",
+    "column(Style(id = \"em.flags.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  var spans = Buf<RichTextSpan>()\n  spans.push(richSpan(\"🇯🇵 🇫🇷 🇩🇪 🇺🇦 🇧🇷 🇨🇦 🇺🇳 🇪🇺 🏴󠁧󠁢󠁳󠁣󠁴󠁿\"))\n  val _ = richText(\"em.flags\", spans, maxWidth = innerWidth, fontSize = 24.0f32, textColor = colors.textPrimary)\n}",
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    renderEmojiLine(this, "em.flags", "🇯🇵 🇫🇷 🇩🇪 🇺🇦 🇧🇷 🇨🇦 🇺🇳 🇪🇺 🏴󠁧󠁢󠁳󠁣󠁴󠁿")
+    var note = Buf<RichTextSpan>()
+    note.push(
+      richSpan(
+        "Windows: Segoe UI Emoji has no flags: on Windows a flag shows as its two letters (JP, FR, ...), as it does in Windows' own applications. That is the system font's behaviour, not a fault; macOS and Linux draw the flags."
+      )
+    )
+    val _ = richText(
+      "em.flags.note",
+      note,
+      maxWidth = innerWidth,
+      fontSize = 12.0f32,
+      textColor = colors.textSecondary
+    )
+  }
+}
+
+// Example 5: Keycaps
+private fun emojiKeycapsCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  galleryExampleCardWithCode(
+    ui,
+    "emoji-keycaps",
+    "Keycaps",
+    "A digit, # or * followed by U+FE0F and COMBINING ENCLOSING KEYCAP (U+20E3).",
+    "column(Style(id = \"em.keycaps.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  var spans = Buf<RichTextSpan>()\n  spans.push(richSpan(\"0️⃣ 1️⃣ 2️⃣ 3️⃣ 4️⃣ 5️⃣ 6️⃣ 7️⃣ 8️⃣ 9️⃣ #️⃣ *️⃣ 🔟\"))\n  val _ = richText(\"keycaps\", spans, maxWidth = innerWidth, fontSize = 24.0f32, textColor = colors.textPrimary)\n}",
+    showCodeByDefault
+  ) {
+    renderEmojiLine(this, "em.keycaps", "0️⃣ 1️⃣ 2️⃣ 3️⃣ 4️⃣ 5️⃣ 6️⃣ 7️⃣ 8️⃣ 9️⃣ #️⃣ *️⃣ 🔟")
+  }
+}
+
+// Example 6: Presentation selectors (FE0F emoji vs FE0E text)
+private fun emojiPresentationCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  val codePresentation =
+    "column(Style(id = \"em.pres.tbl\", gap = 6.0f32)) {\n  val colors = readFluentColors()\n  var names = Buf<String>()\n  names.push(\"Heart\")\n  names.push(\"Smiling face\")\n  names.push(\"Aeroplane\")\n  names.push(\"Sun\")\n  names.push(\"Copyright\")\n  var bases = Buf<String>()\n  bases.push(\"❤\")\n  bases.push(\"☺\")\n  bases.push(\"✈\")\n  bases.push(\"☀\")\n  bases.push(\"©\")\n  // Append U+FE0F (EF B8 8F) for emoji presentation or U+FE0E (EF B8 8E) for text\n  for (i in 0u64 until names.len) {\n    val base = bases[i].share()\n    var emojiBytes = Bytes()\n    emojiBytes.append(base.utf8)\n    emojiBytes.push(0xefu8)\n    emojiBytes.push(0xb8u8)\n    emojiBytes.push(0x8fu8)\n    var textBytes = Bytes()\n    textBytes.append(base.utf8)\n    textBytes.push(0xefu8)\n    textBytes.push(0xb8u8)\n    textBytes.push(0x8eu8)\n    val fe0f = String.fromUtf8(emojiBytes) ?: base.share()\n    val fe0e = String.fromUtf8(textBytes) ?: base.share()\n    val emojiClusters = graphemeFindBoundaries(fe0f.utf8).len -% 1u64\n    val textClusters = graphemeFindBoundaries(fe0e.utf8).len -% 1u64\n    wrap(Style(id = \"em.p.\${i}\", gap = 8.0f32, rowGap = 4.0f32, width = availableWidth(), align = Align.Center)) {\n      fluentTextBlock(\"em.p.\${i}.n\", names[i].share(), width = 120.0f32)\n      text(base, 24.0f32, colors.textPrimary, false, false, \"em.p.\${i}.a\")\n      text(fe0f, 24.0f32, colors.textPrimary, false, false, \"em.p.\${i}.f\")\n      text(fe0e, 24.0f32, colors.textPrimary, false, false, \"em.p.\${i}.e\")\n      fluentTextBlock(\"em.p.\${i}.c\", \"FE0F:\${emojiClusters} · FE0E:\${textClusters}\", FluentTypeRamp.Caption, true)\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "emoji-presentation",
+    "Text and emoji presentation",
+    "U+FE0F asks for the colour emoji and U+FE0E for the plain character; a font without one of them draws the other.",
+    codePresentation,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    column(Style(id = "em.pres.tbl", gap = 6.0f32, width = innerWidth)) {
+      if (innerWidth >= 440.0f32) {
+        row(Style(id = "em.pres.hdr", gap = 8.0f32, align = Align.Center)) {
+          box("em.ph.0", Style(width = 120.0f32)) {
+            fluentTextBlock("em.ph.0.t", "Character", FluentTypeRamp.Caption, true)
+          }
+          box("em.ph.1", Style(width = 52.0f32)) {
+            fluentTextBlock("em.ph.1.t", "Alone", FluentTypeRamp.Caption, true)
+          }
+          box("em.ph.2", Style(width = 52.0f32)) {
+            fluentTextBlock("em.ph.2.t", "FE0F", FluentTypeRamp.Caption, true)
+          }
+          box("em.ph.3", Style(width = 52.0f32)) {
+            fluentTextBlock("em.ph.3.t", "FE0E", FluentTypeRamp.Caption, true)
+          }
+          fluentTextBlock("em.ph.4.t", "Clusters", FluentTypeRamp.Caption, true)
+        }
+      }
+      renderEmojiPresentationRow(this, "em.p.heart", "Heart", "❤", innerWidth)
+      renderEmojiPresentationRow(this, "em.p.smile", "Smiling face", "☺", innerWidth)
+      renderEmojiPresentationRow(this, "em.p.plane", "Aeroplane", "✈", innerWidth)
+      renderEmojiPresentationRow(this, "em.p.sun", "Sun", "☀", innerWidth)
+      renderEmojiPresentationRow(this, "em.p.copy", "Copyright", "©", innerWidth)
+    }
+  }
+}
+
+// Example 7: Emoji in wrapped, RTL, and selectable text
+private fun emojiInTextCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  val codeInText =
+    "column(Style(id = \"em.in.col\", gap = 10.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  val maxBoxWidth = f32Max(120.0f32, f32Min(innerWidth, 600.0f32))\n  var boxWidth = clampF32(rememberF32(\"em.in.w\", f32Min(innerWidth, 420.0f32)), 120.0f32, maxBoxWidth)\n  wrap(Style(id = \"em.in.ctrl\", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    fluentTextBlock(\"em.in.wlbl\", \"Width\", FluentTypeRamp.BodyStrong)\n    val _ = fluentSlider(\"em.in.slider\", boxWidth, 120.0f32, maxBoxWidth, 10.0f32, width = f32Min(240.0f32, innerWidth))\n    fluentTextBlock(\"em.in.wpx\", \"\${f32Round(boxWidth).truncU32()} px\", FluentTypeRamp.Caption, true)\n  }\n  saveF32(\"em.in.w\", boxWidth)\n  // Keep emojiSelection in your app model across frames; initialized here so the example compiles standalone\n  var emojiSelection = selectionAreaStateNew()\n  val textWidth = f32Max(80.0f32, boxWidth - 22.0f32)\n  val _ = selectionArea(\"em.sel\", emojiSelection, Style(id = \"em.sel\", gap = 10.0f32, width = textWidth)) { selection ->\n    { val _ = selectableParagraph(selection, \"em.p1\", \"Emoji sit in running text 😀: 👨‍👩‍👧‍👦 and 🇯🇵.\", textWidth, 14.0f32, colors.textPrimary) }\n    { val _ = selectableParagraph(selection, \"em.p2\", \"Select across these: 👩🏽‍🚀 rockets 🚀, 🏳️‍🌈 flags and 1️⃣ keycaps.\", textWidth, 14.0f32, colors.textPrimary) }\n    { val _ = selectableParagraph(selection, \"em.rtl\", \"שלום 👋 עולם 🌍 — مرحبا 😀 بالعالم 🎉\", textWidth, 15.0f32, colors.textPrimary) }\n  }\n  // Truncate single line at a grapheme cluster boundary with an ellipsis\n  val line = \"A single line that is cut short 👨‍👩‍👧‍👦🧑‍💻🏳️‍🌈🇯🇵1️⃣👍🏽😀🎉🔥\"\n  fluentTextBlock(\"em.in.ellip\", truncateText(line, 14.0f32, textWidth), width = boxWidth)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "emoji-in-text",
+    "Emoji in text",
+    "Change the width: lines break between emoji, never inside a sequence, and the shortened line ends with an ellipsis after a whole sequence. The paragraphs are selectable; the third is right to left.",
+    codeInText,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    val maxBoxWidth = f32Max(120.0f32, f32Min(innerWidth, 600.0f32))
+    var boxWidth = clampF32(textState.emojiBoxWidth, 120.0f32, maxBoxWidth)
+
+    emojiInTextControls(this, compact, innerWidth, maxBoxWidth, boxWidth)
+
+    val textWidth = f32Max(80.0f32, boxWidth - 22.0f32)
+    var emojiSelection = selpLoad(this, "emoji.text.live", textState.emojiSelectionArea)
+    box(
+      "em.in.frame",
+      Style(
+        width = boxWidth,
+        bg = colors.layerFillDefault,
+        border = colors.cardStrokeDefault,
+        borderWidth = 1.0f32,
+        radius = FLUENT_RADIUS_CONTROL,
+        pad = 10.0f32
+      )
+    ) {
+      val _ = selectionArea(
+        "em.in.sel",
+        emojiSelection,
+        Style(id = "em.in.sel", gap = 10.0f32, width = textWidth)
+      ) { selection ->
+          {
+            val _ = selectableParagraph(
+              selection,
+              "em.in.p1",
+              "Emoji sit in running text 😀 like words: a family 👨‍👩‍👧‍👦 is one cluster, a flag 🇯🇵 too, and a run of them 🎉🎉🎉🧑‍💻🧑‍💻🏳️‍🌈🏳️‍🌈👍🏽👍🏽 wraps between sequences, never inside one.",
+              textWidth,
+              14.0f32,
+              colors.textPrimary,
+              false
+            )
+          }
+        {
+          val _ = selectableParagraph(
+            selection,
+            "em.in.p2",
+            "Select across these: 👩🏽‍🚀 rockets 🚀, 🏳️‍🌈 flags and 1️⃣ keycaps. Double-click a word, drag over the emoji.",
+            textWidth,
+            14.0f32,
+            colors.textPrimary,
+            false
+          )
+        }
+        {
+          val _ = selectableParagraph(
+            selection,
+            "em.in.p3",
+            "שלום 👋 עולם 🌍 — مرحبا 😀 بالعالم 🎉",
+            textWidth,
+            15.0f32,
+            colors.textPrimary,
+            false
+          )
+        }
+      }
+    }
+
+    val truncatedLine = taTruncateGraphemeEllipsis(
+      this,
+      "A single line that is cut short 👨‍👩‍👧‍👦🧑‍💻🏳️‍🌈🇯🇵1️⃣👍🏽😀🎉🔥⭐🍕🐱🌍🚀💡",
+      14.0f32,
+      textWidth
+    )
+    fluentTextBlock(
+      "em.in.ellip",
+      truncatedLine,
+      FluentTypeRamp.Body,
+      false,
+      width = boxWidth,
+      testId = "emoji-ellipsis"
+    )
+
+    selpSave(this, "emoji.text.live", emojiSelection)
+    val previousFieldText = textState.emojiFieldText.share()
+    val previousOpacity = textState.emojiOpacity
+    textState = taWithEmoji(
+      textState,
+      boxWidth,
+      previousFieldText,
+      previousOpacity,
+      emojiSelection
+    )
+  }
+}
+
+private fun emojiInTextControls(
+  ui: &mut Ui,
+  compact: Bool,
+  innerWidth: F32,
+  maxBoxWidth: F32,
+  boxWidth: &mut F32
+) {
+  ui.wrap(
+    Style(
+      id = "em.in.ctrl",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    fluentTextBlock("em.in.wlbl", "Width", FluentTypeRamp.BodyStrong)
+    fluentSlider(
+      "em.in.slider",
+      boxWidth,
+      120.0f32,
+      maxBoxWidth,
+      10.0f32,
+      width = f32Min(240.0f32, innerWidth),
+      compact = compact
+    )
+    galleryStatusPill(this, "${f32Round(boxWidth).truncU32()} px")
+  }
+}
+
+// Example 8: Emoji inside an editable fluentTextBox
+private fun emojiFieldCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  val codeField =
+    "column(Style(id = \"em.fld.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var message = String.fromUtf8(rememberBytes(\"em.field.text\", b\"Hi 👋🏽 👨‍👩‍👧‍👦 🇯🇵\")) ?: \"\"\n  fluentTextBlock(\"em.fld.hdr\", \"Message\", FluentTypeRamp.Body)\n  val _ = fluentTextBox(\"em.field\", message, \"Type emoji message...\", width = f32Min(innerWidth, 320.0f32))\n  saveBytes(\"em.field.text\", message.utf8)\n  val boundaries = graphemeFindBoundaries(message.utf8)\n  val clusters = if (boundaries.len > 0u64) { boundaries.len -% 1u64 } else { 0u64 }\n  wrap(Style(id = \"em.fld.stat\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {\n    fluentTextBlock(\"em.field.cnt\", \"\${clusters} grapheme clusters\", FluentTypeRamp.Caption, true)\n    fluentTextBlock(\"em.field.bytes\", \"\${message.utf8.len} UTF-8 bytes\", FluentTypeRamp.Caption, true)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "emoji-field",
+    "In a text field",
+    "The arrow keys step over a whole sequence, Backspace deletes one, a click never lands inside one.",
+    codeField,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val fieldWidth = f32Min(innerWidth, 320.0f32)
+    var message = textState.emojiFieldText.share()
+
+    fluentTextBlock("em.fld.hdr", "Message", FluentTypeRamp.Body)
+    val _ = fluentTextBox(
+      "em.fld.input",
+      message,
+      "Type emoji message...",
+      width = fieldWidth,
+      compact = compact,
+      testId = "emoji-field-input"
+    )
+    if (!galleryStrEq(message, textState.emojiFieldText)) {
+      val previousWidth = textState.emojiBoxWidth
+      val previousOpacity = textState.emojiOpacity
+      val previousSelection = textState.emojiSelectionArea.share()
+      textState = taWithEmoji(
+        textState,
+        previousWidth,
+        message,
+        previousOpacity,
+        previousSelection
+      )
+    }
+
+    wrap(Style(id = "em.fld.stat", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      fluentTextBlock(
+        "em.fld.units",
+        "${taUtf16Len(textState.emojiFieldText)} UTF-16 code units",
+        muted = true
+      )
+      galleryStatusPill(this, "${taGraphemeCount(textState.emojiFieldText)} grapheme clusters")
+      galleryStatusPill(this, "${textState.emojiFieldText.utf8.len} UTF-8 bytes")
+    }
+  }
+}
+
+// Example 9: Sizes
+private fun emojiSizesCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  galleryExampleCardWithCode(
+    ui,
+    "emoji-sizes",
+    "Sizes",
+    "From 12 to 64 pixels.",
+    "wrap(Style(id = \"em.sz.wrap\", gap = 24.0f32, rowGap = 12.0f32, align = Align.End)) {\n  val colors = readFluentColors()\n  var sizes = Buf<F32>()\n  sizes.push(12.0f32)\n  sizes.push(16.0f32)\n  sizes.push(20.0f32)\n  sizes.push(28.0f32)\n  sizes.push(40.0f32)\n  sizes.push(64.0f32)\n  for (i in 0u64 until sizes.len) {\n    val size = sizes.get(i) ?: 16.0f32\n    column(Style(id = \"em.sz.\${i}\", gap = 4.0f32)) {\n      text(\"😀👍🏽🏳️‍🌈\", size, colors.textPrimary, false, false, \"em.sz.g.\${i}\")\n      fluentTextBlock(\"em.sz.c.\${i}\", \"\${size.truncU32()} px\", FluentTypeRamp.Caption, true)\n    }\n  }\n}",
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    wrap(
+      Style(
+        id = "em.sz.row",
+        gap = 24.0f32,
+        rowGap = 12.0f32,
+        width = innerWidth,
+        align = Align.End
+      )
+    ) {
+      renderEmojiSizeTile(this, "em.sz.12", 12.0f32)
+      renderEmojiSizeTile(this, "em.sz.16", 16.0f32)
+      renderEmojiSizeTile(this, "em.sz.20", 20.0f32)
+      renderEmojiSizeTile(this, "em.sz.28", 28.0f32)
+      renderEmojiSizeTile(this, "em.sz.40", 40.0f32)
+      renderEmojiSizeTile(this, "em.sz.64", 64.0f32)
+    }
+  }
+}
+
+// Example 10: Opacity. Cuju's nodes have no opacity of their own, so the text colour's alpha is scaled
+private fun emojiOpacityCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  galleryExampleCardWithCode(
+    ui,
+    "emoji-opacity",
+    "Opacity",
+    "The slider scales the alpha of the text colour the line is drawn with.",
+    "column(Style(id = \"em.op.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  var opacity = rememberF32(\"em.opacity\", 0.6f32)\n  { val _ = fluentSlider(\"em.opacity.slider\", opacity, 0.0f32, 1.0f32, 0.05f32, width = f32Min(240.0f32, innerWidth)) }\n  saveF32(\"em.opacity\", opacity)\n  val alpha = f32Round(rgbaA(colors.textPrimary).toF32() * opacity).truncU32().truncU8()\n  var faded = Buf<RichTextSpan>()\n  faded.push(richSpan(\"Faded 😀 👨‍👩‍👧‍👦 🏳️‍🌈 text\"))\n  { val _ = richText(\"em.op.faded\", faded, maxWidth = innerWidth, fontSize = 24.0f32, textColor = withAlphaRgba8(colors.textPrimary, alpha)) }\n  var secondarySpans = Buf<RichTextSpan>()\n  secondarySpans.push(richSpan(\"Secondary colour 😀 👨‍👩‍👧‍👦 🏳️‍🌈\"))\n  { val _ = richText(\"em.op.sec\", secondarySpans, maxWidth = innerWidth, fontSize = 24.0f32, textColor = colors.textSecondary) }\n}",
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    var opacity = clampF32(textState.emojiOpacity, 0.0f32, 1.0f32)
+    wrap(
+      Style(
+        id = "em.op.ctrl",
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      fluentTextBlock("em.op.lbl", "Opacity", FluentTypeRamp.Body)
+      fluentSlider(
+        "em.op.slider",
+        opacity,
+        0.0f32,
+        1.0f32,
+        0.05f32,
+        width = f32Min(240.0f32, innerWidth),
+        compact = compact,
+        testId = "emoji-opacity-slider"
+      )
+      galleryStatusPill(this, taFormatPercent(opacity))
+    }
+    if (opacity != textState.emojiOpacity) {
+      val previousWidth = textState.emojiBoxWidth
+      val previousFieldText = textState.emojiFieldText.share()
+      val previousSelection = textState.emojiSelectionArea.share()
+      textState = taWithEmoji(
+        textState,
+        previousWidth,
+        previousFieldText,
+        opacity,
+        previousSelection
+      )
+    }
+
+    val fadedColor = taScaleRgbaAlpha(colors.textPrimary, opacity)
+    var fadedSpans = Buf<RichTextSpan>()
+    fadedSpans.push(richSpan("Faded 😀 👨‍👩‍👧‍👦 🏳️‍🌈 text"))
+    {
+      val _ = richText(
+        "em.op.faded",
+        fadedSpans,
+        maxWidth = innerWidth,
+        fontSize = 24.0f32,
+        textColor = fadedColor
+      )
+    }
+    var secondarySpans = Buf<RichTextSpan>()
+    secondarySpans.push(richSpan("Secondary colour 😀 👨‍👩‍👧‍👦 🏳️‍🌈"))
+    {
+      val _ = richText(
+        "em.op.sec",
+        secondarySpans,
+        maxWidth = innerWidth,
+        fontSize = 24.0f32,
+        textColor = colors.textSecondary
+      )
+    }
+  }
+}

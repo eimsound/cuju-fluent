@@ -1,0 +1,286 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Accessibility smoke: keyboard page.
+
+internal fun a11ySmokeKeyboardCheck(): U32 {
+  val page = a11ySmokePageMeta("keyboard", "Keyboard and focus", "Focus, Tab order, shortcuts")
+  var runtime = uiRuntimeNew(1100u32, 1600u32, 1.0f32, ThemeMode.Light)
+  var state = galleryA11yStateDefault()
+  var sceneOutput = Bytes()
+  var paintSinkOutput = Bytes()
+  var commandOutput = Bytes()
+  var a11yOutput = Bytes()
+
+  // Frame 1: Initial build populates prevFocusOrder
+  a11ySmokeFrame(
+    runtime,
+    a11ySmokeTick(1000u64),
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (!a11ySmokePaintSinkBalanced(paintSinkOutput)) { return 30u32 }
+  val jumpBounds = a11ySmokeFindPaintRect(paintSinkOutput, b"keyboard-order-jump") ?: return 28u32
+  val openBounds = a11ySmokeFindPaintRect(paintSinkOutput, b"keyboard-open-scope") ?: return 29u32
+  val logBounds = a11ySmokeFindPaintRect(paintSinkOutput, b"keyboard-log-target") ?: return 90u32
+  val expectedFirstId =
+    a11ySmokeFindPaintNodeId(paintSinkOutput, b"keyboard-first") ?: return 123u32
+  val expectedSecondId =
+    a11ySmokeFindPaintNodeId(paintSinkOutput, b"keyboard-second") ?: return 124u32
+  val expectedThirdId =
+    a11ySmokeFindPaintNodeId(paintSinkOutput, b"keyboard-third") ?: return 125u32
+  if (
+    expectedFirstId == 0u64 || expectedSecondId == 0u64 || expectedThirdId == 0u64 ||
+      expectedFirstId == expectedSecondId || expectedFirstId == expectedThirdId ||
+      expectedSecondId == expectedThirdId
+  ) {
+    return 126u32
+  }
+
+  // Frame 2: Press Tab -> enables keyboard focusVisible and moves focus
+  var tabEvents = Bytes()
+  encodeInputEvent(tabEvents, InputEvent.Tick(1016u64))
+  encodeInputEvent(tabEvents, InputEvent.KeyDown(KEY_TAB, 0u32, 0u32))
+  a11ySmokeFrame(
+    runtime,
+    tabEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (!runtime.focusVisible || runtime.focusedId == 0u64) { return 31u32 }
+
+  // Frame 3: Trigger Ctrl+B, F5, Alt+1 KeyChord shortcuts
+  var boldShortcutEvents = Bytes()
+  encodeInputEvent(boldShortcutEvents, InputEvent.Tick(1032u64))
+  encodeInputEvent(boldShortcutEvents, InputEvent.KeyDown(KEY_B, MOD_CONTROL, 0u32))
+  a11ySmokeFrame(
+    runtime,
+    boldShortcutEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.shortcutBold != 1u32) { return 32u32 }
+
+  var refreshShortcutEvents = Bytes()
+  encodeInputEvent(refreshShortcutEvents, InputEvent.Tick(1048u64))
+  encodeInputEvent(refreshShortcutEvents, InputEvent.KeyDown(KEY_F5, 0u32, 0u32))
+  a11ySmokeFrame(
+    runtime,
+    refreshShortcutEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.shortcutRefresh != 1u32) { return 33u32 }
+
+  var altOneShortcutEvents = Bytes()
+  encodeInputEvent(altOneShortcutEvents, InputEvent.Tick(1064u64))
+  encodeInputEvent(altOneShortcutEvents, InputEvent.KeyDown(KEY_1, MOD_ALT, 0u32))
+  a11ySmokeFrame(
+    runtime,
+    altOneShortcutEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.shortcutAlt1 != 1u32) { return 34u32 }
+
+  // Frame 5b: Click "Focus First" -> focuses order-1 button; 2 Tabs traverse order-2 -> order-3
+  var jumpEvents = Bytes()
+  encodeInputEvent(jumpEvents, InputEvent.Tick(1070u64))
+  val jumpCenterX = jumpBounds.x + jumpBounds.width * 0.5f32
+  val jumpCenterY = jumpBounds.y + jumpBounds.height * 0.5f32
+  encodeInputEvent(jumpEvents, InputEvent.PointerMove(jumpCenterX, jumpCenterY, 0u32))
+  encodeInputEvent(
+    jumpEvents,
+    InputEvent.PointerDown(jumpCenterX, jumpCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    jumpEvents,
+    InputEvent.PointerUp(jumpCenterX, jumpCenterY, PointerButton.Primary, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    jumpEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  val firstOrderId = runtime.focusedId
+  if (firstOrderId != expectedFirstId || !runtime.focusVisible) { return 35u32 }
+  var firstOrderTabEvents = Bytes()
+  encodeInputEvent(firstOrderTabEvents, InputEvent.Tick(1074u64))
+  encodeInputEvent(firstOrderTabEvents, InputEvent.KeyDown(KEY_TAB, 0u32, 0u32))
+  a11ySmokeFrame(
+    runtime,
+    firstOrderTabEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  val secondOrderId = runtime.focusedId
+  if (secondOrderId != expectedSecondId) { return 93u32 }
+  var secondOrderTabEvents = Bytes()
+  encodeInputEvent(secondOrderTabEvents, InputEvent.Tick(1078u64))
+  encodeInputEvent(secondOrderTabEvents, InputEvent.KeyDown(KEY_TAB, 0u32, 0u32))
+  a11ySmokeFrame(
+    runtime,
+    secondOrderTabEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  val thirdOrderId = runtime.focusedId
+  if (thirdOrderId != expectedThirdId) { return 94u32 }
+
+  // Frame 6: Open scoped focus-trap region, press Tab 3x to verify wrap, then Escape to close
+  var openEvents = Bytes()
+  encodeInputEvent(openEvents, InputEvent.Tick(1080u64))
+  val openCenterX = openBounds.x + openBounds.width * 0.5f32
+  val openCenterY = openBounds.y + openBounds.height * 0.5f32
+  encodeInputEvent(openEvents, InputEvent.PointerMove(openCenterX, openCenterY, 0u32))
+  encodeInputEvent(
+    openEvents,
+    InputEvent.PointerDown(openCenterX, openCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    openEvents,
+    InputEvent.PointerUp(openCenterX, openCenterY, PointerButton.Primary, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    openEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (!state.keyboardScopeOpen) { return 36u32 }
+  val fieldFocusedId = runtime.focusedId
+  if (fieldFocusedId == 0u64) { return 37u32 }
+  for (step in 0u32 until 3u32) {
+    var scopeTabEvents = Bytes()
+    encodeInputEvent(scopeTabEvents, InputEvent.Tick(1096u64 +% step.toU64() *% 16u64))
+    encodeInputEvent(scopeTabEvents, InputEvent.KeyDown(KEY_TAB, 0u32, 0u32))
+    a11ySmokeFrame(
+      runtime,
+      scopeTabEvents,
+      false,
+      state,
+      page,
+      sceneOutput,
+      paintSinkOutput,
+      commandOutput,
+      a11yOutput
+    )
+  }
+  if (state.keyboardScopeWraps < 1u32 || runtime.focusedId != fieldFocusedId) { return 38u32 }
+
+  var escapeEvents = Bytes()
+  encodeInputEvent(escapeEvents, InputEvent.Tick(1160u64))
+  encodeInputEvent(escapeEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  a11ySmokeFrame(
+    runtime,
+    escapeEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.keyboardScopeOpen) { return 39u32 }
+  // Escape must omit the scoped region on the exact same frame (zero 1-frame flicker)
+  if (a11ySmokeFindPaintRect(paintSinkOutput, b"keyboard-scope-field") != null) { return 108u32 }
+
+  // Frame 7: Focus key-event capture box & send KeyDown (repeat) + KeyUp
+  var focusLogEvents = Bytes()
+  encodeInputEvent(focusLogEvents, InputEvent.Tick(1176u64))
+  val logCenterX = logBounds.x + logBounds.width * 0.5f32
+  val logCenterY = logBounds.y + logBounds.height * 0.5f32
+  encodeInputEvent(focusLogEvents, InputEvent.PointerMove(logCenterX, logCenterY, 0u32))
+  encodeInputEvent(
+    focusLogEvents,
+    InputEvent.PointerDown(logCenterX, logCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    focusLogEvents,
+    InputEvent.PointerUp(logCenterX, logCenterY, PointerButton.Primary, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    focusLogEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  var keyLogEvents = Bytes()
+  encodeInputEvent(keyLogEvents, InputEvent.Tick(1192u64))
+  encodeInputEvent(keyLogEvents, InputEvent.KeyDown(KEY_A, MOD_SHIFT, 1u32))
+  encodeInputEvent(keyLogEvents, InputEvent.KeyUp(KEY_A, MOD_SHIFT))
+  a11ySmokeFrame(
+    runtime,
+    keyLogEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (
+    state.keyLastCode != KEY_A || state.keyLastModifiers != MOD_SHIFT ||
+      state.keyRepeatCount != 1u32 || state.keyLog.len < 2u64
+  ) {
+    return 91u32
+  }
+  if (!a11ySmokePaintSinkBalanced(paintSinkOutput)) { return 92u32 }
+  0u32
+}

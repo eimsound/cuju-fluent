@@ -1,0 +1,638 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: semantic tree inspector card labels, filter placeholder, descriptions, and test
+// IDs are adapted from `SemanticTreePage` in
+// `samples/Gallery/Gallery/Pages/Accessibility/SemanticTreePage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Semantic tree inspector page.
+
+private fun a11yToLowerAscii(byte: U8): U8 =
+  if (byte >= 65u8 && byte <= 90u8) { byte +% 32u8 } else { byte }
+
+private fun a11yContainsCi(haystack: &String, needle: &String): Bool {
+  val haystackBytes = haystack.utf8
+  val needleBytes = needle.utf8
+  if (needleBytes.len == 0u64) { return true }
+  if (needleBytes.len > haystackBytes.len) { return false }
+  val limit = haystackBytes.len -% needleBytes.len +% 1u64
+  for (i in 0u64 until limit) {
+    var matched = true
+    for (j in 0u64 until needleBytes.len) {
+      val haystackByte = a11yToLowerAscii(haystackBytes.get(i +% j) ?: 0u8)
+      val needleByte = a11yToLowerAscii(needleBytes.get(j) ?: 0u8)
+      if (haystackByte != needleByte) {
+        matched = false
+        break
+      }
+    }
+    if (matched) { return true }
+  }
+  false
+}
+
+/// Human-readable role name.
+fun a11yRoleDisplayName(role: A11yRole): String = when (role) {
+  A11yRole.Generic -> "container"
+  A11yRole.Window -> "window"
+  A11yRole.Group -> "group"
+  A11yRole.Label -> "label"
+  A11yRole.Button -> "button"
+  A11yRole.TextInput -> "text field"
+  A11yRole.MultilineTextInput -> "text area"
+  A11yRole.PasswordInput -> "password field"
+  A11yRole.CheckBox -> "check box"
+  A11yRole.Switch -> "switch"
+  A11yRole.RadioButton -> "radio button"
+  A11yRole.Slider -> "slider"
+  A11yRole.ProgressIndicator -> "progress"
+  A11yRole.Heading -> "heading"
+  A11yRole.Image -> "image"
+  A11yRole.Link -> "link"
+  A11yRole.List -> "list"
+  A11yRole.ListItem -> "list item"
+  A11yRole.Menu -> "menu"
+  A11yRole.MenuItem -> "menu item"
+  A11yRole.TabList -> "tab list"
+  A11yRole.Tab -> "tab"
+  A11yRole.TabPanel -> "tab panel"
+  A11yRole.ScrollView -> "scroll view"
+  A11yRole.Dialog -> "dialog"
+  A11yRole.Tooltip -> "tooltip"
+  A11yRole.Status -> "status"
+  A11yRole.Alert -> "alert"
+}
+
+private fun a11yAppendFlag(accumulator: &mut String, condition: Bool, name: String) {
+  if (!condition) { return }
+  if (accumulator.len > 0u64) {
+    val previous = accumulator.share()
+    accumulator = "${previous}, ${name}"
+  } else {
+    accumulator = name
+  }
+}
+
+private fun a11yFlagsSummary(flags: U32): String {
+  var output = ""
+  a11yAppendFlag(output, (flags & A11Y_FLAG_FOCUSABLE) != 0u32, "Focusable")
+  a11yAppendFlag(output, (flags & A11Y_FLAG_CLICKABLE) != 0u32, "Clickable")
+  a11yAppendFlag(output, (flags & A11Y_FLAG_DISABLED) != 0u32, "Disabled")
+  a11yAppendFlag(output, (flags & A11Y_FLAG_READ_ONLY) != 0u32, "ReadOnly")
+  a11yAppendFlag(output, (flags & A11Y_FLAG_HIDDEN) != 0u32, "Hidden")
+  a11yAppendFlag(output, (flags & A11Y_FLAG_CHECKED) != 0u32, "Checked")
+  a11yAppendFlag(output, (flags & A11Y_FLAG_MIXED) != 0u32, "Mixed")
+  a11yAppendFlag(output, (flags & A11Y_FLAG_SELECTED) != 0u32, "Selected")
+  a11yAppendFlag(output, (flags & A11Y_FLAG_EXPANDED) != 0u32, "Expanded")
+  a11yAppendFlag(output, (flags & A11Y_FLAG_MODAL) != 0u32, "Modal")
+  a11yAppendFlag(output, (flags & A11Y_FLAG_CONTEXT_MENU) != 0u32, "ContextMenu")
+  a11yAppendFlag(output, (flags & A11Y_FLAG_REQUIRED) != 0u32, "Required")
+  if (output.len == 0u64) { "None" } else { output }
+}
+
+private fun a11yCaptureTreeSnapshot(tree: &A11yTree): Buf<GalleryA11ySnapNode> {
+  val count = if (tree.nodes.len < A11Y_MAX_SNAP_NODES) {
+    tree.nodes.len
+  } else {
+    A11Y_MAX_SNAP_NODES
+  }
+  var output = Buf<GalleryA11ySnapNode>.withCapacity(count)
+  for (i in 0u64 until count) {
+    val nodeOption = tree.nodes.get(i)
+    if (nodeOption != null) {
+      val node = nodeOption
+      val bounds = rectFromBits(node.boundsBits)
+      output.push(
+        GalleryA11ySnapNode(
+          nodeId = node.nodeId,
+          parentId = node.parentId,
+          role = node.role,
+          flags = node.flags,
+          x = bounds.x,
+          y = bounds.y,
+          width = bounds.width,
+          height = bounds.height,
+          label = node.label.share(),
+          value = node.value.share(),
+          childCount = node.children.len.truncU32()
+        )
+      )
+    }
+  }
+  output
+}
+
+private fun a11ySnapDepth(nodes: &Buf<GalleryA11ySnapNode>, nodeIndex: U64): U32 {
+  val currentOption = nodes.get(nodeIndex) ?: return 0u32
+  var parentId = currentOption.parentId
+  var depth = 0u32
+  var hops = 0u32
+  while (parentId != 0u64 && hops < 8u32) decreases (8u32 -% hops) {
+    var found = false
+    for (i in 0u64 until nodes.len) {
+      val candidateOption = nodes.get(i)
+      if (candidateOption != null && candidateOption.nodeId == parentId) {
+        depth = depth +% 1u32
+        parentId = candidateOption.parentId
+        found = true
+        break
+      }
+    }
+    if (!found) { break }
+    hops = hops +% 1u32
+  }
+  depth
+}
+
+internal fun renderSemanticTreePage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  page: &GalleryPageMeta
+) {
+  galleryPageHeader(ui, page)
+  galleryMutedNote(
+    ui,
+    "The list is a snapshot: read the tree again after something has changed."
+  )
+
+  semanticTreeInspectorCard(ui, compact, showCodeByDefault, a11y)
+}
+
+private fun semanticTreeInspectorCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState
+) {
+  val innerWidth = a11yInnerWidth(ui)
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+
+  val codeInspector =
+    "column(Style(id = \"stree.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var captured = rememberBool(\"stree.cap\", false)\n  var filter = String.fromUtf8(rememberBytes(\"stree.flt\", b\"\")) ?: \"\"\n  var selectedIndex = rememberI32(\"stree.sel\", 0i32)\n  wrap(Style(id = \"stree.bar\", gap = 10.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    { val _ = fluentButton(\"read\", \"Read the tree\") { captured = true } }\n    { val _ = fluentTextBox(\"filter\", filter, \"Filter by role or name\", width = f32Min(260.0f32, width)) }\n    val total = this.previousA11y.nodes.len\n    fluentTextBlock(\"count\", if (captured) { \"\${total} elements\" } else { \"Not read yet\" }, FluentTypeRamp.Body, true)\n  }\n  if (captured) {\n    val tree = this.previousA11y.share()\n    var shown = 0i32\n    var selectedLabel = \"\"\n    var selectedValue = \"\"\n    var selectedBounds = \"\"\n    var selectedNodeId = 0u64\n    for (i in 0u64 until tree.nodes.len) {\n      val node = tree.nodes[i].share()\n      val matches = filter.len == 0u64 || node.label.utf8 == filter.utf8\n      if (matches && shown < 12i32) {\n        val rowBounds = allocRect(width, 30.0f32)\n        val clickResult = headlessClickable(\"row.\${i}\", rowBounds, false, A11yRole.ListItem, node.label.share())\n        if (clickResult.clicked) { selectedIndex = i.truncI32() }\n        val isSelected = selectedIndex == i.truncI32()\n        if (isSelected || clickResult.hovered) {\n          val _ = paintQuad(rowBounds, colors.subtleFillSecondary, if (isSelected) { colors.accentFillDefault } else { 0u32 }, if (isSelected) { 1.0f32 } else { 0.0f32 }, FLUENT_RADIUS_CONTROL)\n        }\n        paintTextClipped(rowBounds.x + 8.0f32, rowBounds.y + 8.0f32, f32Max(32.0f32, width - 16.0f32), 20.0f32, node.label, 12.0f32, colors.textPrimary, isSelected)\n        shown = shown +% 1i32\n      }\n      if (selectedIndex == i.truncI32()) {\n        selectedNodeId = node.nodeId\n        selectedLabel = node.label.share()\n        selectedValue = node.value.share()\n        val bounds = rectFromBits(node.boundsBits)\n        selectedBounds = \"x=\${f32Round(bounds.x).truncI32()}, y=\${f32Round(bounds.y).truncI32()}, w=\${f32Round(bounds.width).truncI32()} x h=\${f32Round(bounds.height).truncI32()}\"\n      }\n    }\n    if (selectedNodeId != 0u64) {\n      val detailsWidth = f32Max(80.0f32, width - 24.0f32)\n      box(\"details\", Style(width = width, pad = 12.0f32, gap = 4.0f32, bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"d.hdr\", \"Selected node inspector\", FluentTypeRamp.BodyStrong, width = detailsWidth, wrap = true)\n        fluentTextBlock(\"d.id\", \"Node ID: \${selectedNodeId}\", FluentTypeRamp.Caption, width = detailsWidth, wrap = true)\n        fluentTextBlock(\"d.name\", \"Name: \${selectedLabel} · Value: \${selectedValue}\", FluentTypeRamp.Caption, width = detailsWidth, wrap = true)\n        fluentTextBlock(\"d.bounds\", \"Bounds: \${selectedBounds}\", FluentTypeRamp.Caption, true, width = detailsWidth, wrap = true)\n      }\n    }\n  }\n  saveBool(\"stree.cap\", captured)\n  saveBytes(\"stree.flt\", filter.utf8)\n  saveI32(\"stree.sel\", selectedIndex)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "semantic-tree-inspector",
+    "The inspector",
+    "",
+    codeInspector,
+    showCodeByDefault
+  ) {
+    semanticTreeToolbar(this, compact, a11y, innerWidth)
+
+    // 2. Filter captured snapshot nodes
+    var matchedIndices = Buf<U64>()
+    val hasFilter = a11y.treeFilter.len > 0u64
+    for (i in 0u64 until a11y.treeSnapshotNodes.len) {
+      val nodeOption = a11y.treeSnapshotNodes.get(i)
+      if (nodeOption != null) {
+        val roleText = a11yRoleDisplayName(nodeOption.role)
+        val matches = !hasFilter || a11yContainsCi(roleText, a11y.treeFilter) ||
+          a11yContainsCi(nodeOption.label, a11y.treeFilter) ||
+          a11yContainsCi(nodeOption.value, a11y.treeFilter)
+        if (matches) {
+          matchedIndices.push(i)
+        }
+      }
+    }
+
+    if (a11y.treeCaptured) {
+      fluentTextBlock(
+        "stree.match.lbl",
+        if (hasFilter) {
+        "Showing ${matchedIndices.len} matching nodes (of ${a11y.treeSnapshotNodes.len})"
+      } else {
+        "Semantic tree hierarchy (${matchedIndices.len} nodes) — click a row to inspect"
+      },
+        FluentTypeRamp.Caption,
+        true,
+        width = innerWidth,
+        wrap = true
+      )
+
+      val scrollY = semanticTreeList(
+        this,
+        compact,
+        a11y,
+        innerWidth,
+        colors,
+        borderWidth,
+        matchedIndices,
+        hasFilter
+      )
+
+      if ((scrollY - a11y.treeScrollY).abs() > 0.01f32) {
+        a11y = a11y.copy(treeScrollY = scrollY)
+      }
+
+      semanticTreeDetails(this, a11y, innerWidth, colors, borderWidth)
+    }
+  }
+}
+
+// 3. Scrollable virtualized node list using `interactiveScrollBarStep` + `Paint`
+private fun semanticTreeList(
+  ui: &mut Ui,
+  compact: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32,
+  matchedIndices: &Buf<U64>,
+  hasFilter: Bool
+): F32 {
+  val rowHeight = if (compact) { 28.0f32 } else { 32.0f32 }
+  val viewportHeight = 264.0f32
+  val paddingY = 6.0f32
+  val totalHeight = paddingY * 2.0f32 + matchedIndices.len.toF32() * rowHeight
+  val maxScroll = f32Max(0.0f32, totalHeight - viewportHeight)
+  var scrollY = clampF32(
+    if (f32IsFinite(a11y.treeScrollY)) { a11y.treeScrollY } else { 0.0f32 },
+    0.0f32,
+    maxScroll
+  )
+
+  semanticTreeWheel(ui, maxScroll, scrollY)
+
+  val scrollbarStyle = galleryScrollbar(ui)
+  val rtl = ui.isRtl()
+  val barReserve = 14.0f32
+  val bodyTypography = fluentTypographyStyle(FluentTypeRamp.Caption, compact)
+
+  ui.scrollContainer(
+    "stree.list",
+    innerWidth,
+    viewportHeight,
+    0.0f32,
+    0.0f32,
+    0.0f32,
+    A11yRole.List,
+    "Semantic tree nodes",
+    Style(
+      bg = colors.layerFillDefault,
+      border = colors.cardStrokeDefault,
+      borderWidth = borderWidth,
+      radius = FLUENT_RADIUS_CONTROL
+    )
+  ) {
+    val listOrigin = peekNextOrigin()
+    val listBounds = Rect(listOrigin.x, listOrigin.y, innerWidth, viewportHeight)
+
+    // Phase 1: Interactive Fluent ScrollBar step BEFORE virtualized rows
+    val scrollbarStep = interactiveScrollBarStep(
+      "vbar",
+      listBounds,
+      scrollY,
+      viewportHeight,
+      totalHeight,
+      ScrollBarAxis.Vertical,
+      scrollbarStyle
+    )
+    scrollY = clampF32(scrollbarStep.nextOffset, 0.0f32, maxScroll)
+
+    val rawFirst = f32Max(0.0f32, f32Floor((scrollY - paddingY) / rowHeight)).truncU64()
+    val firstRow = if (rawFirst < matchedIndices.len) { rawFirst } else { matchedIndices.len }
+    val rawEnd =
+      f32Max(0.0f32, f32Ceil((scrollY + viewportHeight - paddingY) / rowHeight)).truncU64()
+    val endRow = if (rawEnd < matchedIndices.len) { rawEnd } else { matchedIndices.len }
+
+    for (rowIndex in firstRow until endRow) {
+      val snapshotIndex = matchedIndices.get(rowIndex) ?: 0u64
+      val nodeOption = a11y.treeSnapshotNodes.get(snapshotIndex)
+      semanticTreeRow(
+        this,
+        a11y,
+        SemanticTreeRowLayout(
+          innerWidth = innerWidth,
+          hasFilter = hasFilter,
+          rowHeight = rowHeight,
+          viewportHeight = viewportHeight,
+          paddingY = paddingY,
+          rtl = rtl,
+          barReserve = barReserve,
+          listBounds = listBounds
+        ),
+        colors,
+        scrollY,
+        bodyTypography,
+        rowIndex,
+        snapshotIndex,
+        nodeOption
+      )
+    }
+
+    // Phase 2: Paint interactive Fluent ScrollBar AFTER rows
+    interactiveScrollBarPaint(scrollbarStep, listBounds, scrollY, totalHeight)
+    markFullRebuild()
+  }
+  scrollY
+}
+
+private fun semanticTreeWheel(ui: &mut Ui, maxScroll: F32, scrollY: &mut F32) {
+  val listNodeId = ui.childId("stree.list")
+  if (ui.input.hasScroll && !ui.scrollConsumed()) {
+    val previousBounds = ui.prevNodeBounds(listNodeId)
+    if (previousBounds != null && rectContains(
+      previousBounds,
+      ui.input.scrollX,
+      ui.input.scrollY
+    )) {
+      if (f32IsFinite(ui.input.scrollDeltaY)) {
+        scrollY = clampF32(scrollY + ui.input.scrollDeltaY, 0.0f32, maxScroll)
+      }
+      ui.markScrollConsumed()
+    }
+  }
+}
+
+/// The list metrics every semantic tree row is placed with.
+private data SemanticTreeRowLayout(
+  val innerWidth: F32,
+  val hasFilter: Bool,
+  val rowHeight: F32,
+  val viewportHeight: F32,
+  val paddingY: F32,
+  val rtl: Bool,
+  val barReserve: F32,
+  val listBounds: Rect
+)
+
+private fun semanticTreeRow(
+  ui: &mut Ui,
+  a11y: &mut GalleryA11yState,
+  layout: &SemanticTreeRowLayout,
+  colors: &FluentColors,
+  scrollY: &F32,
+  bodyTypography: &FluentTypographyStyle,
+  rowIndex: U64,
+  snapshotIndex: U64,
+  nodeOption: GalleryA11ySnapNode?
+) {
+  val innerWidth = layout.innerWidth
+  val hasFilter = layout.hasFilter
+  val rowHeight = layout.rowHeight
+  val viewportHeight = layout.viewportHeight
+  val paddingY = layout.paddingY
+  val rtl = layout.rtl
+  val barReserve = layout.barReserve
+  val listBounds = layout.listBounds
+  if (nodeOption != null) {
+    val node = nodeOption
+    val rowY = listBounds.y + paddingY + rowIndex.toF32() * rowHeight - scrollY
+    val rowX = if (rtl) { listBounds.x + barReserve + 4.0f32 } else { listBounds.x + 4.0f32 }
+    val rowWidth = f32Max(60.0f32, innerWidth - barReserve - 8.0f32)
+    val rowBounds = Rect(rowX, rowY, rowWidth, rowHeight - 2.0f32)
+    val visibleTop = f32Max(rowBounds.y, listBounds.y)
+    val visibleBottom = f32Min(rowBounds.y + rowBounds.height, listBounds.y + viewportHeight)
+    val hitBounds = if (visibleBottom > visibleTop) {
+      Rect(rowBounds.x, visibleTop, rowBounds.width, visibleBottom - visibleTop)
+    } else {
+      Rect(rowBounds.x, rowBounds.y, 0.0f32, 0.0f32)
+    }
+
+    val roleName = a11yRoleDisplayName(node.role)
+    val clickResult = ui.headlessClickable(
+      "row.${rowIndex}",
+      hitBounds,
+      false,
+      A11yRole.ListItem,
+      "${roleName} ${node.label}"
+    )
+    if (clickResult.clicked) {
+      a11y = a11y.copy(treeSelectedId = node.nodeId)
+    }
+
+    val isSelected = a11y.treeSelectedId == node.nodeId
+    val rowBackground = if (clickResult.state == InteractionState.Pressed) {
+      colors.subtleFillTertiary
+    } else if (isSelected || clickResult.state == InteractionState.Hovered) {
+      colors.subtleFillSecondary
+    } else {
+      0u32
+    }
+    if (rowBackground != 0u32 || isSelected) {
+      val borderColor = if (isSelected) { colors.accentFillDefault } else { 0u32 }
+      val _ = ui.paintQuad(
+        rowBounds,
+        rowBackground,
+        borderColor,
+        if (isSelected) { 1.0f32 } else { 0.0f32 },
+        FLUENT_RADIUS_CONTROL
+      )
+    }
+
+    val depth =
+      if (hasFilter) { 0u32 } else { a11ySnapDepth(a11y.treeSnapshotNodes, snapshotIndex) }
+    val indent = depth.toF32() * 14.0f32
+    val namePart = if (node.label.len > 0u64) { "  \"${node.label}\"" } else { "" }
+    val flagsPart = if (node.flags != 0u32) {
+      "  [${a11yFlagsSummary(node.flags)}]"
+    } else {
+      ""
+    }
+    val rowText = "${roleName}${namePart}${flagsPart}"
+    val textMaximumWidth = f32Max(32.0f32, rowBounds.width - 16.0f32 - indent)
+    val truncated =
+      ui.truncateText(rowText, bodyTypography.fontSize, textMaximumWidth, bold = isSelected)
+    val textX = if (rtl) {
+      rowBounds.x + rowBounds.width - 8.0f32 - indent -
+        ui.measureText(truncated, bodyTypography.fontSize, bold = isSelected).width
+    } else {
+      rowBounds.x + 8.0f32 + indent
+    }
+    val textY = rowBounds.y + (rowBounds.height - bodyTypography.fontSize) * 0.5f32
+    val textColor = if (isSelected) { colors.accentTextPrimary } else { colors.textPrimary }
+    ui.paintTextClipped(
+      textX,
+      textY,
+      textMaximumWidth,
+      rowBounds.height,
+      truncated,
+      bodyTypography.fontSize,
+      textColor,
+      isSelected
+    )
+
+    if (ui.isFocusVisible(clickResult.nodeId)) {
+      fluentPaintFocusRing(ui, colors, rowBounds, FLUENT_RADIUS_CONTROL)
+    }
+  }
+}
+
+// 4. Selected-node detail inspector
+private fun semanticTreeDetails(
+  ui: &mut Ui,
+  a11y: &GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32
+) {
+  var selectedNodeOption: GalleryA11ySnapNode? = null
+  for (i in 0u64 until a11y.treeSnapshotNodes.len) {
+    val candidate = a11y.treeSnapshotNodes.get(i)
+    if (candidate != null && candidate.nodeId == a11y.treeSelectedId) {
+      selectedNodeOption = Some(candidate)
+      break
+    }
+  }
+  val selectedFound = selectedNodeOption
+  if (selectedFound != null) {
+    val selected = selectedFound
+    val roleLabel = a11yRoleDisplayName(selected.role)
+    val nameLabel = if (selected.label.len > 0u64) { "\"${selected.label}\"" } else { "(none)" }
+    val valueLabel = if (selected.value.len > 0u64) { "\"${selected.value}\"" } else { "(none)" }
+    val flagsLabel = a11yFlagsSummary(selected.flags)
+    val boundsLabel =
+      "x=${a11yFmt1(selected.x)}, y=${a11yFmt1(selected.y)}, w=${a11yFmt1(selected.width)} x h=${a11yFmt1(selected.height)}"
+    ui.box(
+      "stree.details",
+      Style(
+        width = innerWidth,
+        pad = 12.0f32,
+        gap = 4.0f32,
+        bg = colors.cardBackgroundSecondary,
+        border = colors.cardStrokeDefault,
+        borderWidth = borderWidth,
+        radius = FLUENT_RADIUS_CONTROL
+      )
+    ) {
+      val detailsWidth = f32Max(80.0f32, innerWidth - 24.0f32)
+      fluentTextBlock(
+        "stree.d.hdr",
+        "Selected node inspector",
+        FluentTypeRamp.BodyStrong,
+        false,
+        width = detailsWidth,
+        testId = "semantic-tree-details",
+        wrap = true
+      )
+      fluentTextBlock(
+        "stree.d.role",
+        "Role: ${roleLabel}   ·   Node ID: ${selected.nodeId}   ·   Parent ID: ${selected.parentId}",
+        FluentTypeRamp.Caption,
+        false,
+        width = detailsWidth,
+        wrap = true
+      )
+      fluentTextBlock(
+        "stree.d.name",
+        "Name: ${nameLabel}   ·   Value: ${valueLabel}",
+        FluentTypeRamp.Caption,
+        false,
+        width = detailsWidth,
+        wrap = true
+      )
+      fluentTextBlock(
+        "stree.d.flags",
+        "Flags: ${flagsLabel}",
+        FluentTypeRamp.Caption,
+        true,
+        width = detailsWidth,
+        wrap = true
+      )
+      fluentTextBlock(
+        "stree.d.bounds",
+        "Bounds: ${boundsLabel}   ·   Children: ${selected.childCount}",
+        FluentTypeRamp.Caption,
+        true,
+        width = detailsWidth,
+        wrap = true
+      )
+    }
+  }
+}
+
+// 1. Controls toolbar: Read the tree + Filter box + element count
+private fun semanticTreeToolbar(
+  ui: &mut Ui,
+  compact: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32
+) {
+  ui.wrap(
+    Style(
+      id = "stree.bar",
+      gap = 10.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    var doCapture = false
+    {
+      val _ = fluentButton(
+        "stree.capture",
+        "Read the tree",
+        testId = "semantic-tree-read"
+      ) {
+        doCapture = true
+      }
+    }
+    if (doCapture) {
+      val snapshot =
+        if (this.previousA11y.nodes.len >= this.a11y.nodes.len && this.previousA11y.nodes.len > 0u64) {
+          a11yCaptureTreeSnapshot(this.previousA11y)
+        } else {
+          a11yCaptureTreeSnapshot(this.a11y)
+        }
+      val firstSelectedId = if (snapshot.len > 0u64) {
+        val firstOption = snapshot.get(0u64)
+        if (firstOption != null) { firstOption.nodeId } else { 0u64 }
+      } else {
+        0u64
+      }
+      a11y = a11y.copy(
+        treeCaptured = true,
+        treeSnapshotNodes = snapshot,
+        treeSelectedId = firstSelectedId,
+        treeScrollY = 0.0f32
+      )
+    }
+
+    var filter = a11y.treeFilter.share()
+    {
+      val _ = fluentTextBox(
+        "stree.filter",
+        filter,
+        "Filter by role or name",
+        width = f32Min(260.0f32, innerWidth),
+        compact = compact,
+        testId = "semantic-tree-filter"
+      )
+    }
+    if (filter.utf8 != a11y.treeFilter.utf8) {
+      a11y = a11y.copy(treeFilter = filter, treeScrollY = 0.0f32)
+    }
+
+    if (a11y.treeFilter.len > 0u64) {
+      val _ = fluentButton(
+        "stree.clear",
+        "Clear",
+        kind = FluentButtonKind.Subtle,
+        compact = true
+      ) {
+        a11y = a11y.copy(treeFilter = "", treeScrollY = 0.0f32)
+      }
+    }
+
+    val statusText = if (!a11y.treeCaptured) {
+      "Not read yet"
+    } else {
+      "${a11y.treeSnapshotNodes.len} elements"
+    }
+    fluentTextBlock("stree.count", statusText, FluentTypeRamp.Body, true)
+  }
+}

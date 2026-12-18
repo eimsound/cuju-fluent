@@ -1,0 +1,272 @@
+package cuju.fluent
+
+import cuju.*
+
+// Pointer, keyboard and typing inside an open menu.
+
+/// Key of item `index` under the menu's overlay scope; doubles as its focus target.
+internal fun ovMenuRowKey(index: U32): String = ovIndexedId("item", ".", index)
+
+internal fun ovMenuRowId(overlayId: U64, index: I32): U64 =
+  widgetIdMixTag(overlayId, ovMenuRowKey(index.truncU32()))
+
+internal fun ovMenuFirstSelectable(items: &Buf<FluentMenuItem>, rows: &Buf<U32>): I32 {
+  for (k in 0u64 until rows.len) {
+    val index = rows[k].truncI32()
+    if (ovMenuSelectable(items, index)) { return index }
+  }
+  -1i32
+}
+
+private fun ovMenuLastSelectable(items: &Buf<FluentMenuItem>, rows: &Buf<U32>): I32 {
+  var last = -1i32
+  for (k in 0u64 until rows.len) {
+    val index = rows[k].truncI32()
+    if (ovMenuSelectable(items, index)) { last = index }
+  }
+  last
+}
+
+private fun ovMenuPosition(rows: &Buf<U32>, index: I32): U32 {
+  for (k in 0u32 until rows.len.truncU32()) {
+    if (rows[k.toU64()].truncI32() == index) { return k }
+  }
+  INDEX_NONE
+}
+
+private fun ovMenuStep(
+  items: &Buf<FluentMenuItem>,
+  rows: &Buf<U32>,
+  active: I32,
+  direction: I32
+): I32 {
+  val count = rows.len.truncU32()
+  var position = ovMenuPosition(rows, active)
+  for (step in 0u32 until count) {
+    position = rovingTabIndexStep(position, count, direction, true)
+    val index = rows[position.toU64()].truncI32()
+    if (ovMenuSelectable(items, index)) { return index }
+  }
+  -1i32
+}
+
+/// Makes `index` the active item. Submenus opened from its siblings close.
+private fun ovMenuActivate(
+  ui: &mut Ui,
+  overlayId: U64,
+  parents: &Buf<I32>,
+  state: &mut OvMenuState,
+  index: I32
+) {
+  state = state.copy(
+    active = index,
+    open = ovMenuParent(parents, index),
+    pending = false,
+    dueMilliseconds = 0u64
+  )
+  ui.requestFocus(ovMenuRowId(overlayId, index))
+}
+
+/// Opens the submenu of `index` and activates its first item.
+private fun ovMenuEnterSubmenu(
+  ui: &mut Ui,
+  overlayId: U64,
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>,
+  state: &mut OvMenuState,
+  index: I32
+) {
+  ovMenuActivate(ui, overlayId, parents, state, index)
+  val first = ovMenuFirstSelectable(items, ovMenuSiblings(parents, index))
+  if (first >= 0i32) {
+    ovMenuActivate(ui, overlayId, parents, state, first)
+  } else {
+    state = state.copy(open = index)
+  }
+}
+
+/// Opens the submenu of a clicked item, leaving that item active. Assistive technology closes an open one.
+internal fun ovMenuClickSubmenu(
+  ui: &Ui,
+  parents: &Buf<I32>,
+  state: &mut OvMenuState,
+  index: I32
+) {
+  val shown = ovMenuShows(parents, state.open, index)
+  if (shown && !ui.input.hasA11yAction) { return }
+  val open = if (shown) { ovMenuParent(parents, index) } else { index }
+  state = state.copy(active = index, open = open, pending = false, dueMilliseconds = 0u64)
+}
+
+private fun ovMenuLeaveSubmenu(
+  ui: &mut Ui,
+  overlayId: U64,
+  parents: &Buf<I32>,
+  state: &mut OvMenuState,
+  submenu: I32
+) {
+  ovMenuActivate(ui, overlayId, parents, state, submenu)
+  ui.markKeyConsumed()
+}
+
+/// Escape closes the innermost submenu. Without one the key is left for the overlay, which closes the menu.
+internal fun ovMenuHandleEscape(
+  ui: &mut Ui,
+  overlayId: U64,
+  parents: &Buf<I32>,
+  state: &mut OvMenuState
+) {
+  if (state.open < 0i32 || !ui.input.keyDown || ui.keyConsumed()) { return }
+  if (ui.input.keyDownCode == KEY_ESCAPE) {
+    ovMenuLeaveSubmenu(ui, overlayId, parents, state, state.open)
+  }
+}
+
+/// Settles the active item of this frame: the focused one, else the remembered one, else the first that can be
+/// chosen, which gets the focus.
+internal fun ovMenuResolveActive(
+  ui: &mut Ui,
+  overlayId: U64,
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>,
+  state: &mut OvMenuState
+) {
+  var active = state.active
+  if (active >= 0i32) {
+    for (i in 0u32 until items.len.truncU32()) {
+      val index = i.truncI32()
+      if (ui.isFocused(ovMenuRowId(overlayId, index))) { active = index }
+    }
+  }
+  if (
+    ovMenuSelectable(items, active) &&
+      ovMenuShows(parents, state.open, ovMenuParent(parents, active))
+  ) {
+    state = state.copy(active = active)
+    return
+  }
+  val first = ovMenuFirstSelectable(items, ovMenuSiblings(parents, state.open))
+  state = state.copy(active = first)
+  if (first >= 0i32) { ui.requestFocus(ovMenuRowId(overlayId, first)) }
+}
+
+/// The item under a moving pointer becomes active; resting on it opens or closes submenus.
+internal fun ovMenuHandlePointer(
+  ui: &mut Ui,
+  overlayId: U64,
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>,
+  panels: &Buf<OvMenuPanel>,
+  state: &mut OvMenuState
+) {
+  val away = ui.input.pointerLeave || ui.input.pointerCancel
+  val row =
+    if (away) { -1i32 } else { ovMenuRowAt(items, panels, ui.pointerX(), ui.pointerY()) }
+  val moved = ui.input.pointerMoved || away
+  state = ovMenuHover(state, items, parents, row, moved, ui.timestampMs())
+  if (moved && row != state.active && ovMenuSelectable(items, row)) {
+    state = state.copy(active = row)
+    ui.requestFocus(ovMenuRowId(overlayId, row))
+  }
+}
+
+/// Typing moves to the next item beside the active one whose label starts with the typed text.
+internal fun ovMenuHandleTyping(
+  ui: &mut Ui,
+  overlayId: U64,
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>,
+  state: &mut OvMenuState
+) {
+  if (state.active < 0i32) { return }
+  val query = ui.headlessTypeAhead(overlayId) ?: return
+  val rows = ovMenuSiblings(parents, ovMenuParent(parents, state.active))
+  var labels = Buf<String>()
+  for (k in 0u64 until rows.len) {
+    val index = rows[k].truncI32()
+    labels.push(
+      if (ovMenuSelectable(items, index)) { items[rows[k].toU64()].label.share() } else { "" }
+    )
+  }
+  val hit = typeAheadFind(labels, query, ovMenuPosition(rows, state.active))
+  if (hit.toU64() < rows.len) {
+    ovMenuActivate(ui, overlayId, parents, state, rows[hit.toU64()].truncI32())
+  }
+}
+
+@noabort
+private fun ovMenuForwardKey(isRtl: Bool): U32 =
+  if (isRtl) { KEY_ARROW_LEFT } else { KEY_ARROW_RIGHT }
+
+@noabort
+private fun ovMenuBackKey(isRtl: Bool): U32 =
+  if (isRtl) { KEY_ARROW_RIGHT } else { KEY_ARROW_LEFT }
+
+/// Whether an open menu uses Left or Right to enter or leave a submenu, so a menu bar must not.
+internal fun ovMenuUsesArrow(
+  ui: &mut Ui,
+  overlayId: U64,
+  items: &Buf<FluentMenuItem>,
+  keyCode: U32
+): Bool {
+  val parents = ovMenuParents(items)
+  val state = ovMenuStateLoad(ui, ovMenuStateSlot(overlayId), items, parents)
+  if (keyCode == ovMenuForwardKey(ui.isRtl())) {
+    ovMenuOpens(items, state.active)
+  } else {
+    keyCode == ovMenuBackKey(ui.isRtl()) && ovMenuParent(parents, state.active) >= 0i32
+  }
+}
+
+/// Moves the active item and enters or leaves submenus. Returns the item accepted with Enter / Space, or `-1`.
+internal fun ovMenuHandleKeys(
+  ui: &mut Ui,
+  overlayId: U64,
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>,
+  state: &mut OvMenuState
+): I32 {
+  if (!ui.input.keyDown || ui.keyConsumed() || items.len == 0u64) { return -1i32 }
+  val keyCode = ui.input.keyDownCode
+  val active = state.active
+  val accepts = ui.activationKeyPressed()
+  if (ovMenuOpens(items, active) && (accepts || keyCode == ovMenuForwardKey(ui.isRtl()))) {
+    ovMenuEnterSubmenu(ui, overlayId, items, parents, state, active)
+    ui.markKeyConsumed()
+    return -1i32
+  }
+  if (accepts) {
+    if (!ovMenuSelectable(items, active)) { return -1i32 }
+    ui.markKeyConsumed()
+    return active
+  }
+  val parent = ovMenuParent(parents, active)
+  if (keyCode == ovMenuBackKey(ui.isRtl()) && parent >= 0i32) {
+    ovMenuLeaveSubmenu(ui, overlayId, parents, state, parent)
+    return -1i32
+  }
+  val target = ovMenuMoveTarget(items, ovMenuSiblings(parents, parent), active, keyCode)
+  if (target >= 0i32) {
+    ovMenuActivate(ui, overlayId, parents, state, target)
+    ui.markKeyConsumed()
+  }
+  -1i32
+}
+
+private fun ovMenuMoveTarget(
+  items: &Buf<FluentMenuItem>,
+  rows: &Buf<U32>,
+  active: I32,
+  keyCode: U32
+): I32 =
+  if (keyCode == KEY_ARROW_DOWN) {
+    ovMenuStep(items, rows, active, 1i32)
+  } else if (keyCode == KEY_ARROW_UP) {
+    ovMenuStep(items, rows, active, -1i32)
+  } else if (keyCode == KEY_HOME) {
+    ovMenuFirstSelectable(items, rows)
+  } else if (keyCode == KEY_END) {
+    ovMenuLastSelectable(items, rows)
+  } else {
+    -1i32
+  }

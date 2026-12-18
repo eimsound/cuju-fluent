@@ -1,0 +1,78 @@
+package cuju.fluent
+
+import cuju.*
+
+private fun ovDialogImeSlotId(dialogId: U64): U64 =
+  widgetIdMixTag(dialogId, "cuju.fluent.dialog.ime")
+
+private fun ovDialogTrackedImeId(ui: &Ui, dialogId: U64): U64 {
+  val payload = ui.peekSlotBytes(ovDialogImeSlotId(dialogId)) ?: return 0u64
+  readU64Le(payload, 0u64) ?: 0u64
+}
+
+/// Clears `dialogId`'s IME composition guard slot. If the tracked widget inside the dialog still
+/// has an active `cuju` native composing flag when unmounted mid-composition, clears that flag
+/// without touching non-composing widgets such as buttons.
+internal fun ovClearDialogImeGuard(ui: &mut Ui, dialogId: U64) {
+  val slot = ovDialogImeSlotId(dialogId)
+  val tracked = ovDialogTrackedImeId(ui, dialogId)
+  if (tracked != 0u64 && ui.isNativeTextComposing(tracked)) {
+    val _ = ui.syncNativeTextComposing(tracked, false)
+  }
+  ui.removeSlot(slot)
+}
+
+/// Explicit frame update for a modal dialog's cross-frame IME composition guard. Tracks whichever
+/// focused child widget (including `fluentTextArea`, GPU `textField`, and custom editors) receives
+/// an active IME preedit event, renews TTL across intermediate frames, and clears on preedit end,
+/// focus change, dialog open, or dialog close.
+internal fun ovSyncDialogImeGuard(
+  ui: &mut Ui,
+  dialogId: U64,
+  dialogOpen: Bool,
+  justOpened: Bool = false
+) {
+  if (!dialogOpen) {
+    ovClearDialogImeGuard(ui, dialogId)
+    return
+  }
+  val slot = ovDialogImeSlotId(dialogId)
+  val focused = ui.focusedId()
+  val previous = ovDialogTrackedImeId(ui, dialogId)
+  val kept = if (justOpened) { 0u64 } else { previous }
+  val next = if (focused == 0u64) {
+    0u64
+  } else if (ui.input.hasImePreedit) {
+    if (ui.input.imePreedit.len > 0u64) { focused } else { 0u64 }
+  } else if (kept == focused) {
+    kept
+  } else {
+    0u64
+  }
+  if (next == 0u64) {
+    if (previous != 0u64) {
+      if (previous != focused && ui.isNativeTextComposing(previous)) {
+        val _ = ui.syncNativeTextComposing(previous, false)
+      }
+      ui.removeSlot(slot)
+    }
+  } else if (next == previous) {
+    val _ = ui.touchSlotIfPresent(slot)
+  } else {
+    var payload = Bytes.withCapacity(8u64)
+    writeU64Le(payload, next)
+    ui.saveBytesById(slot, payload)
+  }
+}
+
+/// Pure read: whether the keys of this frame belong to an IME composition — either a preedit
+/// event arrived this frame (starting, updating, or ending composition), the currently focused
+/// control is tracked by `cuju` as having an active cross-frame composition, or `dialogId`'s
+/// IME guard tracks the focused widget as composing.
+internal fun ovImeOwnsKeys(ui: &Ui, dialogId: U64 = 0u64): Bool {
+  if (ui.input.hasImePreedit) { return true }
+  val focused = ui.focusedId()
+  if (focused == 0u64) { return false }
+  if (ui.isNativeTextComposing(focused)) { return true }
+  dialogId != 0u64 && ovDialogTrackedImeId(ui, dialogId) == focused
+}

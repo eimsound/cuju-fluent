@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: anchored toolbar and sibling-relationships card titles, descriptions, and labels
+// are adapted from `RelativePanelPage` in
+// `samples/Gallery/Gallery/Pages/Layout/RelativePanelPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// RelativePanel page.
+
+internal fun renderRelativePanelPage(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  page: &GalleryPageMeta
+) {
+  galleryPageHeader(ui, page)
+  val innerWidth = f32Max(220.0f32, galleryContentWidth(ui) - 32.0f32)
+  relativePanelToolbarCard(ui, state, innerWidth)
+  relativePanelGraphCard(ui, state, innerWidth)
+  relativePanelConstraintsCard(ui, state, innerWidth)
+}
+
+// Example 1: Anchored toolbar
+private fun relativePanelToolbarCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"rel.tb.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  relativePanel(Style(id = \"rel.tb\", width = f32Min(360.0f32, availableWidth()), height = 56.0f32, pad = 8.0f32, gap = 8.0f32,\n    bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n    borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n    relativeItem(\"badge\",\n      RelativePlacement(alignStartWithPanel = true, alignVerticalCenterWithPanel = true)) {\n      box(\"badge.b\", Style(pad = 6.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"badge.t\", \"Logo\")\n      }\n    }\n    relativeItem(\"save\",\n      RelativePlacement(alignEndWithPanel = true, alignVerticalCenterWithPanel = true)) {\n      box(\"save.b\", Style(pad = 6.0f32, bg = colors.subtleFillSecondary, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"save.t\", \"Save\")\n      }\n    }\n    // Between its siblings: after the badge, before the save button\n    relativeItem(\"title\",\n      RelativePlacement(endOf = \"badge\", startOf = \"save\", alignVerticalCenterWithPanel = true)) {\n      box(\"title.b\", Style(width = availableWidth(), pad = 6.0f32,\n        bg = colors.cardBackgroundDefault, border = colors.cardStrokeDefault,\n        borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"title.t\", \"Document\")\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "relative-toolbar",
+    "Anchored toolbar",
+    "A leading badge, a title stretched between siblings, and a trailing action pinned to the end edge.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    relativePanel(mlsmAreaStyle(
+      this,
+      f32Min(360.0f32, innerWidth),
+      56.0f32,
+      "rel.tb.panel"
+    ).copy(gap = 8.0f32, rowGap = 8.0f32)) {
+      relativeItem(
+        "badge",
+        RelativePlacement(alignStartWithPanel = true, alignVerticalCenterWithPanel = true)
+      ) {
+        mlsmSwatch(this, "rel.tb.badge", "Logo", variant = 0u32)
+      }
+      relativeItem(
+        "save",
+        RelativePlacement(alignEndWithPanel = true, alignVerticalCenterWithPanel = true)
+      ) {
+        mlsmSwatch(this, "rel.tb.save", "Save", variant = 2u32)
+      }
+      relativeItem(
+        "title",
+        RelativePlacement(endOf = "badge", startOf = "save", alignVerticalCenterWithPanel = true)
+      ) {
+        mlsmSwatch(
+          this,
+          "rel.tb.title",
+          "Document",
+          f32Max(32.0f32, availableWidth()),
+          0.0f32,
+          1u32
+        )
+      }
+    }
+  }
+}
+
+// Example 2: Sibling relationships
+private fun relativePanelGraphCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"rel.sib.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  relativePanel(Style(id = \"rel.sib\", width = f32Min(360.0f32, availableWidth()), height = 180.0f32, pad = 8.0f32,\n    gap = 10.0f32, rowGap = 10.0f32, bg = colors.cardBackgroundSecondary,\n    border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n    relativeItem(\"anchor\",\n      RelativePlacement(alignHorizontalCenterWithPanel = true, alignVerticalCenterWithPanel = true)) {\n      box(\"anchor.b\", Style(pad = 6.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"anchor.t\", \"Anchor\")\n      }\n    }\n    relativeItem(\"above\", RelativePlacement(above = \"anchor\", alignHorizontalCenterWith = \"anchor\")) {\n      box(\"above.b\", Style(pad = 6.0f32, bg = colors.cardBackgroundDefault, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"above.t\", \"Above\")\n      }\n    }\n    relativeItem(\"below\", RelativePlacement(below = \"anchor\", alignHorizontalCenterWith = \"anchor\")) {\n      box(\"below.b\", Style(pad = 6.0f32, bg = colors.cardBackgroundDefault, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"below.t\", \"Below\")\n      }\n    }\n    relativeItem(\"start\", RelativePlacement(startOf = \"anchor\", alignVerticalCenterWith = \"anchor\")) {\n      box(\"start.b\", Style(pad = 6.0f32, bg = colors.subtleFillSecondary, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"start.t\", \"Start\")\n      }\n    }\n    relativeItem(\"end\", RelativePlacement(endOf = \"anchor\", alignVerticalCenterWith = \"anchor\")) {\n      box(\"end.b\", Style(pad = 6.0f32, bg = colors.subtleFillSecondary, radius = FLUENT_RADIUS_CONTROL)) {\n        fluentTextBlock(\"end.t\", \"End\")\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "relative-siblings",
+    "Sibling relationships",
+    "startOf, endOf, above and below an anchor in the centre of the panel, and centred on it.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    relativePanel(mlsmAreaStyle(
+      this,
+      f32Min(360.0f32, innerWidth),
+      180.0f32,
+      "rel.gr.panel"
+    ).copy(gap = 10.0f32, rowGap = 10.0f32)) {
+      relativeItem(
+        "anchor",
+        RelativePlacement(
+          alignHorizontalCenterWithPanel = true,
+          alignVerticalCenterWithPanel = true
+        )
+      ) {
+        mlsmSwatch(this, "rel.gr.anchor", "Anchor", variant = 0u32)
+      }
+      relativeItem(
+        "above",
+        RelativePlacement(above = "anchor", alignHorizontalCenterWith = "anchor")
+      ) {
+        mlsmSwatch(this, "rel.gr.above", "Above", variant = 1u32)
+      }
+      relativeItem(
+        "below",
+        RelativePlacement(below = "anchor", alignHorizontalCenterWith = "anchor")
+      ) {
+        mlsmSwatch(this, "rel.gr.below", "Below", variant = 1u32)
+      }
+      relativeItem(
+        "start",
+        RelativePlacement(startOf = "anchor", alignVerticalCenterWith = "anchor")
+      ) {
+        mlsmSwatch(this, "rel.gr.start", "Start", variant = 2u32)
+      }
+      relativeItem(
+        "end",
+        RelativePlacement(endOf = "anchor", alignVerticalCenterWith = "anchor")
+      ) {
+        mlsmSwatch(this, "rel.gr.end", "End", variant = 2u32)
+      }
+    }
+  }
+}
+
+// Example 3: panel-edge and sibling constraints with gap, padding and RTL controls.
+private fun relativePanelConstraintsCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+
+  val codeRelativeConstraints =
+    "column(Style(id = \"rel.con.root\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val containerWidth = availableWidth()\n  var gap = clampF32(rememberF32(\"rel.gap\", 8.0f32), 0.0f32, 24.0f32)\n  var padding = clampF32(rememberF32(\"rel.pad\", 14.0f32), 8.0f32, 22.0f32)\n  var rtl = rememberBool(\"rel.rtl\", false)\n  wrap(Style(id = \"rel.ctrl\", gap = 12.0f32, rowGap = 8.0f32, width = containerWidth, align = Align.Center)) {\n    { val _ = fluentSlider(\"rel.gap.sl\", gap, 0.0f32, 24.0f32, 2.0f32,\n      width = f32Min(180.0f32, f32Max(120.0f32, containerWidth - 40.0f32))) }\n    { val _ = fluentButton(\"g4\", \"Gap 4\", compact = true) { gap = 4.0f32 } }\n    { val _ = fluentButton(\"g12\", \"Gap 12\", compact = true) { gap = 12.0f32 } }\n    { val _ = fluentButton(\"g20\", \"Gap 20\", compact = true) { gap = 20.0f32 } }\n    { val _ = fluentButton(\"pad\", \"Pad: \${f32Round(padding).truncI32()}px\",\n      kind = FluentButtonKind.Subtle, compact = true) {\n      padding = if (padding < 12.0f32) { 14.0f32 } else if (padding < 18.0f32) { 20.0f32 } else { 8.0f32 }\n    } }\n    { val _ = fluentToggleSwitch(\"rel.rtl.sw\", \"Scoped RTL\", rtl) }\n  }\n  saveF32(\"rel.gap\", gap)\n  saveF32(\"rel.pad\", padding)\n  saveBool(\"rel.rtl\", rtl)\n  val panelWidth = f32Min(containerWidth, 640.0f32)\n  withDirection(rtl) {\n    relativePanel(Style(id = \"rel.demo\", width = panelWidth, height = 236.0f32, pad = padding,\n      gap = gap, rowGap = gap, bg = colors.layerFillDefault, border = colors.cardStrokeDefault,\n      borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, clip = true)) {\n      relativeItem(\"avatar\", RelativePlacement(alignStartWithPanel = true, alignTopWithPanel = true)) {\n        box(\"avatar.b\", Style(width = 64.0f32, height = 64.0f32, pad = 6.0f32,\n          bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"avatar.t\", \"Avatar\")\n        }\n      }\n      relativeItem(\"title\", RelativePlacement(endOf = \"avatar\", alignTopWith = \"avatar\")) {\n        box(\"title.b\", Style(width = 160.0f32, height = 30.0f32, pad = 6.0f32,\n          bg = colors.cardBackgroundDefault, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"title.t\", \"Title (endOf)\")\n        }\n      }\n      relativeItem(\"subtitle\", RelativePlacement(below = \"title\", alignStartWith = \"title\")) {\n        box(\"sub.b\", Style(width = 160.0f32, height = 28.0f32, pad = 6.0f32,\n          bg = colors.subtleFillSecondary, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"sub.t\", \"Subtitle (below)\")\n        }\n      }\n      relativeItem(\"badge\", RelativePlacement(alignEndWithPanel = true, alignTopWithPanel = true)) {\n        box(\"badge.b\", Style(width = 74.0f32, height = 28.0f32, pad = 6.0f32,\n          bg = colors.cardBackgroundDefault, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"badge.t\", \"Top-End\")\n        }\n      }\n      relativeItem(\"center-tag\", RelativePlacement(alignHorizontalCenterWithPanel = true, alignVerticalCenterWithPanel = true)) {\n        box(\"center.b\", Style(width = 96.0f32, height = 28.0f32, pad = 6.0f32,\n          bg = colors.subtleFillSecondary, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"center.t\", \"Centered\")\n        }\n      }\n      relativeItem(\"footer\", RelativePlacement(alignStartWithPanel = true, alignBottomWithPanel = true)) {\n        box(\"footer.b\", Style(width = 96.0f32, height = 32.0f32, pad = 6.0f32,\n          bg = colors.subtleFillSecondary, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"footer.t\", \"Bottom-Start\")\n        }\n      }\n      relativeItem(\"action\", RelativePlacement(alignEndWithPanel = true, alignBottomWithPanel = true)) {\n        box(\"action.b\", Style(width = 76.0f32, height = 32.0f32, pad = 6.0f32,\n          bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"action.t\", \"Apply\")\n        }\n      }\n      relativeItem(\"cancel\", RelativePlacement(startOf = \"action\", alignTopWith = \"action\")) {\n        box(\"cancel.b\", Style(width = 116.0f32, height = 32.0f32, pad = 6.0f32,\n          bg = colors.cardBackgroundDefault, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"cancel.t\", \"Cancel (startOf)\")\n        }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "relative-panel-constraints",
+    "Panel and sibling constraints",
+    "Children at the panel's edges and beside one another; change the gap, the padding and the direction.",
+    codeRelativeConstraints,
+    state.showExampleCodeByDefault
+  ) {
+    var gap = clampF32(state.relativeGap, 0.0f32, 24.0f32)
+    var padding = clampF32(state.relativePadding, 8.0f32, 22.0f32)
+    var demonstrationRtl = state.relativeDemonstrationRtl
+
+    relativePanelControls(this, innerWidth, gap, padding, demonstrationRtl)
+
+    if (
+      gap != state.relativeGap ||
+        padding != state.relativePadding ||
+        demonstrationRtl != state.relativeDemonstrationRtl
+    ) {
+      state = state.copy(
+        relativeGap = gap,
+        relativePadding = padding,
+        relativeDemonstrationRtl = demonstrationRtl
+      )
+    }
+
+    val effectiveGap = clampF32(state.relativeGap, 0.0f32, 24.0f32)
+    val effectivePadding = clampF32(state.relativePadding, 8.0f32, 22.0f32)
+    val effectiveRtl = state.rtl || state.relativeDemonstrationRtl
+    val panelWidth = f32Min(innerWidth, 640.0f32)
+
+    relativePanelDemo(
+      this,
+      colors,
+      borderWidth,
+      effectiveGap,
+      effectivePadding,
+      effectiveRtl,
+      panelWidth
+    )
+
+    wrap(Style(id = "rel.stat.row", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      galleryStatusPill(this, "Gap: ${f32Round(effectiveGap).truncI32()} px")
+      galleryStatusPill(this, "Padding: ${f32Round(effectivePadding).truncI32()} px")
+      galleryStatusPill(this, if (effectiveRtl) { "Direction: RTL" } else { "Direction: LTR" })
+    }
+  }
+}
+
+private fun relativePanelControls(
+  ui: &mut Ui,
+  innerWidth: F32,
+  gap: &mut F32,
+  padding: &mut F32,
+  demonstrationRtl: &mut Bool
+) {
+  ui.wrap(
+    Style(
+      id = "rel.ctrl.row",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    {
+      val _ = fluentSlider(
+        "rel.gap.slider",
+        gap,
+        0.0f32,
+        24.0f32,
+        2.0f32,
+        width = f32Min(180.0f32, f32Max(120.0f32, innerWidth - 40.0f32)),
+        testId = "rel-gap-slider"
+      )
+    }
+    {
+      val _ = fluentButton(
+        "rel.gap.4",
+        "Gap 4",
+        kind = if (gap <= 6.0f32) { FluentButtonKind.Accent } else { FluentButtonKind.Standard },
+        compact = true
+      ) {
+        gap = 4.0f32
+      }
+    }
+    {
+      val _ = fluentButton(
+        "rel.gap.12",
+        "Gap 12",
+        kind = if (gap > 6.0f32 && gap <= 16.0f32) {
+        FluentButtonKind.Accent
+      } else {
+        FluentButtonKind.Standard
+      },
+        compact = true
+      ) {
+        gap = 12.0f32
+      }
+    }
+    {
+      val _ = fluentButton(
+        "rel.gap.20",
+        "Gap 20",
+        kind = if (gap > 16.0f32) { FluentButtonKind.Accent } else { FluentButtonKind.Standard },
+        compact = true
+      ) {
+        gap = 20.0f32
+      }
+    }
+    {
+      val _ = fluentButton(
+        "rel.pad.cycle",
+        "Pad: ${f32Round(padding).truncI32()}px",
+        kind = FluentButtonKind.Subtle,
+        compact = true,
+        testId = "rel-pad-cycle"
+      ) {
+        padding = if (padding < 12.0f32) {
+          14.0f32
+        } else if (padding < 18.0f32) {
+          20.0f32
+        } else {
+          8.0f32
+        }
+      }
+    }
+    {
+      val _ = fluentToggleSwitch(
+        "rel.sw.rtl",
+        "Scoped RTL",
+        demonstrationRtl,
+        onText = "RTL",
+        offText = "LTR",
+        testId = "rel-rtl-toggle"
+      )
+    }
+  }
+}
+
+private fun relativePanelDemo(
+  ui: &mut Ui,
+  colors: &FluentColors,
+  borderWidth: F32,
+  effectiveGap: F32,
+  effectivePadding: F32,
+  effectiveRtl: Bool,
+  panelWidth: F32
+) {
+  val usableWidth = f32Max(140.0f32, panelWidth - effectivePadding * 2.0f32 - borderWidth * 2.0f32)
+  val compact = panelWidth < 360.0f32
+  val narrow = panelWidth < 420.0f32
+  val avatarWidth = if (compact) { 48.0f32 } else { 64.0f32 }
+  val badgeWidth = if (compact) { 52.0f32 } else { 74.0f32 }
+  val topMaximumWidth =
+    f32Max(44.0f32, usableWidth - avatarWidth - badgeWidth - effectiveGap * 2.0f32)
+  val titleWidth = f32Min(if (narrow) { 126.0f32 } else { 172.0f32 }, topMaximumWidth)
+  val footerWidth = if (compact) { 56.0f32 } else { 96.0f32 }
+  val actionWidth = if (compact) { 52.0f32 } else { 76.0f32 }
+  val bottomMaximumWidth =
+    f32Max(44.0f32, usableWidth - footerWidth - actionWidth - effectiveGap * 2.0f32)
+  val cancelWidth = f32Min(if (narrow) { 96.0f32 } else { 116.0f32 }, bottomMaximumWidth)
+  val titleLabel = if (compact) { "Title" } else { "Title (endOf)" }
+  val subtitleLabel = if (compact) { "Sub" } else { "Subtitle (below)" }
+  val badgeLabel = if (compact) { "End" } else { "Top-End" }
+  val footerLabel = if (compact) { "Start" } else { "Bottom-Start" }
+  val cancelLabel = if (compact) { "Cancel" } else { "Cancel (startOf)" }
+
+  ui.withDirection(effectiveRtl) {
+    relativePanel(
+      Style(
+        id = "rel.demo.panel",
+        width = panelWidth,
+        height = 236.0f32,
+        pad = effectivePadding,
+        gap = effectiveGap,
+        rowGap = effectiveGap,
+        bg = colors.layerFillDefault,
+        border = colors.cardStrokeDefault,
+        borderWidth = borderWidth,
+        radius = FLUENT_RADIUS_CONTROL,
+        clip = true
+      )
+    ) {
+      relativeItem(
+        "avatar",
+        RelativePlacement(alignStartWithPanel = true, alignTopWithPanel = true)
+      ) {
+        mlsmSwatch(this, "rel.avatar", "Avatar", avatarWidth, 64.0f32, 0u32)
+      }
+      relativeItem(
+        "title",
+        RelativePlacement(endOf = "avatar", alignTopWith = "avatar")
+      ) {
+        mlsmSwatch(this, "rel.title", titleLabel, titleWidth, 30.0f32, 1u32)
+      }
+      relativeItem(
+        "subtitle",
+        RelativePlacement(below = "title", alignStartWith = "title")
+      ) {
+        mlsmSwatch(this, "rel.sub", subtitleLabel, titleWidth, 28.0f32, 2u32)
+      }
+      relativeItem(
+        "badge",
+        RelativePlacement(alignEndWithPanel = true, alignTopWithPanel = true)
+      ) {
+        mlsmSwatch(this, "rel.badge", badgeLabel, badgeWidth, 28.0f32, 1u32)
+      }
+      relativeItem(
+        "center-tag",
+        RelativePlacement(
+          alignHorizontalCenterWithPanel = true,
+          alignVerticalCenterWithPanel = true
+        )
+      ) {
+        mlsmSwatch(this, "rel.center", "Centered", f32Min(96.0f32, usableWidth), 28.0f32, 2u32)
+      }
+      relativeItem(
+        "footer",
+        RelativePlacement(alignStartWithPanel = true, alignBottomWithPanel = true)
+      ) {
+        mlsmSwatch(this, "rel.footer", footerLabel, footerWidth, 32.0f32, 2u32)
+      }
+      relativeItem(
+        "action",
+        RelativePlacement(alignEndWithPanel = true, alignBottomWithPanel = true)
+      ) {
+        mlsmSwatch(this, "rel.action", "Apply", actionWidth, 32.0f32, 0u32)
+      }
+      relativeItem(
+        "cancel",
+        RelativePlacement(startOf = "action", alignTopWith = "action")
+      ) {
+        mlsmSwatch(this, "rel.cancel", cancelLabel, cancelWidth, 32.0f32, 1u32)
+      }
+    }
+  }
+}

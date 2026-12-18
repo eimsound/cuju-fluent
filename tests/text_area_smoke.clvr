@@ -1,0 +1,676 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.*
+
+// `fluentTextArea`: style mapping, editing, themes, default heights and style override.
+
+private fun qf(bits: U32): F32 = bitsToF32(bits)
+
+private fun nearF32(first: F32, second: F32, epsilon: F32 = 0.05f32): Bool =
+  (first - second).abs() <= epsilon
+
+private fun quadMatchesColor(
+  redBits: U32,
+  greenBits: U32,
+  blueBits: U32,
+  alphaBits: U32,
+  rgba8: U32
+): Bool {
+  val color = rgba8ToF32x4(rgba8)
+  nearF32(qf(redBits), color.r, 0.01f32) &&
+    nearF32(qf(greenBits), color.g, 0.01f32) &&
+    nearF32(qf(blueBits), color.b, 0.01f32) &&
+    nearF32(qf(alphaBits), color.a, 0.01f32)
+}
+
+private fun quadHasRadii(
+  quad: &QuadCmd,
+  topLeft: F32,
+  topRight: F32,
+  bottomRight: F32,
+  bottomLeft: F32
+): Bool =
+  nearF32(qf(quad.radiusTopLeft), topLeft) &&
+  nearF32(qf(quad.radiusTopRight), topRight) &&
+  nearF32(qf(quad.radiusBottomRight), bottomRight) &&
+  nearF32(qf(quad.radiusBottomLeft), bottomLeft)
+
+private fun quadHasBw(
+  quad: &QuadCmd,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32
+): Bool =
+  nearF32(qf(quad.borderWidthLeft), left) &&
+  nearF32(qf(quad.borderWidthTop), top) &&
+  nearF32(qf(quad.borderWidthRight), right) &&
+  nearF32(qf(quad.borderWidthBottom), bottom)
+
+private fun quadBgZero(quad: &QuadCmd): Bool = qf(quad.backgroundAlpha) <= 0.001f32
+
+private fun quadMatchesRect(quad: &QuadCmd, bounds: &Rect, epsilon: F32 = 0.5f32): Bool =
+  nearF32(qf(quad.boundsX), bounds.x, epsilon) &&
+  nearF32(qf(quad.boundsY), bounds.y, epsilon) &&
+  nearF32(qf(quad.boundsWidth), bounds.width, epsilon) &&
+  nearF32(qf(quad.boundsHeight), bounds.height, epsilon)
+
+private fun findBorderQuadInRect(
+  scene: &GpuScene,
+  bounds: &Rect,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32,
+  radius: F32,
+  borderRgba8: U32,
+  requireTransparentBackground: Bool
+): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    val backgroundMatches = if (requireTransparentBackground) { quadBgZero(quad) } else { true }
+    if (
+      backgroundMatches &&
+        quadMatchesRect(quad, bounds) &&
+        quadHasBw(quad, left, top, right, bottom) &&
+        quadHasRadii(quad, radius, radius, radius, radius) &&
+        quadMatchesColor(
+          quad.borderColorRed,
+          quad.borderColorGreen,
+          quad.borderColorBlue,
+          quad.borderColorAlpha,
+          borderRgba8
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun findBorderQuad(
+  scene: &GpuScene,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32,
+  radius: F32,
+  borderRgba8: U32,
+  requireTransparentBackground: Bool
+): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    val backgroundMatches = if (requireTransparentBackground) { quadBgZero(quad) } else { true }
+    if (
+      backgroundMatches &&
+        quadHasBw(quad, left, top, right, bottom) &&
+        quadHasRadii(quad, radius, radius, radius, radius) &&
+        quadMatchesColor(
+          quad.borderColorRed,
+          quad.borderColorGreen,
+          quad.borderColorBlue,
+          quad.borderColorAlpha,
+          borderRgba8
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun findA11yRectByRole(tree: &A11yTree, role: A11yRole): Rect {
+  for (i in 0u64 until tree.nodes.len) {
+    val a11yNode = tree.nodes[i].share()
+    if (a11yNode.role == role) {
+      return rectFromBits(a11yNode.boundsBits)
+    }
+  }
+  rectZero()
+}
+
+private fun findA11yRectByLabel(tree: &A11yTree, role: A11yRole, label: &Bytes): Rect {
+  for (i in 0u64 until tree.nodes.len) {
+    val a11yNode = tree.nodes[i].share()
+    if (a11yNode.role == role && a11yNode.label.utf8 == label) {
+      return rectFromBits(a11yNode.boundsBits)
+    }
+  }
+  rectZero()
+}
+
+private fun encodeClick(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(output, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  encodeInputEvent(output, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+}
+
+private fun makeTheme(mode: FluentThemeMode, compact: Bool = false): FluentTheme {
+  val environment = systemEnvDefault().copy(accentColorRgba8 = FLUENT_DEFAULT_ACCENT_RGBA8)
+  val configuration = FluentThemeConfig(
+    mode = mode,
+    useCustomAccent = false,
+    customAccentRgba8 = 0u32,
+    material = FluentMaterialKind.Mica,
+    compactDensity = compact
+  )
+  resolveFluentTheme(environment, configuration)
+}
+
+private fun testFluentTextAreaStyleMapping(): I32 {
+  val lightTheme = makeTheme(FluentThemeMode.Light)
+  val darkTheme = makeTheme(FluentThemeMode.Dark)
+  val highContrastTheme = makeTheme(FluentThemeMode.HighContrast)
+
+  val restingStyle = fluentTextAreaStyle(lightTheme, false, false, false)
+  if (
+    restingStyle.background != lightTheme.colors.controlFillDefault ||
+      restingStyle.backgroundHover != lightTheme.colors.controlFillSecondary ||
+      restingStyle.backgroundFocused != lightTheme.colors.controlFillInputActive ||
+      restingStyle.backgroundDisabled != lightTheme.colors.controlFillDisabled ||
+      restingStyle.textColor != lightTheme.colors.textPrimary ||
+      restingStyle.placeholderColor != lightTheme.colors.textSecondary ||
+      restingStyle.disabledTextColor != lightTheme.colors.textDisabled ||
+      restingStyle.border != lightTheme.colors.controlStrokeDefault ||
+      restingStyle.borderFocused != lightTheme.colors.accentFillDefault ||
+      !nearF32(restingStyle.borderWidth, 1.0f32) ||
+      !nearF32(restingStyle.radius, FLUENT_RADIUS_CONTROL) ||
+      restingStyle.caretColor != lightTheme.colors.textPrimary ||
+      restingStyle.selectionBackground !=
+      withAlphaRgba8(lightTheme.colors.accentFillSelectedTextBackground, 0x66u8) ||
+      !nearF32(restingStyle.lineHeight, 20.0f32) ||
+      !nearF32(restingStyle.paddingX, 10.0f32)
+  ) {
+    return 10i32
+  }
+  val scrollbarOption = restingStyle.scrollbar
+  if (scrollbarOption == null) { return 11i32 }
+  val scrollbar = scrollbarOption
+  if (
+    scrollbar.color != lightTheme.colors.controlStrongStrokeDefault ||
+      scrollbar.trackColor != lightTheme.colors.flyoutBackground ||
+      scrollbar.trackStrokeColor != 0u32
+  ) {
+    return 12i32
+  }
+
+  val focusedStyle = fluentTextAreaStyle(lightTheme, true, false, false)
+  if (
+    focusedStyle.border != lightTheme.colors.accentFillDefault ||
+      !nearF32(focusedStyle.borderWidth, 2.0f32)
+  ) {
+    return 13i32
+  }
+
+  val readOnlyStyle = fluentTextAreaStyle(lightTheme, false, true, true)
+  if (
+    readOnlyStyle.backgroundFocused != lightTheme.colors.controlFillDefault ||
+      readOnlyStyle.caretColor != lightTheme.colors.textSecondary ||
+      !nearF32(readOnlyStyle.lineHeight, 18.0f32) ||
+      !nearF32(readOnlyStyle.paddingX, 8.0f32) ||
+      !nearF32(readOnlyStyle.paddingY, 6.0f32)
+  ) {
+    return 14i32
+  }
+
+  val darkStyle = fluentTextAreaStyle(darkTheme, false, false, false)
+  if (
+    darkStyle.background != darkTheme.colors.controlFillDefault ||
+      darkStyle.backgroundFocused != darkTheme.colors.controlFillInputActive ||
+      darkStyle.caretColor != darkTheme.colors.textPrimary ||
+      darkStyle.selectionBackground !=
+      withAlphaRgba8(darkTheme.colors.accentFillSelectedTextBackground, 0x66u8)
+  ) {
+    return 15i32
+  }
+
+  val highContrastStyle = fluentTextAreaStyle(highContrastTheme, false, false, false)
+  val highContrastScrollbarOption = highContrastStyle.scrollbar
+  if (highContrastScrollbarOption == null) { return 16i32 }
+  val highContrastScrollbar = highContrastScrollbarOption
+  if (
+    !nearF32(highContrastStyle.borderWidth, 2.0f32) ||
+      highContrastStyle.borderFocused != highContrastTheme.colors.textPrimary ||
+      highContrastStyle.caretColor != highContrastTheme.colors.textPrimary ||
+      highContrastStyle.selectionBackground !=
+      withAlphaRgba8(highContrastTheme.colors.accentFillSelectedTextBackground, 0x99u8) ||
+      highContrastScrollbar.trackStrokeColor != highContrastTheme.colors.controlStrokeDefault
+  ) {
+    return 17i32
+  }
+
+  0i32
+}
+
+/// Steps the 280x100 "Description" text area, returning whether its text changed.
+private fun stepNotes(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  text: &mut String,
+  mode: FluentThemeMode,
+  placeholder: String
+): Bool {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var changed = false
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      withFluentMode(mode) {
+        column(Style(id = "ta_root", pad = 16.0f32)) {
+          changed = fluentTextArea(
+            "notes",
+            text,
+            width = 280.0f32,
+            height = 100.0f32,
+            placeholder = placeholder,
+            header = "Description"
+          )
+        }
+      }
+    }
+  changed
+}
+
+private fun testNotesRestAndFocus(runtime: &mut UiRuntime, text: &mut String): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  // Frame 1: Resting fluentTextArea with header in Light mode
+  { val _ = stepNotes(runtime, Bytes(), text, FluentThemeMode.Light, "Enter notes") }
+  val restingScene = runtime.prevScene.share()
+  val headerBounds = findA11yRectByLabel(runtime.prevA11y, A11yRole.Label, b"Description")
+  val textAreaBounds = findA11yRectByRole(runtime.prevA11y, A11yRole.MultilineTextInput)
+  if (
+    headerBounds.width <= 0.0f32 || textAreaBounds.width <= 0.0f32 ||
+      !(textAreaBounds.y > headerBounds.y)
+  ) {
+    return 21i32
+  }
+  if (
+    !findBorderQuadInRect(
+      restingScene,
+      textAreaBounds,
+      1.0f32,
+      1.0f32,
+      1.0f32,
+      0.0f32,
+      4.0f32,
+      lightColors.controlStrokeDefault,
+      true
+    ) ||
+      !findBorderQuadInRect(
+        restingScene,
+        textAreaBounds,
+        0.0f32,
+        0.0f32,
+        0.0f32,
+        1.0f32,
+        4.0f32,
+        lightColors.controlStrongStrokeDefault,
+        true
+      )
+  ) {
+    return 20i32
+  }
+
+  // Frame 2: Click inside TextArea (past end of "Hello") -> focused curved 2px accent bottom bar
+  var clickEvents = Bytes()
+  encodeClick(clickEvents, textAreaBounds.x + 120.0f32, textAreaBounds.y + 18.0f32)
+  { val _ = stepNotes(runtime, clickEvents, text, FluentThemeMode.Light, "Enter notes") }
+  val focusedScene = runtime.prevScene.share()
+  if (
+    !findBorderQuadInRect(
+      focusedScene,
+      textAreaBounds,
+      1.0f32,
+      1.0f32,
+      1.0f32,
+      0.0f32,
+      4.0f32,
+      lightColors.controlStrokeDefault,
+      true
+    ) ||
+      !findBorderQuadInRect(
+        focusedScene,
+        textAreaBounds,
+        0.0f32,
+        0.0f32,
+        0.0f32,
+        2.0f32,
+        4.0f32,
+        lightColors.accentFillDefault,
+        true
+      )
+  ) {
+    return 22i32
+  }
+  0i32
+}
+
+private fun testNotesTypeAndUndo(runtime: &mut UiRuntime, text: &mut String): I32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // Frame 3: Type text via `fluentTextArea` -> changed == true
+  var typeEvents = Bytes()
+  encodeInputEvent(typeEvents, InputEvent.TextInput(b" world"))
+  var typedChanged = false
+  val _ = uiStepFast(
+    runtime,
+    typeEvents,
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "ta_root", pad = 16.0f32)) {
+        typedChanged = fluentTextArea(
+          "notes",
+          text,
+          width = 280.0f32,
+          height = 100.0f32,
+          placeholder = "Enter notes",
+          header = "Description"
+        )
+      }
+    }
+  }
+  if (!typedChanged || text.utf8 != b"Hello world") { return 23i32 }
+
+  // Frame 4: Ctrl+Z undo restores "Hello"
+  var undoEvents = Bytes()
+  encodeInputEvent(undoEvents, InputEvent.KeyDown(KEY_Z, MOD_CONTROL, 0u32))
+  val undoChanged = stepNotes(runtime, undoEvents, text, FluentThemeMode.Light, "Enter notes")
+  if (!undoChanged || text.utf8 != b"Hello") { return 24i32 }
+  0i32
+}
+
+private fun testNotesFocusedThemes(runtime: &mut UiRuntime, text: &mut String): I32 {
+  val darkColors = fluentColorsDark(fluentDefaultAccentPalette())
+  val highContrastColors = fluentColorsHighContrast()
+  // Frame 5: Dark mode focused accent bar
+  { val _ = stepNotes(runtime, Bytes(), text, FluentThemeMode.Dark, "") }
+  if (
+    !findBorderQuad(
+      runtime.prevScene,
+      0.0f32,
+      0.0f32,
+      0.0f32,
+      2.0f32,
+      4.0f32,
+      darkColors.accentFillDefault,
+      true
+    )
+  ) {
+    return 25i32
+  }
+
+  // Frame 6: HighContrast focused border (2,2,2,0 textPrimary + 0,0,0,2 accentFillDefault)
+  { val _ = stepNotes(runtime, Bytes(), text, FluentThemeMode.HighContrast, "") }
+  if (
+    !findBorderQuad(
+      runtime.prevScene,
+      2.0f32,
+      2.0f32,
+      2.0f32,
+      0.0f32,
+      4.0f32,
+      highContrastColors.textPrimary,
+      true
+    ) ||
+      !findBorderQuad(
+        runtime.prevScene,
+        0.0f32,
+        0.0f32,
+        0.0f32,
+        2.0f32,
+        4.0f32,
+        highContrastColors.accentFillDefault,
+        true
+      )
+  ) {
+    return 26i32
+  }
+  0i32
+}
+
+private fun testTextAreaEditingAndThemes(): I32 {
+  var runtime = uiRuntimeNew(640u32, 420u32, 1.0f32, ThemeMode.Light)
+  var text = "Hello"
+  val focusResult = testNotesRestAndFocus(runtime, text)
+  if (focusResult != 0i32) { return focusResult }
+  val editResult = testNotesTypeAndUndo(runtime, text)
+  if (editResult != 0i32) { return editResult }
+  testNotesFocusedThemes(runtime, text)
+}
+
+// Compact & standard default height resolution (default height = 0.0f32 -> 140 / 112)
+private fun testTextAreaDefaultHeights(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var densityRuntime = uiRuntimeNew(640u32, 420u32, 1.0f32, ThemeMode.Light)
+  var densityText = "Density check"
+  {
+    val _ = uiStepFast(
+      densityRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "dens_std", pad = 16.0f32)) {
+          val _ = fluentTextArea("ta_std_h", densityText, width = 260.0f32)
+        }
+      }
+    }
+  }
+  val standardBounds = findA11yRectByRole(densityRuntime.prevA11y, A11yRole.MultilineTextInput)
+  if (!nearF32(standardBounds.height, 140.0f32, 0.5f32)) { return 30i32 }
+
+  {
+    val _ = uiStepFast(
+      densityRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "dens_cmp", pad = 16.0f32)) {
+          val _ = fluentTextArea("ta_cmp_h", densityText, width = 260.0f32, compact = true)
+        }
+      }
+    }
+  }
+  val compactBounds = findA11yRectByRole(densityRuntime.prevA11y, A11yRole.MultilineTextInput)
+  if (!nearF32(compactBounds.height, 112.0f32, 0.5f32)) { return 31i32 }
+
+  var densityDocument = textDocNew("Theme compact density")
+  val compactThemeConfiguration = FluentThemeConfig(
+    mode = FluentThemeMode.Light,
+    useCustomAccent = false,
+    customAccentRgba8 = 0u32,
+    material = FluentMaterialKind.Mica,
+    compactDensity = true
+  )
+  {
+    val _ = uiStepFast(
+      densityRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentTheme(compactThemeConfiguration) {
+        column(Style(id = "dens_th_cmp", pad = 16.0f32)) {
+          val _ = fluentTextAreaDoc("doc_cmp_h", densityDocument, width = 260.0f32)
+        }
+      }
+    }
+  }
+  val compactDocumentBounds =
+    findA11yRectByRole(densityRuntime.prevA11y, A11yRole.MultilineTextInput)
+  if (!nearF32(compactDocumentBounds.height, 112.0f32, 0.5f32)) { return 32i32 }
+  0i32
+}
+
+// Custom `styleOverride` preserves caller border color/width and skips `flTaPaintBorderChrome`
+private fun testTextAreaStyleOverride(): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  val customBorder = 0xcc22_44ffu32
+  val customStyle = TextAreaStyle(
+    background = 0x1122_33ffu32,
+    border = customBorder,
+    borderFocused = 0x22cc_44ffu32,
+    borderWidth = 3.0f32,
+    radius = 6.0f32
+  )
+  var overrideRuntime = uiRuntimeNew(640u32, 420u32, 1.0f32, ThemeMode.Light)
+  var overrideText = "Override border"
+  {
+    val _ = uiStepFast(
+      overrideRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "ov_root", pad = 16.0f32)) {
+          val _ = fluentTextArea(
+            "ta_ov",
+            overrideText,
+            width = 260.0f32,
+            height = 96.0f32,
+            styleOverride = Some(customStyle)
+          )
+        }
+      }
+    }
+  }
+  val overrideBounds = findA11yRectByRole(overrideRuntime.prevA11y, A11yRole.MultilineTextInput)
+  if (
+    !findBorderQuadInRect(
+      overrideRuntime.prevScene,
+      overrideBounds,
+      3.0f32,
+      3.0f32,
+      3.0f32,
+      3.0f32,
+      6.0f32,
+      customBorder,
+      false
+    ) ||
+      findBorderQuad(
+        overrideRuntime.prevScene,
+        1.0f32,
+        1.0f32,
+        1.0f32,
+        0.0f32,
+        6.0f32,
+        lightColors.controlStrokeDefault,
+        true
+      ) ||
+      findBorderQuad(
+        overrideRuntime.prevScene,
+        0.0f32,
+        0.0f32,
+        0.0f32,
+        1.0f32,
+        6.0f32,
+        lightColors.controlStrongStrokeDefault,
+        true
+      )
+  ) {
+    return 33i32
+  }
+
+  var overrideDocument = textDocNew("Override doc border")
+  {
+    val _ = uiStepFast(
+      overrideRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "ov_doc_root", pad = 16.0f32)) {
+          val _ = fluentTextAreaDoc(
+            "doc_ov",
+            overrideDocument,
+            width = 260.0f32,
+            height = 96.0f32,
+            styleOverride = Some(customStyle)
+          )
+        }
+      }
+    }
+  }
+  val overrideDocumentBounds =
+    findA11yRectByRole(overrideRuntime.prevA11y, A11yRole.MultilineTextInput)
+  if (
+    !findBorderQuadInRect(
+      overrideRuntime.prevScene,
+      overrideDocumentBounds,
+      3.0f32,
+      3.0f32,
+      3.0f32,
+      3.0f32,
+      6.0f32,
+      customBorder,
+      false
+    ) ||
+      findBorderQuad(
+        overrideRuntime.prevScene,
+        1.0f32,
+        1.0f32,
+        1.0f32,
+        0.0f32,
+        6.0f32,
+        lightColors.controlStrokeDefault,
+        true
+      )
+  ) {
+    return 34i32
+  }
+  0i32
+}
+
+private fun testTextAreaHeightsAndStyleOverride(): I32 {
+  val heightsResult = testTextAreaDefaultHeights()
+  if (heightsResult != 0i32) { return heightsResult }
+  testTextAreaStyleOverride()
+}
+
+export fun textAreaSmoke(): I32 {
+  val styleMappingResult = testFluentTextAreaStyleMapping()
+  if (styleMappingResult != 0i32) { return styleMappingResult }
+  val editingResult = testTextAreaEditingAndThemes()
+  if (editingResult != 0i32) { return editingResult }
+  val overrideResult = testTextAreaHeightsAndStyleOverride()
+  if (overrideResult != 0i32) { return overrideResult }
+  1i32
+}

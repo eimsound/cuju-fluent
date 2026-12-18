@@ -1,0 +1,768 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: button showcase card titles, descriptions, and sample button/menu labels are
+// adapted from `ButtonsPage` in `samples/Gallery/Gallery/Pages/BasicInput/ButtonsPage.cs` (and
+// split-button paste label from `HomePage.cs`) of Fuju (https://github.com/eimsound/Fuju; Fuju's
+// NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Buttons page.
+
+private fun biDropMenuItems(): Buf<FluentMenuItem> {
+  var items = Buf<FluentMenuItem>()
+  items.push(fluentMenuItem("drop.open", "Open", "", fluentIconFolderOpen20Regular()))
+  items.push(fluentMenuItem("drop.save", "Save copy", "", fluentIconSave20Regular()))
+  items.push(fluentMenuSeparator("drop.sep"))
+  items.push(fluentMenuItem("drop.export", "Export PNG", "", fluentIconArrowExport20Regular()))
+  items
+}
+
+private fun biSplitMenuItems(): Buf<FluentMenuItem> {
+  var items = Buf<FluentMenuItem>()
+  items.push(fluentMenuItem("split.plain", "Paste as plain text", "", null))
+  items.push(fluentMenuItem("split.match", "Paste and match style", "", null))
+  items.push(fluentMenuItem("split.keep", "Keep source formatting", "", null))
+  items
+}
+
+private fun biToggleSplitMenuItems(activeLabel: &String): Buf<FluentMenuItem> {
+  var items = Buf<FluentMenuItem>()
+  items.push(
+    fluentMenuItem(
+      "fmt.bullets",
+      "List bullets",
+      "",
+      null,
+      true,
+      galleryStrEq(activeLabel, "List bullets")
+    )
+  )
+  items.push(
+    fluentMenuItem(
+      "fmt.numbers",
+      "Numbered list",
+      "",
+      null,
+      true,
+      galleryStrEq(activeLabel, "Numbered list")
+    )
+  )
+  items.push(
+    fluentMenuItem(
+      "fmt.checks",
+      "Checklist",
+      "",
+      null,
+      true,
+      galleryStrEq(activeLabel, "Checklist")
+    )
+  )
+  items
+}
+
+internal fun renderButtonsPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+
+  buttonsKindsCard(ui, state)
+  buttonsDisabledCard(ui, state)
+  buttonsRepeatCard(ui, state)
+  buttonsToggleCard(ui, state)
+  buttonsHyperlinkCard(ui, state)
+  buttonsSplitCard(ui, state)
+  buttonsLoadingCard(ui, state)
+}
+
+// Card 1: Standard, Accent, Subtle + live click counter
+private fun buttonsKindsCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeKinds =
+    "column(Style(id = \"btn.kinds.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var clicks = rememberI32(\"btn.clicks\", 0i32)\n  wrap(Style(id = \"btn.kinds.wrap\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {\n    fluentButton(\"btn.std\", \"Standard\") { clicks = clicks +% 1i32 }\n    fluentButton(\"btn.acc\", \"Accent\",\n      kind = FluentButtonKind.Accent) { clicks = clicks +% 1i32 }\n    fluentButton(\"btn.sub\", \"Subtle\",\n      kind = FluentButtonKind.Subtle) { clicks = clicks +% 1i32 }\n  }\n  wrap(Style(id = \"btn.kinds.stat\", gap = 12.0f32, rowGap = 8.0f32,\n    width = innerWidth, align = Align.Center)) {\n    fluentTextBlock(\"btn.clicks.txt\", \"Clicked \${clicks} times\")\n    if (clicks > 0i32) {\n      fluentButton(\"btn.clicks.reset\", \"Reset count\",\n        kind = FluentButtonKind.Subtle, compact = true) { clicks = 0i32 }\n    }\n  }\n  saveI32(\"btn.clicks\", clicks)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "buttons-kinds",
+    "The three Fluent buttons",
+    "Hover, press and Tab to them to see their states; the focus visual shows only for the keyboard.",
+    codeKinds,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    wrap(Style(id = "btn.kinds.wrap", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      {
+        val _ = fluentButton(
+          "btn.std",
+          "Standard",
+          kind = FluentButtonKind.Standard,
+          testId = "buttons-standard"
+        ) {
+          state = state.copy(buttonClicks = state.buttonClicks +% 1u32)
+        }
+      }
+      {
+        val _ = fluentButton(
+          "btn.acc",
+          "Accent",
+          kind = FluentButtonKind.Accent,
+          testId = "buttons-accent"
+        ) {
+          state = state.copy(buttonClicks = state.buttonClicks +% 1u32)
+        }
+      }
+      {
+        val _ = fluentButton(
+          "btn.sub",
+          "Subtle",
+          kind = FluentButtonKind.Subtle,
+          testId = "buttons-subtle"
+        ) {
+          state = state.copy(buttonClicks = state.buttonClicks +% 1u32)
+        }
+      }
+    }
+    wrap(
+      Style(
+        id = "btn.kinds.stat",
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      fluentTextBlock(
+        "btn.clicks",
+        "Clicked ${state.buttonClicks} times",
+        testId = "buttons-clicks"
+      )
+      if (state.buttonClicks > 0u32) {
+        val _ = fluentButton(
+          "btn.clicks.reset",
+          "Reset count",
+          kind = FluentButtonKind.Subtle,
+          compact = true
+        ) {
+          state = state.copy(buttonClicks = 0u32)
+        }
+      }
+    }
+  }
+}
+
+// Card 2: Disabled buttons
+private fun buttonsDisabledCard(ui: &mut Ui, state: &GalleryState) {
+  val codeDisabled =
+    "val innerWidth = f32Max(200.0f32, availableWidth())\nwrap(Style(id = \"btn.dis.wrap\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {\n  fluentButton(\"btn.dis.std\", \"Standard\", enabled = false) {}\n  fluentButton(\"btn.dis.acc\", \"Accent\",\n    kind = FluentButtonKind.Accent, enabled = false) {}\n  fluentButton(\"btn.dis.sub\", \"Subtle\",\n    kind = FluentButtonKind.Subtle, enabled = false) {}\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "buttons-disabled",
+    "Disabled buttons",
+    "",
+    codeDisabled,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    wrap(Style(id = "btn.dis.wrap", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      {
+        val _ = fluentButton(
+          "btn.dis.std",
+          "Standard",
+          kind = FluentButtonKind.Standard,
+          enabled = false
+        ) {}
+      }
+      {
+        val _ = fluentButton(
+          "btn.dis.acc",
+          "Accent",
+          kind = FluentButtonKind.Accent,
+          enabled = false
+        ) {}
+      }
+      {
+        val _ = fluentButton(
+          "btn.dis.sub",
+          "Subtle",
+          kind = FluentButtonKind.Subtle,
+          enabled = false
+        ) {}
+      }
+    }
+  }
+}
+
+// Card 3: RepeatButton
+private fun buttonsRepeatCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeRepeat =
+    "row(Style(id = \"btn.rep\", gap = 8.0f32, align = Align.Center)) {\n  var value = rememberI32(\"btn.rep.count\", 0i32)\n  // Fires on press, then again and again while held\n  fluentRepeatButton(\"btn.rep.dec\", \"−\") { value = value -% 1i32 }\n  row(Style(id = \"btn.rep.val\", width = 48.0f32, justify = Justify.Center)) {\n    fluentTextBlock(\"btn.rep.txt\", \"\${value}\")\n  }\n  fluentRepeatButton(\"btn.rep.inc\", \"+\") { value = value +% 1i32 }\n  saveI32(\"btn.rep.count\", value)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "buttons-repeat",
+    "Repeat button",
+    "Held down, it clicks again and again.",
+    codeRepeat,
+    state.showExampleCodeByDefault
+  ) {
+    row(Style(id = "btn.rep.row", gap = 8.0f32, align = Align.Center)) {
+      {
+        val _ = fluentRepeatButton(
+          "btn.rep.dec",
+          "−",
+          minWidth = 40.0f32,
+          testId = "buttons-repeat-dec"
+        ) {
+          state = state.copy(buttonRepeatCount = state.buttonRepeatCount -% 1i32)
+        }
+      }
+      row(Style(
+        id = "btn.rep.val",
+        width = 48.0f32,
+        justify = Justify.Center,
+        align = Align.Center
+      )) {
+        fluentTextBlock(
+          "btn.rep.txt",
+          "${state.buttonRepeatCount}",
+          testId = "buttons-repeat-value"
+        )
+      }
+      {
+        val _ = fluentRepeatButton(
+          "btn.rep.inc",
+          "+",
+          minWidth = 40.0f32,
+          testId = "buttons-repeat-inc"
+        ) {
+          state = state.copy(buttonRepeatCount = state.buttonRepeatCount +% 1i32)
+        }
+      }
+    }
+  }
+}
+
+// Card 4: ToggleButton
+private fun buttonsToggleCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeToggle =
+    "row(Style(id = \"btn.tog.row\", gap = 12.0f32, align = Align.Center)) {\n  var bold = rememberBool(\"btn.bold\", false)\n  fluentToggleButton(\"btn.toggle\", \"Bold\", bold)\n  fluentTextBlock(\"btn.toggle.txt\", if (bold) { \"Bold is on\" } else { \"Bold is off\" })\n  saveBool(\"btn.bold\", bold)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "buttons-toggle",
+    "Toggle button",
+    "A click turns it on, the next one off.",
+    codeToggle,
+    state.showExampleCodeByDefault
+  ) {
+    var bold = state.buttonToggle
+    row(Style(id = "btn.tog.row", gap = 12.0f32, align = Align.Center)) {
+      if (fluentToggleButton("btn.toggle", "Bold", bold, testId = "buttons-toggle")) {
+        state = state.copy(buttonToggle = bold)
+      }
+      fluentTextBlock(
+        "btn.toggle.txt",
+        if (bold) { "Bold is on" } else { "Bold is off" },
+        testId = "buttons-toggle-state"
+      )
+    }
+  }
+}
+
+// Card 5: HyperlinkButton
+private fun buttonsHyperlinkCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeHyperlink =
+    "val innerWidth = f32Max(200.0f32, availableWidth())\nwrap(Style(id = \"btn.hl.row\", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth)) {\n  var page = \"buttons\"\n  fluentHyperlinkButton(\"btn.hl.tokens\", \"Go to the theme tokens page\") { page = \"tokens\" }\n  fluentHyperlinkButton(\"btn.hl.dis\", \"Disabled link\", enabled = false) {}\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "buttons-hyperlink",
+    "Hyperlink button",
+    "A button that looks like a link: this one opens another page of the gallery.",
+    codeHyperlink,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    wrap(Style(id = "btn.hl.row", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      {
+        val _ = fluentHyperlinkButton(
+          "btn.hl.tokens",
+          "Go to the theme tokens page",
+          testId = "buttons-hyperlink-nav"
+        ) {
+          galleryNavigate(state, "tokens")
+        }
+      }
+      {
+        val _ = fluentHyperlinkButton("btn.hl.dis", "Disabled link", enabled = false) {}
+      }
+    }
+  }
+}
+
+// Card 6: DropDownButton, SplitButton and ToggleSplitButton
+private fun buttonsSplitCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeSplit =
+    "column(Style(id = \"btn.split.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var dropDownOpen = rememberBool(\"drop.open.st\", false)\n  var splitOpen = rememberBool(\"split.open.st\", false)\n  var listOn = rememberBool(\"list.on.st\", false)\n  var listIndex = rememberI32(\"list.idx.st\", 0i32)\n  var lastIndex = rememberI32(\"split.last.st\", 0i32)\n  var listLabel = if (listIndex == 1i32) { \"Numbered list\" } else if (listIndex == 2i32) { \"Checklist\" } else { \"List bullets\" }\n  var dropDownItems = Buf<FluentMenuItem>()\n  dropDownItems.push(fluentMenuItem(\"drop.open\", \"Open\"))\n  dropDownItems.push(fluentMenuItem(\"drop.save\", \"Save copy\"))\n  var splitItems = Buf<FluentMenuItem>()\n  splitItems.push(fluentMenuItem(\"split.plain\", \"Paste as plain text\"))\n  splitItems.push(fluentMenuItem(\"split.match\", \"Paste and match style\"))\n  var listItems = Buf<FluentMenuItem>()\n  listItems.push(fluentMenuItem(\"fmt.bullets\", \"List bullets\", checked = listIndex == 0i32))\n  listItems.push(fluentMenuItem(\"fmt.numbers\", \"Numbered list\", checked = listIndex == 1i32))\n  listItems.push(fluentMenuItem(\"fmt.checks\", \"Checklist\", checked = listIndex == 2i32))\n  var dropDownId = 0u64\n  var splitId = 0u64\n  wrap(Style(id = \"btn.split.wrap\", gap = 10.0f32, rowGap = 10.0f32,\n    width = innerWidth, align = Align.Center)) {\n    dropDownId = childId(\"drop\")\n    fluentDropDownButton(\"drop\", \"Actions\", dropDownOpen)\n    splitId = childId(\"split\")\n    fluentSplitButton(\"split\", \"Paste\", splitOpen) { lastIndex = 0i32 }\n    val list = fluentToggleSplitButton(\"list\", listLabel.share(), listOn, listItems)\n    listOn = list.checked\n    if (list.selectedIndex >= 0i32) {\n      listIndex = list.selectedIndex\n      listOn = true\n    }\n  }\n  val dropDownIndex = arenaFindByNodeId(this.arena, dropDownId)\n  val dropDownBounds = if (dropDownIndex != NODE_NONE) {\n    val node = this.arena.nodes.get(dropDownIndex.toU64())\n    if (node != null) { rectFromBits(node.boundsBits) } else { Rect(0.0f32, 0.0f32, 112.0f32, 32.0f32) }\n  } else { Rect(0.0f32, 0.0f32, 112.0f32, 32.0f32) }\n  var dropDownClicked = -1i32\n  fluentMenuFlyout(\"drop.menu\", dropDownBounds, dropDownItems, dropDownOpen, dropDownClicked)\n  if (dropDownClicked == 0i32) { lastIndex = 1i32 } else if (dropDownClicked == 1i32) { lastIndex = 2i32 }\n  val splitIndex = arenaFindByNodeId(this.arena, splitId)\n  val splitBounds = if (splitIndex != NODE_NONE) {\n    val node = this.arena.nodes.get(splitIndex.toU64())\n    if (node != null) { rectFromBits(node.boundsBits) } else { Rect(0.0f32, 0.0f32, 112.0f32, 32.0f32) }\n  } else { Rect(0.0f32, 0.0f32, 112.0f32, 32.0f32) }\n  var splitClicked = -1i32\n  fluentMenuFlyout(\"split.menu\", splitBounds, splitItems, splitOpen, splitClicked)\n  if (splitClicked == 0i32) { lastIndex = 3i32 } else if (splitClicked == 1i32) { lastIndex = 4i32 }\n  val last = if (lastIndex == 1i32) { \"Open\" } else if (lastIndex == 2i32) { \"Save copy\" }\n    else if (lastIndex == 3i32) { \"Paste as plain text\" }\n    else if (lastIndex == 4i32) { \"Paste and match style\" } else { \"Paste\" }\n  listLabel = if (listIndex == 1i32) { \"Numbered list\" } else if (listIndex == 2i32) { \"Checklist\" } else { \"List bullets\" }\n  val formatState = if (listOn) { \"on\" } else { \"off\" }\n  wrap(Style(id = \"btn.split.stat\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {\n    fluentTextBlock(\"btn.split.last\", \"Last chosen: \${last}\")\n    fluentTextBlock(\"btn.split.fmt\", \"\${listLabel}: \${formatState}\")\n  }\n  saveBool(\"drop.open.st\", dropDownOpen)\n  saveBool(\"split.open.st\", splitOpen)\n  saveBool(\"list.on.st\", listOn)\n  saveI32(\"list.idx.st\", listIndex)\n  saveI32(\"split.last.st\", lastIndex)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "buttons-split",
+    "Drop-down, split and toggle split buttons",
+    "The arrow opens a menu; the main part of a split button acts at once, or turns on and off.",
+    codeSplit,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val dropDownItems = biDropMenuItems()
+    val splitItems = biSplitMenuItems()
+    val toggleSplitItems = biToggleSplitMenuItems(state.buttonToggleSplitLast)
+
+    var dropDownOpen = state.buttonDropdownOpen
+    var splitOpen = state.buttonSplitOpen
+    var dropDownNodeId = 0u64
+    var splitNodeId = 0u64
+    var toggleSplitChecked = state.buttonToggleSplitChecked
+    var toggleSplitOpen = state.buttonToggleSplitOpen
+    var toggleSplitLast = state.buttonToggleSplitLast.share()
+    var splitLast = state.buttonSplitLast.share()
+
+    buttonsSplitRow(
+      this,
+      innerWidth,
+      toggleSplitItems,
+      dropDownOpen,
+      splitOpen,
+      dropDownNodeId,
+      splitNodeId,
+      toggleSplitChecked,
+      toggleSplitOpen,
+      toggleSplitLast,
+      splitLast
+    )
+
+    buttonsSplitFlyouts(
+      this,
+      dropDownItems,
+      splitItems,
+      dropDownOpen,
+      splitOpen,
+      dropDownNodeId,
+      splitNodeId,
+      splitLast
+    )
+
+    if (
+      dropDownOpen != state.buttonDropdownOpen ||
+        splitOpen != state.buttonSplitOpen ||
+        toggleSplitOpen != state.buttonToggleSplitOpen ||
+        toggleSplitChecked != state.buttonToggleSplitChecked ||
+        !galleryStrEq(splitLast, state.buttonSplitLast) ||
+        !galleryStrEq(toggleSplitLast, state.buttonToggleSplitLast)
+    ) {
+      state = state.copy(
+        buttonDropdownOpen = dropDownOpen,
+        buttonSplitOpen = splitOpen,
+        buttonToggleSplitOpen = toggleSplitOpen,
+        buttonToggleSplitChecked = toggleSplitChecked,
+        buttonSplitLast = splitLast,
+        buttonToggleSplitLast = toggleSplitLast
+      )
+    }
+
+    buttonsSplitStatusRow(this, state, innerWidth)
+  }
+}
+
+private fun buttonsSplitRow(
+  ui: &mut Ui,
+  innerWidth: F32,
+  toggleSplitItems: &Buf<FluentMenuItem>,
+  dropDownOpen: &mut Bool,
+  splitOpen: &mut Bool,
+  dropDownNodeId: &mut U64,
+  splitNodeId: &mut U64,
+  toggleSplitChecked: &mut Bool,
+  toggleSplitOpen: &mut Bool,
+  toggleSplitLast: &mut String,
+  splitLast: &mut String
+) {
+  ui.wrap(
+    Style(
+      id = "btn.split.wrap",
+      gap = 10.0f32,
+      rowGap = 10.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    dropDownNodeId = childId("btn.drop")
+    {
+      val _ = fluentDropDownButton(
+        "btn.drop",
+        "Actions",
+        dropDownOpen,
+        testId = "buttons-dropdown"
+      )
+    }
+
+    splitNodeId = childId("btn.split")
+    {
+      val _ = fluentSplitButton(
+        "btn.split",
+        "Paste",
+        splitOpen,
+        testId = "buttons-split"
+      ) {
+        splitLast = "Paste"
+      }
+    }
+
+    val toggleSplitResult = fluentToggleSplitButton(
+      "btn.togsplit",
+      toggleSplitLast.share(),
+      toggleSplitChecked,
+      toggleSplitItems,
+      testId = "buttons-toggle-split"
+    )
+    toggleSplitChecked = toggleSplitResult.checked
+    toggleSplitOpen = toggleSplitResult.isOpen
+    if (toggleSplitResult.selectedIndex == 0i32) {
+      toggleSplitLast = "List bullets"
+      toggleSplitChecked = true
+    } else if (toggleSplitResult.selectedIndex == 1i32) {
+      toggleSplitLast = "Numbered list"
+      toggleSplitChecked = true
+    } else if (toggleSplitResult.selectedIndex == 2i32) {
+      toggleSplitLast = "Checklist"
+      toggleSplitChecked = true
+    }
+  }
+}
+
+// Resolve anchor rects AFTER the enclosing wrap closes, then call fluentMenuFlyout UNCONDITIONALLY.
+private fun buttonsSplitFlyouts(
+  ui: &mut Ui,
+  dropDownItems: &Buf<FluentMenuItem>,
+  splitItems: &Buf<FluentMenuItem>,
+  dropDownOpen: &mut Bool,
+  splitOpen: &mut Bool,
+  dropDownNodeId: U64,
+  splitNodeId: U64,
+  splitLast: &mut String
+) {
+  val dropDownAnchor =
+    galleryNodeRect(ui, dropDownNodeId) ?: Rect(0.0f32, 0.0f32, 112.0f32, 32.0f32)
+  val splitAnchor = galleryNodeRect(ui, splitNodeId) ?: Rect(0.0f32, 0.0f32, 112.0f32, 32.0f32)
+
+  var dropDownClicked = -1i32
+  ui.fluentMenuFlyout("btn.drop.menu", dropDownAnchor, dropDownItems, dropDownOpen, dropDownClicked)
+  if (dropDownClicked == 0i32) {
+    splitLast = "Open"
+  } else if (dropDownClicked == 1i32) {
+    splitLast = "Save copy"
+  } else if (dropDownClicked == 3i32) {
+    splitLast = "Export PNG"
+  }
+
+  var splitClicked = -1i32
+  ui.fluentMenuFlyout("btn.split.menu", splitAnchor, splitItems, splitOpen, splitClicked)
+  if (splitClicked == 0i32) {
+    splitLast = "Paste as plain text"
+  } else if (splitClicked == 1i32) {
+    splitLast = "Paste and match style"
+  } else if (splitClicked == 2i32) {
+    splitLast = "Keep source formatting"
+  }
+}
+
+private fun buttonsSplitStatusRow(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  ui.wrap(Style(id = "btn.split.stat", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+    galleryStatusPill(this, "Last chosen: ${state.buttonSplitLast}")
+    val formatState = if (state.buttonToggleSplitChecked) { "on" } else { "off" }
+    galleryStatusPill(this, "${state.buttonToggleSplitLast}: ${formatState}")
+  }
+}
+
+// Card 7: Loading state across Standard, Accent, Subtle, Toggle, DropDown and Split buttons
+private fun buttonsLoadingCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeLoading =
+    "column(Style(id = \"btn.load.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var isLoading = rememberBool(\"btn.loading\", false)\n  var synchronizeEnabled = rememberBool(\"btn.sync.on\", false)\n  var dropDownOpen = rememberBool(\"btn.export.open\", false)\n  var splitOpen = rememberBool(\"btn.deploy.open\", false)\n  var clicks = rememberI32(\"btn.load.clicks\", 0i32)\n  wrap(Style(id = \"btn.load.ctrl\", gap = 12.0f32, rowGap = 8.0f32,\n    width = innerWidth, align = Align.Center)) {\n    fluentToggleSwitch(\"btn.load.sw\", \"Loading state\", isLoading,\n      onText = \"Loading\", offText = \"Ready\")\n    fluentButton(\"btn.load.reset\", \"Reset counter\",\n      kind = FluentButtonKind.Subtle, compact = true) { clicks = 0i32 }\n  }\n  wrap(Style(id = \"btn.load.wrap\", gap = 8.0f32, rowGap = 8.0f32,\n    width = innerWidth, align = Align.Center)) {\n    fluentButton(\"btn.save\", \"Save\",\n      kind = FluentButtonKind.Standard, loading = isLoading) {\n      clicks = clicks +% 1i32\n    }\n    fluentButton(\"btn.submit\", \"Submit\",\n      kind = FluentButtonKind.Accent, loading = isLoading) {\n      clicks = clicks +% 1i32\n    }\n    fluentButton(\"btn.refresh\", \"Refresh\",\n      kind = FluentButtonKind.Subtle, loading = isLoading) {\n      clicks = clicks +% 1i32\n    }\n    if (fluentToggleButton(\"btn.sync\", \"Sync\", synchronizeEnabled, loading = isLoading)) {\n      clicks = clicks +% 1i32\n    }\n    if (fluentDropDownButton(\"btn.export\", \"Export\", dropDownOpen,\n      loading = isLoading) && !isLoading) {\n      clicks = clicks +% 1i32\n    }\n    fluentSplitButton(\"btn.deploy\", \"Deploy\", splitOpen,\n      loading = isLoading) { clicks = clicks +% 1i32 }\n  }\n  fluentTextBlock(\"btn.load.clicks\", \"Clicks: \${clicks}\")\n  saveBool(\"btn.loading\", isLoading)\n  saveBool(\"btn.sync.on\", synchronizeEnabled)\n  saveBool(\"btn.export.open\", dropDownOpen)\n  saveBool(\"btn.deploy.open\", splitOpen)\n  saveI32(\"btn.load.clicks\", clicks)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "buttons-loading",
+    "Loading state",
+    "While loading, a button shows a spinner and takes no click, key or menu.",
+    codeLoading,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val dropDownItems = biDropMenuItems()
+    val splitItems = biSplitMenuItems()
+
+    var isLoading = state.buttonLoading
+    var loadingClicks = state.buttonLoadingClicks
+    var loadingToggle = state.buttonLoadingToggle
+    var loadingDropDownOpen = state.buttonLoadingDropdownOpen
+    var loadingSplitOpen = state.buttonLoadingSplitOpen
+    var loadingLast = state.buttonLoadingLast.share()
+
+    buttonsLoadingControls(this, innerWidth, isLoading, loadingClicks, loadingLast)
+
+    if (isLoading) {
+      loadingDropDownOpen = false
+      loadingSplitOpen = false
+    }
+
+    val (loadingDropDownNodeId, loadingSplitNodeId) = buttonsLoadingTriggers(
+      this,
+      innerWidth,
+      isLoading,
+      loadingClicks,
+      loadingToggle,
+      loadingDropDownOpen,
+      loadingSplitOpen,
+      loadingLast
+    )
+
+    buttonsLoadingFlyouts(
+      this,
+      dropDownItems,
+      splitItems,
+      loadingClicks,
+      loadingDropDownOpen,
+      loadingSplitOpen,
+      loadingLast,
+      loadingDropDownNodeId,
+      loadingSplitNodeId
+    )
+
+    if (
+      isLoading != state.buttonLoading ||
+        loadingClicks != state.buttonLoadingClicks ||
+        loadingToggle != state.buttonLoadingToggle ||
+        loadingDropDownOpen != state.buttonLoadingDropdownOpen ||
+        loadingSplitOpen != state.buttonLoadingSplitOpen ||
+        !galleryStrEq(loadingLast, state.buttonLoadingLast)
+    ) {
+      state = state.copy(
+        buttonLoading = isLoading,
+        buttonLoadingClicks = loadingClicks,
+        buttonLoadingToggle = loadingToggle,
+        buttonLoadingDropdownOpen = loadingDropDownOpen,
+        buttonLoadingSplitOpen = loadingSplitOpen,
+        buttonLoadingLast = loadingLast
+      )
+    }
+
+    buttonsLoadingStatusRow(this, state, innerWidth)
+  }
+}
+
+private fun buttonsLoadingControls(
+  ui: &mut Ui,
+  innerWidth: F32,
+  isLoading: &mut Bool,
+  loadingClicks: &mut U32,
+  loadingLast: &mut String
+) {
+  ui.wrap(
+    Style(
+      id = "btn.load.ctrl",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    {
+      val _ = fluentToggleSwitch(
+        "btn.load.sw",
+        "Loading state",
+        isLoading,
+        onText = "Loading",
+        offText = "Ready",
+        testId = "buttons-loading-toggle"
+      )
+    }
+    {
+      val _ = fluentButton(
+        "btn.load.reset",
+        "Reset counter",
+        kind = FluentButtonKind.Subtle,
+        compact = true,
+        testId = "buttons-loading-reset"
+      ) {
+        loadingClicks = 0u32
+        loadingLast = "Ready"
+      }
+    }
+  }
+}
+
+private fun buttonsLoadingTriggers(
+  ui: &mut Ui,
+  innerWidth: F32,
+  isLoading: Bool,
+  loadingClicks: &mut U32,
+  loadingToggle: &mut Bool,
+  loadingDropDownOpen: &mut Bool,
+  loadingSplitOpen: &mut Bool,
+  loadingLast: &mut String
+): (U64, U64) {
+  var loadingDropDownNodeId = 0u64
+  var loadingSplitNodeId = 0u64
+
+  ui.wrap(
+    Style(
+      id = "btn.load.wrap",
+      gap = 8.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    {
+      val _ = fluentButton(
+        "btn.load.std",
+        "Save",
+        kind = FluentButtonKind.Standard,
+        testId = "buttons-loading-standard",
+        loading = isLoading
+      ) {
+        loadingClicks = loadingClicks +% 1u32
+        loadingLast = "Standard clicked"
+      }
+    }
+    {
+      val _ = fluentButton(
+        "btn.load.acc",
+        "Submit",
+        kind = FluentButtonKind.Accent,
+        testId = "buttons-loading-accent",
+        loading = isLoading
+      ) {
+        loadingClicks = loadingClicks +% 1u32
+        loadingLast = "Accent clicked"
+      }
+    }
+    {
+      val _ = fluentButton(
+        "btn.load.sub",
+        "Refresh",
+        kind = FluentButtonKind.Subtle,
+        testId = "buttons-loading-subtle",
+        loading = isLoading
+      ) {
+        loadingClicks = loadingClicks +% 1u32
+        loadingLast = "Subtle clicked"
+      }
+    }
+    val previousToggle = loadingToggle
+    {
+      val _ = fluentToggleButton(
+        "btn.load.tog",
+        "Sync",
+        loadingToggle,
+        testId = "buttons-loading-toggle-btn",
+        loading = isLoading
+      )
+    }
+    if (loadingToggle != previousToggle) {
+      loadingClicks = loadingClicks +% 1u32
+      loadingLast = if (loadingToggle) { "Toggle: On" } else { "Toggle: Off" }
+    }
+    loadingDropDownNodeId = childId("btn.load.drop")
+    val dropDownTriggered = fluentDropDownButton(
+      "btn.load.drop",
+      "Export",
+      loadingDropDownOpen,
+      testId = "buttons-loading-dropdown",
+      loading = isLoading
+    )
+    if (dropDownTriggered && !isLoading) {
+      loadingClicks = loadingClicks +% 1u32
+      loadingLast = if (loadingDropDownOpen) { "DropDown opened" } else { "DropDown closed" }
+    }
+    loadingSplitNodeId = childId("btn.load.split")
+    {
+      val _ = fluentSplitButton(
+        "btn.load.split",
+        "Deploy",
+        loadingSplitOpen,
+        testId = "buttons-loading-split",
+        loading = isLoading
+      ) {
+        loadingClicks = loadingClicks +% 1u32
+        loadingLast = "Split primary clicked"
+      }
+    }
+  }
+  (loadingDropDownNodeId, loadingSplitNodeId)
+}
+
+private fun buttonsLoadingFlyouts(
+  ui: &mut Ui,
+  dropDownItems: &Buf<FluentMenuItem>,
+  splitItems: &Buf<FluentMenuItem>,
+  loadingClicks: &mut U32,
+  loadingDropDownOpen: &mut Bool,
+  loadingSplitOpen: &mut Bool,
+  loadingLast: &mut String,
+  loadingDropDownNodeId: U64,
+  loadingSplitNodeId: U64
+) {
+  val loadingDropDownAnchor =
+    galleryNodeRect(ui, loadingDropDownNodeId) ?: Rect(0.0f32, 0.0f32, 112.0f32, 32.0f32)
+  val loadingSplitAnchor =
+    galleryNodeRect(ui, loadingSplitNodeId) ?: Rect(0.0f32, 0.0f32, 112.0f32, 32.0f32)
+
+  var loadingDropDownChoice = -1i32
+  ui.fluentMenuFlyout(
+    "btn.load.drop.menu",
+    loadingDropDownAnchor,
+    dropDownItems,
+    loadingDropDownOpen,
+    loadingDropDownChoice
+  )
+  if (loadingDropDownChoice == 0i32) {
+    loadingClicks = loadingClicks +% 1u32
+    loadingLast = "DropDown: Open"
+  } else if (loadingDropDownChoice == 1i32) {
+    loadingClicks = loadingClicks +% 1u32
+    loadingLast = "DropDown: Save copy"
+  } else if (loadingDropDownChoice == 3i32) {
+    loadingClicks = loadingClicks +% 1u32
+    loadingLast = "DropDown: Export PNG"
+  }
+
+  var loadingSplitChoice = -1i32
+  ui.fluentMenuFlyout(
+    "btn.load.split.menu",
+    loadingSplitAnchor,
+    splitItems,
+    loadingSplitOpen,
+    loadingSplitChoice
+  )
+  if (loadingSplitChoice == 0i32) {
+    loadingClicks = loadingClicks +% 1u32
+    loadingLast = "Split: Plain text"
+  } else if (loadingSplitChoice == 1i32) {
+    loadingClicks = loadingClicks +% 1u32
+    loadingLast = "Split: Match style"
+  } else if (loadingSplitChoice == 2i32) {
+    loadingClicks = loadingClicks +% 1u32
+    loadingLast = "Split: Keep formatting"
+  }
+}
+
+private fun buttonsLoadingStatusRow(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  ui.wrap(Style(id = "btn.load.stat", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+    galleryStatusPill(
+      this,
+      if (state.buttonLoading) { "State: Loading (clicks blocked)" } else { "State: Interactive" }
+    )
+    galleryStatusPill(this, "Clicks: ${state.buttonLoadingClicks}")
+    galleryStatusPill(this, "Last: ${state.buttonLoadingLast}")
+  }
+}

@@ -1,0 +1,144 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import cuju.icons.fluent.*
+
+// Chrome shared by the pickers: state colors, glyph icons, icon buttons and flyout placement.
+
+internal const PK_MAX_COORD: F32 = FLUENT_MAX_COORD
+
+internal fun pkDrawCalendarIcon(ui: &mut Ui, bounds: Rect, colorRgba8: U32) {
+  fluentSystemIconPaintAt(ui, fluentIconCalendar16Regular(), bounds, colorRgba8)
+}
+
+internal fun pkDrawClockIcon(ui: &mut Ui, bounds: Rect, colorRgba8: U32) {
+  fluentSystemIconPaintAt(ui, fluentIconClock16Regular(), bounds, colorRgba8)
+}
+
+internal fun pkFiniteClamp(value: F32, fallback: F32, low: F32, high: F32): F32 =
+  fluentFiniteClamp(value, fallback, low, high)
+
+internal fun pkResolvePrevRect(ui: &Ui, nodeId: U64, fallback: Rect): Rect =
+  fluentResolvePrevRect(ui, nodeId, fallback)
+
+internal fun pkShiftRect(bounds: Rect, dx: F32, dy: F32): Rect = fluentShiftRect(bounds, dx, dy)
+
+/// `local` (relative to `frame`) placed in viewport coordinates and pixel-snapped.
+internal fun pkPlaceIn(ui: &Ui, frame: Rect, local: Rect): Rect =
+  fluentSnapRect(ui, pkShiftRect(local, frame.x, frame.y))
+
+internal fun pkComputeOverlayRect(
+  ui: &Ui,
+  anchorBounds: Rect,
+  overlayWidth: F32,
+  overlayHeight: F32,
+  preferredSide: OverlaySide
+): Rect =
+  fluentComputePopupRect(
+    ui,
+    anchorBounds,
+    overlayWidth,
+    overlayHeight,
+    preferredSide,
+    200.0f32,
+    120.0f32,
+    true
+  )
+
+internal fun pkIndexedKey(prefix: String, index: I32): String {
+  var buffer = Bytes()
+  buffer.append(prefix.utf8)
+  appendI32(buffer, index)
+  String.fromUtf8(buffer) ?: prefix
+}
+
+internal fun pkSubtleBg(
+  colors: &FluentColors,
+  state: InteractionState,
+  highContrast: Bool
+): U32 = fluentSubtleFill(colors, state, false, highContrast)
+
+internal fun pkSubtleFg(
+  colors: &FluentColors,
+  state: InteractionState,
+  outOfScope: Bool,
+  highContrast: Bool
+): U32 {
+  if (state == InteractionState.Disabled) {
+    return colors.textDisabled
+  }
+  if (highContrast) {
+    return if (state == InteractionState.Hovered || state == InteractionState.Pressed) {
+      colors.textOnAccentPrimary
+    } else {
+      colors.textPrimary
+    }
+  }
+  if (outOfScope) {
+    if (state == InteractionState.Pressed) { colors.textTertiary } else { colors.textSecondary }
+  } else {
+    if (state == InteractionState.Pressed) { colors.textSecondary } else { colors.textPrimary }
+  }
+}
+
+internal fun pkSelectedBg(colors: &FluentColors, state: InteractionState): U32 = when (state) {
+  InteractionState.Disabled -> colors.accentFillDisabled
+  InteractionState.Pressed -> colors.accentFillTertiary
+  InteractionState.Hovered -> colors.accentFillSecondary
+  else -> colors.accentFillDefault
+}
+
+internal fun pkSelectedFg(colors: &FluentColors, state: InteractionState): U32 = when (state) {
+  InteractionState.Disabled -> colors.textOnAccentDisabled
+  InteractionState.Pressed -> colors.textOnAccentSecondary
+  else -> colors.textOnAccentPrimary
+}
+
+internal fun pkPaintCenteredText(
+  ui: &mut Ui,
+  bounds: Rect,
+  text: &String,
+  fontSize: F32,
+  colorRgba8: U32
+) {
+  val textSize = ui.measureText(text, fontSize)
+  val textX = bounds.x + f32Max(2.0f32, (bounds.width - textSize.width) * 0.5f32)
+  val textY = bounds.y + (bounds.height - ui.scaledFontSize(fontSize)) * 0.5f32
+  ui.paintText(textX, textY, text, fontSize, colorRgba8, false)
+}
+
+/// Subtle button with a centered icon of `glyphSize` pixels.
+internal fun pkIconButton(
+  ui: &mut Ui,
+  key: String,
+  bounds: Rect,
+  icon: &FluentSystemIcon,
+  glyphSize: F32,
+  label: String,
+  enabled: Bool,
+  theme: &FluentTheme
+): HeadlessClickableOut {
+  val clickResult = ui.headlessClickable(key, bounds, !enabled, A11yRole.Button, label)
+  val background = pkSubtleBg(theme.colors, clickResult.state, theme.highContrast)
+  if (background != 0u32) {
+    val _ = ui.paintQuad(bounds, background, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  val iconBounds = Rect(
+    bounds.x + (bounds.width - glyphSize) * 0.5f32,
+    bounds.y + (bounds.height - glyphSize) * 0.5f32,
+    glyphSize,
+    glyphSize
+  )
+  fluentSystemIconPaintAt(
+    ui,
+    icon,
+    iconBounds,
+    pkSubtleFg(theme.colors, clickResult.state, false, theme.highContrast)
+  )
+  if (enabled && ui.isFocusVisible(clickResult.nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+  clickResult
+}

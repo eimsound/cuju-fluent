@@ -1,0 +1,164 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+import self.pages.desktop.*
+
+// Smoke: desktop/async state codec.
+
+private fun daSmokeEncodeRejects(state: &GalleryDesktopAsyncState): Bool {
+  var buffer = Bytes()
+  galleryEncodeDesktopAsyncState(buffer, state)
+  var cursor = 0u64
+  galleryDecodeDesktopAsyncState(buffer, cursor) == null
+}
+
+private fun daSmokeWithDd(
+  base: &GalleryDesktopAsyncState,
+  pressX: F32,
+  droppedTasks: Buf<String>
+): GalleryDesktopAsyncState {
+  val dragState = base.dragDrop.dragDropState.share().copy(pressX = pressX, payload = null)
+  val dragDrop = base.dragDrop.share().copy(
+    dragDropState = dragState,
+    droppedTasks = droppedTasks
+  )
+  GalleryDesktopAsyncState(base.filePickers.share(), dragDrop, base.notifications.share())
+}
+
+/// A desktop/async state with every page moved off its defaults.
+private fun daSmokeSampleState(): GalleryDesktopAsyncState {
+  val base = galleryDesktopAsyncStateDefault()
+  val dragInner = base.dragDrop.dragDropState.share().copy(
+    phase = DragPhase.Dragging,
+    payload = Some(DragDropPayload.Text("hello"))
+  )
+
+  GalleryDesktopAsyncState(
+    filePickers = DaFilePickersState(
+      nextRequestId = 7u32,
+      openRequest = 4u32,
+      openName = "a.txt",
+      openTask = 21u64,
+      openStatus = "Reading…",
+      openFailed = true,
+      notes = "other notes",
+      saveRequest = 5u32,
+      savePath = "/tmp/notes.txt",
+      saveTask = 22u64,
+      saveStatus = "Saving…",
+      saveFailed = true,
+      folderRequest = 6u32,
+      folderStatus = "/tmp"
+    ),
+    dragDrop = base.dragDrop.share().copy(
+      dragDropState = dragInner,
+      dropStatus = "Dropped text: hello",
+      enterCount = 2u32,
+      overCount = 5u32,
+      leaveCount = 1u32,
+      dropCount = 3u32,
+      sourceStatus = "Moved",
+      effectMode = DaDragEffectMode.Copy,
+      outerStatus = "Outer",
+      innerStatus = "Inner",
+      thereTasks = daDefaultTasks()
+    ),
+    notifications = DaNotificationsPageState(
+      title = "Codec test",
+      body = "Roundtrip",
+      urgency = NotificationUrgency.Critical,
+      simple = DaNotification(31u64, 32u64, true, false, false, "On the screen"),
+      buttons = DaNotification(33u64, 0u64, false, true, false, "You chose Reply"),
+      counter = DaNotification(34u64, 0u64, false, false, true, "Failed"),
+      count = 8u32
+    )
+  )
+}
+
+internal fun daSmokeCodec(): U32 {
+  val roundtripCode = daSmokeCodecRoundtrip()
+  if (roundtripCode != 0u32) { return roundtripCode }
+  val numbersCode = daSmokeCodecRejectsNumbers()
+  if (numbersCode != 0u32) { return numbersCode }
+  daSmokeCodecRejectsBounds()
+}
+
+private fun daSmokeCodecRoundtrip(): U32 {
+  val sampleState = daSmokeSampleState()
+  var encoded = Bytes()
+  writeU32Le(encoded, 0x1234_5678u32) // prefix to verify non-zero `cursor`
+  galleryEncodeDesktopAsyncState(encoded, sampleState)
+  writeU32Le(encoded, 0x9abc_def0u32) // sentinel suffix to verify exact `cursor` advance
+
+  var cursor = 4u64
+  val decoded = galleryDecodeDesktopAsyncState(encoded, cursor) ?: return 10u32
+  if (cursor != encoded.len -% 4u64) { return 11u32 }
+  val suffix = readU32Le(encoded, cursor) ?: return 12u32
+  if (suffix != 0x9abc_def0u32) { return 13u32 }
+
+  var reencoded = Bytes()
+  writeU32Le(reencoded, 0x1234_5678u32)
+  galleryEncodeDesktopAsyncState(reencoded, decoded)
+  writeU32Le(reencoded, 0x9abc_def0u32)
+  if (reencoded != encoded) { return 14u32 }
+
+  // A state saved by an earlier version gives way to the defaults.
+  var old = galleryDesktopAsyncStateToBytes(sampleState)
+  old.storeLe32(4u64, 3u32)
+  if (galleryDesktopAsyncStateFromBytes(old) != null) { return 17u32 }
+  if (galleryDesktopAsyncStateToBytes(galleryDesktopAsyncStateOrDefault(old)) !=
+      galleryDesktopAsyncStateBytesInit()) {
+    return 18u32
+  }
+
+  // Corrupt & truncated rejection
+  var badCursor = 0u64
+  val badBytes = b"NOPE1234"
+  if (galleryDecodeDesktopAsyncState(badBytes, badCursor) != null) { return 15u32 }
+  val truncated = sliceBytes(encoded, ByteSpan(4u64, encoded.len -% 16u64))
+  var truncatedCursor = 0u64
+  if (galleryDecodeDesktopAsyncState(truncated, truncatedCursor) != null) { return 16u32 }
+  0u32
+}
+
+private fun daSmokeCodecRejectsNumbers(): U32 {
+  // Negative F32 tests: NaN, +Inf and -Inf
+  val notANumberF32 = bitsToF32(0x7fc0_0000u32)
+  val positiveInfinityF32 = bitsToF32(0x7f80_0000u32)
+  val negativeInfinityF32 = bitsToF32(0xff80_0000u32)
+  val baseState = galleryDesktopAsyncStateDefault()
+  if (!daSmokeEncodeRejects(daSmokeWithDd(
+    baseState,
+    notANumberF32,
+    Buf<String>()
+  ))) { return 150u32 }
+  if (
+    daSafeRoundToI32(notANumberF32, 0.0f32, 100.0f32) != 0i32 ||
+      daSafeRoundToI32(positiveInfinityF32, 0.0f32, 100.0f32) != 0i32 ||
+      daSafeRoundToI32(negativeInfinityF32, 0.0f32, 100.0f32) != 0i32 ||
+      daSafeRoundToI32(1.0e20f32, 0.0f32, 100.0f32) != 100i32 ||
+      daSafeRoundToI32(-1.0e20f32, 0.0f32, 100.0f32) != 0i32
+  ) {
+    return 153u32
+  }
+  0u32
+}
+
+private fun daSmokeCodecRejectsBounds(): U32 {
+  val baseState = galleryDesktopAsyncStateDefault()
+  var oversizedDropped = Buf<String>()
+  for (k in 0u64 until DA_MAX_DROPPED_TASKS +% 1u64) { oversizedDropped.push("t${k}") }
+  if (!daSmokeEncodeRejects(daSmokeWithDd(baseState, 0.0f32, oversizedDropped))) { return 155u32 }
+
+  // The dialog ids start at 1, as 0 means that no dialog is asked for.
+  val filePickers = baseState.filePickers.share().copy(nextRequestId = 0u32)
+  val missingId = GalleryDesktopAsyncState(
+    filePickers,
+    baseState.dragDrop.share(),
+    baseState.notifications.share()
+  )
+  if (!daSmokeEncodeRejects(missingId)) { return 156u32 }
+  0u32
+}

@@ -1,0 +1,559 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: streamed-text, word/line units, and styled/link/emoji reveal card titles,
+// descriptions, and sample spans are adapted from `RevealPage` in
+// `samples/Gallery/Gallery/Pages/Text/RevealPage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Text reveal page.
+
+private const REVEAL_STREAM_STEP_MILLISECONDS: U64 = 80u64
+
+private fun taRevealUnitLabels(): Buf<String> {
+  var labels = Buf<String>()
+  labels.push("Grapheme")
+  labels.push("Word")
+  labels.push("Line")
+  labels
+}
+
+private fun taRevealModeLabel(mode: TextRevealMode): String = when (mode) {
+  TextRevealMode.Fade -> "Fade"
+  TextRevealMode.FadeRise -> "Fade and rise"
+  TextRevealMode.WaveSlide -> "Wave slide"
+}
+
+private fun taRevealUnitLabel(unit: TextRevealUnit): String = when (unit) {
+  TextRevealUnit.Grapheme -> "Grapheme"
+  TextRevealUnit.Word -> "Word"
+  TextRevealUnit.Line -> "Line"
+}
+
+private fun taRevealExtraSentence(index: U32): String {
+  val remainder = index % 4u32
+  if (remainder == 0u32) {
+    " Appended token stream: 🚀🔥 stays atomic per cluster."
+  } else if (remainder == 1u32) {
+    " שלום עולם 🌍 — RTL Hebrew joins the same reveal timeline."
+  } else if (remainder == 2u32) {
+    " Only newly appended units stagger in; earlier units keep their timestamp."
+  } else {
+    " Keycaps 1️⃣2️⃣3️⃣ and flags 🇫🇷🇩🇪🇯🇵 never split mid-sequence."
+  }
+}
+
+// Byte end of the next streamed piece: three words, each with the space after it.
+private fun taRevealNextPieceEnd(answer: &Bytes, offset: U64): U64 {
+  var next = offset
+  var words = 0u32
+  while (words < 3u32 && next < answer.len) decreases (answer.len -% next) {
+    var i = next +% 1u64
+    var found = answer.len
+    while (i < answer.len) decreases (answer.len -% i) {
+      if ((answer.get(i) ?: 0u8) == 32u8) {
+        found = i +% 1u64
+        break
+      }
+      i = i +% 1u64
+    }
+    next = if (found > answer.len) { answer.len } else { found }
+    words = words +% 1u32
+  }
+  next
+}
+
+internal fun renderTextRevealPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState,
+  page: &GalleryPageMeta
+) {
+  galleryPageHeader(ui, page)
+  galleryMutedNote(
+    ui,
+    "ui.revealingText(...) plays an effect on the text that has arrived since the last frame: each grapheme cluster, word or line is drawn as the effect says until its time is up, and then as the text always is. Only the drawing moves: the layout stays where the text is laid out. With reduced motion the text appears at once."
+  )
+
+  revealStreamCard(ui, compact, showCodeByDefault, textState)
+  revealUnitsCard(ui, compact, showCodeByDefault, textState)
+  revealStyledCard(ui, compact, showCodeByDefault, textState)
+}
+
+// Example 1: Streamed text, revealed piece by piece with the chosen effect
+private fun revealStreamCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  val codeStream =
+    "column(Style(id = \"rev.stream.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val nowMilliseconds = timestampMs()\n  var modeIndex = rememberI32(\"rev.mode\", 1i32)\n  var unitIndex = rememberI32(\"rev.unit\", 0i32).truncU32()\n  var forceReducedMotion = rememberBool(\"rev.rm\", false)\n  var step = rememberI32(\"rev.step\", 6i32)\n  var extra = rememberI32(\"rev.extra\", 0i32)\n  var lastStep = readU64Le(rememberBytes(\"rev.last\", Bytes()), 0u64) ?: 0u64\n  // Keep state in your app model across frames; initialized here so the example compiles standalone\n  var state = textRevealStateNew()\n  var start: TextRevealMode? = null\n  wrap(Style(id = \"rev.btns\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    { val _ = fluentButton(\"rev.fade\", \"Fade\") { start = Some(TextRevealMode.Fade) } }\n    { val _ = fluentButton(\"rev.rise\", \"Fade and rise\") { start = Some(TextRevealMode.FadeRise) } }\n    { val _ = fluentButton(\"rev.slide\", \"Wave slide\") { start = Some(TextRevealMode.WaveSlide) } }\n  }\n  val picked = start\n  if (picked != null) {\n    modeIndex = picked.discriminant.toI32()\n    step = 0i32\n    extra = 0i32\n    lastStep = 0u64\n    textRevealReset(state, nowMilliseconds)\n  }\n  // Every 80 ms `shown` grows by the next few words; only the newly appended text is revealed\n  if (step < 6i32) {\n    if (lastStep == 0u64 || nowMilliseconds < lastStep || nowMilliseconds -% lastStep >= 80u64) {\n      step = step +% 1i32\n      lastStep = nowMilliseconds\n      if (step < 6i32) { requestNextFrame(80u64) }\n    } else {\n      requestNextFrame(80u64 -% (nowMilliseconds -% lastStep))\n    }\n  }\n  val mode = TextRevealMode.fromDiscriminant(modeIndex.truncU8()) ?: TextRevealMode.FadeRise\n  val unit = TextRevealUnit.fromDiscriminant(unitIndex.truncU8()) ?: TextRevealUnit.Grapheme\n  val durationMilliseconds = when (mode) { TextRevealMode.Fade -> 300u64; TextRevealMode.FadeRise -> 350u64; TextRevealMode.WaveSlide -> 400u64 }\n  val rise = if (mode == TextRevealMode.Fade) { 0.0f32 } else { 8.0f32 }\n  val staggerMilliseconds = when (unit) { TextRevealUnit.Grapheme -> 12u64; TextRevealUnit.Word -> 65u64; TextRevealUnit.Line -> 220u64 }\n  var shown = when (step) {\n    0i32 -> \"\"\n    1i32 -> \"Streamed text reveals\"\n    2i32 -> \"Streamed text reveals each new cluster\"\n    3i32 -> \"Streamed text reveals each new cluster with a smooth\"\n    4i32 -> \"Streamed text reveals each new cluster with a smooth effect as pieces\"\n    5i32 -> \"Streamed text reveals each new cluster with a smooth effect as pieces arrive while earlier\"\n    else -> \"Streamed text reveals each new cluster with a smooth effect as pieces arrive while earlier text stays still.\"\n  }\n  if (extra > 0i32) {\n    for (i in 0u32 until extra.truncU32()) {\n      val sentence = if (i % 2u32 == 0u32) {\n        \" Appended token stream: 🚀🔥 stays atomic per cluster.\"\n      } else {\n        \" Only newly appended units stagger in; earlier units keep their timestamp.\"\n      }\n      shown = \"\${shown}\${sentence}\"\n    }\n  }\n  val previousReducedMotion = reducedMotion()\n  if (forceReducedMotion) { setReducedMotion(true) }\n  val _ = revealingText(\n    \"rev.answer\", shown, state, Some(mode), Some(unit),\n    durationMilliseconds = durationMilliseconds, staggerMilliseconds = staggerMilliseconds, riseDistance = rise, maxWidth = innerWidth, fontSize = 16.0f32\n  )\n  setReducedMotion(previousReducedMotion)\n  var unitLabels = Buf<String>()\n  unitLabels.push(\"Grapheme\")\n  unitLabels.push(\"Word\")\n  unitLabels.push(\"Line\")\n  wrap(Style(id = \"rev.extra\", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    fluentSegmented(\"rev.unit.seg\", unitLabels, unitIndex, compact = true)\n    { val _ = fluentButton(\"rev.replay\", \"Replay\", kind = Some(FluentButtonKind.Subtle)) { textRevealReset(state, nowMilliseconds) } }\n    { val _ = fluentButton(\"rev.append\", \"Append sentence\") { step = 6i32; extra = extra +% 1i32 } }\n    { val _ = fluentButton(\"rev.reset\", \"Reset text\", kind = Some(FluentButtonKind.Subtle)) { step = 6i32; extra = 0i32; textRevealReset(state, nowMilliseconds) } }\n    { val _ = fluentToggleSwitch(\"rev.rm.tog\", \"Reduced motion preview\", forceReducedMotion, onText = \"Instant snap\", offText = \"Animated\", compact = true) }\n  }\n  saveI32(\"rev.mode\", modeIndex)\n  saveI32(\"rev.unit\", unitIndex.truncI32())\n  saveBool(\"rev.rm\", forceReducedMotion)\n  saveI32(\"rev.step\", step)\n  saveI32(\"rev.extra\", extra)\n  var stepOutput = Buf<U8>()\n  writeU64Le(stepOutput, lastStep)\n  saveBytes(\"rev.last\", stepOutput)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "reveal-stream",
+    "Streamed text",
+    "Each button streams the same answer a few words at a time and reveals each piece with an effect.",
+    codeStream,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    val nowMilliseconds = timestampMs()
+    val answer = taRevealBaseText()
+
+    var mode = textState.revealMode
+    var unitIndex = textState.revealUnit.discriminant.toU32()
+    var revealState = textState.revealMainState.share()
+    var revealText = textState.revealText.share()
+    var forceReducedMotion = textState.revealForceReducedMotion
+    var sentenceIndex = textState.revealSentenceIndex
+
+    val runKey = "rev.stream.running"
+    val stepKey = "rev.stream.last"
+    var running = rememberBool(runKey, false)
+    val lastRaw = rememberBytes(stepKey, Bytes())
+    var lastStep = readU64Le(lastRaw, 0u64) ?: 0u64
+
+    var startMode: TextRevealMode? = null
+    wrap(
+      Style(
+        id = "rev.stream.btns",
+        gap = 8.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      {
+        val _ = fluentButton("rev.fade", "Fade", compact = compact, testId = "reveal-fade") {
+          startMode = Some(TextRevealMode.Fade)
+        }
+      }
+      {
+        val _ =
+          fluentButton("rev.rise", "Fade and rise", compact = compact, testId = "reveal-rise") {
+            startMode = Some(TextRevealMode.FadeRise)
+          }
+      }
+      {
+        val _ =
+          fluentButton("rev.drop", "Wave slide", compact = compact, testId = "reveal-drop") {
+            startMode = Some(TextRevealMode.WaveSlide)
+          }
+      }
+    }
+    val selectedMode = startMode
+    if (selectedMode != null) {
+      mode = selectedMode
+      revealText = ""
+      textRevealReset(revealState, nowMilliseconds)
+      running = true
+      lastStep = 0u64
+    }
+
+    if (running) {
+      val answerBytes = answer.utf8
+      val offset = revealText.utf8.len
+      if (offset >= answerBytes.len) {
+        running = false
+      } else if (
+        lastStep == 0u64 ||
+          nowMilliseconds < lastStep ||
+          nowMilliseconds -% lastStep >= REVEAL_STREAM_STEP_MILLISECONDS
+      ) {
+        val next = taRevealNextPieceEnd(answerBytes, offset)
+        revealText = String.fromUtf8(sliceBytes(answerBytes, ByteSpan(0u64, next))) ?: revealText
+        lastStep = nowMilliseconds
+        if (next >= answerBytes.len) {
+          running = false
+        } else {
+          requestNextFrame(REVEAL_STREAM_STEP_MILLISECONDS)
+        }
+      } else {
+        requestNextFrame(REVEAL_STREAM_STEP_MILLISECONDS -% (nowMilliseconds -% lastStep))
+      }
+    }
+    saveBool(runKey, running)
+    var stepOutput = Buf<U8>()
+    writeU64Le(stepOutput, lastStep)
+    saveBytes(stepKey, stepOutput)
+
+    val unit = TextRevealUnit.fromDiscriminant(unitIndex.truncU8()) ?: TextRevealUnit.Grapheme
+    val durationMilliseconds = when (mode) {
+      TextRevealMode.Fade -> 300u64
+      TextRevealMode.FadeRise -> 350u64
+      TextRevealMode.WaveSlide -> 400u64
+    }
+    val rise = if (mode == TextRevealMode.Fade) { 0.0f32 } else { 8.0f32 }
+    val staggerMilliseconds = when (unit) {
+      TextRevealUnit.Grapheme -> 12u64
+      TextRevealUnit.Word -> 65u64
+      TextRevealUnit.Line -> 220u64
+    }
+    val previousReducedMotion = reducedMotion()
+    if (forceReducedMotion) {
+      setReducedMotion(true)
+    }
+    val animating = revealingText(
+      "rev.answer",
+      revealText,
+      revealState,
+      Some(mode),
+      Some(unit),
+      durationMilliseconds,
+      staggerMilliseconds,
+      rise,
+      innerWidth,
+      16.0f32,
+      colors.textPrimary,
+      1.45f32
+    )
+    setReducedMotion(previousReducedMotion)
+
+    // Cuju-only: reveal unit, replay and a reduced-motion preview.
+    fluentSeparator("rev.extra.sep", false, width = innerWidth)
+    var unitChanged = false
+    wrap(
+      Style(
+        id = "rev.extra",
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      val unitLabels = taRevealUnitLabels()
+      val previousUnitIndex = unitIndex
+      fluentSegmented(
+        "rev.unit.seg",
+        unitLabels,
+        unitIndex,
+        compact = true,
+        testId = "reveal-unit-seg"
+      )
+      unitChanged = unitIndex != previousUnitIndex
+      {
+        val _ = fluentButton(
+          "rev.replay",
+          "Replay",
+          kind = Some(FluentButtonKind.Subtle),
+          enabled = revealText.len > 0u64,
+          compact = compact,
+          testId = "reveal-replay"
+        ) {
+          textRevealReset(revealState, nowMilliseconds)
+        }
+      }
+      {
+        val _ = fluentButton(
+          "rev.append",
+          "Append sentence",
+          enabled = !running,
+          compact = compact,
+          testId = "reveal-append"
+        ) {
+          revealText = taStrConcat(revealText, taRevealExtraSentence(sentenceIndex))
+          sentenceIndex = sentenceIndex +% 1u32
+        }
+      }
+      {
+        val _ = fluentButton(
+          "rev.reset",
+          "Reset text",
+          kind = Some(FluentButtonKind.Subtle),
+          enabled = !running,
+          compact = compact
+        ) {
+          revealText = answer.share()
+          sentenceIndex = 0u32
+          textRevealReset(revealState, nowMilliseconds)
+        }
+      }
+      {
+        val _ = fluentToggleSwitch(
+          "rev.rm.tog",
+          "Reduced motion preview",
+          forceReducedMotion,
+          onText = "Instant snap",
+          offText = "Animated",
+          compact = true
+        )
+      }
+    }
+    if (unitChanged) {
+      textRevealReset(revealState, nowMilliseconds)
+    }
+    wrap(Style(id = "rev.main.pills", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      galleryStatusPill(this, "Effect: ${taRevealModeLabel(mode)}")
+      galleryStatusPill(this, "Units: ${revealState.unitStartBytes.len}")
+      galleryStatusPill(
+        this,
+        if (previousReducedMotion || forceReducedMotion) {
+        "Reduced motion: Instant snap"
+      } else if (running) {
+        "Status: Streaming"
+      } else if (animating) {
+        "Status: Animating"
+      } else {
+        "Status: Settled"
+      }
+      )
+    }
+
+    val nextUnit = TextRevealUnit.fromDiscriminant(unitIndex.truncU8()) ?: TextRevealUnit.Grapheme
+    val previousUnitsMode = textState.revealUnitsMode
+    val previousUnitsState = textState.revealUnitsState.share()
+    val previousStyledState = textState.revealStyledState.share()
+    val previousLinkClicks = textState.revealLinkClicks
+    textState = taWithReveal(
+      textState,
+      mode,
+      nextUnit,
+      revealText,
+      sentenceIndex,
+      revealState,
+      previousUnitsMode,
+      previousUnitsState,
+      previousStyledState,
+      forceReducedMotion,
+      previousLinkClicks
+    )
+  }
+}
+
+// Example 2: Word by word vs Line by line stagger
+private fun revealUnitsCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  val codeUnits =
+    "column(Style(id = \"rev.units.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val nowMilliseconds = timestampMs()\n  var byLine = rememberBool(\"rev.units.byLine\", false)\n  // Keep state in your app model across frames; initialized here so the example compiles standalone\n  var state = textRevealStateNew()\n  row(Style(id = \"rev.u.btns\", gap = 8.0f32, align = Align.Center)) {\n    { val _ = fluentButton(\"rev.u.word\", \"Word by word\") {\n      byLine = false\n      textRevealReset(state, nowMilliseconds)\n    } }\n    { val _ = fluentButton(\"rev.u.line\", \"Line by line\") {\n      byLine = true\n      textRevealReset(state, nowMilliseconds)\n    } }\n  }\n  saveBool(\"rev.units.byLine\", byLine)\n  val unit = if (byLine) { TextRevealUnit.Line } else { TextRevealUnit.Word }\n  val paragraph = \"The whole paragraph revealed as one range, staggered by word or by line.\"\n  val _ = revealingText(\n    \"rev.units.text\", paragraph, state, Some(TextRevealMode.FadeRise), Some(unit),\n    durationMilliseconds = if (byLine) { 500u64 } else { 350u64 },\n    staggerMilliseconds = if (byLine) { 250u64 } else { 70u64 },\n    riseDistance = if (byLine) { 12.0f32 } else { 8.0f32 },\n    maxWidth = innerWidth, fontSize = 16.0f32\n  )\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "reveal-units",
+    "Word by word, line by line",
+    "The whole paragraph revealed as one range, staggered by word or by line instead of by cluster. Resize the window while it runs: the lines are numbered as the text wraps.",
+    codeUnits,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    val nowMilliseconds = timestampMs()
+    var unitsMode = textState.revealUnitsMode
+    var unitsState = textState.revealUnitsState.share()
+
+    wrap(Style(
+      id = "rev.u.btns",
+      gap = 8.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )) {
+      {
+        val _ = fluentButton("rev.u.word", "Word by word", compact = compact) {
+          unitsMode = TextRevealUnit.Word
+          textRevealReset(unitsState, nowMilliseconds)
+        }
+      }
+      {
+        val _ = fluentButton("rev.u.line", "Line by line", compact = compact) {
+          unitsMode = TextRevealUnit.Line
+          textRevealReset(unitsState, nowMilliseconds)
+        }
+      }
+      // Cuju-only: the unit in use.
+      galleryStatusPill(this, "Active unit: ${taRevealUnitLabel(unitsMode)}")
+    }
+
+    val byLine = unitsMode == TextRevealUnit.Line
+    val previousReducedMotion = reducedMotion()
+    if (textState.revealForceReducedMotion) {
+      setReducedMotion(true)
+    }
+    val unitsSample = taRevealUnitsText()
+    val _ = revealingText(
+      "rev.units.text",
+      unitsSample,
+      unitsState,
+      Some(TextRevealMode.FadeRise),
+      Some(unitsMode),
+      if (byLine) { 500u64 } else { 350u64 },
+      if (byLine) { 250u64 } else { 70u64 },
+      if (byLine) { 12.0f32 } else { 8.0f32 },
+      innerWidth,
+      16.0f32,
+      colors.textPrimary,
+      1.45f32
+    )
+    setReducedMotion(previousReducedMotion)
+
+    val previousMode = textState.revealMode
+    val previousUnit = textState.revealUnit
+    val previousText = textState.revealText.share()
+    val previousSentenceIndex = textState.revealSentenceIndex
+    val previousMainState = textState.revealMainState.share()
+    val previousStyledState = textState.revealStyledState.share()
+    val previousForceReducedMotion = textState.revealForceReducedMotion
+    val previousLinkClicks = textState.revealLinkClicks
+    textState = taWithReveal(
+      textState,
+      previousMode,
+      previousUnit,
+      previousText,
+      previousSentenceIndex,
+      previousMainState,
+      unitsMode,
+      unitsState,
+      previousStyledState,
+      previousForceReducedMotion,
+      previousLinkClicks
+    )
+  }
+}
+
+// Example 3: Styled spans, a link and emoji, revealed at once
+private fun revealStyledCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  textState: &mut GalleryTextAdvState
+) {
+  val codeStyled =
+    "column(Style(id = \"rev.styled.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  val nowMilliseconds = timestampMs()\n  var startMilliseconds = readU64Le(rememberBytes(\"rev.s.start\", Bytes()), 0u64) ?: 0u64\n  var linkClicks = rememberI32(\"rev.s.clicks\", 0i32)\n  // Keep state in your app model across frames; initialized here so the example compiles standalone\n  var state = textRevealStateNew()\n  { val _ = fluentButton(\"rev.s.replay\", \"Reveal\") {\n    startMilliseconds = nowMilliseconds\n    textRevealReset(state, nowMilliseconds)\n  } }\n  var startOutput = Buf<U8>()\n  writeU64Le(startOutput, startMilliseconds)\n  saveBytes(\"rev.s.start\", startOutput)\n  // Rich text has no reveal of its own: its colours fade in\n  val elapsed = if (nowMilliseconds >= startMilliseconds) { nowMilliseconds -% startMilliseconds } else { 0u64 }\n  val effect = textRevealEvalUnit(TextRevealMode.Fade, elapsed, 400u64, 0.0f32, reducedMotion())\n  if (effect.opacity < 1.0f32) { requestNextFrame(16u64) }\n  val alpha = f32Round(effect.opacity * 255.0f32).truncU32().truncU8()\n  val ink = withAlphaRgba8(colors.textPrimary, alpha)\n  val accent = withAlphaRgba8(colors.accentTextPrimary, alpha)\n  var spans = Buf<RichTextSpan>()\n  spans.push(richSpan(\"Spans keep their style: \", color = ink))\n  spans.push(richSpan(\"bold\", bold = true, color = ink))\n  spans.push(richSpan(\", \", color = ink))\n  spans.push(richSpan(\"underlined\", underline = true, color = ink))\n  spans.push(richSpan(\", \", color = ink))\n  spans.push(richSpan(\"accented\", color = accent))\n  spans.push(richSpan(\", a \", color = ink))\n  spans.push(richHyperlinkSpan(\"link that still works\", \"reveal-link\", color = accent))\n  spans.push(richSpan(\" and emoji 🎉👩🏽‍🚀.\", color = ink))\n  val richResult = richText(\"rev.styled.rt\", spans, maxWidth = innerWidth, fontSize = 16.0f32, textColor = ink, linkColor = accent)\n  if (richResult.clickedLinkId.len > 0u64) { linkClicks = linkClicks +% 1i32 }\n  saveI32(\"rev.s.clicks\", linkClicks)\n  fluentTextBlock(\n    \"rev.s.clicks.t\",\n    if (linkClicks == 0i32) { \"The link has not been clicked.\" } else { \"The link was clicked (\${linkClicks}).\" },\n    FluentTypeRamp.Caption, true\n  )\n  // Right-to-left text and joined emoji, one cluster at a time\n  val hebrew = \"שלום עולם 🌍 — 🎉👩🏽‍🚀\"\n  { val _ = revealingText(\n    \"rev.styled.rtl\", hebrew, state, Some(TextRevealMode.WaveSlide), Some(TextRevealUnit.Grapheme),\n    durationMilliseconds = 360u64, staggerMilliseconds = 12u64, riseDistance = 8.0f32, maxWidth = innerWidth, fontSize = 15.0f32\n  ) }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "reveal-styled",
+    "Styles, links and emoji",
+    "The first paragraph fades in as a whole: its bold and underlined spans, the link and the emoji with it. The second, right to left, slides in one cluster at a time.",
+    codeStyled,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    val nowMilliseconds = timestampMs()
+    var styledState = textState.revealStyledState.share()
+
+    {
+      val _ =
+        fluentButton("rev.s.replay", "Reveal", compact = compact, testId = "reveal-styled-replay") {
+          textRevealReset(styledState, nowMilliseconds)
+        }
+    }
+
+    val previousReducedMotion = reducedMotion()
+    if (textState.revealForceReducedMotion) {
+      setReducedMotion(true)
+    }
+    val effectiveReducedMotion = reducedMotion()
+
+    // Rich text has no reveal of its own: its colours fade in
+    val elapsed = if (nowMilliseconds >= styledState.startMilliseconds) {
+      nowMilliseconds -% styledState.startMilliseconds
+    } else {
+      0u64
+    }
+    val styledEffect =
+      textRevealEvalUnit(TextRevealMode.Fade, elapsed, 400u64, 0.0f32, effectiveReducedMotion)
+    if (!effectiveReducedMotion && elapsed < 420u64) {
+      requestNextFrame(16u64)
+    }
+    val foregroundText = taScaleRgbaAlpha(colors.textPrimary, styledEffect.opacity)
+    val foregroundAccent = taScaleRgbaAlpha(colors.accentTextPrimary, styledEffect.opacity)
+
+    val styledSpans = revealStyledSpans(foregroundText, foregroundAccent)
+
+    val styledResult = richText(
+      "rev.styled.rt",
+      styledSpans,
+      maxWidth = innerWidth,
+      fontSize = 16.0f32,
+      textColor = foregroundText,
+      linkColor = foregroundAccent
+    )
+    val nextClicks = if (styledResult.clickedLinkId.len > 0u64) {
+      textState.revealLinkClicks +% 1u32
+    } else {
+      textState.revealLinkClicks
+    }
+    galleryStatusPill(
+      this,
+      if (nextClicks == 0u32) {
+      "The link has not been clicked."
+    } else {
+      "The link was clicked (${nextClicks})."
+    }
+    )
+
+    // A wave-slide reveal over Hebrew and joined emoji.
+    fluentSeparator("rev.s.sep", false, width = innerWidth)
+    val styledSample = taRevealStyledText()
+    {
+      val _ = revealingText(
+        "rev.styled.rtl",
+        styledSample,
+        styledState,
+        Some(TextRevealMode.WaveSlide),
+        Some(TextRevealUnit.Grapheme),
+        360u64,
+        12u64,
+        8.0f32,
+        innerWidth,
+        15.0f32,
+        colors.textPrimary,
+        1.45f32
+      )
+    }
+    setReducedMotion(previousReducedMotion)
+
+    val previousMode = textState.revealMode
+    val previousUnit = textState.revealUnit
+    val previousText = textState.revealText.share()
+    val previousSentenceIndex = textState.revealSentenceIndex
+    val previousMainState = textState.revealMainState.share()
+    val previousUnitsMode = textState.revealUnitsMode
+    val previousUnitsState = textState.revealUnitsState.share()
+    val previousForceReducedMotion = textState.revealForceReducedMotion
+    textState = taWithReveal(
+      textState,
+      previousMode,
+      previousUnit,
+      previousText,
+      previousSentenceIndex,
+      previousMainState,
+      previousUnitsMode,
+      previousUnitsState,
+      styledState,
+      previousForceReducedMotion,
+      nextClicks
+    )
+  }
+}
+
+private fun revealStyledSpans(foregroundText: U32, foregroundAccent: U32): Buf<RichTextSpan> {
+  var styledSpans = Buf<RichTextSpan>()
+  styledSpans.push(richSpan("Spans keep their style: ", color = foregroundText))
+  styledSpans.push(richSpan("bold", bold = true, color = foregroundText))
+  styledSpans.push(richSpan(", ", color = foregroundText))
+  styledSpans.push(richSpan("underlined", underline = true, color = foregroundText))
+  styledSpans.push(richSpan(", ", color = foregroundText))
+  styledSpans.push(richSpan("accented", color = foregroundAccent))
+  styledSpans.push(richSpan(", a ", color = foregroundText))
+  styledSpans.push(
+    richHyperlinkSpan("link that still works", "reveal-link", color = foregroundAccent)
+  )
+  styledSpans.push(richSpan(" and emoji 🎉👩🏽‍🚀.", color = foregroundText))
+  return styledSpans
+}

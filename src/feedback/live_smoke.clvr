@@ -1,0 +1,34 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Feedback smoke: what screen readers announce as it appears.
+
+/// A toast is announced, an error at once; a badge only adds to the control it is on.
+internal fun fbCheckLiveNodes(): I32 {
+  var runtime = uiRuntimeNew(700u32, 560u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var shown = true
+  val _ =
+    uiStepFast(runtime, Bytes(), RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      column(Style(gap = 6.0f32, width = 640.0f32)) {
+        fluentInfoBadge("dot", 0i32, FluentSeverity.Success, true)
+        fluentInfoBadge("count", 7i32, FluentSeverity.Error, false)
+        fluentToast("saved", "Saved", shown)
+        fluentToast("failed", "Failed", shown, severity = Some(FluentSeverity.Error))
+      }
+    }
+  var live = 0u32
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == A11yRole.Status && node.label != "Saved") { return 80i32 }
+    if (node.role == A11yRole.Alert && node.label != "Failed") { return 81i32 }
+    if (node.role == A11yRole.Status || node.role == A11yRole.Alert) { live = live +% 1u32 }
+  }
+  if (live != 2u32) { return 82i32 }
+  1i32
+}

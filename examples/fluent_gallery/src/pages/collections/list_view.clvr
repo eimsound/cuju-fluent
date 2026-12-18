@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: track and artist sample dataset, selection/invocation card title, descriptions,
+// and action labels are adapted from `ListViewPage` (`SelectionAndInvoke`) in
+// `samples/Gallery/Gallery/Pages/Collections/ListViewPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// ListView page.
+// Mirrors Fuju `ListViewPage.cs`: selection and invocation, reordering.
+
+private const LV_TRACK_COUNT: U32 = 6u32
+
+private fun lvTrackTitle(index: U32): String =
+  if (index == 0u32) {
+    "Northern Lights"
+  } else if (index == 1u32) {
+    "Glass Harbour"
+  } else if (index == 2u32) {
+    "Midnight Tram"
+  } else if (index == 3u32) {
+    "Silver Birch"
+  } else if (index == 4u32) {
+    "Static Echoes"
+  } else {
+    "Cedar Rain"
+  }
+
+private fun lvTrackArtist(index: U32): String =
+  if (index == 0u32) {
+    "A. Lindqvist"
+  } else if (index == 1u32) {
+    "M. Sato"
+  } else if (index == 2u32) {
+    "C. Dubois"
+  } else if (index == 3u32) {
+    "H. Park"
+  } else if (index == 4u32) {
+    "R. Almeida"
+  } else {
+    "E. Novak"
+  }
+
+private fun lvTrackRows(): Buf<String> {
+  var items = Buf<String>()
+  for (i in 0u32 until LV_TRACK_COUNT) {
+    items.push("${lvTrackTitle(i)} — ${lvTrackArtist(i)}")
+  }
+  items
+}
+
+private fun tcListModeLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Single")
+  items.push("Extended")
+  items
+}
+
+private fun lvBytesToString(bytes: &Bytes): String {
+  var copy = Bytes()
+  copy.append(bytes)
+  String.fromUtf8(copy) ?: ""
+}
+
+private fun lvStringBytes(text: &String): Bytes {
+  var bytes = Bytes()
+  bytes.append(text.utf8)
+  bytes
+}
+
+internal fun renderListViewPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+
+  listViewSelectionCard(ui, state)
+  listViewReorderCard(ui, state.showExampleCodeByDefault)
+}
+
+// Example 1: Selection and invocation
+private fun listViewSelectionCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeListView =
+    "column(Style(id = \"lv.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var modeLabels = Buf<String>()\n  modeLabels.push(\"Single\")\n  modeLabels.push(\"Extended\")\n  var modeIndex = rememberI32(\"lv.mode\", 1i32).truncU32()\n  val multipleSelection = modeIndex != 0u32\n  var tracks = Buf<String>()\n  tracks.push(\"Northern Lights — A. Lindqvist\")\n  tracks.push(\"Glass Harbour — M. Sato\")\n  tracks.push(\"Midnight Tram — C. Dubois\")\n  val selectionActive = rememberI32(\"lv.sel.active\", 0i32).truncU32()\n  val selectionAnchor = rememberI32(\"lv.sel.anchor\", 0i32).truncU32()\n  val selectionRaw = rememberBytes(\"lv.sel.words\", Bytes())\n  val mode = if (multipleSelection) { SelectionMode.Extended } else { SelectionMode.Single }\n  var selection = selectionModelNew(mode, tracks.len.truncU32())\n  if (selectionRaw.len == selection.selectedWords.len *% 8u64) {\n    var words = Buf<U64>()\n    for (i in 0u64 until selection.selectedWords.len) { words.push(readU64Le(selectionRaw, i *% 8u64) ?: 0u64) }\n    selection = selection.copy(activeIndex = selectionActive, anchorIndex = selectionAnchor, selectedWords = words)\n  }\n  var invokedIndex = rememberI32(\"lv.invoked\", -1i32)\n  wrap(Style(id = \"lv.ctrl\", gap = 8.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    if (multipleSelection) {\n      { val _ = fluentButton(\"lv.all\", \"Select all\") { selectionModelSelectAll(selection) } }\n      { val _ = fluentButton(\"lv.none\", \"Clear selection\") { selectionModelClear(selection) } }\n    }\n    fluentSegmented(\"lv.mode.seg\", modeLabels, modeIndex, compact = true)\n  }\n  val changed = fluentListView(\"lv.tracks\", tracks, selection, 36.0f32, 210.0f32, multipleSelection, width = width)\n  val selects = this.input.hasTextInput || (this.input.keyDown && this.input.keyDownCode != KEY_ENTER)\n  if (changed && !selects && selection.activeIndex < tracks.len.truncU32()) {\n    invokedIndex = selection.activeIndex.truncI32()\n    saveI32(\"lv.invoked\", invokedIndex)\n  }\n  var selectionOutput = Bytes()\n  for (i in 0u64 until selection.selectedWords.len) { writeU64Le(selectionOutput, selection.selectedWords[i]) }\n  saveBytes(\"lv.sel.words\", selectionOutput)\n  saveI32(\"lv.mode\", modeIndex.truncI32())\n  saveI32(\"lv.sel.active\", selection.activeIndex.truncI32())\n  saveI32(\"lv.sel.anchor\", selection.anchorIndex.truncI32())\n  val detail = if (invokedIndex >= 0i32 && invokedIndex.truncU32().toU64() < tracks.len) {\n    \"Invoked: \${tracks[invokedIndex.truncU32().toU64()]}\"\n  } else {\n    \"Click or press Enter on any track.\"\n  }\n  fluentTextBlock(\"lv.status\", \"\${selectionModelCount(selection)} selected. \${detail}\",\n    FluentTypeRamp.Body, width = width, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "list-view-selection",
+    "Selection and invocation",
+    "Click, use the arrow keys, Home and End, or type the start of a title to select. In Extended mode Ctrl/Cmd with a click or Space toggles a track, and Shift selects a range. Enter invokes a track.",
+    codeListView,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val modeLabels = tcListModeLabels()
+    val items = lvTrackRows()
+    val itemCount = items.len.truncU32()
+    val invokedInitial = lvStringBytes("Click or press Enter on any track.")
+    var lastInvoked = lvBytesToString(rememberBytes("lv.invoked", invokedInitial))
+
+    var segmentIndex = if (state.listMode == SelectionMode.Single) { 0u32 } else { 1u32 }
+    listViewControls(this, state, innerWidth, modeLabels, itemCount, segmentIndex)
+
+    var selectedCount = 0u32
+    var activeIndex = 0u32
+    val invoked =
+      listViewItems(this, state, innerWidth, items, itemCount, selectedCount, activeIndex)
+    // A click or Enter invokes; other keys only move the selection.
+    val enter = this.input.keyDown && this.input.keyDownCode == KEY_ENTER
+    val byOtherKey = !enter && (this.input.keyDown || this.input.hasTextInput)
+    if (invoked && !byOtherKey && activeIndex < itemCount) {
+      lastInvoked = "Invoked: ${lvTrackTitle(activeIndex)} (${lvTrackArtist(activeIndex)})"
+      saveBytes("lv.invoked", lvStringBytes(lastInvoked))
+    }
+
+    fluentTextBlock(
+      "lv.status",
+      "${selectedCount} selected. ${lastInvoked}",
+      FluentTypeRamp.Body,
+      false,
+      width = innerWidth,
+      testId = "list-view-status",
+      wrap = true
+    )
+  }
+}
+
+private fun listViewControls(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  modeLabels: &Buf<String>,
+  itemCount: U32,
+  segmentIndex: &mut U32
+) {
+  ui.wrap(
+    Style(
+      id = "lv.ctrl.row",
+      gap = 8.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    if (state.listMode != SelectionMode.Single) {
+      {
+        val _ = fluentButton("lv.sel.all", "Select all", testId = "list-view-select-all") {
+          var selection = galleryListMultiSelection(state, itemCount)
+          selectionModelSelectAll(selection)
+          state = state.copy(
+            listMultipleSelection = selection.selectedWords.share(),
+            listMultipleActive = selection.activeIndex,
+            listMultipleAnchor = selection.anchorIndex
+          )
+        }
+      }
+      {
+        val _ = fluentButton("lv.sel.clr", "Clear selection", testId = "list-view-clear") {
+          var selection = galleryListMultiSelection(state, itemCount)
+          selectionModelClear(selection)
+          state = state.copy(
+            listMultipleSelection = selection.selectedWords.share(),
+            listMultipleActive = selection.activeIndex,
+            listMultipleAnchor = selection.anchorIndex
+          )
+        }
+      }
+    }
+    // Cuju-only variant: switch the selection mode.
+    fluentSegmented(
+      "lv.mode.seg",
+      modeLabels,
+      segmentIndex,
+      compact = true,
+      testId = "list-view-mode"
+    )
+    val nextMode =
+      if (segmentIndex == 0u32) { SelectionMode.Single } else { SelectionMode.Extended }
+    if (nextMode != state.listMode) {
+      state = state.copy(listMode = nextMode)
+    }
+  }
+}
+
+/// Returns `true` when a click or a key selected a row.
+private fun listViewItems(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  items: &Buf<String>,
+  itemCount: U32,
+  selectedCount: &mut U32,
+  activeIndex: &mut U32
+): Bool {
+  if (state.listMode == SelectionMode.Single) {
+    var singleSelection = galleryListSingleSelection(state, itemCount)
+    val changed = ui.fluentListView(
+      "lv.catalog",
+      items,
+      singleSelection,
+      36.0f32,
+      210.0f32,
+      false,
+      width = innerWidth,
+      testId = "list-view-catalog"
+    )
+    if (
+      singleSelection.activeIndex < itemCount &&
+        singleSelection.activeIndex != state.listSingleSelection
+    ) {
+      state = state.copy(listSingleSelection = singleSelection.activeIndex)
+    }
+    selectedCount = selectionModelCount(singleSelection)
+    activeIndex = singleSelection.activeIndex
+    changed
+  } else {
+    var multipleSelection = galleryListMultiSelection(state, itemCount)
+    val changed = ui.fluentListView(
+      "lv.catalog",
+      items,
+      multipleSelection,
+      36.0f32,
+      210.0f32,
+      true,
+      width = innerWidth,
+      testId = "list-view-catalog"
+    )
+    if (
+      changed ||
+        multipleSelection.activeIndex != state.listMultipleActive ||
+        multipleSelection.anchorIndex != state.listMultipleAnchor
+    ) {
+      state = state.copy(
+        listMultipleSelection = multipleSelection.selectedWords.share(),
+        listMultipleActive = multipleSelection.activeIndex,
+        listMultipleAnchor = multipleSelection.anchorIndex
+      )
+    }
+    selectedCount = selectionModelCount(multipleSelection)
+    activeIndex = multipleSelection.activeIndex
+    changed
+  }
+}

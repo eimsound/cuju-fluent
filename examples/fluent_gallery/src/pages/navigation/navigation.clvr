@@ -1,0 +1,46 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Navigation group dispatch and shared page width.
+
+internal fun navInnerWidth(ui: &Ui): F32 = f32Max(200.0f32, galleryContentWidth(ui) - 32.0f32)
+
+/// A page-local state slot keyed by `key` in the current id scope (the example's own state).
+internal fun navSlot(ui: &Ui, key: String): U64 =
+  widgetIdMixTag(ui.childId(key), "gallery.nav.slot")
+
+/// Reads a page-local string slot.
+internal fun navRememberString(ui: &mut Ui, slot: U64, initial: String): String {
+  val raw = ui.rememberBytesById(slot, initial.utf8)
+  String.fromUtf8(raw) ?: initial
+}
+
+/// Writes a page-local string slot.
+internal fun navSaveString(ui: &mut Ui, slot: U64, value: &String) {
+  ui.saveBytesById(slot, value.utf8)
+}
+
+fun renderNavigationPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+  if (galleryStrEq(page.id, "tab-view")) {
+    renderTabViewPage(ui, state)
+  } else if (galleryStrEq(page.id, "menus")) {
+    renderMenusPage(ui, state)
+  } else if (galleryStrEq(page.id, "expander")) {
+    renderExpanderPage(ui, state)
+  } else if (galleryStrEq(page.id, "split-panel")) {
+    renderSplitPanelPage(ui, state)
+  } else if (galleryStrEq(page.id, "selector-bar")) {
+    renderSelectorBarPage(ui, state)
+  } else if (galleryStrEq(page.id, "split-view")) {
+    renderSplitViewPage(ui, state)
+  } else if (galleryStrEq(page.id, "pager-control")) {
+    renderPagerControlPage(ui, state)
+  } else {
+    renderSeparatorPage(ui, state)
+  }
+}

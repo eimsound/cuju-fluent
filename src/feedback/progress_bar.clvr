@@ -1,0 +1,208 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+
+// WinUI 3 `ProgressBar`: determinate and indeterminate bar.
+
+internal fun fbFormatPercent(normalizedProgress: F32): String {
+  val percentage =
+    f32Max(0.0f32, f32Min(100.0f32, f32Round(normalizedProgress * 100.0f32))).truncI32()
+  var buffer = Bytes()
+  appendI32(buffer, percentage)
+  writeU8(buffer, 37u8) // '%'
+  String.fromUtf8(buffer) ?: "0%"
+}
+
+internal fun fbClampProgress(progress: F32): F32 =
+  if (f32IsFinite(progress)) { clampF32(progress, 0.0f32, 1.0f32) } else { 0.0f32 }
+
+/// Ends the paint node of a progress indicator and records its arena and accessibility nodes.
+internal fun fbCloseProgress(
+  ui: &mut Ui,
+  id: &String,
+  kind: NodeKind,
+  appearanceKey: U64,
+  bounds: Rect,
+  paintOpened: Bool,
+  spanStart: PrimitiveSpan,
+  label: &String,
+  a11yValue: String
+) {
+  val nodeId = ui.childId(id)
+  if (paintOpened) { ui.endPaintNode() }
+  val span = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    kind,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    appearanceKey,
+    bounds,
+    NODE_NONE
+  )
+  ui.recordChildMeta(arenaIndex, span)
+  ui.pushA11yNode(nodeId, A11yRole.ProgressIndicator, 0u32, bounds, label.share(), a11yValue)
+}
+
+/// Vertically centered 1px track, outlined in High Contrast.
+private fun fbPaintProgressTrack(ui: &mut Ui, bounds: Rect, barHeight: F32, theme: &FluentTheme) {
+  val trackBounds = fluentSnapRect(
+    ui,
+    Rect(bounds.x, bounds.y + (barHeight - 1.0f32) * 0.5f32, bounds.width, 1.0f32)
+  )
+  val _ =
+    ui.paintQuad(trackBounds, theme.colors.controlStrongStrokeDefault, 0u32, 0.0f32, 0.5f32)
+  if (theme.highContrast) {
+    val _ = ui.paintQuad(bounds, 0u32, theme.colors.controlStrokeDefault, 1.0f32, 1.5f32)
+  }
+}
+
+private fun fbPaintProgressSegment(ui: &mut Ui, bounds: Rect, color: U32) {
+  val _ = ui.paintQuad(fluentSnapRect(ui, bounds), color, 0u32, 0.0f32, 1.5f32)
+}
+
+/// Bar from `start` to `end` in track fractions, clipped to the track and mirrored in RTL.
+private fun fbPaintSweepBar(
+  ui: &mut Ui,
+  bounds: Rect,
+  barHeight: F32,
+  start: F32,
+  end: F32,
+  color: U32
+) {
+  val clampedStart = clampF32(start, 0.0f32, 1.0f32)
+  val clampedEnd = clampF32(end, 0.0f32, 1.0f32)
+  if (!(clampedEnd > clampedStart)) { return }
+  val segmentWidth = (clampedEnd - clampedStart) * bounds.width
+  val x = if (ui.isRtl()) {
+    bounds.x + bounds.width - clampedEnd * bounds.width
+  } else {
+    bounds.x + clampedStart * bounds.width
+  }
+  fbPaintProgressSegment(ui, Rect(x, bounds.y, segmentWidth, barHeight), color)
+}
+
+/// Two sweeping bars, the first in `0..0.75` and the second in `0.375..1` of the loop phase `phase`;
+/// a steady centered bar with reduced motion.
+private fun fbPaintIndeterminateBars(
+  ui: &mut Ui,
+  bounds: Rect,
+  barHeight: F32,
+  phase: F32,
+  color: U32
+) {
+  if (ui.reducedMotion()) {
+    val steadyWidth = bounds.width * 0.30f32
+    val steadyX = bounds.x + bounds.width * 0.35f32
+    fbPaintProgressSegment(ui, Rect(steadyX, bounds.y, steadyWidth, barHeight), color)
+    return
+  }
+  if (phase < 0.75f32) {
+    val firstProgress = evalEase(EaseCurve.Indeterminate, phase / 0.75f32)
+    val start = -0.35f32 + firstProgress * 1.35f32
+    fbPaintSweepBar(ui, bounds, barHeight, start, start + 0.35f32, color)
+  }
+  if (phase >= 0.375f32) {
+    val secondProgress = evalEase(EaseCurve.Indeterminate, (phase - 0.375f32) / 0.625f32)
+    val start = -0.45f32 + secondProgress * 1.45f32
+    fbPaintSweepBar(ui, bounds, barHeight, start, start + 0.45f32, color)
+  }
+}
+
+impl Ui {
+  /// WinUI 3 `ProgressBar`: 3px Accent bar (or status color via `severityCode`:
+  /// `0` = Accent/Informational, `1` = Success, `2` = Warning/Paused, `3` = Error)
+  /// over a 1px track, mirrored in RTL. An indeterminate one sweeps, and stands still, full, while
+  /// paused or in error. `label` says to a screen reader what is in progress.
+  fun fluentProgressBar(
+    &mut this,
+    id: String,
+    progress: F32 = 0.0f32,
+    indeterminate: Bool = false,
+    severityCode: U32 = 0u32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    label: String = ""
+  ) {
+    val theme = readFluentTheme()
+    val severity = fluentSeverityFromCode(severityCode)
+    val fillColor = if (severityCode == 0u32) {
+      theme.colors.accentFillDefault
+    } else {
+      fluentSeverityAccentColor(theme.colors, severity)
+    }
+    val effectiveCompact = theme.compactDensity || compact
+    val totalWidth = fluentResolveWidth(width, minWidth, f32Max(80.0f32, availableWidth()))
+    val barHeight = fluentResolveHeight(height, 3.0f32, 2.0f32, effectiveCompact, 2.0f32)
+    val bounds = allocRect(totalWidth, barHeight)
+    val nodeId = childId(id)
+    val idBytes = fluentTestIdBytes(id, testId)
+    val rtl = isRtl()
+    val reducedMotionEnabled = reducedMotion()
+    val solidIndeterminate = indeterminate &&
+      (severity == FluentSeverity.Warning || severity == FluentSeverity.Error)
+
+    var a11yValue = "indeterminate"
+    var phase = 0.0f32
+    if (!indeterminate) {
+      val clampedProgress = fbClampProgress(progress)
+      phase = useAnimatedF32("${id}.prog", clampedProgress, 250u32, EaseCurve.Reposition)
+      a11yValue = fbFormatPercent(clampedProgress)
+    } else if (!solidIndeterminate) {
+      phase = useLoopProgress("${id}.indet", 2000u32, true)
+    }
+
+    val flags = severityCode.toU64() |
+      (if (indeterminate) { 16u64 } else { 0u64 }) |
+      (if (rtl) { 32u64 } else { 0u64 }) |
+      (if (theme.highContrast) { 64u64 } else { 0u64 }) |
+      (if (reducedMotionEnabled) { 128u64 } else { 0u64 })
+    val propertiesHash = widgetIdMixBytes(
+      flHash2(flHash2(nodeId, flags), f32ToBits(barHeight).toU64()),
+      idBytes
+    )
+    val appearanceHash = flHash2(
+      flHashU32x4(
+        FNV1A_OFFSET_64,
+        fillColor,
+        theme.colors.controlStrongStrokeDefault,
+        theme.colors.controlStrokeDefault,
+        0u32
+      ),
+      f32ToBits(phase).toU64()
+    )
+    val leaf = FluentLeaf(nodeId, propertiesHash, appearanceHash, bounds)
+    val span = fluentPaintLeaf(this, leaf, idBytes) {
+      fbPaintProgressTrack(this, bounds, barHeight, theme)
+      if (!indeterminate) {
+        val fillWidth = bounds.width * phase
+        if (fillWidth > 0.5f32) {
+          val fillX = if (rtl) { bounds.x + bounds.width - fillWidth } else { bounds.x }
+          fbPaintProgressSegment(this, Rect(fillX, bounds.y, fillWidth, barHeight), fillColor)
+        }
+      } else if (solidIndeterminate) {
+        fbPaintProgressSegment(this, bounds, fillColor)
+      } else {
+        fbPaintIndeterminateBars(this, bounds, barHeight, phase, fillColor)
+      }
+    }
+    val key = widgetIdMixU64(severityCode.toU64(), f32ToBits(phase).toU64())
+    val arenaIndex = pushArenaNode(
+      nodeId,
+      NodeKind.Custom,
+      NODE_FLAG_VISIBLE,
+      nodeId,
+      key,
+      bounds,
+      NODE_NONE
+    )
+    recordChildMeta(arenaIndex, span)
+    pushA11yNode(nodeId, A11yRole.ProgressIndicator, 0u32, bounds, label.share(), a11yValue)
+  }
+}

@@ -1,0 +1,389 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// WinUI 3 `ColorPicker`: spectrum, hue / alpha sliders, preset swatches, hex box and channel steppers.
+
+internal const PK_COLOR_SLIDER_H: F32 = 20.0f32
+private const PK_COLOR_SWATCH_H: F32 = 24.0f32
+private const PK_COLOR_PREVIEW_W: F32 = 44.0f32
+
+internal data PkColorPickerOpts(
+  val isAlphaEnabled: Bool = true,
+  val showHex: Bool = true,
+  val showChannels: Bool = true,
+  val showSwatches: Bool = true,
+  val enabled: Bool = true,
+  val width: F32 = 0.0f32,
+  val compact: Bool = false,
+  val testId: String = ""
+)
+
+/// Card size and the metrics its rows share.
+internal data PkColorLayout(
+  val cardWidth: F32,
+  val cardHeight: F32,
+  val innerWidth: F32,
+  val spectrumWidth: F32,
+  val spectrumHeight: F32,
+  val padding: F32,
+  val rowGap: F32,
+  val channelRowHeight: F32,
+  val compact: Bool
+)
+
+private fun pkColorLayout(options: &PkColorPickerOpts, compact: Bool): PkColorLayout {
+  val defaultWidth =
+    if (options.isAlphaEnabled && options.showChannels) { 296.0f32 } else { 272.0f32 }
+  val cardWidth = fluentResolveWidth(options.width, 200.0f32, defaultWidth)
+  val narrow = cardWidth < 236.0f32
+  val padding = if (narrow) { 8.0f32 } else if (compact) { 10.0f32 } else { 12.0f32 }
+  val rowGap = if (compact || narrow) { 8.0f32 } else { 10.0f32 }
+  val innerWidth = f32Max(140.0f32, cardWidth - padding * 2.0f32)
+  val spectrumHeight = if (compact) { 136.0f32 } else { 160.0f32 }
+  val channelRowHeight = if (options.showChannels) { 42.0f32 } else { 0.0f32 }
+  var cardHeight = padding * 2.0f32 + spectrumHeight + rowGap + PK_COLOR_SLIDER_H
+  if (options.isAlphaEnabled) { cardHeight = cardHeight + rowGap + PK_COLOR_SLIDER_H }
+  if (options.showSwatches) { cardHeight = cardHeight + rowGap + PK_COLOR_SWATCH_H }
+  if (options.showHex) { cardHeight = cardHeight + rowGap + PK_HEX_ROW_H }
+  if (options.showChannels) { cardHeight = cardHeight + rowGap + channelRowHeight }
+  PkColorLayout(
+    cardWidth = cardWidth,
+    cardHeight = cardHeight,
+    innerWidth = innerWidth,
+    spectrumWidth = f32Max(80.0f32, innerWidth - PK_COLOR_PREVIEW_W - rowGap),
+    spectrumHeight = spectrumHeight,
+    padding = padding,
+    rowGap = rowGap,
+    channelRowHeight = channelRowHeight,
+    compact = compact
+  )
+}
+
+/// Working color of this frame. `rgba8` follows HSV edits only once the hue slider is done.
+internal data PkColorEdit(
+  val hue: F32,
+  val saturation: F32,
+  val value: F32,
+  val alpha: U8,
+  val rgba8: U32,
+  val hsvEdited: Bool
+)
+
+/// Restores the HSV state, resynced (keeping the hue of greys) when the caller's color changed.
+private fun pkReadColorEdit(
+  ui: &mut Ui,
+  nodeId: U64,
+  incoming: U32,
+  isAlphaEnabled: Bool
+): PkColorEdit {
+  val stateSlot = widgetIdMixU64(nodeId, FL_SALT_PK_COLOR_STATE)
+  var state = pkDecodeColorState(ui.rememberBytesById(stateSlot, Bytes()), incoming)
+  if (!state.hasSynchronized || state.lastRgba8 != incoming) {
+    val hsv = fluentRgba8ToHsv(incoming)
+    val preservedHue =
+      if (hsv.saturation <= 1.0e-5f32 || hsv.value <= 1.0e-5f32) { state.hue } else { hsv.hue }
+    state = PkColorState(true, preservedHue, hsv.saturation, hsv.value, rgbaA(incoming), incoming)
+  }
+  PkColorEdit(
+    hue = clampF32(if (f32IsFinite(state.hue)) { state.hue } else { 0.0f32 }, 0.0f32, 360.0f32),
+    saturation = clampF32(
+      if (f32IsFinite(state.saturation)) { state.saturation } else { 0.0f32 },
+      0.0f32,
+      1.0f32
+    ),
+    value = clampF32(if (f32IsFinite(state.value)) { state.value } else { 0.0f32 }, 0.0f32, 1.0f32),
+    alpha = if (isAlphaEnabled) { state.alpha } else { 255u8 },
+    rgba8 = incoming,
+    hsvEdited = false
+  )
+}
+
+private fun pkSaveColorEdit(ui: &mut Ui, nodeId: U64, edit: PkColorEdit) {
+  val state = PkColorState(true, edit.hue, edit.saturation, edit.value, edit.alpha, edit.rgba8)
+  ui.saveBytesById(widgetIdMixU64(nodeId, FL_SALT_PK_COLOR_STATE), pkEncodeColorState(state))
+}
+
+/// Switches to `rgba8`, keeping the hue when the color has none of its own.
+internal fun pkAdoptRgba8(edit: &mut PkColorEdit, rgba8: U32) {
+  val hsv = fluentRgba8ToHsv(rgba8)
+  val preservedHue =
+    if (hsv.saturation > 1.0e-5f32 && hsv.value > 1.0e-5f32) { hsv.hue } else { edit.hue }
+  edit = PkColorEdit(preservedHue, hsv.saturation, hsv.value, rgbaA(rgba8), rgba8, edit.hsvEdited)
+}
+
+private fun pkOpenColorCard(
+  ui: &mut Ui,
+  nodeId: U64,
+  cardBounds: Rect,
+  rgba8: U32,
+  testIdBytes: &Bytes,
+  isAlphaEnabled: Bool,
+  theme: &FluentTheme
+): FluentNodeScope {
+  val opened = ui.beginPaintNode(nodeId, cardBounds, testIdBytes)
+  val _ = ui.paintQuad(
+    cardBounds,
+    theme.colors.cardBackgroundDefault,
+    theme.colors.cardStrokeDefault,
+    fluentStrokeWidth(theme.highContrast),
+    FLUENT_RADIUS_CARD
+  )
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Container,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    rgba8.toU64(),
+    cardBounds,
+    NODE_NONE
+  )
+  val hex = fluentRgba8ToHex(rgba8, isAlphaEnabled)
+  ui.pushA11yNode(nodeId, A11yRole.Group, 0u32, cardBounds, "Color picker", hex)
+  fluentEnterNodeScope(ui, nodeId, arenaIndex, cardBounds, opened)
+}
+
+/// Strip of 8 preset colors starting at (`x`, `y`).
+private fun pkColorSwatches(
+  ui: &mut Ui,
+  id: &String,
+  x: F32,
+  y: F32,
+  innerWidth: F32,
+  edit: &mut PkColorEdit,
+  enabled: Bool,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val gap = if (innerWidth < 200.0f32) { 4.0f32 } else { 6.0f32 }
+  val swatchWidth = f32Max(8.0f32, (innerWidth - gap * 7.0f32) / 8.0f32)
+  for (i in 0u32 until 8u32) {
+    val swatchIndex = i.truncI32()
+    val visualSwatchIndex = if (ui.isRtl()) { 7i32 -% swatchIndex } else { swatchIndex }
+    val bounds = fluentSnapRect(
+      ui,
+      Rect(x + visualSwatchIndex.toF32() * (swatchWidth + gap), y, swatchWidth, PK_COLOR_SWATCH_H)
+    )
+    val swatchColor = pkPresetSwatch(swatchIndex)
+    val clickResult = ui.headlessClickable(
+      pkIndexedKey("${id}.sw.", swatchIndex),
+      bounds,
+      !enabled,
+      A11yRole.Button,
+      fluentRgba8ToHex(swatchColor, false)
+    )
+    val isMatch = (edit.rgba8 & 0xffff_ff00u32) == (swatchColor & 0xffff_ff00u32)
+    val border = if (isMatch) { colors.focusStrokeOuter } else { colors.cardStrokeDefault }
+    val borderWidth = if (isMatch) { 2.0f32 } else { fluentStrokeWidth(theme.highContrast) }
+    val _ = ui.paintQuad(bounds, swatchColor, border, borderWidth, FLUENT_RADIUS_CONTROL)
+    if (enabled && ui.isFocusVisible(clickResult.nodeId)) {
+      fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+    }
+    if (clickResult.clicked && enabled) {
+      val next = withAlphaRgba8(swatchColor, edit.alpha)
+      val hsv = fluentRgba8ToHsv(next)
+      edit = PkColorEdit(hsv.hue, hsv.saturation, hsv.value, edit.alpha, next, edit.hsvEdited)
+      ui.markChanged()
+    }
+  }
+}
+
+/// R / G / B / (A) stepper row starting at (`x`, `y`).
+private fun pkColorChannels(
+  ui: &mut Ui,
+  id: &String,
+  x: F32,
+  y: F32,
+  layout: PkColorLayout,
+  edit: &mut PkColorEdit,
+  options: &PkColorPickerOpts,
+  theme: &FluentTheme
+) {
+  val count = if (options.isAlphaEnabled) { 4i32 } else { 3i32 }
+  val gap = if (layout.innerWidth < 200.0f32) { 4.0f32 } else { 6.0f32 }
+  val channelWidth = (layout.innerWidth - gap * (count -% 1i32).toF32()) / count.toF32()
+  val oldRed = rgbaR(edit.rgba8)
+  val oldGreen = rgbaG(edit.rgba8)
+  val oldBlue = rgbaB(edit.rgba8)
+  val redBounds = Rect(x, y, channelWidth, layout.channelRowHeight)
+  val greenBounds = Rect(x + (channelWidth + gap), y, channelWidth, layout.channelRowHeight)
+  val blueBounds = Rect(x + (channelWidth + gap) * 2.0f32, y, channelWidth, layout.channelRowHeight)
+
+  val newRed =
+    pkPaintChannelStepper(ui, "${id}.r", "R", oldRed, redBounds, options.enabled, theme)
+  val newGreen = pkPaintChannelStepper(
+    ui,
+    "${id}.g",
+    "G",
+    oldGreen,
+    greenBounds,
+    options.enabled,
+    theme
+  )
+  val newBlue = pkPaintChannelStepper(
+    ui,
+    "${id}.b",
+    "B",
+    oldBlue,
+    blueBounds,
+    options.enabled,
+    theme
+  )
+  var newAlpha = edit.alpha
+  if (options.isAlphaEnabled) {
+    val alphaBounds =
+      Rect(x + (channelWidth + gap) * 3.0f32, y, channelWidth, layout.channelRowHeight)
+    newAlpha = pkPaintChannelStepper(
+      ui,
+      "${id}.a",
+      "A",
+      edit.alpha,
+      alphaBounds,
+      options.enabled,
+      theme
+    )
+  }
+  if (newRed != oldRed || newGreen != oldGreen || newBlue != oldBlue || newAlpha != edit.alpha) {
+    pkAdoptRgba8(edit, pkPackRgba8(newRed, newGreen, newBlue, newAlpha))
+  }
+}
+
+/// Live preview; painted last so it shows the color after every interaction.
+private fun pkPaintColorPreview(ui: &mut Ui, bounds: Rect, rgba8: U32, theme: &FluentTheme) {
+  val clip = fluentPushClip(ui, bounds, FLUENT_RADIUS_CONTROL)
+  pkPaintCheckerboard(ui, bounds, 5.0f32, theme)
+  { val _ = ui.paintQuad(bounds, rgba8, 0u32, 0.0f32, 0.0f32) }
+  fluentPopClip(ui, clip)
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  {
+    val _ =
+      ui.paintQuad(bounds, 0u32, theme.colors.cardStrokeDefault, borderWidth, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+/// Spectrum (with the preview beside it) and the hue / opacity sliders, stacked from the card top.
+/// Returns the y of the last slider.
+private fun pkColorSurfaces(
+  ui: &mut Ui,
+  id: &String,
+  cardBounds: Rect,
+  layout: PkColorLayout,
+  edit: &mut PkColorEdit,
+  options: &PkColorPickerOpts,
+  theme: &FluentTheme
+): F32 {
+  val x = cardBounds.x + layout.padding
+  val topY = cardBounds.y + layout.padding
+  val spectrumX = if (ui.isRtl()) { x + PK_COLOR_PREVIEW_W + layout.rowGap } else { x }
+  val spectrumBounds =
+    fluentSnapRect(ui, Rect(spectrumX, topY, layout.spectrumWidth, layout.spectrumHeight))
+  pkColorSpectrum(ui, id, spectrumBounds, edit, options.enabled, theme)
+
+  var currentY = topY + layout.spectrumHeight + layout.rowGap
+  val hueBounds = fluentSnapRect(ui, Rect(x, currentY, layout.innerWidth, PK_COLOR_SLIDER_H))
+  pkHueSlider(ui, id, hueBounds, edit, options.enabled, theme)
+  if (edit.hsvEdited) {
+    edit = edit.copy(rgba8 = fluentHsvToRgba8(edit.hue, edit.saturation, edit.value, edit.alpha))
+  }
+  if (options.isAlphaEnabled) {
+    currentY = currentY + PK_COLOR_SLIDER_H + layout.rowGap
+    val alphaBounds = fluentSnapRect(ui, Rect(x, currentY, layout.innerWidth, PK_COLOR_SLIDER_H))
+    pkAlphaSlider(ui, id, alphaBounds, edit, options.enabled, theme)
+  }
+  currentY
+}
+
+/// Optional swatch, hex and channel rows below the sliders (the last of which is at `sliderY`).
+private fun pkColorRows(
+  ui: &mut Ui,
+  id: &String,
+  x: F32,
+  sliderY: F32,
+  layout: PkColorLayout,
+  edit: &mut PkColorEdit,
+  options: &PkColorPickerOpts,
+  theme: &FluentTheme
+) {
+  var currentY = sliderY
+  if (options.showSwatches) {
+    currentY = currentY + PK_COLOR_SLIDER_H + layout.rowGap
+    pkColorSwatches(ui, id, x, currentY, layout.innerWidth, edit, options.enabled, theme)
+    currentY = currentY + PK_COLOR_SWATCH_H - PK_COLOR_SLIDER_H
+  }
+  var nextRowY = currentY + PK_COLOR_SLIDER_H + layout.rowGap
+  // Hex comes before the channels so visual and Tab order match.
+  if (options.showHex) {
+    pkHexField(ui, id, x, nextRowY, layout, edit, options, theme)
+    nextRowY = nextRowY + PK_HEX_ROW_H + layout.rowGap
+  }
+  if (options.showChannels) {
+    pkColorChannels(ui, id, x, nextRowY, layout, edit, options, theme)
+  }
+}
+
+impl Ui {
+  /// WinUI 3 `ColorPicker` (100% pure-Clever, zero external image dependencies):
+  /// 2D Saturation/Value spectrum canvas with draggable circular reticle, live preview
+  /// swatch beside spectrum, Hue rainbow slider, optional Alpha slider with checkerboard,
+  /// Fluent preset swatch strip, interactive Hex text input, and R/G/B/(A) channel steppers.
+  fun fluentColorPicker(
+    &mut this,
+    id: String,
+    rgba8: U32,
+    isAlphaEnabled: Bool = true,
+    showHex: Bool = true,
+    showChannels: Bool = true,
+    showSwatches: Bool = true,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): U32 {
+    val options = PkColorPickerOpts(
+      isAlphaEnabled = isAlphaEnabled,
+      showHex = showHex,
+      showChannels = showChannels,
+      showSwatches = showSwatches,
+      enabled = enabled,
+      width = width,
+      compact = compact,
+      testId = testId
+    )
+    val theme = readFluentTheme()
+    val layout = pkColorLayout(options, theme.compactDensity || options.compact)
+    val incoming = if (options.isAlphaEnabled) { rgba8 } else { withAlphaRgba8(rgba8, 255u8) }
+
+    val cardBounds = allocRect(layout.cardWidth, layout.cardHeight)
+    val nodeId = childId(id)
+    var edit = pkReadColorEdit(this, nodeId, incoming, options.isAlphaEnabled)
+    val testIdBytes = fluentTestIdBytes(id, options.testId)
+    val spanStart = beginSpan()
+    val scope = pkOpenColorCard(
+      this,
+      nodeId,
+      cardBounds,
+      incoming,
+      testIdBytes,
+      options.isAlphaEnabled,
+      theme
+    )
+
+    val sliderY = pkColorSurfaces(this, id, cardBounds, layout, edit, options, theme)
+    pkColorRows(this, id, cardBounds.x + layout.padding, sliderY, layout, edit, options, theme)
+    val previewX = if (this.isRtl()) {
+      cardBounds.x + layout.padding
+    } else {
+      cardBounds.x + layout.padding + layout.spectrumWidth + layout.rowGap
+    }
+    val previewBounds = fluentSnapRect(
+      this,
+      Rect(previewX, cardBounds.y + layout.padding, PK_COLOR_PREVIEW_W, layout.spectrumHeight)
+    )
+    pkPaintColorPreview(this, previewBounds, edit.rgba8, theme)
+
+    pkSaveColorEdit(this, nodeId, edit)
+    fluentCloseInlineNode(this, scope, spanStart)
+    edit.rgba8
+  }
+}

@@ -1,0 +1,467 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// WinUI 3 `ContentDialog`: modal dialog with scrim, content and up to three result buttons.
+
+@derive(Eq, Show)
+enum FluentDialogResult: U8 {
+  None = 0,
+  Primary = 1,
+  Secondary = 2,
+  Close = 3,
+}
+
+@noabort
+fun fluentDialogResultCode(result: FluentDialogResult): U32 = when (result) {
+  FluentDialogResult.None -> 0u32
+  FluentDialogResult.Primary -> 1u32
+  FluentDialogResult.Secondary -> 2u32
+  FluentDialogResult.Close -> 3u32
+}
+
+private const OV_DIALOG_PAD_X: F32 = 24.0f32
+private const OV_DIALOG_FOOTER_H: F32 = 72.0f32
+private const OV_DIALOG_BODY_PAD_BOTTOM: F32 = 12.0f32
+private const OV_DIALOG_UNMEASURED: F32 = -1.0f32
+
+/// Distance from the top of the card to the body.
+private fun ovDialogBodyTop(title: &String): F32 =
+  if (title.len > 0u64) { 52.0f32 } else { 20.0f32 }
+
+/// Height of a card that shows all of a body of `bodyHeight`, as far as the window has room.
+private fun ovDialogAutoHeight(
+  title: &String,
+  bodyHeight: F32,
+  viewportHeight: F32,
+  compact: Bool
+): F32 {
+  val wanted = if (bodyHeight == OV_DIALOG_UNMEASURED) {
+    if (compact) { 280.0f32 } else { 320.0f32 }
+  } else {
+    ovDialogBodyTop(title) + bodyHeight + OV_DIALOG_BODY_PAD_BOTTOM + OV_DIALOG_FOOTER_H
+  }
+  val minHeight = f32Min(184.0f32, viewportHeight)
+  clampF32(wanted, minHeight, f32Max(minHeight, viewportHeight - 48.0f32))
+}
+
+/// The height that a body asking for all there is gets. It does not follow the measured one, which such
+/// a body would raise in every frame.
+private fun ovDialogFillHeight(title: &String, viewportHeight: F32, compact: Bool): F32 {
+  val card = ovDialogAutoHeight(title, OV_DIALOG_UNMEASURED, viewportHeight, compact)
+  val above = ovDialogBodyTop(title)
+  f32Max(24.0f32, card - above - OV_DIALOG_BODY_PAD_BOTTOM - OV_DIALOG_FOOTER_H)
+}
+
+/// `cardBounds` is the settled card, `drawBounds` includes the enter slide. `topHeight` is the height above the footer.
+private data OvDialogLayout(
+  val viewportBounds: Rect,
+  val cardBounds: Rect,
+  val drawBounds: Rect,
+  val topHeight: F32,
+  val alpha: F32,
+  val compact: Bool
+)
+
+private fun ovPlaceDialog(
+  ui: &Ui,
+  properties: &FluentLayoutProps,
+  title: &String,
+  bodyHeight: F32,
+  enterProgress: F32,
+  theme: &FluentTheme
+): OvDialogLayout {
+  val compact = theme.compactDensity || properties.compact
+  val viewportWidth = ovFiniteClamp(ui.viewportWidth(), 800.0f32, 1.0f32, OV_MAX_COORD)
+  val viewportHeight = ovFiniteClamp(ui.viewportHeight(), 600.0f32, 1.0f32, OV_MAX_COORD)
+  val autoWidth = clampF32(viewportWidth - 48.0f32, f32Min(240.0f32, viewportWidth), 460.0f32)
+  val autoHeight = ovDialogAutoHeight(title, bodyHeight, viewportHeight, compact)
+  val cardWidth =
+    f32Min(viewportWidth, fluentResolveWidth(properties.width, properties.minWidth, autoWidth))
+  val cardHeight = f32Min(
+    viewportHeight,
+    fluentResolveHeight(properties.height, autoHeight, autoHeight, compact, 140.0f32)
+  )
+  val cardBounds = fluentSnapRect(
+    ui,
+    Rect(
+      (viewportWidth - cardWidth) * 0.5f32,
+      (viewportHeight - cardHeight) * 0.5f32,
+      cardWidth,
+      cardHeight
+    )
+  )
+  val slideY = (1.0f32 - enterProgress) * 12.0f32
+  val drawBounds = fluentSnapRect(
+    ui,
+    Rect(cardBounds.x, cardBounds.y + slideY, cardBounds.width, cardBounds.height)
+  )
+  OvDialogLayout(
+    viewportBounds = fluentSnapRect(ui, Rect(0.0f32, 0.0f32, viewportWidth, viewportHeight)),
+    cardBounds = cardBounds,
+    drawBounds = drawBounds,
+    topHeight = f32Max(80.0f32, drawBounds.height - OV_DIALOG_FOOTER_H),
+    alpha = f32Lerp(0.2f32, 1.0f32, enterProgress),
+    compact = compact
+  )
+}
+
+/// Starts the modal overlay: scrim and dialog node scope.
+private fun ovOpenDialog(
+  ui: &mut Ui,
+  nodeId: U64,
+  title: &String,
+  layout: OvDialogLayout,
+  enterProgress: F32,
+  testIdBytes: &Bytes,
+  theme: &FluentTheme
+): FluentNodeScope {
+  ui.beginOverlay()
+  {
+    val _ = ui.pushArenaNode(
+      widgetIdMixU64(nodeId, FL_SALT_DIALOG_SCRIM),
+      NodeKind.Popup,
+      NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE,
+      nodeId,
+      0u64,
+      layout.viewportBounds,
+      NODE_NONE
+    )
+  }
+  val opened = ui.beginPaintNode(nodeId, layout.viewportBounds, testIdBytes)
+  val scrimColor = ovScaleAlpha(theme.colors.smokeFillDefault, enterProgress)
+  if (scrimColor != 0u32) {
+    val _ = ui.paintQuad(layout.viewportBounds, scrimColor, 0u32, 0.0f32, 0.0f32)
+  }
+
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Popup,
+    NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE | NODE_FLAG_MODAL,
+    nodeId,
+    1u64,
+    layout.drawBounds,
+    NODE_NONE
+  )
+  ui.pushA11yNode(
+    nodeId,
+    A11yRole.Dialog,
+    A11Y_FLAG_MODAL | A11Y_FLAG_EXPANDED,
+    layout.cardBounds,
+    title.share(),
+    ""
+  )
+  fluentEnterNodeScope(ui, nodeId, arenaIndex, layout.drawBounds, opened)
+}
+
+/// Elevated card with the content layer and the footer divider.
+private fun ovPaintDialogCard(ui: &mut Ui, layout: OvDialogLayout, theme: &FluentTheme) {
+  val colors = theme.colors
+  val card = layout.drawBounds
+  val borderWidth = if (theme.highContrast) { 2.0f32 } else { FLUENT_STROKE_WIDTH_PX }
+  {
+    val _ = ovPaintAnimatedSurfaceChrome(
+      ui,
+      card,
+      colors.solidBackgroundBase,
+      colors.surfaceStrokeDefault,
+      borderWidth,
+      FLUENT_RADIUS_OVERLAY,
+      FluentElevation.Dialog,
+      theme.isDark,
+      theme.highContrast,
+      layout.alpha
+    )
+  }
+  val innerWidth = card.width - borderWidth * 2.0f32
+  if (!theme.highContrast) {
+    val topBounds = fluentSnapRect(
+      ui,
+      Rect(card.x + borderWidth, card.y + borderWidth, innerWidth, layout.topHeight - borderWidth)
+    )
+    val topColor = ovScaleAlpha(colors.layerFillAlternative, layout.alpha)
+    val _ =
+      ui.paintQuad(topBounds, topColor, 0u32, 0.0f32, FLUENT_RADIUS_OVERLAY - 1.0f32)
+  }
+  val separatorBounds =
+    fluentSnapRect(ui, Rect(card.x + borderWidth, card.y + layout.topHeight, innerWidth, 1.0f32))
+  val separatorColor = ovScaleAlpha(colors.cardStrokeDefault, layout.alpha)
+  { val _ = ui.paintQuad(separatorBounds, separatorColor, 0u32, 0.0f32, 0.0f32) }
+}
+
+/// Paints the title, if any, and returns the body bounds below it.
+private fun ovDialogTitle(
+  ui: &mut Ui,
+  title: &String,
+  layout: OvDialogLayout,
+  colors: &FluentColors
+): Rect {
+  val card = layout.drawBounds
+  if (title.len > 0u64) {
+    val fontSize = fluentTypographyStyle(FluentTypeRamp.Subtitle, layout.compact).fontSize
+    val titleWidth = ui.measureText(title, fontSize, bold = true).width
+    val x = if (ui.isRtl()) {
+      card.x + card.width - OV_DIALOG_PAD_X - titleWidth
+    } else {
+      card.x + OV_DIALOG_PAD_X
+    }
+    val foreground = ovScaleAlpha(colors.textPrimary, layout.alpha)
+    ui.paintText(x, card.y + 20.0f32, title, fontSize, foreground, true)
+  }
+  val bodyY = card.y + ovDialogBodyTop(title)
+  fluentSnapRect(
+    ui,
+    Rect(
+      card.x + OV_DIALOG_PAD_X,
+      bodyY,
+      f32Max(40.0f32, card.width - OV_DIALOG_PAD_X * 2.0f32),
+      f32Max(24.0f32, card.y + layout.topHeight - bodyY - OV_DIALOG_BODY_PAD_BOTTOM)
+    )
+  )
+}
+
+/// Footer slot `slotIndex` of `count` equal buttons; a single button takes the trailing half.
+private fun ovDialogButtonRect(
+  ui: &Ui,
+  layout: OvDialogLayout,
+  slotIndex: U32,
+  count: U32
+): Rect {
+  val card = layout.drawBounds
+  val rtl = ui.isRtl()
+  val gap = 8.0f32
+  val availableWidth = f32Max(60.0f32, card.width - OV_DIALOG_PAD_X * 2.0f32)
+  val buttonWidth = if (count == 1u32) {
+    (availableWidth - gap) * 0.5f32
+  } else {
+    (availableWidth - gap * (count -% 1u32).toF32()) / count.toF32()
+  }
+  val x = if (count == 1u32) {
+    if (rtl) {
+      card.x + OV_DIALOG_PAD_X
+    } else {
+      card.x + card.width - OV_DIALOG_PAD_X - buttonWidth
+    }
+  } else if (rtl) {
+    card.x + card.width - OV_DIALOG_PAD_X - (slotIndex +% 1u32).toF32() * buttonWidth -
+      slotIndex.toF32() * gap
+  } else {
+    card.x + OV_DIALOG_PAD_X + slotIndex.toF32() * (buttonWidth + gap)
+  }
+  val buttonHeight = 32.0f32
+  val y = card.y + layout.topHeight + (OV_DIALOG_FOOTER_H - buttonHeight) * 0.5f32
+  fluentSnapRect(ui, Rect(x, y, buttonWidth, buttonHeight))
+}
+
+/// Labels of the footer buttons, the one Enter presses, and whether the primary one can be pressed.
+private data OvDialogButtons(
+  val primaryText: String,
+  val secondaryText: String,
+  val closeText: String,
+  val primaryEnabled: Bool,
+  val defaultButton: FluentDialogResult
+)
+
+/// Buttons with a non-empty label, in primary / secondary / close order. Returns the clicked one.
+private fun ovDialogFooter(
+  ui: &mut Ui,
+  id: &String,
+  buttons: &OvDialogButtons,
+  layout: OvDialogLayout,
+  theme: &FluentTheme
+): FluentDialogResult {
+  val primaryCount = if (buttons.primaryText.len > 0u64) { 1u32 } else { 0u32 }
+  val secondaryCount = if (buttons.secondaryText.len > 0u64) { 1u32 } else { 0u32 }
+  val closeCount = if (buttons.closeText.len > 0u64) { 1u32 } else { 0u32 }
+  val count = primaryCount +% secondaryCount +% closeCount
+  var result = FluentDialogResult.None
+  if (primaryCount > 0u32) {
+    val bounds = ovDialogButtonRect(ui, layout, 0u32, count)
+    val accent = buttons.defaultButton == FluentDialogResult.Primary
+    val disabled = !buttons.primaryEnabled
+    if (
+      ovPaintActionButton(
+        ui,
+        "${id}.primary",
+        bounds,
+        buttons.primaryText,
+        accent,
+        theme,
+        disabled
+      )
+    ) {
+      result = FluentDialogResult.Primary
+    }
+  }
+  if (secondaryCount > 0u32) {
+    val bounds = ovDialogButtonRect(ui, layout, primaryCount, count)
+    val accent = buttons.defaultButton == FluentDialogResult.Secondary
+    if (ovPaintActionButton(ui, "${id}.secondary", bounds, buttons.secondaryText, accent, theme)) {
+      result = FluentDialogResult.Secondary
+    }
+  }
+  if (closeCount > 0u32) {
+    val bounds = ovDialogButtonRect(ui, layout, primaryCount +% secondaryCount, count)
+    val accent = buttons.defaultButton == FluentDialogResult.Close
+    if (ovPaintActionButton(ui, "${id}.close", bounds, buttons.closeText, accent, theme)) {
+      result = FluentDialogResult.Close
+    }
+  }
+  result
+}
+
+/// Plain Enter that no control in the dialog used. A held key does not count: it may be the press
+/// that opened the dialog.
+private fun ovDialogTakeEnter(ui: &mut Ui): Bool {
+  val modifiers = ui.input.keyDownModifiers & (MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_META)
+  if (
+    !ui.input.keyDown || ui.keyConsumed() || ui.input.keyDownCode != KEY_ENTER ||
+      ui.input.keyRepeat || modifiers != 0u32
+  ) {
+    return false
+  }
+  ui.markKeyConsumed()
+  true
+}
+
+/// The default button, when it can be pressed.
+private fun ovDialogDefaultResult(buttons: &OvDialogButtons): FluentDialogResult {
+  val usable = when (buttons.defaultButton) {
+    FluentDialogResult.None -> false
+    FluentDialogResult.Primary -> buttons.primaryText.len > 0u64 && buttons.primaryEnabled
+    FluentDialogResult.Secondary -> buttons.secondaryText.len > 0u64
+    FluentDialogResult.Close -> buttons.closeText.len > 0u64
+  }
+  if (usable) { buttons.defaultButton } else { FluentDialogResult.None }
+}
+
+private fun ovDialogTakeEscape(ui: &mut Ui): Bool {
+  if (!ui.input.keyDown || ui.keyConsumed() || ui.input.keyDownCode != KEY_ESCAPE) {
+    return false
+  }
+  ui.markKeyConsumed()
+  ui.markChanged()
+  true
+}
+
+/// Natural height of the body just built, kept for the next frame. One more pixel keeps it from
+/// scrolling when the card snaps to a smaller height.
+private fun ovDialogMeasureBody(ui: &mut Ui, bodyId: U64, slot: U64, bodyHeight: F32) {
+  val content = ui.scrollContentSize(bodyId) ?: return
+  val height = f32Ceil(content.height) + 1.0f32
+  if (height == bodyHeight) { return }
+  ui.saveF32ById(slot, height)
+  ui.markChanged()
+  ui.requestAnimationFrame()
+}
+
+impl Ui {
+  /// WinUI 3 `ContentDialog`: centered `FluentElevation.Dialog` card (`FLUENT_RADIUS_OVERLAY`) over a
+  /// full-viewport `smokeFillDefault` scrim. The card is as tall as its body unless `height` is set; a
+  /// taller body than the window has room for scrolls. While it is open, only the dialog, what opens
+  /// over it and the window's own buttons take input. Escape dismissal when `closeText` is non-empty,
+  /// and `A11yRole.Dialog` + `A11Y_FLAG_MODAL` semantics. Enter presses `defaultButton`, the accent
+  /// one, unless a control in the dialog uses the key: primary when omitted,
+  /// `FluentDialogResult.None` for no default. The focus stays inside and returns to what had it when
+  /// the dialog closes.
+  fun fluentContentDialog(
+    &mut this,
+    id: String,
+    title: String,
+    isOpen: &mut Bool,
+    result: &mut FluentDialogResult,
+    primaryText: String = "",
+    secondaryText: String = "",
+    closeText: String = "Close",
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    primaryEnabled: Bool = true,
+    defaultButton: FluentDialogResult? = null,
+    body: once(&mut Ui).() -> Unit
+  ) {
+    result = FluentDialogResult.None
+    val nodeId = childId(id)
+    val generationSlot = widgetIdMixU64(nodeId, FL_SALT_DIALOG_GEN)
+    val packed = rememberI32ById(generationSlot, 0i32)
+    val generation = ovTrackOpenGeneration(this, generationSlot, packed, isOpen)
+    val focusSlot = widgetIdMixU64(nodeId, FL_SALT_DIALOG_FOCUS)
+    val wasOpen = (packed & 1i32) != 0i32
+    if (!isOpen) {
+      if (wasOpen) {
+        ovClearDialogImeGuard(this, nodeId)
+        ovRestoreFocus(this, focusSlot)
+      }
+      return
+    }
+    if (!wasOpen) { ovTakeFocus(this, focusSlot, nodeId) }
+    val enterProgress = useEnterProgress(
+      ovIndexedId(id, ".enter.", generation),
+      250u32,
+      0u32,
+      EaseCurve.FastOutSlowIn
+    )
+    val theme = readFluentTheme()
+    val bodySlot = widgetIdMixU64(nodeId, FL_SALT_DIALOG_BODY_H)
+    val bodyHeight = rememberF32ById(bodySlot, OV_DIALOG_UNMEASURED)
+    val properties = FluentLayoutProps(width, minWidth, height, compact)
+    val layout = ovPlaceDialog(this, properties, title, bodyHeight, enterProgress, theme)
+
+    val testIdBytes = fluentTestIdBytes(id, testId)
+    val focusScope = ovBeginFocusScope(this)
+    val scope = ovOpenDialog(this, nodeId, title, layout, enterProgress, testIdBytes, theme)
+    val measuring = !(height > 0.0f32) && bodyHeight == OV_DIALOG_UNMEASURED
+    val unseen = if (measuring) { Some(fluentPushClip(this, rectZero(), 0.0f32)) } else { null }
+    ovPaintDialogCard(this, layout, theme)
+    val bodyBounds = ovDialogTitle(this, title, layout, theme.colors)
+    val bodyFrameDepth = pushArenaParent(scope.arenaIndex, bodyBounds)
+    val bodyId = childId("${id}.body")
+    val fillHeight = if (height > 0.0f32) {
+      bodyBounds.height
+    } else {
+      ovDialogFillHeight(title, layout.viewportBounds.height, layout.compact)
+    }
+    val _ = scrollView(
+      "${id}.body",
+      bodyBounds.width,
+      bodyBounds.height,
+      gap = 6.0f32,
+      contentAvailableHeight = fillHeight,
+      body = body
+    )
+    ovDialogMeasureBody(this, bodyId, bodySlot, bodyHeight)
+    popArenaParent(bodyFrameDepth)
+
+    val buttons = OvDialogButtons(
+      primaryText,
+      secondaryText,
+      closeText,
+      primaryEnabled,
+      defaultButton ?: FluentDialogResult.Primary
+    )
+    result = ovDialogFooter(this, id, buttons, layout, theme)
+    if (unseen != null) { fluentPopClip(this, unseen) }
+    ovSyncDialogImeGuard(this, nodeId, true, !wasOpen)
+    if (!ovImeOwnsKeys(this, nodeId)) {
+      if (buttons.closeText.len > 0u64 && ovDialogTakeEscape(this)) {
+        result = FluentDialogResult.Close
+      }
+      if (result == FluentDialogResult.None && ovDialogTakeEnter(this)) {
+        result = ovDialogDefaultResult(buttons)
+      }
+    }
+    if (result != FluentDialogResult.None) {
+      isOpen = false
+      ovClearDialogImeGuard(this, nodeId)
+      ovRestoreFocus(this, focusSlot)
+    } else {
+      ovTrapFocus(this, nodeId, focusScope)
+    }
+    fluentLeaveNodeScope(this, scope)
+    endOverlay()
+    markFullRebuild()
+  }
+}

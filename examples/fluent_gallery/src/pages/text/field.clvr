@@ -1,0 +1,636 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: bound, decorated, states, validation, password, and IME text-field card titles,
+// descriptions, and sample copy are adapted from `TextFieldPage` in
+// `samples/Gallery/Gallery/Pages/Text/TextFieldPage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// TextField page.
+
+private fun tcCountChars(text: &String): U32 {
+  val bytes = text.utf8
+  var position = 0u64
+  var count = 0u32
+  while (position < bytes.len) decreases (bytes.len -% position) {
+    val next = utf8NextChar(bytes, position)
+    count = count +% 1u32
+    position = if (next > position) { next } else { position +% 1u64 }
+  }
+  count
+}
+
+private fun tcTruncateChars(text: &String, maxCharacters: U32): String {
+  val bytes = text.utf8
+  var position = 0u64
+  var count = 0u32
+  while (position < bytes.len && count < maxCharacters) decreases (bytes.len -% position) {
+    val next = utf8NextChar(bytes, position)
+    count = count +% 1u32
+    position = if (next > position) { next } else { position +% 1u64 }
+  }
+  if (position >= bytes.len) {
+    return text.share()
+  }
+  var output = Bytes.withCapacity(position)
+  for (i in 0u64 until position) {
+    output.push(bytes.get(i) ?: 0u8)
+  }
+  String.fromUtf8(output) ?: ""
+}
+
+private fun tcAutoSuggestItems(): Buf<String> {
+  var items = Buf<String>()
+  items.push("FluentButton")
+  items.push("FluentCheckBox")
+  items.push("FluentColorPicker")
+  items.push("FluentComboBox")
+  items.push("FluentDatePicker")
+  items.push("FluentExpander")
+  items.push("FluentListView")
+  items.push("FluentNumberBox")
+  items.push("FluentPasswordBox")
+  items.push("FluentSlider")
+  items.push("FluentTableView")
+  items.push("FluentTreeView")
+  items
+}
+
+private fun tcFormatNumber(value: F32): String {
+  if (!f32IsFinite(value)) { return "0" }
+  val rounded = f32Round(value)
+  if ((value - rounded).abs() < 0.01f32) {
+    "${rounded.truncI32()}"
+  } else {
+    val isNegative = value < 0.0f32
+    val tenths = f32Round(value.abs() * 10.0f32).truncI32()
+    val whole = tenths / 10i32
+    val fraction = tenths % 10i32
+    if (isNegative && tenths > 0i32) { "-${whole}.${fraction}" } else { "${whole}.${fraction}" }
+  }
+}
+
+// Text kept in a UI slot between frames.
+private fun tfLoad(ui: &mut Ui, key: &String, initial: &String): String =
+  String.fromUtf8(ui.rememberBytes(key, initial.utf8)) ?: initial.share()
+
+private fun tfSave(ui: &mut Ui, key: &String, value: &String) {
+  ui.saveBytes(key, value.utf8)
+}
+
+private fun tfEmailValid(text: &String): Bool {
+  val bytes = text.utf8
+  var hasAt = false
+  for (i in 0u64 until bytes.len) {
+    if ((bytes.get(i) ?: 0u8) == 64u8) { hasAt = true }
+  }
+  hasAt && (bytes.get(bytes.len -% 1u64) ?: 64u8) != 64u8
+}
+
+private fun tfDigitsOnly(text: &String): String {
+  val bytes = text.utf8
+  var output = Bytes()
+  for (i in 0u64 until bytes.len) {
+    val byte = bytes.get(i) ?: 0u8
+    if (byte >= 48u8 && byte <= 57u8) { output.push(byte) }
+  }
+  String.fromUtf8(output) ?: ""
+}
+
+internal fun renderTextFieldPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+
+  textFieldBasicCard(ui, state)
+  textFieldDecoratedCard(ui, state)
+  textFieldStatesCard(ui, state)
+  textFieldValidationCard(ui, state)
+  textFieldFilteredCard(ui, state)
+  textFieldSearchCard(ui, state)
+  textFieldPasswordCard(ui, state)
+  textFieldImeCard(ui, state)
+  // Cuju-only cards.
+  textFieldNumberCard(ui, state)
+  textFieldAutoSuggestCard(ui, state)
+}
+
+// Card 1: Standard TextBox bound to state
+private fun textFieldBasicCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeBasic =
+    "column(Style(id = \"tf.basic.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var name = String.fromUtf8(rememberBytes(\"tf.basic.val\", b\"\")) ?: \"\"\n  val _ = fluentTextBox(\"tf.basic\", name, \"Your name\", width = f32Min(innerWidth, 280.0f32))\n  val greeting = if (name.len == 0u64) {\n    \"Hello, whoever you are.\"\n  } else {\n    \"Hello, \${name}!\"\n  }\n  fluentTextBlock(\"tf.basic.greet\", greeting, FluentTypeRamp.Body, width = innerWidth, wrap = true)\n  wrap(Style(id = \"tf.basic.btns\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {\n    { val _ = fluentButton(\"tf.basic.set\", \"Set from code\", compact = true) {\n      name = \"Ada Lovelace\"\n    } }\n    { val _ = fluentButton(\"tf.basic.clr\", \"Clear\", compact = true) {\n      name = \"\"\n    } }\n  }\n  saveBytes(\"tf.basic.val\", name.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-field-bound",
+    "A text field bound to a value",
+    "The text below follows every keystroke; the clear button appears while the field has focus and text.",
+    codeBasic,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val fieldWidth = f32Min(innerWidth, 280.0f32)
+
+    var basic = state.textBasic.share()
+    val _ = fluentTextBox(
+      "tf.basic",
+      basic,
+      "Your name",
+      width = fieldWidth,
+      testId = "text-field-name"
+    )
+    if (!galleryStrEq(basic, state.textBasic)) {
+      state = state.copy(textBasic = basic)
+    }
+
+    val greeting = if (state.textBasic.len == 0u64) {
+      "Hello, whoever you are."
+    } else {
+      "Hello, ${state.textBasic}!"
+    }
+    fluentTextBlock(
+      "tf.basic.greet",
+      greeting,
+      FluentTypeRamp.Body,
+      false,
+      width = innerWidth,
+      testId = "text-field-greeting",
+      wrap = true
+    )
+
+    wrap(Style(id = "tf.basic.btns", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      {
+        val _ = fluentButton("tf.basic.set", "Set from code", compact = true) {
+          state = state.copy(textBasic = "Ada Lovelace")
+        }
+      }
+      {
+        val _ = fluentButton("tf.basic.clr", "Clear", compact = true) {
+          state = state.copy(textBasic = "")
+        }
+      }
+    }
+  }
+}
+
+// Card 2: Header, placeholder and help text
+private fun textFieldDecoratedCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeDecorated =
+    "column(Style(id = \"tf.dec.col\", gap = 12.0f32)) {\n  var email = String.fromUtf8(rememberBytes(\"tf.dec.email\", b\"\")) ?: \"\"\n  var note = String.fromUtf8(rememberBytes(\"tf.dec.note\", b\"Edit this text\")) ?: \"\"\n  column(Style(id = \"tf.dec.c1\", gap = 4.0f32)) {\n    fluentTextBlock(\"tf.dec.lbl\", \"Email address\", FluentTypeRamp.Body)\n    val _ = fluentTextBox(\"tf.dec.in1\", email, \"name@example.com\", width = 320.0f32)\n    fluentTextBlock(\"tf.dec.help\", \"We never share it.\", FluentTypeRamp.Caption, true)\n  }\n  column(Style(id = \"tf.dec.c2\", gap = 4.0f32)) {\n    fluentTextBlock(\"tf.dec.lbl2\", \"With text to begin with\", FluentTypeRamp.Body)\n    val _ = fluentTextBox(\"tf.dec.in2\", note, width = 320.0f32)\n  }\n  saveBytes(\"tf.dec.email\", email.utf8)\n  saveBytes(\"tf.dec.note\", note.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-field-decorated",
+    "Header, placeholder and help text",
+    "",
+    codeDecorated,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val fieldWidth = f32Min(innerWidth, 320.0f32)
+    val key = "text.field.unbound"
+    var unbound = tfLoad(this, key, "Edit this text")
+    var headered = state.textHeadered.share()
+
+    column(Style(id = "tf.hdr.col", gap = 4.0f32, width = fieldWidth)) {
+      fluentTextBlock("tf.hdr.lbl", "Email address", FluentTypeRamp.Body)
+      val _ = fluentTextBox(
+        "tf.hdr.input",
+        headered,
+        "name@example.com",
+        width = fieldWidth,
+        testId = "text-field-headered"
+      )
+      fluentTextBlock("tf.hdr.help", "We never share it.", FluentTypeRamp.Caption, true)
+    }
+    if (!galleryStrEq(headered, state.textHeadered)) {
+      state = state.copy(textHeadered = headered)
+    }
+    column(Style(id = "tf.unb.col", gap = 4.0f32, width = fieldWidth)) {
+      fluentTextBlock("tf.unb.lbl", "With text to begin with", FluentTypeRamp.Body)
+      val _ = fluentTextBox("tf.unb.input", unbound, width = fieldWidth)
+    }
+    tfSave(this, key, unbound)
+  }
+}
+
+// Card 3: Read-only, Max-length, and Disabled text boxes
+private fun textFieldStatesCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeStates =
+    "column(Style(id = \"tf.states.col\", gap = 8.0f32)) {\n  val fieldWidth = f32Min(f32Max(200.0f32, availableWidth()), 320.0f32)\n  fluentTextBlock(\"tf.ro.lbl\", \"Read-only\", FluentTypeRamp.Body)\n  var readOnlyText = \"You can select and copy this, not change it\"\n  { val _ = fluentTextBox(\"tf.ro\", readOnlyText, readOnly = true, width = fieldWidth) }\n  var code = String.fromUtf8(rememberBytes(\"tf.code.val\", b\"\")) ?: \"\"\n  // Keep at most five UTF-8 characters\n  val bytes = code.utf8\n  var position = 0u64\n  var characterCount = 0u32\n  while (position < bytes.len && characterCount < 5u32) decreases (bytes.len -% position) {\n    val next = utf8NextChar(bytes, position)\n    characterCount = characterCount +% 1u32\n    position = if (next > position) { next } else { position +% 1u64 }\n  }\n  if (position < bytes.len) {\n    code = String.fromUtf8(sliceBytes(bytes, ByteSpan(0u64, position))) ?: \"\"\n  }\n  val label = \"Postcode (at most 5 characters)\"\n  val counter = \"\${characterCount} / 5\"\n  val labelWidth = measureText(label, 14.0f32).width + 4.0f32\n  val counterWidth = measureText(counter, 12.0f32).width + 4.0f32\n  if (labelWidth + 8.0f32 + counterWidth <= fieldWidth) {\n    row(Style(id = \"tf.ml.hdr\", gap = 8.0f32, width = fieldWidth, justify = Justify.SpaceBetween, align = Align.Center)) {\n      fluentTextBlock(\"tf.ml.lbl\", label, FluentTypeRamp.Body)\n      fluentTextBlock(\"tf.ml.cnt\", counter, FluentTypeRamp.Caption, muted = true)\n    }\n  } else {\n    column(Style(id = \"tf.ml.hdr\", gap = 4.0f32, width = fieldWidth)) {\n      fluentTextBlock(\"tf.ml.lbl\", label, FluentTypeRamp.Body, width = fieldWidth, wrap = true)\n      fluentTextBlock(\"tf.ml.cnt\", counter, FluentTypeRamp.Caption, muted = true)\n    }\n  }\n  { val _ = fluentTextBox(\"tf.code\", code, \"12345\", width = fieldWidth) }\n  saveBytes(\"tf.code.val\", code.utf8)\n  fluentTextBlock(\"tf.dis.lbl\", \"Disabled\", FluentTypeRamp.Body)\n  var disabledText = \"Disabled\"\n  { val _ = fluentTextBox(\"tf.off\", disabledText, enabled = false, width = fieldWidth) }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-field-states",
+    "Read-only, limited and disabled",
+    "",
+    codeStates,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val fieldWidth = f32Min(innerWidth, 320.0f32)
+
+    column(Style(id = "tf.ro.col", gap = 4.0f32, width = fieldWidth)) {
+      fluentTextBlock("tf.ro.lbl", "Read-only", FluentTypeRamp.Body)
+      var readOnlyText = "You can select and copy this, not change it"
+      val _ = fluentTextBox(
+        "tf.ro.input",
+        readOnlyText,
+        "",
+        enabled = true,
+        readOnly = true,
+        width = fieldWidth,
+        testId = "text-field-readonly"
+      )
+    }
+
+    column(Style(id = "tf.ml.col", gap = 4.0f32, width = fieldWidth)) {
+      val label = "Postcode (at most 5 characters)"
+      val pillText = "${tcCountChars(state.textMaximumLength)} / 5"
+      val labelWidth = measureText(label, 14.0f32).width + 4.0f32
+      val pillWidth = f32Max(44.0f32, measureText(pillText, 12.0f32).width + 18.0f32)
+      if (labelWidth + 8.0f32 + pillWidth <= fieldWidth) {
+        row(Style(
+          id = "tf.ml.hdr",
+          gap = 8.0f32,
+          width = fieldWidth,
+          justify = Justify.SpaceBetween,
+          align = Align.Center
+        )) {
+          fluentTextBlock("tf.ml.lbl", label, FluentTypeRamp.Body)
+          galleryStatusPill(this, pillText)
+        }
+      } else {
+        column(Style(id = "tf.ml.hdr", gap = 4.0f32, width = fieldWidth)) {
+          fluentTextBlock("tf.ml.lbl", label, FluentTypeRamp.Body, width = fieldWidth, wrap = true)
+          galleryStatusPill(this, pillText)
+        }
+      }
+      var limitedText = state.textMaximumLength.share()
+      val _ = fluentTextBox(
+        "tf.ml.input",
+        limitedText,
+        "12345",
+        width = fieldWidth,
+        testId = "text-field-maxlen"
+      )
+      val clamped = tcTruncateChars(limitedText, 5u32)
+      if (!galleryStrEq(clamped, state.textMaximumLength)) {
+        state = state.copy(textMaximumLength = clamped)
+      }
+    }
+
+    column(Style(id = "tf.dis.col", gap = 4.0f32, width = fieldWidth)) {
+      fluentTextBlock("tf.dis.lbl", "Disabled", FluentTypeRamp.Body)
+      var disabledText = "Disabled"
+      val _ = fluentTextBox(
+        "tf.dis.input",
+        disabledText,
+        "",
+        enabled = false,
+        width = fieldWidth,
+        testId = "text-field-disabled"
+      )
+    }
+  }
+}
+
+// Card 4: Validation
+private fun textFieldValidationCard(ui: &mut Ui, state: &mut GalleryState) {
+  val code =
+    "column(Style(id = \"tf.val.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val fieldWidth = f32Min(innerWidth, 320.0f32)\n  val colors = readFluentColors()\n  var email = String.fromUtf8(rememberBytes(\"tf.val.email\", b\"ada@\")) ?: \"\"\n  val bytes = email.utf8\n  var hasAt = false\n  for (i in 0u64 until bytes.len) {\n    if ((bytes.get(i) ?: 0u8) == 64u8) { hasAt = true }\n  }\n  val error = !(hasAt && (bytes.get(bytes.len -% 1u64) ?: 64u8) != 64u8)\n  fluentTextBlock(\"tf.val.email.lbl\", \"Email\", FluentTypeRamp.Body)\n  { val _ = fluentTextBox(\"tf.email\", email, width = fieldWidth, invalid = error) }\n  if (error) {\n    var errorSpans = Buf<RichTextSpan>()\n    errorSpans.push(richSpan(\"Enter an address such as name@example.com\"))\n    val _ = richText(\"tf.err\", errorSpans, maxWidth = innerWidth, fontSize = 12.0f32, textColor = colors.systemCritical)\n  }\n  var handle = String.fromUtf8(rememberBytes(\"tf.val.handle\", b\"ada\")) ?: \"\"\n  fluentTextBlock(\"tf.val.user.lbl\", \"User name\", FluentTypeRamp.Body)\n  { val _ = fluentTextBox(\"tf.user\", handle, width = fieldWidth) }\n  val isShort = handle.utf8.len < 3u64\n  var userSpans = Buf<RichTextSpan>()\n  userSpans.push(richSpan(if (isShort) { \"Short names are hard to find\" } else { \"Available\" }))\n  { val _ = richText(\"tf.user.msg\", userSpans, maxWidth = innerWidth, fontSize = 12.0f32,\n    textColor = if (isShort) { colors.systemCaution } else { colors.systemSuccess }) }\n  saveBytes(\"tf.val.email\", email.utf8)\n  saveBytes(\"tf.val.handle\", handle.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-field-validation",
+    "Validation",
+    "An error turns the field's border red while it does not have focus; a warning and a success only add their message.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val fieldWidth = f32Min(innerWidth, 320.0f32)
+    val colors = readFluentColors()
+    val emailKey = "text.field.email"
+    val handleKey = "text.field.handle"
+    var email = tfLoad(this, emailKey, "ada@")
+    var handle = tfLoad(this, handleKey, "ada")
+
+    column(Style(id = "tf.val.col", gap = 4.0f32, width = innerWidth)) {
+      fluentTextBlock("tf.val.email.lbl", "Email", FluentTypeRamp.Body)
+      val _ = fluentTextBox(
+        "tf.val.email",
+        email,
+        width = fieldWidth,
+        testId = "text-field-email",
+        invalid = !tfEmailValid(email)
+      )
+      if (!tfEmailValid(email)) {
+        var errorSpans = Buf<RichTextSpan>()
+        errorSpans.push(richSpan("Enter an address such as name@example.com"))
+        val _ = richText(
+          "tf.val.email.msg",
+          errorSpans,
+          maxWidth = innerWidth,
+          fontSize = 12.0f32,
+          textColor = colors.systemCritical
+        )
+      }
+    }
+    column(Style(id = "tf.val.col2", gap = 4.0f32, width = innerWidth)) {
+      fluentTextBlock("tf.val.user.lbl", "User name", FluentTypeRamp.Body)
+      {
+        val _ = fluentTextBox("tf.val.user", handle, width = fieldWidth)
+      }
+      val isShort = tcCountChars(handle) < 3u32
+      var userSpans = Buf<RichTextSpan>()
+      userSpans.push(
+        richSpan(if (isShort) { "Short names are hard to find" } else { "Available" })
+      )
+      {
+        val _ = richText(
+          "tf.val.user.msg",
+          userSpans,
+          maxWidth = innerWidth,
+          fontSize = 12.0f32,
+          textColor = if (isShort) { colors.systemCaution } else { colors.systemSuccess }
+        )
+      }
+    }
+    tfSave(this, emailKey, email)
+    tfSave(this, handleKey, handle)
+  }
+}
+
+// Card 5: A setter that keeps only digits
+private fun textFieldFilteredCard(ui: &mut Ui, state: &mut GalleryState) {
+  val code =
+    "column(Style(id = \"tf.dig.col\", gap = 4.0f32)) {\n  var digits = String.fromUtf8(rememberBytes(\"tf.digits.val\", b\"42\")) ?: \"\"\n  fluentTextBlock(\"tf.dig.lbl\", \"Quantity (digits only)\", FluentTypeRamp.Body)\n  val _ = fluentTextBox(\"tf.digits\", digits, width = 200.0f32)\n  val bytes = digits.utf8\n  var filtered = Bytes()\n  for (i in 0u64 until bytes.len) {\n    val byte = bytes.get(i) ?: 0u8\n    if (byte >= 48u8 && byte <= 57u8) { filtered.push(byte) }\n  }\n  saveBytes(\"tf.digits.val\", filtered)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-field-filtered",
+    "A setter that filters",
+    "Only digits are kept: a typed letter disappears.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val key = "text.field.digits"
+    var digits = tfLoad(this, key, "42")
+    column(Style(id = "tf.dig.col", gap = 4.0f32, width = 200.0f32)) {
+      fluentTextBlock("tf.dig.lbl", "Quantity (digits only)", FluentTypeRamp.Body)
+      val _ = fluentTextBox("tf.dig.input", digits, width = 200.0f32, testId = "text-field-digits")
+    }
+    tfSave(this, key, tfDigitsOnly(digits))
+  }
+}
+
+// Card 6: A search button in the field's frame
+private fun textFieldSearchCard(ui: &mut Ui, state: &mut GalleryState) {
+  val code =
+    "column(Style(id = \"tf.srch.col\", gap = 6.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val fieldWidth = f32Min(innerWidth, 320.0f32)\n  val colors = readFluentColors()\n  var query = String.fromUtf8(rememberBytes(\"tf.srch.q\", b\"\")) ?: \"\"\n  var result = String.fromUtf8(rememberBytes(\"tf.srch.res\", b\"Nothing searched\")) ?: \"\"\n  var runSearch = false\n  box(\n    \"tf.srch.frame\",\n    Style(width = fieldWidth, border = colors.controlStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)\n  ) {\n    row(Style(id = \"tf.srch.row\", gap = 0.0f32, width = fieldWidth, align = Align.Center)) {\n      if (this.input.keyDown && this.input.keyDownCode == KEY_ENTER && isFocused(childId(\"tf.query\"))) {\n        runSearch = true\n      }\n      val _ = fluentTextBox(\"tf.query\", query, \"Search the gallery\", width = f32Max(120.0f32, fieldWidth - 34.0f32))\n      val buttonBounds = allocRect(32.0f32, 32.0f32)\n      val buttonState = headlessClickable(\"tf.go\", buttonBounds, a11yLabel = \"Search\")\n      val iconBounds = Rect(buttonBounds.x + 8.0f32, buttonBounds.y + 8.0f32, 16.0f32, 16.0f32)\n      fluentSystemIconDrawAt(fluentIconSearch16Regular(), iconBounds, colors.textPrimary)\n      if (buttonState.clicked) { runSearch = true }\n    }\n  }\n  if (runSearch) {\n    result = if (query.len == 0u64) { \"Type something first\" } else { \"Searched for \${query}\" }\n  }\n  fluentTextBlock(\"tf.srch.out\", result.share(), FluentTypeRamp.Body, width = innerWidth, wrap = true)\n  saveBytes(\"tf.srch.q\", query.utf8)\n  saveBytes(\"tf.srch.res\", result.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-field-end-button",
+    "A button inside the field",
+    "The search button sits after the clear button; Enter searches too.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val fieldWidth = f32Min(innerWidth, 320.0f32)
+    val colors = readFluentColors()
+    val queryKey = "text.field.query"
+    val resultKey = "text.field.result"
+    var query = tfLoad(this, queryKey, "")
+    var result = tfLoad(this, resultKey, "Nothing searched")
+    var search = false
+    box(
+      "tf.srch.frame",
+      Style(
+        width = fieldWidth,
+        border = colors.controlStrokeDefault,
+        borderWidth = 1.0f32,
+        radius = FLUENT_RADIUS_CONTROL
+      )
+    ) {
+      row(Style(id = "tf.srch.row", gap = 0.0f32, width = fieldWidth, align = Align.Center)) {
+        if (
+          this.input.keyDown && this.input.keyDownCode == KEY_ENTER &&
+            isFocused(childId("tf.srch.input"))
+        ) {
+          search = true
+        }
+        val _ = fluentTextBox(
+          "tf.srch.input",
+          query,
+          "Search the gallery",
+          width = f32Max(120.0f32, fieldWidth - 34.0f32),
+          testId = "text-field-search"
+        )
+        val buttonBounds = allocRect(32.0f32, 32.0f32)
+        val buttonState = headlessClickable("tf.srch.go", buttonBounds, a11yLabel = "Search")
+        fluentSystemIconDrawAt(
+          fluentIconSearch16Regular(),
+          Rect(buttonBounds.x + 8.0f32, buttonBounds.y + 8.0f32, 16.0f32, 16.0f32),
+          if (buttonState.hovered || buttonState.focused) {
+          colors.accentTextPrimary
+        } else {
+          colors.textSecondary
+        }
+        )
+        if (buttonState.clicked) { search = true }
+      }
+    }
+    if (search) {
+      result = if (query.len == 0u64) { "Type something first" } else { "Searched for ${query}" }
+    }
+    fluentTextBlock(
+      "tf.srch.result",
+      result.share(),
+      width = innerWidth,
+      testId = "text-field-search-result",
+      wrap = true
+    )
+    tfSave(this, queryKey, query)
+    tfSave(this, resultKey, result)
+  }
+}
+
+// Card 7: PasswordBox with reveal toggle
+private fun textFieldPasswordCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codePassword =
+    "column(Style(id = \"tf.pw.col\", gap = 6.0f32)) {\n  val colors = readFluentColors()\n  fluentTextBlock(\"tf.pw.lbl\", \"Password\", FluentTypeRamp.Body)\n  var password = String.fromUtf8(rememberBytes(\"tf.pw.val\", b\"\")) ?: \"\"\n  val _ = fluentPasswordBox(\n    \"tf.pw.input\",\n    password,\n    \"At least 8 characters\",\n    revealToggle = true,\n    width = 280.0f32\n  )\n  val bytes = password.utf8\n  var position = 0u64\n  var characterCount = 0u32\n  while (position < bytes.len) decreases (bytes.len -% position) {\n    val next = utf8NextChar(bytes, position)\n    characterCount = characterCount +% 1u32\n    position = if (next > position) { next } else { position +% 1u64 }\n  }\n  val longEnough = characterCount >= 8u32\n  text(\n    if (longEnough) { \"Long enough\" } else { \"\${8u32 -% characterCount} more characters\" },\n    14.0f32,\n    if (longEnough) { colors.systemSuccess } else { colors.textSecondary },\n    false, false, \"tf.pw.note\"\n  )\n  saveBytes(\"tf.pw.val\", password.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-field-password",
+    "Password box",
+    "Press the eye button to see the password. It cannot be copied.",
+    codePassword,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val fieldWidth = f32Min(innerWidth, 280.0f32)
+
+    fluentTextBlock("tf.pw.lbl", "Password", FluentTypeRamp.Body)
+    var password = state.textPassword.share()
+    val _ = fluentPasswordBox(
+      "tf.pw.input",
+      password,
+      "At least 8 characters",
+      revealToggle = true,
+      width = fieldWidth,
+      testId = "text-field-secret"
+    )
+    if (!galleryStrEq(password, state.textPassword)) {
+      state = state.copy(textPassword = password)
+    }
+
+    val passwordCharacterCount = tcCountChars(state.textPassword)
+    val colors = readFluentColors()
+    val longEnough = passwordCharacterCount >= 8u32
+    text(
+      if (longEnough) {
+      "Long enough"
+    } else {
+      "${8u32 -% passwordCharacterCount} more characters"
+    },
+      14.0f32,
+      if (longEnough) { colors.systemSuccess } else { colors.textSecondary },
+      false,
+      false,
+      "tf.pw.note"
+    )
+  }
+}
+
+// Card 8: Typing with an input method
+private fun textFieldImeCard(ui: &mut Ui, state: &mut GalleryState) {
+  val code =
+    "column(Style(id = \"tf.ime.col\", gap = 6.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var typed = String.fromUtf8(rememberBytes(\"tf.ime.val\", b\"\")) ?: \"\"\n  fluentTextBlock(\"tf.ime.lbl\", \"Type with an input method\", FluentTypeRamp.Body)\n  val _ = fluentTextBox(\"tf.ime\", typed, \"你好, こんにちは, 안녕하세요\", width = f32Min(innerWidth, 360.0f32))\n  saveBytes(\"tf.ime.val\", typed.utf8)\n  fluentTextBlock(\"tf.ime.out\", \"Committed text: \${typed}\", muted = true, width = innerWidth, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-field-ime",
+    "Typing with an input method",
+    "Switch to an input method (Pinyin, Japanese, Korean; IBus or Fcitx on Linux) and type here: the composition is underlined, the candidate window opens next to the caret, Enter or Space commits and Escape cancels.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val fieldWidth = f32Min(innerWidth, 360.0f32)
+    val key = "text.field.ime"
+    var typed = tfLoad(this, key, "")
+    column(Style(id = "tf.ime.col", gap = 4.0f32, width = fieldWidth)) {
+      fluentTextBlock("tf.ime.lbl", "Type with an input method", FluentTypeRamp.Body)
+      val _ = fluentTextBox(
+        "tf.ime.input",
+        typed,
+        "你好, こんにちは, 안녕하세요",
+        width = fieldWidth
+      )
+    }
+    fluentTextBlock(
+      "tf.ime.out",
+      "Committed text: ${typed} (${taUtf16Len(typed)} UTF-16 units)",
+      FluentTypeRamp.Body,
+      true,
+      width = innerWidth,
+      wrap = true
+    )
+    tfSave(this, key, typed)
+  }
+}
+
+// Cuju-only: NumberBox with spinners & min/max/step
+private fun textFieldNumberCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeNumber =
+    "val innerWidth = f32Max(200.0f32, availableWidth())\nvar numberValue = rememberF32(\"tf.num.val\", 24.0f32)\nwrap(Style(id = \"tf.num.row\", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n  val _ = fluentNumberBox(\n    \"tf.num.input\",\n    numberValue,\n    0.0f32,\n    100.0f32,\n    2.0f32,\n    width = f32Min(innerWidth, 240.0f32)\n  )\n  fluentTextBlock(\"tf.num.status\", \"Value: \${f32Round(numberValue).truncI32()}\", FluentTypeRamp.Caption, muted = true)\n}\nsaveF32(\"tf.num.val\", numberValue)"
+  galleryExampleCardWithCode(
+    ui,
+    "text-field-number-box",
+    "Number box",
+    "Numeric editor with inline +/- spinners, Up/Down stepping, and range clamping (0 to 100, step 2).",
+    codeNumber,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val numberWidth = f32Min(innerWidth, 240.0f32)
+
+    var numberValue = state.textNumberValue
+    wrap(
+      Style(
+        id = "tf.num.row",
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      val _ = fluentNumberBox(
+        "tf.num.input",
+        numberValue,
+        0.0f32,
+        100.0f32,
+        2.0f32,
+        width = numberWidth,
+        testId = "text-field-number"
+      )
+      galleryStatusPill(this, "Value: ${tcFormatNumber(numberValue)}")
+    }
+    if (numberValue != state.textNumberValue) {
+      state = state.copy(textNumberValue = numberValue)
+    }
+  }
+}
+
+// Cuju-only: AutoSuggestBox filtering live suggestions
+private fun textFieldAutoSuggestCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeAutoSuggest =
+    "column(Style(id = \"tf.auto.col\", gap = 6.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var suggestions = Buf<String>()\n  suggestions.push(\"FluentButton\")\n  suggestions.push(\"FluentComboBox\")\n  suggestions.push(\"FluentSlider\")\n  var query = String.fromUtf8(rememberBytes(\"tf.auto.q\", b\"\")) ?: \"\"\n  var pickedIndex = -1i32\n  val _ = fluentAutoSuggestBox(\n    \"tf.auto.input\",\n    query,\n    suggestions,\n    pickedIndex,\n    placeholder = \"Search Fluent controls\",\n    width = f32Min(innerWidth, 340.0f32)\n  )\n  wrap(Style(id = \"tf.auto.stat\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {\n    val label = if (query.len == 0u64) { \"(empty)\" } else { query.share() }\n    fluentTextBlock(\"tf.auto.q.lbl\", \"Query: \${label}\", FluentTypeRamp.Caption, muted = true)\n    if (query.len > 0u64) {\n      val _ = fluentButton(\"tf.auto.clr\", \"Clear query\", kind = Some(FluentButtonKind.Subtle), compact = true) {\n        query = \"\"\n      }\n    }\n  }\n  saveBytes(\"tf.auto.q\", query.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-field-autosuggest-box",
+    "AutoSuggestBox",
+    "Filters Fluent controls case-insensitively as you type; use Up/Down and Enter to choose.",
+    codeAutoSuggest,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val fieldWidth = f32Min(innerWidth, 340.0f32)
+    val suggestions = tcAutoSuggestItems()
+
+    var autoSuggestQuery = state.textAutoSuggest.share()
+    var pickedIndex = -1i32
+    val _ = fluentAutoSuggestBox(
+      "tf.auto.input",
+      autoSuggestQuery,
+      suggestions,
+      pickedIndex,
+      placeholder = "Search Fluent controls",
+      width = fieldWidth,
+      testId = "text-field-autosuggest"
+    )
+    if (!galleryStrEq(autoSuggestQuery, state.textAutoSuggest)) {
+      state = state.copy(textAutoSuggest = autoSuggestQuery)
+    }
+
+    wrap(Style(id = "tf.auto.stat", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      val queryLabel =
+        if (state.textAutoSuggest.len == 0u64) { "(empty)" } else { state.textAutoSuggest.share() }
+      galleryStatusPill(this, "Query: ${queryLabel}")
+      if (state.textAutoSuggest.len > 0u64) {
+        val _ = fluentButton(
+          "tf.auto.clr",
+          "Clear query",
+          kind = Some(FluentButtonKind.Subtle),
+          compact = true
+        ) {
+          state = state.copy(textAutoSuggest = "")
+        }
+      }
+    }
+  }
+}

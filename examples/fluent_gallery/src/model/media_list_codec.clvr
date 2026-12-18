@@ -1,0 +1,282 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// List and Images page state encoder/decoder.
+
+fun galleryMediaListStateToBytes(state: &GalleryMediaListState): Bytes {
+  var output = Bytes()
+  galleryEncodeMediaListState(output, state)
+  output
+}
+
+fun galleryMediaListStateBytesInit(): Bytes {
+  val initialState = galleryMediaListStateDefault()
+  galleryMediaListStateToBytes(initialState)
+}
+
+fun galleryMediaListStateFromBytes(raw: &Bytes): GalleryMediaListState? {
+  var cursor = 0u64
+  val state = galleryDecodeMediaListState(raw, cursor) ?: return null
+  if (cursor != raw.len) { return null }
+  Some(state)
+}
+
+fun galleryMediaListStateOrDefault(raw: &Bytes): GalleryMediaListState =
+  galleryMediaListStateFromBytes(raw) ?: galleryMediaListStateDefault()
+
+fun galleryEncodeMediaListStateBytes(raw: &Bytes, output: &mut Buf<U8>) {
+  writeBytesPrefixed(output, raw)
+}
+
+fun galleryDecodeMediaListStateBytes(bytes: &Bytes, cursor: &mut U64): Bytes? {
+  val raw = gTakeBytesPrefixed(bytes, cursor) ?: return null
+  if (galleryMediaListStateFromBytes(raw) == null) { return null }
+  Some(raw)
+}
+
+private const ML_CODEC_MAGIC: U32 = 0x4d4c_5354u32
+
+private const ML_CODEC_VERSION: U32 = 2u32
+
+private fun mlWriteBool(output: &mut Buf<U8>, value: Bool) {
+  writeU8(output, if (value) { 1u8 } else { 0u8 })
+}
+
+private fun mlTakeU8(bytes: &Bytes, cursor: &mut U64): U8? {
+  if (cursor >= bytes.len) { return null }
+  val value = readU8(bytes, cursor) ?: return null
+  cursor = cursor +% 1u64
+  Some(value)
+}
+
+private fun mlTakeBool(bytes: &Bytes, cursor: &mut U64): Bool? {
+  val value = mlTakeU8(bytes, cursor) ?: return null
+  if (value > 1u8) { return null }
+  Some(value != 0u8)
+}
+
+private fun mlTakeU32(bytes: &Bytes, cursor: &mut U64): U32? {
+  if (cursor > bytes.len || 4u64 > bytes.len -% cursor) { return null }
+  val value = readU32Le(bytes, cursor) ?: return null
+  cursor = cursor +% 4u64
+  Some(value)
+}
+
+private fun mlTakeU64(bytes: &Bytes, cursor: &mut U64): U64? {
+  if (cursor > bytes.len || 8u64 > bytes.len -% cursor) { return null }
+  val value = readU64Le(bytes, cursor) ?: return null
+  cursor = cursor +% 8u64
+  Some(value)
+}
+
+private fun mlTakeFiniteF32(bytes: &Bytes, cursor: &mut U64): F32? {
+  val bits = mlTakeU32(bytes, cursor) ?: return null
+  val value = bitsToF32(bits)
+  if (!f32IsFinite(value)) { return null }
+  Some(value)
+}
+
+private fun mlSelectionWordCount(itemCount: U32): U64 =
+  if (itemCount == 0u32) { 0u64 } else { ((itemCount.toU64() -% 1u64) >> 6u64) +% 1u64 }
+
+internal fun mlSelModeToU8(mode: SelectionMode): U8 = when (mode) {
+  SelectionMode.Single -> 0u8
+  SelectionMode.Multi -> 1u8
+  SelectionMode.Extended -> 2u8
+}
+
+internal fun mlSelModeFromU8(code: U8): SelectionMode? =
+  if (code == 0u8) {
+    Some(SelectionMode.Single)
+  } else if (code == 1u8) {
+    Some(SelectionMode.Multi)
+  } else if (code == 2u8) {
+    Some(SelectionMode.Extended)
+  } else {
+    null
+  }
+
+fun galleryEncodeMediaListState(output: &mut Buf<U8>, state: &GalleryMediaListState) {
+  writeU32Le(output, ML_CODEC_MAGIC)
+  writeU32Le(output, ML_CODEC_VERSION)
+  // Images
+  writeF32Bits(output, state.imageCornerRadius)
+  mlWriteBool(output, state.imageCircular)
+  writeF32Bits(output, state.imageOpacity)
+  // LazyListState
+  writeU32Le(output, state.lazyState.anchorIndex)
+  writeF32Bits(output, state.lazyState.anchorOffset)
+  writeF32Bits(output, state.lazyState.scrollY)
+  writeF32Bits(output, state.lazyState.estimatedHeight)
+  writeF32Bits(output, state.lazyState.gap)
+  val measuredHeightsLength = state.lazyState.measuredHeights.len
+  writeU32Le(output, measuredHeightsLength.truncU32())
+  for (i in 0u64 until measuredHeightsLength) {
+    val entry = state.lazyState.measuredHeights[i]
+    writeU32Le(output, entry.index)
+    writeU32Le(output, entry.heightBits)
+  }
+  writeU32Le(output, state.lazyState.measuredCount)
+  writeF32Bits(output, state.lazyState.measuredSum)
+  writeU32Le(output, state.lazyState.pendingScrollTo)
+  writeU8(output, state.lazyState.pendingScrollAlignment.discriminant)
+  writeU32Le(output, state.lazyState.lastItemCount)
+  // LazyList page metadata
+  writeU32Le(output, state.lazyItemCount)
+  writeU32Le(output, state.lazyInsertedAbove)
+  writeU32Le(output, state.lazyRemovedAbove)
+  writeU8(output, state.lazyScrollAlignment.discriminant)
+  // HierarchyList nodes & state
+  val hierarchyNodesLength = state.hierarchyNodes.len
+  writeU32Le(output, hierarchyNodesLength.truncU32())
+  for (i in 0u64 until hierarchyNodesLength) {
+    val node = state.hierarchyNodes[i]
+    writeU64Le(output, node.id)
+    writeU32Le(output, node.parentIndex)
+    writeU32Le(output, node.depth)
+    mlWriteBool(output, node.hasChildren)
+    mlWriteBool(output, node.expanded)
+  }
+  writeU32Le(output, state.hierarchyState.activeRow)
+  writeU32Le(output, state.hierarchyState.selectedNodeIndex)
+  writeF32Bits(output, state.hierarchyState.scrollY)
+  // GridView SelectionModel & invoked
+  writeU8(output, mlSelModeToU8(state.gridSelection.mode))
+  writeU32Le(output, state.gridSelection.itemCount)
+  writeU32Le(output, state.gridSelection.activeIndex)
+  writeU32Le(output, state.gridSelection.anchorIndex)
+  val selectedWordsLength = state.gridSelection.selectedWords.len
+  writeU32Le(output, selectedWordsLength.truncU32())
+  for (i in 0u64 until selectedWordsLength) {
+    writeU64Le(output, state.gridSelection.selectedWords[i])
+  }
+  writeU32Le(output, state.gridLastInvoked)
+}
+
+fun galleryDecodeMediaListState(bytes: &Bytes, cursor: &mut U64): GalleryMediaListState? {
+  val magic = mlTakeU32(bytes, cursor) ?: return null
+  if (magic != ML_CODEC_MAGIC) { return null }
+  val version = mlTakeU32(bytes, cursor) ?: return null
+  if (version != ML_CODEC_VERSION) { return null }
+
+  // Images
+  val imageCornerRadius = mlTakeFiniteF32(bytes, cursor) ?: return null
+  val imageCircular = mlTakeBool(bytes, cursor) ?: return null
+  val imageOpacity = mlTakeFiniteF32(bytes, cursor) ?: return null
+
+  // LazyListState
+  val lazyState = mlDecodeLazyListState(bytes, cursor) ?: return null
+
+  val lazyItemCount = mlTakeU32(bytes, cursor) ?: return null
+  val lazyInsertedAbove = mlTakeU32(bytes, cursor) ?: return null
+  val lazyRemovedAbove = mlTakeU32(bytes, cursor) ?: return null
+  val lazyAlignmentTag = mlTakeU8(bytes, cursor) ?: return null
+  val lazyScrollAlignment = ScrollAlignment.fromDiscriminant(lazyAlignmentTag) ?: return null
+
+  // HierarchyList nodes & state (each entry = 18 bytes)
+  val hierarchyNodes = mlDecodeHierNodes(bytes, cursor) ?: return null
+  val hierarchyActiveRow = mlTakeU32(bytes, cursor) ?: return null
+  val hierarchySelectedIndex = mlTakeU32(bytes, cursor) ?: return null
+  val hierarchyScrollY = mlTakeFiniteF32(bytes, cursor) ?: return null
+  val hierarchyState = HierarchyListState(
+    hierarchyActiveRow,
+    hierarchySelectedIndex,
+    hierarchyScrollY
+  )
+
+  // GridView SelectionModel
+  val gridSelection = mlDecodeGridSelection(bytes, cursor) ?: return null
+  val gridLastInvoked = mlTakeU32(bytes, cursor) ?: return null
+
+  Some(
+    GalleryMediaListState(
+      imageCornerRadius = imageCornerRadius,
+      imageCircular = imageCircular,
+      imageOpacity = imageOpacity,
+      lazyState = lazyState,
+      lazyItemCount = lazyItemCount,
+      lazyInsertedAbove = lazyInsertedAbove,
+      lazyRemovedAbove = lazyRemovedAbove,
+      lazyScrollAlignment = lazyScrollAlignment,
+      hierarchyNodes = hierarchyNodes,
+      hierarchyState = hierarchyState,
+      gridSelection = gridSelection,
+      gridLastInvoked = gridLastInvoked
+    )
+  )
+}
+
+private fun mlDecodeLazyListState(bytes: &Bytes, cursor: &mut U64): LazyListState? {
+  val anchorIndex = mlTakeU32(bytes, cursor) ?: return null
+  val anchorOffset = mlTakeFiniteF32(bytes, cursor) ?: return null
+  val scrollY = mlTakeFiniteF32(bytes, cursor) ?: return null
+  val estimatedHeight = mlTakeFiniteF32(bytes, cursor) ?: return null
+  val gap = mlTakeFiniteF32(bytes, cursor) ?: return null
+  val measuredHeightsCount = (mlTakeU32(bytes, cursor) ?: return null).toU64()
+  if (cursor > bytes.len || measuredHeightsCount > ((bytes.len -% cursor) >> 3u64)) { return null }
+  var measuredHeights = Buf<LazyHeightEntry>.withCapacity(measuredHeightsCount)
+  for (_ in 0u64 until measuredHeightsCount) {
+    val index = mlTakeU32(bytes, cursor) ?: return null
+    val heightBits = mlTakeU32(bytes, cursor) ?: return null
+    if (!f32IsFinite(bitsToF32(heightBits))) { return null }
+    measuredHeights.push(LazyHeightEntry(index, heightBits))
+  }
+  val measuredCount = mlTakeU32(bytes, cursor) ?: return null
+  val measuredSum = mlTakeFiniteF32(bytes, cursor) ?: return null
+  val pendingScrollTo = mlTakeU32(bytes, cursor) ?: return null
+  val pendingAlignmentTag = mlTakeU8(bytes, cursor) ?: return null
+  val pendingScrollAlignment = ScrollAlignment.fromDiscriminant(pendingAlignmentTag) ?: return null
+  val lastItemCount = mlTakeU32(bytes, cursor) ?: return null
+
+  val lazyState = LazyListState(
+    anchorIndex = anchorIndex,
+    anchorOffset = anchorOffset,
+    scrollY = scrollY,
+    estimatedHeight = estimatedHeight,
+    gap = gap,
+    measuredHeights = measuredHeights,
+    measuredCount = measuredCount,
+    measuredSum = measuredSum,
+    pendingScrollTo = pendingScrollTo,
+    pendingScrollAlignment = pendingScrollAlignment,
+    lastItemCount = lastItemCount
+  )
+  Some(lazyState)
+}
+
+private fun mlDecodeHierNodes(bytes: &Bytes, cursor: &mut U64): Buf<TreeNodeSpec>? {
+  val nodeCount = (mlTakeU32(bytes, cursor) ?: return null).toU64()
+  if (cursor > bytes.len || nodeCount > ((bytes.len -% cursor) / 18u64)) { return null }
+  var hierarchyNodes = Buf<TreeNodeSpec>.withCapacity(nodeCount)
+  for (_ in 0u64 until nodeCount) {
+    val nodeId = mlTakeU64(bytes, cursor) ?: return null
+    val parentIndex = mlTakeU32(bytes, cursor) ?: return null
+    val depth = mlTakeU32(bytes, cursor) ?: return null
+    val hasChildren = mlTakeBool(bytes, cursor) ?: return null
+    val expanded = mlTakeBool(bytes, cursor) ?: return null
+    hierarchyNodes.push(TreeNodeSpec(nodeId, parentIndex, depth, hasChildren, expanded))
+  }
+  Some(hierarchyNodes)
+}
+
+private fun mlDecodeGridSelection(bytes: &Bytes, cursor: &mut U64): SelectionModel? {
+  val modeTag = mlTakeU8(bytes, cursor) ?: return null
+  val mode = mlSelModeFromU8(modeTag) ?: return null
+  val itemCount = mlTakeU32(bytes, cursor) ?: return null
+  if (itemCount > 4096u32) { return null }
+  val activeIndex = mlTakeU32(bytes, cursor) ?: return null
+  val anchorIndex = mlTakeU32(bytes, cursor) ?: return null
+  val selectedWordsCount = (mlTakeU32(bytes, cursor) ?: return null).toU64()
+  if (selectedWordsCount != mlSelectionWordCount(itemCount)) { return null }
+  if (cursor > bytes.len || selectedWordsCount > ((bytes.len -% cursor) >> 3u64)) { return null }
+  var selectedWords = Buf<U64>.withCapacity(selectedWordsCount)
+  for (_ in 0u64 until selectedWordsCount) {
+    val word = mlTakeU64(bytes, cursor) ?: return null
+    selectedWords.push(word)
+  }
+  val gridSelection = SelectionModel(mode, itemCount, activeIndex, anchorIndex, selectedWords)
+  Some(gridSelection)
+}

@@ -1,0 +1,8 @@
+package cuju.fluent
+
+// Facade of the input controls: buttons, selection & range controls, text & form fields.
+
+public import self.primitives.{FluentButtonKind}
+public import self.inputs.buttons.*
+public import self.inputs.selection.*
+public import self.inputs.text.*

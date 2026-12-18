@@ -1,0 +1,48 @@
+package cuju.fluent
+
+import cuju.*
+
+// Encoded input and frame comparison shared by the input control smokes.
+
+internal fun flInpSmokeEvent(event: InputEvent): Bytes {
+  var output = Bytes()
+  encodeInputEvent(output, event)
+  output
+}
+
+/// Pointer move followed by a primary press.
+internal fun flInpSmokePress(x: F32, y: F32): Bytes {
+  var output = Bytes()
+  encodeInputEvent(output, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(output, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  output
+}
+
+internal fun flInpSmokeRelease(x: F32, y: F32): Bytes =
+  flInpSmokeEvent(InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+
+internal fun flInpSmokeKey(keyCode: U32): Bytes =
+  flInpSmokeEvent(InputEvent.KeyDown(keyCode, 0u32, 0u32))
+
+/// Same layout and scene in both runtimes.
+internal fun flInpSmokeSame(fastRuntime: &UiRuntime, naiveRuntime: &UiRuntime): Bool =
+  arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) &&
+  scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+
+/// Bounds of the last accessibility node with `role` and `label`; zero when absent.
+internal fun flInpSmokeA11yRect(runtime: &UiRuntime, role: A11yRole, label: &Bytes): Rect {
+  var bounds = rectZero()
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == role && node.label.utf8 == label) {
+      bounds = rectFromBits(node.boundsBits)
+    }
+  }
+  bounds
+}
+
+/// Minimal clickable button helper for input smokes so sibling input submodules stay decoupled.
+internal fun flInpSmokeButton(ui: &mut Ui, id: String, label: String, width: F32): Bool {
+  val bounds = ui.allocRect(width, 32.0f32)
+  ui.headlessClickable(id, bounds, false, A11yRole.Button, label).clicked
+}

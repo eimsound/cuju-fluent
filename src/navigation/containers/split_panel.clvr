@@ -1,0 +1,503 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.navigation.shared.*
+
+// Two-pane `SplitPanel` with a draggable, keyboard-operable divider.
+
+private data CtSplitPanelOpts(
+  val orientation: FluentOrientation? = null,
+  val initialRatio: F32 = 0.5f32,
+  val ratio: F32? = null,
+  val minFirst: F32 = 48.0f32,
+  val minSecond: F32 = 48.0f32,
+  val dividerSize: F32 = 8.0f32,
+  val enabled: Bool = true,
+  val width: F32 = 0.0f32,
+  val minWidth: F32 = 0.0f32,
+  val height: F32 = 0.0f32,
+  val compact: Bool = false,
+  val testId: String = ""
+)
+
+data FluentSplitLayout(
+  val firstSpan: F32,
+  val dividerSpan: F32,
+  val secondSpan: F32,
+  val ratio: F32
+)
+
+/// Computes clamped pane spans and ratio for `fluentSplitPanel`.
+fun fluentSplitComputeLayout(
+  totalSpan: F32,
+  ratio: F32,
+  minFirst: F32,
+  minSecond: F32,
+  dividerSize: F32
+): FluentSplitLayout {
+  val safeTotal = if (f32IsFinite(totalSpan) && totalSpan > 0.0f32) { totalSpan } else { 0.0f32 }
+  val rawDivider =
+    if (f32IsFinite(dividerSize) && dividerSize > 0.0f32) { dividerSize } else { 8.0f32 }
+  val effectiveDivider = f32Min(rawDivider, safeTotal)
+  val usable = f32Max(0.0f32, safeTotal - effectiveDivider)
+  if (!(usable > 0.0f32)) {
+    return FluentSplitLayout(0.0f32, effectiveDivider, 0.0f32, 0.5f32)
+  }
+  val safeMinimumFirst =
+    if (f32IsFinite(minFirst) && minFirst >= 0.0f32) { minFirst } else { 0.0f32 }
+  val safeMinimumSecond =
+    if (f32IsFinite(minSecond) && minSecond >= 0.0f32) { minSecond } else { 0.0f32 }
+  val maxFirst = f32Max(0.0f32, usable - safeMinimumSecond)
+  val effectiveMinimumFirst = f32Min(safeMinimumFirst, maxFirst)
+  val safeRatio = if (f32IsFinite(ratio)) { clampF32(ratio, 0.0f32, 1.0f32) } else { 0.5f32 }
+  val firstSpan = clampF32(safeRatio * usable, effectiveMinimumFirst, maxFirst)
+  val secondSpan = f32Max(0.0f32, usable - firstSpan)
+  val clampedRatio = clampF32(firstSpan / usable, 0.0f32, 1.0f32)
+  FluentSplitLayout(firstSpan, effectiveDivider, secondSpan, clampedRatio)
+}
+
+/// Axis, direction and size limits of one SplitPanel.
+private data CtSplit(
+  val bounds: Rect,
+  val vertical: Bool,
+  val rtl: Bool,
+  val enabled: Bool,
+  val totalSpan: F32,
+  val minFirst: F32,
+  val minSecond: F32,
+  val dividerSize: F32
+)
+
+private fun ctSplitLayoutAt(split: CtSplit, ratio: F32): FluentSplitLayout =
+  fluentSplitComputeLayout(
+    split.totalSpan,
+    ratio,
+    split.minFirst,
+    split.minSecond,
+    split.dividerSize
+  )
+
+/// Ratio after the size limits when the first pane should span `firstSpan`.
+private fun ctSplitRatioForSpan(split: CtSplit, usable: F32, firstSpan: F32): F32 =
+  ctSplitLayoutAt(split, clampF32(firstSpan / usable, 0.0f32, 1.0f32)).ratio
+
+private fun ctSplitUsable(split: CtSplit, layout: FluentSplitLayout): F32 =
+  f32Max(1.0f32, split.totalSpan - layout.dividerSpan)
+
+private fun ctSplitFirstRect(split: CtSplit, layout: FluentSplitLayout): Rect {
+  val bounds = split.bounds
+  if (split.vertical) {
+    Rect(bounds.x, bounds.y, bounds.width, layout.firstSpan)
+  } else if (split.rtl) {
+    Rect(
+      bounds.x + layout.secondSpan + layout.dividerSpan,
+      bounds.y,
+      layout.firstSpan,
+      bounds.height
+    )
+  } else {
+    Rect(bounds.x, bounds.y, layout.firstSpan, bounds.height)
+  }
+}
+
+private fun ctSplitDividerRect(split: CtSplit, layout: FluentSplitLayout): Rect {
+  val bounds = split.bounds
+  if (split.vertical) {
+    Rect(bounds.x, bounds.y + layout.firstSpan, bounds.width, layout.dividerSpan)
+  } else if (split.rtl) {
+    Rect(bounds.x + layout.secondSpan, bounds.y, layout.dividerSpan, bounds.height)
+  } else {
+    Rect(bounds.x + layout.firstSpan, bounds.y, layout.dividerSpan, bounds.height)
+  }
+}
+
+private fun ctSplitSecondRect(split: CtSplit, layout: FluentSplitLayout): Rect {
+  val bounds = split.bounds
+  if (split.vertical) {
+    Rect(
+      bounds.x,
+      bounds.y + layout.firstSpan + layout.dividerSpan,
+      bounds.width,
+      layout.secondSpan
+    )
+  } else if (split.rtl) {
+    Rect(bounds.x, bounds.y, layout.secondSpan, bounds.height)
+  } else {
+    Rect(
+      bounds.x + layout.firstSpan + layout.dividerSpan,
+      bounds.y,
+      layout.secondSpan,
+      bounds.height
+    )
+  }
+}
+
+/// Divider drag kept across frames: pointer position and first pane span at its start.
+private data CtSplitDrag(val active: Bool, val originPointer: F32, val originSpan: F32)
+
+private fun ctSplitReadDrag(ui: &mut Ui, nodeId: U64, firstSpan: F32): CtSplitDrag {
+  val active = ui.rememberBoolById(widgetIdMixU64(nodeId, FL_SALT_SPLIT_DRAG), false)
+  val originPointer = ui.rememberF32ById(widgetIdMixU64(nodeId, FL_SALT_SPLIT_PTR), 0.0f32)
+  val originSpan =
+    ui.rememberF32ById(widgetIdMixU64(nodeId, FL_SALT_SPLIT_SPAN), firstSpan)
+  CtSplitDrag(active, originPointer, originSpan)
+}
+
+private fun ctSplitWriteDrag(ui: &mut Ui, nodeId: U64, drag: CtSplitDrag) {
+  ui.saveBoolById(widgetIdMixU64(nodeId, FL_SALT_SPLIT_DRAG), drag.active)
+  ui.saveF32ById(widgetIdMixU64(nodeId, FL_SALT_SPLIT_PTR), drag.originPointer)
+  ui.saveF32ById(widgetIdMixU64(nodeId, FL_SALT_SPLIT_SPAN), drag.originSpan)
+}
+
+private fun ctSplitDraggedRatio(
+  split: CtSplit,
+  layout: FluentSplitLayout,
+  drag: CtSplitDrag,
+  pointer: F32
+): F32 {
+  val rawDelta = pointer - drag.originPointer
+  val delta = if (!split.vertical && split.rtl) { -rawDelta } else { rawDelta }
+  ctSplitRatioForSpan(split, ctSplitUsable(split, layout), drag.originSpan + delta)
+}
+
+/// Starts, follows and ends a divider drag. Returns the resulting ratio.
+private fun ctSplitStepDrag(
+  ui: &mut Ui,
+  split: CtSplit,
+  layout: FluentSplitLayout,
+  dividerId: U64,
+  hovered: Bool,
+  drag: &mut CtSplitDrag
+): F32 {
+  val pointer = if (split.vertical) { ui.pointerY() } else { ui.pointerX() }
+  val pointerDown =
+    ui.input.pointerDown && !ui.pointerConsumed() &&
+    ui.input.pointerButton == PointerButton.Primary
+  val pointerUp = ui.input.pointerUp && ui.input.pointerButton == PointerButton.Primary
+  var ratio = layout.ratio
+  if (!split.enabled || ui.input.pointerCancel) {
+    drag = drag.copy(active = false)
+  } else if (pointerUp) {
+    if (drag.active) {
+      ratio = ctSplitDraggedRatio(split, layout, drag, pointer)
+    } else if (hovered && pointerDown) {
+      ui.markPointerConsumed()
+      ui.requestFocus(dividerId)
+    }
+    drag = drag.copy(active = false)
+  } else if (hovered && pointerDown) {
+    drag = CtSplitDrag(true, pointer, layout.firstSpan)
+    ui.markPointerConsumed()
+    ui.requestFocus(dividerId)
+  } else if (drag.active) {
+    ratio = ctSplitDraggedRatio(split, layout, drag, pointer)
+  }
+  ratio
+}
+
+private const CT_SPLIT_STEP_PX: F32 = 8.0f32
+
+/// Moves the focused divider by 8px with the arrow keys, or to a limit with Home / End.
+private fun ctSplitStepKeys(
+  ui: &mut Ui,
+  split: CtSplit,
+  layout: FluentSplitLayout,
+  dividerId: U64,
+  ratio: &mut F32
+) {
+  if (
+    !split.enabled || !ui.isFocused(dividerId) || !ui.input.keyDown || ui.keyConsumed()
+  ) {
+    return
+  }
+  val keyCode = ui.input.keyDownCode
+  val step = CT_SPLIT_STEP_PX
+  val usable = ctSplitUsable(split, layout)
+  val target = if (!split.vertical && keyCode == KEY_ARROW_LEFT) {
+    layout.firstSpan + (if (split.rtl) { step } else { -step })
+  } else if (!split.vertical && keyCode == KEY_ARROW_RIGHT) {
+    layout.firstSpan + (if (split.rtl) { -step } else { step })
+  } else if (split.vertical && keyCode == KEY_ARROW_UP) {
+    layout.firstSpan - step
+  } else if (split.vertical && keyCode == KEY_ARROW_DOWN) {
+    layout.firstSpan + step
+  } else if (keyCode == KEY_HOME) {
+    0.0f32
+  } else if (keyCode == KEY_END) {
+    usable
+  } else {
+    return
+  }
+  ratio = ctSplitRatioForSpan(split, usable, target)
+  ui.markKeyConsumed()
+}
+
+/// Increment / Decrement move the divider like an arrow key, SetValue takes the published percentage.
+private fun ctSplitStepA11y(
+  ui: &Ui,
+  split: CtSplit,
+  layout: FluentSplitLayout,
+  dividerId: U64,
+  ratio: &mut F32
+) {
+  if (!split.enabled) { return }
+  val step = fluentA11yStep(ui, dividerId)
+  val percent = fluentA11yNumber(ui, dividerId)
+  val usable = ctSplitUsable(split, layout)
+  if (percent != null) {
+    ratio = ctSplitRatioForSpan(split, usable, usable * percent * 0.01f32)
+  } else if (step != 0i32) {
+    ratio = ctSplitRatioForSpan(split, usable, layout.firstSpan + step.toF32() * CT_SPLIT_STEP_PX)
+  }
+}
+
+private fun ctSplitPushDivider(
+  ui: &mut Ui,
+  split: CtSplit,
+  dividerId: U64,
+  bounds: Rect,
+  ratio: F32
+) {
+  var flags = NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE | NODE_FLAG_FOCUSABLE
+  if (!split.enabled) { flags = flags | NODE_FLAG_DISABLED }
+  val _ = ui.pushArenaNode(
+    dividerId,
+    NodeKind.Custom,
+    flags,
+    dividerId,
+    f32ToBits(ratio).toU64(),
+    bounds,
+    NODE_NONE
+  )
+  var a11yFlags = A11Y_FLAG_FOCUSABLE
+  if (!split.enabled) { a11yFlags = a11yFlags | A11Y_FLAG_DISABLED }
+  val percent = f32Round(ratio * 100.0f32).truncU32()
+  ui.pushA11yNode(
+    dividerId,
+    A11yRole.Slider,
+    a11yFlags,
+    bounds,
+    "Splitter",
+    navExFormatU32(percent)
+  )
+}
+
+/// Divider track and center line.
+private fun ctSplitPaintTrack(
+  ui: &mut Ui,
+  id: &String,
+  split: CtSplit,
+  bounds: Rect,
+  hovered: Bool,
+  dragging: Bool,
+  colors: &FluentColors
+) {
+  val target = if (dragging) {
+    colors.subtleFillTertiary
+  } else if (hovered) {
+    colors.subtleFillSecondary
+  } else {
+    0u32
+  }
+  val background =
+    ui.useAnimatedColor("${id}.div.bg", target, FLUENT_DURATION_FASTER_MS, EaseCurve.Linear)
+  if (background != 0u32) {
+    val _ = ui.paintQuad(bounds, background, 0u32, 0.0f32, 2.0f32)
+  }
+  val line = if (split.vertical) {
+    Rect(bounds.x, bounds.y + (bounds.height - 1.0f32) * 0.5f32, bounds.width, 1.0f32)
+  } else {
+    Rect(bounds.x + (bounds.width - 1.0f32) * 0.5f32, bounds.y, 1.0f32, bounds.height)
+  }
+  val lineColor = if (dragging) { colors.accentFillDefault } else { colors.dividerStrokeDefault }
+  val _ = ui.paintQuad(fluentSnapRect(ui, line), lineColor, 0u32, 0.0f32, 0.0f32)
+}
+
+/// Grip pill in the middle of the divider, thicker while hovered or dragged.
+private fun ctSplitPaintGrip(
+  ui: &mut Ui,
+  id: &String,
+  split: CtSplit,
+  bounds: Rect,
+  hot: Bool,
+  colors: &FluentColors
+) {
+  val thickness = if (hot) { 4.0f32 } else { 2.0f32 }
+  val target = if (!split.enabled) {
+    colors.textDisabled
+  } else if (hot) {
+    colors.accentFillDefault
+  } else {
+    colors.controlStrongStrokeDefault
+  }
+  val color =
+    ui.useAnimatedColor("${id}.div.grip", target, FLUENT_DURATION_FASTER_MS, EaseCurve.Linear)
+  val across = if (split.vertical) { bounds.width } else { bounds.height }
+  val length = f32Min(36.0f32, f32Max(12.0f32, across * 0.2f32))
+  val gripWidth = if (split.vertical) { length } else { thickness }
+  val gripHeight = if (split.vertical) { thickness } else { length }
+  val grip = fluentSnapRect(
+    ui,
+    Rect(
+      bounds.x + (bounds.width - gripWidth) * 0.5f32,
+      bounds.y + (bounds.height - gripHeight) * 0.5f32,
+      gripWidth,
+      gripHeight
+    )
+  )
+  val _ = ui.paintQuad(grip, color, 0u32, 0.0f32, thickness * 0.5f32)
+}
+
+private fun ctSplitPaneStyle(bounds: Rect): Style = Style(
+  width = f32Max(1.0f32, bounds.width),
+  height = f32Max(1.0f32, bounds.height),
+  clip = true
+)
+
+private fun ctSplitAlloc(ui: &mut Ui, options: &CtSplitPanelOpts, compact: Bool): CtSplit {
+  val vertical =
+    (options.orientation ?: FluentOrientation.Horizontal) == FluentOrientation.Vertical
+  val resolvedWidth =
+    fluentResolveWidth(options.width, options.minWidth, f32Max(160.0f32, ui.availableWidth()))
+  val defaultHeight = f32Max(140.0f32, ui.availableHeight())
+  val resolvedHeight =
+    fluentResolveHeight(options.height, defaultHeight, defaultHeight, compact, 80.0f32)
+  val bounds = ui.allocRect(resolvedWidth, resolvedHeight)
+  CtSplit(
+    bounds = bounds,
+    vertical = vertical,
+    rtl = ui.isRtl(),
+    enabled = options.enabled,
+    totalSpan = if (vertical) { bounds.height } else { bounds.width },
+    minFirst = options.minFirst,
+    minSecond = options.minSecond,
+    dividerSize = options.dividerSize
+  )
+}
+
+private data CtSplitStep(val layout: FluentSplitLayout, val hovered: Bool, val dragging: Bool)
+
+/// Restores the ratio (or uses an explicit controlled ratio), applies divider input and saves the result.
+private fun ctSplitStep(
+  ui: &mut Ui,
+  split: CtSplit,
+  nodeId: U64,
+  dividerId: U64,
+  initialRatio: F32,
+  controlledRatio: F32?
+): CtSplitStep {
+  val ratioSlot = widgetIdMixU64(nodeId, FL_SALT_SPLIT_RATIO)
+  val safeInitial =
+    if (f32IsFinite(initialRatio)) { clampF32(initialRatio, 0.0f32, 1.0f32) } else { 0.5f32 }
+  val baseRatio = if (controlledRatio != null) {
+    if (f32IsFinite(controlledRatio)) {
+      clampF32(controlledRatio, 0.0f32, 1.0f32)
+    } else {
+      safeInitial
+    }
+  } else {
+    ui.rememberF32ById(ratioSlot, safeInitial)
+  }
+  val layout = ctSplitLayoutAt(split, baseRatio)
+  ui.registerFocusable(dividerId, !split.enabled)
+  val hovered =
+    split.enabled &&
+    rectContains(ctSplitDividerRect(split, layout), ui.pointerX(), ui.pointerY())
+  var drag = ctSplitReadDrag(ui, nodeId, layout.firstSpan)
+  var ratio = ctSplitStepDrag(ui, split, layout, dividerId, hovered, drag)
+  ctSplitStepKeys(ui, split, layout, dividerId, ratio)
+  ctSplitStepA11y(ui, split, layout, dividerId, ratio)
+  if ((ratio - layout.ratio).abs() > 1.0e-5f32) {
+    ui.markChanged()
+  }
+  ui.saveF32ById(ratioSlot, ratio)
+  ctSplitWriteDrag(ui, nodeId, drag)
+  CtSplitStep(ctSplitLayoutAt(split, ratio), hovered, drag.active)
+}
+
+impl Ui {
+  /// Resizable two-pane splitter supporting both Horizontal (left/right, RTL-mirrored)
+  /// and Vertical (top/bottom) orientations, persisted ratio in `Ui` slot state
+  /// (or an explicit controlled `ratio` when non-null), min-size clamping, smooth
+  /// pointer dragging, keyboard divider resizing, and clipped pane bounds.
+  ///
+  /// When `ratio` is `Some(value)`, `value` (clamped to `[0.0, 1.0]`, falling back to
+  /// `initialRatio` if non-finite) drives the divider each frame and the resulting ratio
+  /// is written to the internal slot; controlled callers should feed the returned ratio
+  /// back into their state. Switching back to `ratio = null` resumes uncontrolled
+  /// persistence from the last ratio saved in that slot.
+  ///
+  /// Returns the current split ratio in `[0.0, 1.0]`.
+  fun fluentSplitPanel(
+    &mut this,
+    id: String,
+    orientation: FluentOrientation? = null,
+    initialRatio: F32 = 0.5f32,
+    minFirst: F32 = 48.0f32,
+    minSecond: F32 = 48.0f32,
+    dividerSize: F32 = 8.0f32,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    ratio: F32? = null,
+    first: once(&mut Ui).() -> Unit,
+    second: once(&mut Ui).() -> Unit
+  ): F32 {
+    val options = CtSplitPanelOpts(
+      orientation = orientation,
+      initialRatio = initialRatio,
+      ratio = ratio,
+      minFirst = minFirst,
+      minSecond = minSecond,
+      dividerSize = dividerSize,
+      enabled = enabled,
+      width = width,
+      minWidth = minWidth,
+      height = height,
+      compact = compact,
+      testId = testId
+    )
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val split = ctSplitAlloc(this, options, theme.compactDensity || options.compact)
+    val nodeId = childId(id)
+    val spanStart = beginSpan()
+    val opened = beginPaintNode(nodeId, split.bounds, fluentTestIdBytes(id, options.testId))
+    val dividerId = childId("${id}.divider")
+    val step = ctSplitStep(this, split, nodeId, dividerId, options.initialRatio, options.ratio)
+    val layout = step.layout
+    val firstBounds = fluentSnapRect(this, ctSplitFirstRect(split, layout))
+    val dividerBounds = fluentSnapRect(this, ctSplitDividerRect(split, layout))
+    val secondBounds = fluentSnapRect(this, ctSplitSecondRect(split, layout))
+
+    val arenaIndex = pushArenaNode(
+      nodeId,
+      NodeKind.Container,
+      NODE_FLAG_VISIBLE,
+      nodeId,
+      f32ToBits(layout.ratio).toU64(),
+      split.bounds,
+      NODE_NONE
+    )
+    pushA11yNode(nodeId, A11yRole.Group, 0u32, split.bounds, id.share(), "")
+    val scope = fluentEnterNodeScope(this, nodeId, arenaIndex, split.bounds, opened)
+    val firstStyle = ctSplitPaneStyle(firstBounds)
+    val secondStyle = ctSplitPaneStyle(secondBounds)
+    fluentRunInSlot(this, arenaIndex, "${id}.first", firstBounds, firstStyle, first)
+    fluentRunInSlot(this, arenaIndex, "${id}.second", secondBounds, secondStyle, second)
+
+    ctSplitPushDivider(this, split, dividerId, dividerBounds, layout.ratio)
+    ctSplitPaintTrack(this, id, split, dividerBounds, step.hovered, step.dragging, colors)
+    val hot = step.hovered || step.dragging
+    ctSplitPaintGrip(this, id, split, dividerBounds, hot, colors)
+    if (options.enabled && isFocusVisible(dividerId)) {
+      fluentPaintFocusRing(this, colors, dividerBounds, 2.0f32)
+    }
+    fluentCloseInlineNode(this, scope, spanStart)
+    layout.ratio
+  }
+}

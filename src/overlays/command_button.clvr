@@ -1,0 +1,115 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Command buttons and separators shared by CommandBar and CommandBarFlyout.
+
+/// Width a separator takes between two buttons.
+internal const OV_COMMAND_SEPARATOR_W: F32 = 9.0f32
+
+internal fun ovCommandSeparator(ui: &mut Ui, x: F32, y: F32, height: F32, colors: &FluentColors) {
+  val line = fluentSnapRect(
+    ui,
+    Rect(x + OV_COMMAND_SEPARATOR_W * 0.5f32, y + 4.0f32, 1.0f32, height - 8.0f32)
+  )
+  val _ = ui.paintQuad(line, colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32)
+}
+
+/// Paints the face of a command, accent-filled while `checked`, and returns the colour of what is on it.
+private fun ovPaintCommandFace(
+  ui: &mut Ui,
+  bounds: Rect,
+  state: InteractionState,
+  checked: Bool,
+  theme: &FluentTheme
+): U32 {
+  if (!checked) {
+    ovPaintSubtleFill(ui, bounds, state, false, theme)
+    return ovSubtleFg(theme.colors, state, false, theme.highContrast)
+  }
+  val fill = when (state) {
+    InteractionState.Disabled -> theme.colors.accentFillDisabled
+    InteractionState.Pressed -> theme.colors.brandFillTertiary
+    InteractionState.Hovered -> theme.colors.brandFillSecondary
+    else -> theme.colors.brandFillDefault
+  }
+  val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  if (state == InteractionState.Disabled) {
+    theme.colors.textOnBrandDisabled
+  } else {
+    theme.colors.textOnBrandPrimary
+  }
+}
+
+/// The click target `key` with its face and accessible state. Draw the content in the colour left in `foreground`.
+/// Returns `true` on click.
+private fun ovCommandFace(
+  ui: &mut Ui,
+  key: String,
+  item: &FluentCommandItem,
+  bounds: Rect,
+  foreground: &mut U32,
+  theme: &FluentTheme
+): Bool {
+  val toggle = item.kind == FluentCommandKind.Toggle
+  val checked = toggle && item.checked
+  val role = if (toggle) { A11yRole.CheckBox } else { A11yRole.Button }
+  val clickable = ui.headlessClickable(key, bounds, !item.enabled, role, item.label.share())
+  if (checked) {
+    val disabled = if (item.enabled) { 0u32 } else { A11Y_FLAG_DISABLED }
+    val flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE | A11Y_FLAG_CHECKED | disabled
+    ui.pushA11yNode(clickable.nodeId, role, flags, bounds, item.label.share(), "")
+  }
+  foreground = ovPaintCommandFace(ui, bounds, clickable.state, checked, theme)
+  if (ui.isFocusVisible(clickable.nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+  clickable.clicked && item.enabled
+}
+
+/// Button with icon and label. Returns `true` on click.
+internal fun ovCommandButton(
+  ui: &mut Ui,
+  key: String,
+  item: &FluentCommandItem,
+  bounds: Rect,
+  fontSize: F32,
+  theme: &FluentTheme
+): Bool {
+  var foreground = 0u32
+  val clicked = ovCommandFace(ui, key, item, bounds, foreground, theme)
+  val rtl = ui.isRtl()
+  val iconOption = item.icon.share()
+  if (iconOption != null) {
+    val iconX = if (rtl) { bounds.x + bounds.width - 26.0f32 } else { bounds.x + 10.0f32 }
+    val iconY = bounds.y + (bounds.height - 16.0f32) * 0.5f32
+    fluentSystemIconPaintAt(ui, iconOption, Rect(iconX, iconY, 16.0f32, 16.0f32), foreground)
+  }
+  val textLead = if (iconOption != null) { 34.0f32 } else { 10.0f32 }
+  val labelWidth = ui.measureText(item.label, fontSize).width
+  val textX =
+    if (rtl) { bounds.x + bounds.width - textLead - labelWidth } else { bounds.x + textLead }
+  val textY = bounds.y + (bounds.height - fontSize) * 0.5f32
+  ui.paintText(textX, textY, item.label, fontSize, foreground, false)
+  clicked
+}
+
+/// Button with only the icon. Returns `true` on click.
+internal fun ovCommandIconButton(
+  ui: &mut Ui,
+  key: String,
+  item: &FluentCommandItem,
+  bounds: Rect,
+  theme: &FluentTheme
+): Bool {
+  var foreground = 0u32
+  val clicked = ovCommandFace(ui, key, item, bounds, foreground, theme)
+  val iconOption = item.icon.share()
+  if (iconOption != null) {
+    val iconBounds = Rect(bounds.x + 10.0f32, bounds.y + 8.0f32, 16.0f32, 16.0f32)
+    fluentSystemIconPaintAt(ui, iconOption, iconBounds, foreground)
+  }
+  clicked
+}

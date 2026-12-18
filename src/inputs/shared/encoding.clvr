@@ -1,0 +1,77 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Hash keys, test-id bytes, internal layout constraints and decimal number formatting shared by the input controls.
+
+internal data FlInpLayout(
+  val width: F32 = 0.0f32,
+  val minWidth: F32 = 0.0f32,
+  val height: F32 = 0.0f32,
+  val compact: Bool = false,
+  val testId: String = ""
+)
+
+@noabort
+internal fun flInpHash2(first: U64, second: U64): U64 = widgetIdMixU64(first, second)
+
+internal fun flInpHashStr(seed: U64, text: &String): U64 = widgetIdMixTag(seed, text)
+
+@noabort
+internal fun flInpHashU32x4(seed: U64, first: U32, second: U32, third: U32, fourth: U32): U64 {
+  val firstHash = widgetIdMixU64(seed, first.toU64() | (second.toU64() << 32u64))
+  widgetIdMixU64(firstHash, third.toU64() | (fourth.toU64() << 32u64))
+}
+
+internal fun flInpTestIdBytes(id: &String, testId: &String): Bytes = fluentTestIdBytes(id, testId)
+
+internal fun flInpCopyBytes(source: &Bytes): Bytes {
+  var output = Bytes.withCapacity(source.len)
+  output.append(source)
+  output
+}
+
+internal fun flInpAppendU64(output: &mut Buf<U8>, value: U64) {
+  flAppendU64(output, value)
+}
+
+internal fun flInpFormatF32(value: F32): String {
+  if (!f32IsFinite(value)) { return "0" }
+  val magnitude = value.abs()
+  if (magnitude >= 10_000_000.0f32) {
+    val clamped = clampF32(value, -1_000_000_000_000_000.0f32, 1_000_000_000_000_000.0f32)
+    val isNegative = clamped < 0.0f32
+    val roundedMagnitude = f32Round(clamped.abs()).truncU64()
+    var output = Bytes()
+    if (isNegative && roundedMagnitude > 0u64) {
+      output.push(45u8)
+    }
+    flInpAppendU64(output, roundedMagnitude)
+    return String.fromUtf8(output) ?: "0"
+  }
+  val isNegative = value < 0.0f32
+  val scaled = f32Round(magnitude * 1000.0f32).truncU64()
+  var output = Bytes()
+  if (isNegative && scaled > 0u64) {
+    output.push(45u8)
+  }
+  val whole = scaled / 1000u64
+  val fraction = scaled % 1000u64
+  flInpAppendU64(output, whole)
+  if (fraction > 0u64) {
+    output.push(46u8)
+    val firstDigit = fraction / 100u64
+    val remainder = fraction % 100u64
+    val secondDigit = remainder / 10u64
+    val thirdDigit = remainder % 10u64
+    output.push((48u64 +% firstDigit).truncU8())
+    if (secondDigit > 0u64 || thirdDigit > 0u64) {
+      output.push((48u64 +% secondDigit).truncU8())
+      if (thirdDigit > 0u64) {
+        output.push((48u64 +% thirdDigit).truncU8())
+      }
+    }
+  }
+  String.fromUtf8(output) ?: "0"
+}

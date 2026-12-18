@@ -1,0 +1,375 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.model.*
+import self.shell.*
+
+// Smoke: media, layout, styling and motion pages.
+
+private data MlsmPaintNodeInfo(val nodeId: U64, val bounds: Rect)
+
+private fun mlsmBytesEq(first: &Bytes, second: &Bytes): Bool {
+  if (first.len != second.len) { return false }
+  for (i in 0u64 until first.len) {
+    if ((first.get(i) ?: 0u8) != (second.get(i) ?: 0u8)) { return false }
+  }
+  true
+}
+
+private fun mlsmMatchBeginNode(operation: &PaintOp, targetTestId: &String): MlsmPaintNodeInfo? =
+  when (operation) {
+    is PaintOp.BeginNode -> {
+      if (mlsmBytesEq(operation.testId, targetTestId.utf8)) {
+        Some(
+          MlsmPaintNodeInfo(
+            operation.nodeId,
+            Rect(operation.x, operation.y, operation.width, operation.height)
+          )
+        )
+      } else {
+        null
+      }
+    }
+    else -> null
+  }
+
+private fun mlsmFindPaintNode(bytes: &Bytes, targetTestId: &String): MlsmPaintNodeInfo? {
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return null
+    val hit = mlsmMatchBeginNode(decoded.operation, targetTestId)
+    if (hit != null) { return Some(hit) }
+    if (decoded.nextOffset <= offset) { return null }
+    offset = decoded.nextOffset
+  }
+  null
+}
+
+private fun mlsmEncodeClick(output: &mut Buf<U8>, bounds: Rect) {
+  val centerX = bounds.x + bounds.width * 0.5f32
+  val centerY = bounds.y + bounds.height * 0.5f32
+  encodeInputEvent(output, InputEvent.PointerMove(centerX, centerY, 0u32))
+  encodeInputEvent(
+    output,
+    InputEvent.PointerDown(centerX, centerY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(output, InputEvent.PointerUp(centerX, centerY, PointerButton.Primary, 0u32))
+}
+
+private fun mlsmArenaHashForPaintNode(
+  runtime: &UiRuntime,
+  paintSink: &Bytes,
+  testId: &String
+): U64? {
+  val information = mlsmFindPaintNode(paintSink, testId) ?: return null
+  val arenaIndex = arenaFindByNodeId(runtime.prevArena, information.nodeId)
+  if (arenaIndex == NODE_NONE) { return null }
+  val nodeOption = runtime.prevArena.nodes.get(arenaIndex.toU64()) ?: return null
+  Some(nodeOption.appearanceHash)
+}
+
+/// Parity & motion smoke test covering all 18 Media, Layout, Styling, and Motion pages.
+export fun mediaLayoutStylingMotionSmoke(): U32 {
+  val parityCode = mlsmSmokePageParity()
+  if (parityCode != 0u32) { return parityCode }
+  val transitionsCode = mlsmSmokeReducedTransitions()
+  if (transitionsCode != 0u32) { return transitionsCode }
+  val enterExitCode = mlsmSmokeReducedEnterExit()
+  if (enterExitCode != 0u32) { return enterExitCode }
+  1u32
+}
+
+private fun mlsmSmokePageParity(): U32 {
+  var pageIds = Buf<String>()
+  pageIds.push("icons")
+  pageIds.push("paths")
+  pageIds.push("stacks")
+  pageIds.push("grid")
+  pageIds.push("wrap")
+  pageIds.push("scroll-view")
+  pageIds.push("sizing")
+  pageIds.push("direction")
+  pageIds.push("absolute")
+  pageIds.push("relative-panel")
+  pageIds.push("viewbox")
+  pageIds.push("tokens")
+  pageIds.push("state-styles")
+  pageIds.push("themes")
+  pageIds.push("control-family")
+  pageIds.push("transitions")
+  pageIds.push("enter-exit")
+  pageIds.push("animated")
+
+  var fastRuntime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+  var tickMilliseconds = 2000u64
+
+  for (i in 0u64 until pageIds.len) {
+    val pageId = pageIds.get(i) ?: "icons"
+    val mode = if ((i % 3u64) == 1u64) {
+      FluentThemeMode.Dark
+    } else if ((i % 3u64) == 2u64) {
+      FluentThemeMode.HighContrast
+    } else {
+      FluentThemeMode.Light
+    }
+    val baseState = galleryStateInit().copy(
+      currentPage = pageId.share(),
+      themeMode = mode,
+      accent = GalleryAccent.fromDiscriminant(i.truncU32() & 3u32) ?: GalleryAccent.Blue,
+      iconSearch = if (i == 0u64) { "chevron" } else { "" },
+      pathStyleIndex = 1u32,
+      directionDemonstrationRtl = true,
+      transitionTarget = true,
+      enterShown = false,
+      springTarget = 1.0f32,
+      loopRunning = true
+    )
+    var fastModel = AppModel(baseState.share())
+    var naiveModel = AppModel(baseState)
+
+    val frames = if (i >= 15u64) { 2u32 } else { 1u32 }
+    for (_ in 0u32 until frames) {
+      tickMilliseconds = tickMilliseconds +% 16u64
+      var inputEvent = Bytes()
+      encodeInputEvent(inputEvent, InputEvent.Tick(tickMilliseconds))
+      var fastScene = Bytes()
+      var fastPaintSink = Bytes()
+      var fastCommands = Bytes()
+      var fastA11y = Bytes()
+      val fastResult = uiStepFast(
+        fastRuntime,
+        inputEvent,
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaintSink,
+        fastCommands,
+        fastA11y
+      ) {
+        appView(fastModel)
+      }
+      var naiveScene = Bytes()
+      var naivePaintSink = Bytes()
+      var naiveCommands = Bytes()
+      var naiveA11y = Bytes()
+      val naiveResult = uiStepNaive(
+        naiveRuntime,
+        inputEvent,
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaintSink,
+        naiveCommands,
+        naiveA11y
+      ) {
+        appView(naiveModel)
+      }
+      if (fastResult.header.quadCount == 0u32) { return 200u32 +% i.truncU32() }
+      if (!scenesPrimitivesEq(
+        fastRuntime.prevScene,
+        naiveRuntime.prevScene
+      )) { return 300u32 +% i.truncU32() }
+      if (fastResult.header.clearColorRgba8 != naiveResult.header.clearColorRgba8) {
+        return 400u32 +% i.truncU32()
+      }
+    }
+  }
+  0u32
+}
+
+private fun mlsmSmokeReducedTransitions(): U32 {
+  // Reduced-motion same-frame assertion: `transitions` must snap all 4 motion-token tracks on the exact click frame
+  var trackIds = Buf<String>()
+  trackIds.push("tr.t0")
+  trackIds.push("tr.t1")
+  trackIds.push("tr.t2")
+  trackIds.push("tr.t3")
+
+  val bitsZero = f32ToBits(0.0f32).toU64()
+  val bitsOne = f32ToBits(1.0f32).toU64()
+
+  var transitionsRuntime = uiRuntimeNew(1280u32, 1200u32, 1.0f32, ThemeMode.Light)
+  var transitionsModel = AppModel(
+    galleryStateInit().copy(
+      currentPage = "transitions",
+      motion = GalleryMotion.Reduced,
+      transitionTarget = false
+    )
+  )
+  var initialEvent = Bytes()
+  encodeInputEvent(initialEvent, InputEvent.Tick(3000u64))
+  var initialScene = Bytes()
+  var initialPaintSink = Bytes()
+  var initialCommands = Bytes()
+  var initialA11y = Bytes()
+  {
+    val _ = uiStepFast(
+      transitionsRuntime,
+      initialEvent,
+      RenderMode.PaintSink.discriminant,
+      initialScene,
+      initialPaintSink,
+      initialCommands,
+      initialA11y
+    ) {
+      appView(transitionsModel)
+    }
+  }
+  val toggleButton = mlsmFindPaintNode(initialPaintSink, "transitions-toggle") ?: return 500u32
+  for (trackIndex in 0u64 until trackIds.len) {
+    val trackId = trackIds.get(trackIndex) ?: ""
+    val initialHash = mlsmArenaHashForPaintNode(transitionsRuntime, initialPaintSink, trackId) ?:
+      return 501u32
+    if (initialHash != bitsZero) { return 502u32 }
+  }
+
+  // Exact click frame: transitionTarget false -> true, all 4 tracks must snap to 1.0 immediately
+  var firstClickEvent = Bytes()
+  encodeInputEvent(firstClickEvent, InputEvent.Tick(3016u64))
+  mlsmEncodeClick(firstClickEvent, toggleButton.bounds)
+  var firstClickScene = Bytes()
+  var firstClickPaintSink = Bytes()
+  var firstClickCommands = Bytes()
+  var firstClickA11y = Bytes()
+  {
+    val _ = uiStepFast(
+      transitionsRuntime,
+      firstClickEvent,
+      RenderMode.PaintSink.discriminant,
+      firstClickScene,
+      firstClickPaintSink,
+      firstClickCommands,
+      firstClickA11y
+    ) {
+      appView(transitionsModel)
+    }
+  }
+  if (!transitionsModel.state.transitionTarget) { return 503u32 }
+  for (trackIndex in 0u64 until trackIds.len) {
+    val trackId = trackIds.get(trackIndex) ?: ""
+    val afterFirstHash =
+      mlsmArenaHashForPaintNode(transitionsRuntime, firstClickPaintSink, trackId) ?: return 504u32
+    if (afterFirstHash != bitsOne) { return 510u32 +% trackIndex.truncU32() }
+  }
+
+  // Second exact click frame: transitionTarget true -> false, all 4 tracks must snap back to 0.0 immediately
+  val toggleButtonAfter =
+    mlsmFindPaintNode(firstClickPaintSink, "transitions-toggle") ?: return 520u32
+  var secondClickEvent = Bytes()
+  encodeInputEvent(secondClickEvent, InputEvent.Tick(3032u64))
+  mlsmEncodeClick(secondClickEvent, toggleButtonAfter.bounds)
+  var secondClickScene = Bytes()
+  var secondClickPaintSink = Bytes()
+  var secondClickCommands = Bytes()
+  var secondClickA11y = Bytes()
+  {
+    val _ = uiStepFast(
+      transitionsRuntime,
+      secondClickEvent,
+      RenderMode.PaintSink.discriminant,
+      secondClickScene,
+      secondClickPaintSink,
+      secondClickCommands,
+      secondClickA11y
+    ) {
+      appView(transitionsModel)
+    }
+  }
+  if (transitionsModel.state.transitionTarget) { return 521u32 }
+  for (trackIndex in 0u64 until trackIds.len) {
+    val trackId = trackIds.get(trackIndex) ?: ""
+    val afterSecondHash =
+      mlsmArenaHashForPaintNode(transitionsRuntime, secondClickPaintSink, trackId) ?: return 522u32
+    if (afterSecondHash != bitsZero) { return 530u32 +% trackIndex.truncU32() }
+  }
+  0u32
+}
+
+private fun mlsmSmokeReducedEnterExit(): U32 {
+  val bitsOne = f32ToBits(1.0f32).toU64()
+  // Reduced-motion same-frame assertion: `enter-exit` must unmount/remount on the exact click frame
+  var enterExitRuntime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+  var enterExitModel = AppModel(
+    galleryStateInit().copy(
+      currentPage = "enter-exit",
+      motion = GalleryMotion.Reduced,
+      enterShown = true
+    )
+  )
+  var initialEvent = Bytes()
+  encodeInputEvent(initialEvent, InputEvent.Tick(4000u64))
+  var initialScene = Bytes()
+  var initialPaintSink = Bytes()
+  var initialCommands = Bytes()
+  var initialA11y = Bytes()
+  {
+    val _ = uiStepFast(
+      enterExitRuntime,
+      initialEvent,
+      RenderMode.PaintSink.discriminant,
+      initialScene,
+      initialPaintSink,
+      initialCommands,
+      initialA11y
+    ) {
+      appView(enterExitModel)
+    }
+  }
+  val initialSwitch = mlsmFindPaintNode(initialPaintSink, "enter-exit-toggle") ?: return 540u32
+  val initialHash =
+    mlsmArenaHashForPaintNode(enterExitRuntime, initialPaintSink, "ee.card.main") ?: return 541u32
+  if (initialHash != bitsOne) { return 542u32 }
+
+  // Exact click frame: enterShown true -> false, card must immediately unmount on this frame
+  var hideEvent = Bytes()
+  encodeInputEvent(hideEvent, InputEvent.Tick(4016u64))
+  mlsmEncodeClick(hideEvent, initialSwitch.bounds)
+  var hideScene = Bytes()
+  var hidePaintSink = Bytes()
+  var hideCommands = Bytes()
+  var hideA11y = Bytes()
+  {
+    val _ = uiStepFast(
+      enterExitRuntime,
+      hideEvent,
+      RenderMode.PaintSink.discriminant,
+      hideScene,
+      hidePaintSink,
+      hideCommands,
+      hideA11y
+    ) {
+      appView(enterExitModel)
+    }
+  }
+  if (enterExitModel.state.enterShown) { return 543u32 }
+  if (mlsmFindPaintNode(hidePaintSink, "ee.card.main") != null) { return 544u32 }
+
+  // Exact click frame: enterShown false -> true, card must immediately remount at 100% on this frame
+  val hiddenSwitch = mlsmFindPaintNode(hidePaintSink, "enter-exit-toggle") ?: return 545u32
+  var showEvent = Bytes()
+  encodeInputEvent(showEvent, InputEvent.Tick(4032u64))
+  mlsmEncodeClick(showEvent, hiddenSwitch.bounds)
+  var showScene = Bytes()
+  var showPaintSink = Bytes()
+  var showCommands = Bytes()
+  var showA11y = Bytes()
+  {
+    val _ = uiStepFast(
+      enterExitRuntime,
+      showEvent,
+      RenderMode.PaintSink.discriminant,
+      showScene,
+      showPaintSink,
+      showCommands,
+      showA11y
+    ) {
+      appView(enterExitModel)
+    }
+  }
+  if (!enterExitModel.state.enterShown) { return 546u32 }
+  val remountedHash =
+    mlsmArenaHashForPaintNode(enterExitRuntime, showPaintSink, "ee.card.main") ?: return 547u32
+  if (remountedHash != bitsOne) { return 548u32 }
+  0u32
+}

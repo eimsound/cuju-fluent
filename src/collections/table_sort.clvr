@@ -1,0 +1,85 @@
+package cuju.fluent
+
+import std.*
+import cuju.*
+
+// TableView cell access and stable row sorting.
+
+internal fun colCellText(rows: &Buf<Buf<String>>, rowIndex: U32, columnIndex: U32): String {
+  val rowOption = rows.get(rowIndex.toU64()) ?: return ""
+  val cellOption = rowOption.get(columnIndex.toU64()) ?: return ""
+  cellOption.share()
+}
+
+private fun colNumericKeys(rows: &Buf<Buf<String>>, columnIndex: U32): Buf<F64?> {
+  var keys = Buf<F64?>.withCapacity(rows.len)
+  for (i in 0u64 until rows.len) {
+    keys.push(colNumericValue(colCellText(rows, i.truncU32(), columnIndex)))
+  }
+  keys
+}
+
+private fun colTextKeys(rows: &Buf<Buf<String>>, columnIndex: U32): Buf<String> {
+  var keys = Buf<String>.withCapacity(rows.len)
+  for (i in 0u64 until rows.len) {
+    keys.push(colCellText(rows, i.truncU32(), columnIndex))
+  }
+  keys
+}
+
+/// Non-numeric cells (`null`) sort before every numeric value.
+private fun colOptF64Less(left: F64?, right: F64?): Bool {
+  if (left == null) { return right != null }
+  if (right == null) { return false }
+  left < right
+}
+
+private fun colNumberBefore(
+  keys: &Buf<F64?>,
+  leftIndex: U32,
+  rightIndex: U32,
+  descending: Bool
+): Bool {
+  val leftValue = keys[leftIndex.toU64()]
+  val rightValue = keys[rightIndex.toU64()]
+  if (descending) {
+    colOptF64Less(rightValue, leftValue)
+  } else {
+    colOptF64Less(leftValue, rightValue)
+  }
+}
+
+private fun colTextBefore(
+  keys: &Buf<String>,
+  leftIndex: U32,
+  rightIndex: U32,
+  descending: Bool
+): Bool = if (descending) {
+  keys[rightIndex.toU64()] < keys[leftIndex.toU64()]
+} else {
+  keys[leftIndex.toU64()] < keys[rightIndex.toU64()]
+}
+
+/// Row numbers in the order of column `columnIndex`, by value if it is `numeric` and else by text.
+/// Rows that compare equal keep their order.
+internal fun colSortedRows(
+  rows: &Buf<Buf<String>>,
+  columnIndex: U32,
+  numeric: Bool,
+  descending: Bool
+): Buf<U32> {
+  var order = Buf<U32>.withCapacity(rows.len)
+  for (i in 0u32 until rows.len.truncU32()) { order.push(i) }
+  if (numeric) {
+    val keys = colNumericKeys(rows, columnIndex)
+    order.sortBy { leftIndex, rightIndex ->
+        colNumberBefore(keys, leftIndex, rightIndex, descending)
+    }
+  } else {
+    val keys = colTextKeys(rows, columnIndex)
+    order.sortBy { leftIndex, rightIndex ->
+        colTextBefore(keys, leftIndex, rightIndex, descending)
+    }
+  }
+  order
+}

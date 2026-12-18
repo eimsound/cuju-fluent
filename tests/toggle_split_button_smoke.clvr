@@ -1,0 +1,806 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.*
+import self.overlays.*
+
+// Subtle `fluentButton` and `fluentToggleSplitButton`: menu, focus, keyboard, RTL corners and parity.
+
+private fun qf(bits: U32): F32 = bitsToF32(bits)
+
+private fun nearF32(first: F32, second: F32, epsilon: F32 = 0.02f32): Bool =
+  (first - second).abs() <= epsilon
+
+private fun quadMatchesColor(
+  redBits: U32,
+  greenBits: U32,
+  blueBits: U32,
+  alphaBits: U32,
+  rgba8: U32
+): Bool {
+  val color = rgba8ToF32x4(rgba8)
+  nearF32(qf(redBits), color.r, 0.01f32) &&
+    nearF32(qf(greenBits), color.g, 0.01f32) &&
+    nearF32(qf(blueBits), color.b, 0.01f32) &&
+    nearF32(qf(alphaBits), color.a, 0.01f32)
+}
+
+private fun quadHasRadii(
+  quad: &QuadCmd,
+  topLeft: F32,
+  topRight: F32,
+  bottomRight: F32,
+  bottomLeft: F32
+): Bool =
+  nearF32(qf(quad.radiusTopLeft), topLeft) &&
+  nearF32(qf(quad.radiusTopRight), topRight) &&
+  nearF32(qf(quad.radiusBottomRight), bottomRight) &&
+  nearF32(qf(quad.radiusBottomLeft), bottomLeft)
+
+private fun quadHasBw(
+  quad: &QuadCmd,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32
+): Bool =
+  nearF32(qf(quad.borderWidthLeft), left) &&
+  nearF32(qf(quad.borderWidthTop), top) &&
+  nearF32(qf(quad.borderWidthRight), right) &&
+  nearF32(qf(quad.borderWidthBottom), bottom)
+
+private fun quadBgZero(quad: &QuadCmd): Bool = qf(quad.backgroundAlpha) <= 0.001f32
+
+private fun hasFocusRingQuad(scene: &GpuScene, focusStrokeOuter: U32): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    if (
+      quadBgZero(quad) &&
+        quadHasBw(quad, 2.0f32, 2.0f32, 2.0f32, 2.0f32) &&
+        quadMatchesColor(
+          quad.borderColorRed,
+          quad.borderColorGreen,
+          quad.borderColorBlue,
+          quad.borderColorAlpha,
+          focusStrokeOuter
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun hasFullHeightDividerQuad(scene: &GpuScene, height: F32, fillRgba8: U32): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    if (
+      nearF32(qf(quad.boundsWidth), 1.0f32) &&
+        nearF32(qf(quad.boundsHeight), height) &&
+        quadHasRadii(quad, 0.0f32, 0.0f32, 0.0f32, 0.0f32) &&
+        quadHasBw(quad, 0.0f32, 0.0f32, 0.0f32, 0.0f32) &&
+        quadMatchesColor(
+          quad.backgroundRed,
+          quad.backgroundGreen,
+          quad.backgroundBlue,
+          quad.backgroundAlpha,
+          fillRgba8
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun findBorderQuad(
+  scene: &GpuScene,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32,
+  radiusTopLeft: F32,
+  radiusTopRight: F32,
+  radiusBottomRight: F32,
+  radiusBottomLeft: F32,
+  borderRgba8: U32,
+  requireTransparentBackground: Bool
+): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    val backgroundMatches = if (requireTransparentBackground) { quadBgZero(quad) } else { true }
+    if (
+      backgroundMatches &&
+        quadHasBw(quad, left, top, right, bottom) &&
+        quadHasRadii(quad, radiusTopLeft, radiusTopRight, radiusBottomRight, radiusBottomLeft) &&
+        quadMatchesColor(
+          quad.borderColorRed,
+          quad.borderColorGreen,
+          quad.borderColorBlue,
+          quad.borderColorAlpha,
+          borderRgba8
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun clickPointDown(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(output, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+}
+
+private fun clickPointUp(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+}
+
+private fun verifyPaintSinkOpsBalanced(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.BeginNode -> nodeDepth = nodeDepth +% 1i32
+      is PaintOp.EndNode -> {
+        nodeDepth = nodeDepth -% 1i32
+        if (nodeDepth < 0i32) { return false }
+      }
+      is PaintOp.PushClip -> clipDepth = clipDepth +% 1i32
+      is PaintOp.PopClip -> {
+        clipDepth = clipDepth -% 1i32
+        if (clipDepth < 0i32) { return false }
+      }
+      else -> {}
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32
+}
+
+private data NewBtnsModel(
+  val subtleClicks: U32,
+  val checked: Bool,
+  val toggleCount: U32,
+  val lastOpen: Bool,
+  val lastSelectedIndex: I32,
+  val lastSelectedId: String
+)
+
+private fun makeSplitMenuItems(): Buf<FluentMenuItem> {
+  var items = Buf<FluentMenuItem>()
+  items.push(fluentMenuItem("opt_a", "Bullet list"))
+  items.push(fluentMenuItem("opt_b", "Numbered list"))
+  items.push(fluentMenuItem("opt_c", "Checklist"))
+  items
+}
+
+private fun newBtnsBuild(
+  ui: &mut Ui,
+  model: &mut NewBtnsModel,
+  items: &Buf<FluentMenuItem>,
+  themeMode: FluentThemeMode,
+  rtl: Bool
+) {
+  ui.withFluentMode(themeMode) {
+    withDirection(rtl) {
+      column(Style(id = "new_btns_root", gap = 12.0f32, pad = 16.0f32)) {
+        val _ = fluentButton(
+          "sub",
+          "Cancel",
+          kind = FluentButtonKind.Subtle,
+          minWidth = 100.0f32,
+          testId = "tid.subtle"
+        ) {
+          model = model.copy(subtleClicks = model.subtleClicks +% 1u32)
+        }
+        val result = fluentToggleSplitButton(
+          "tsb",
+          "Bullets",
+          model.checked,
+          items,
+          minWidth = 140.0f32,
+          testId = "tid.tsb"
+        )
+        model = model.copy(
+          checked = result.checked,
+          toggleCount =
+            if (result.toggled) { model.toggleCount +% 1u32 } else { model.toggleCount },
+          lastOpen = result.isOpen,
+          lastSelectedIndex = if (result.selectedIndex >= 0i32) {
+          result.selectedIndex
+        } else {
+          model.lastSelectedIndex
+        },
+          lastSelectedId = if (result.selectedItemId.len > 0u64) {
+          result.selectedItemId.share()
+        } else {
+          model.lastSelectedId.share()
+        }
+        )
+      }
+    }
+  }
+}
+
+/// Bounds of the last a11y node with this role and label, or the zero rect.
+private fun labelledRect(runtime: &UiRuntime, role: A11yRole, label: &Bytes): Rect {
+  var found = rectZero()
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val a11yNode = runtime.prevA11y.nodes[i].share()
+    if (a11yNode.role == role && a11yNode.label.utf8 == label) {
+      found = rectFromBits(a11yNode.boundsBits)
+    }
+  }
+  found
+}
+
+/// Steps the fast and the naive runtime with the same events.
+private fun stepTwinsIn(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut NewBtnsModel,
+  naiveModel: &mut NewBtnsModel,
+  items: &Buf<FluentMenuItem>,
+  events: &Bytes,
+  themeMode: FluentThemeMode,
+  rtl: Bool
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      newBtnsBuild(this, fastModel, items, themeMode, rtl)
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveRuntime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      newBtnsBuild(this, naiveModel, items, themeMode, rtl)
+    }
+  }
+}
+
+private fun stepTwins(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut NewBtnsModel,
+  naiveModel: &mut NewBtnsModel,
+  items: &Buf<FluentMenuItem>,
+  events: &Bytes
+) {
+  stepTwinsIn(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    items,
+    events,
+    FluentThemeMode.Light,
+    false
+  )
+}
+
+/// Verifies the ToggleSplitButton row's direct `ui.arena` children are strictly ordered
+/// `primary -> divider -> dropdown` (linked list + index order) and geometry matches LTR/RTL.
+private fun verifyToggleSplitArenaOrder(runtime: &UiRuntime, rtl: Bool): Bool {
+  val primaryA11yIndex = {
+    var found = NODE_NONE
+    for (i in 0u64 until runtime.prevA11y.nodes.len) {
+      val a11yNode = runtime.prevA11y.nodes[i].share()
+      if (a11yNode.role == A11yRole.Button && a11yNode.label.utf8 == b"Bullets") {
+        found = i.truncU32()
+      }
+    }
+    found
+  }
+  val dropDownA11yIndex = {
+    var found = NODE_NONE
+    for (i in 0u64 until runtime.prevA11y.nodes.len) {
+      val a11yNode = runtime.prevA11y.nodes[i].share()
+      if (a11yNode.role == A11yRole.Button && a11yNode.label.utf8 == b"More options") {
+        found = i.truncU32()
+      }
+    }
+    found
+  }
+  if (
+    primaryA11yIndex == NODE_NONE || dropDownA11yIndex == NODE_NONE ||
+      primaryA11yIndex >= dropDownA11yIndex
+  ) {
+    return false
+  }
+  val primaryId = runtime.prevA11y.nodes[primaryA11yIndex.toU64()].nodeId
+  val dropDownId = runtime.prevA11y.nodes[dropDownA11yIndex.toU64()].nodeId
+  val primaryIndex = arenaFindByNodeId(runtime.prevArena, primaryId)
+  if (primaryIndex == NODE_NONE || primaryIndex.toU64() >= runtime.prevArena.nodes.len) {
+    return false
+  }
+  val rowIndex = runtime.prevArena.nodes[primaryIndex.toU64()].parent
+  if (rowIndex == NODE_NONE || rowIndex.toU64() >= runtime.prevArena.nodes.len) { return false }
+  val rowNode = runtime.prevArena.nodes[rowIndex.toU64()]
+  val firstChildIndex = rowNode.firstChild
+  if (firstChildIndex == NODE_NONE || firstChildIndex.toU64() >= runtime.prevArena.nodes.len) {
+    return false
+  }
+  val firstChildNode = runtime.prevArena.nodes[firstChildIndex.toU64()]
+  val secondChildIndex = firstChildNode.nextSibling
+  if (secondChildIndex == NODE_NONE || secondChildIndex.toU64() >= runtime.prevArena.nodes.len) {
+    return false
+  }
+  val secondChildNode = runtime.prevArena.nodes[secondChildIndex.toU64()]
+  val thirdChildIndex = secondChildNode.nextSibling
+  if (thirdChildIndex == NODE_NONE || thirdChildIndex.toU64() >= runtime.prevArena.nodes.len) {
+    return false
+  }
+  val thirdChildNode = runtime.prevArena.nodes[thirdChildIndex.toU64()]
+  if (thirdChildNode.nextSibling != NODE_NONE || rowNode.lastChild != thirdChildIndex) {
+    return false
+  }
+  if (firstChildIndex >= secondChildIndex || secondChildIndex >= thirdChildIndex) { return false }
+  val dividerId = widgetIdMixTag(rowNode.nodeId, "divider")
+  if (
+    firstChildNode.nodeId != primaryId || secondChildNode.nodeId != dividerId ||
+      thirdChildNode.nodeId != dropDownId
+  ) {
+    return false
+  }
+  val firstBounds = rectFromBits(firstChildNode.boundsBits)
+  val secondBounds = rectFromBits(secondChildNode.boundsBits)
+  val thirdBounds = rectFromBits(thirdChildNode.boundsBits)
+  if (rtl) {
+    thirdBounds.x < secondBounds.x && secondBounds.x < firstBounds.x
+  } else {
+    firstBounds.x < secondBounds.x && secondBounds.x < thirdBounds.x
+  }
+}
+
+/// Frame 1: parity, connected LTR corners, arena child order, and the full-height divider.
+private fun testSplitMount(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut NewBtnsModel,
+  naiveModel: &mut NewBtnsModel,
+  items: &Buf<FluentMenuItem>
+): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, Bytes())
+  if (
+    !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 50i32
+  }
+  if (!verifyToggleSplitArenaOrder(fastRuntime, false)) { return 81i32 }
+  // Verify connected split corners in LTR: primary (4,0,0,4) + (1,1,0,0), secondary (0,4,4,0) + (0,1,1,0)
+  if (
+    !findBorderQuad(
+      fastRuntime.prevScene,
+      1.0f32,
+      1.0f32,
+      0.0f32,
+      0.0f32,
+      4.0f32,
+      0.0f32,
+      0.0f32,
+      4.0f32,
+      lightColors.controlStrokeDefault,
+      true
+    ) ||
+      !findBorderQuad(
+        fastRuntime.prevScene,
+        0.0f32,
+        1.0f32,
+        1.0f32,
+        0.0f32,
+        0.0f32,
+        4.0f32,
+        4.0f32,
+        0.0f32,
+        lightColors.controlStrokeDefault,
+        true
+      )
+  ) {
+    return 51i32
+  }
+  // Verify full-height ToggleSplitButton divider quad (`bh == 32.0f32`, no top/bottom notch)
+  if (
+    !hasFullHeightDividerQuad(fastRuntime.prevScene, 32.0f32, lightColors.controlStrokeDefault) ||
+      hasFullHeightDividerQuad(fastRuntime.prevScene, 30.0f32, lightColors.controlStrokeDefault)
+  ) {
+    return 72i32
+  }
+  0i32
+}
+
+private fun testSubtleClick(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut NewBtnsModel,
+  naiveModel: &mut NewBtnsModel,
+  items: &Buf<FluentMenuItem>,
+  subtleBounds: Rect
+): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  // Click SubtleButton -> subtleClicks == 1
+  var subtleDownEvents = Bytes()
+  clickPointDown(subtleDownEvents, subtleBounds.x + 20.0f32, subtleBounds.y + 16.0f32)
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, subtleDownEvents)
+  var subtleUpEvents = Bytes()
+  clickPointUp(subtleUpEvents, subtleBounds.x + 20.0f32, subtleBounds.y + 16.0f32)
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, subtleUpEvents)
+  if (
+    fastModel.subtleClicks != 1u32 || naiveModel.subtleClicks != 1u32 ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 53i32
+  }
+  // Mouse click on SubtleButton must NOT emit a keyboard focus ring (`isFocusVisible == false`)
+  if (hasFocusRingQuad(fastRuntime.prevScene, lightColors.focusStrokeOuter)) { return 73i32 }
+  0i32
+}
+
+private fun testPrimaryToggle(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut NewBtnsModel,
+  naiveModel: &mut NewBtnsModel,
+  items: &Buf<FluentMenuItem>,
+  primaryBounds: Rect
+): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  // Click ToggleSplitButton primary -> checked becomes true, Accent curved bottom edge emitted
+  var primaryDownEvents = Bytes()
+  clickPointDown(primaryDownEvents, primaryBounds.x + 20.0f32, primaryBounds.y + 16.0f32)
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, primaryDownEvents)
+  var primaryUpEvents = Bytes()
+  clickPointUp(primaryUpEvents, primaryBounds.x + 20.0f32, primaryBounds.y + 16.0f32)
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, primaryUpEvents)
+  if (
+    !fastModel.checked || !naiveModel.checked || fastModel.toggleCount != 1u32 ||
+      naiveModel.toggleCount != 1u32 ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 54i32
+  }
+  // Mouse click on ToggleSplitButton primary must NOT emit a keyboard focus ring (`isFocusVisible == false`)
+  if (hasFocusRingQuad(fastRuntime.prevScene, lightColors.focusStrokeOuter)) { return 74i32 }
+  // Checked ToggleSplitButton uses Accent curved bottom edge on primary half
+  if (
+    !findBorderQuad(
+      fastRuntime.prevScene,
+      0.0f32,
+      0.0f32,
+      0.0f32,
+      1.0f32,
+      4.0f32,
+      0.0f32,
+      0.0f32,
+      4.0f32,
+      lightColors.controlStrokeOnAccentSecondary,
+      true
+    )
+  ) {
+    return 55i32
+  }
+  0i32
+}
+
+/// Opens the MenuFlyout from the chevron and picks "Numbered list".
+private fun testMenuPick(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut NewBtnsModel,
+  naiveModel: &mut NewBtnsModel,
+  items: &Buf<FluentMenuItem>,
+  dropDownBounds: Rect
+): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  // Click ToggleSplitButton secondary chevron -> opens MenuFlyout overlay
+  var dropDownPressEvents = Bytes()
+  clickPointDown(dropDownPressEvents, dropDownBounds.x + 14.0f32, dropDownBounds.y + 16.0f32)
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, dropDownPressEvents)
+  var dropDownReleaseEvents = Bytes()
+  clickPointUp(dropDownReleaseEvents, dropDownBounds.x + 14.0f32, dropDownBounds.y + 16.0f32)
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, dropDownReleaseEvents)
+  if (!fastModel.lastOpen || !naiveModel.lastOpen) { return 56i32 }
+  // Mouse click on ToggleSplitButton secondary must NOT emit a keyboard focus ring (`isFocusVisible == false`)
+  if (hasFocusRingQuad(fastRuntime.prevScene, lightColors.focusStrokeOuter)) { return 75i32 }
+
+  // Find "Numbered list" menu item (idx 1, id "opt_b") in A11y tree & click it
+  val secondOptionBounds = labelledRect(fastRuntime, A11yRole.MenuItem, b"Numbered list")
+  if (secondOptionBounds.width <= 0.0f32) { return 57i32 }
+
+  var optionDownEvents = Bytes()
+  clickPointDown(optionDownEvents, secondOptionBounds.x + 20.0f32, secondOptionBounds.y + 14.0f32)
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, optionDownEvents)
+  var optionUpEvents = Bytes()
+  clickPointUp(optionUpEvents, secondOptionBounds.x + 20.0f32, secondOptionBounds.y + 14.0f32)
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, optionUpEvents)
+  if (
+    fastModel.lastOpen || naiveModel.lastOpen || fastModel.lastSelectedIndex != 1i32 ||
+      naiveModel.lastSelectedIndex != 1i32 || fastModel.lastSelectedId.utf8 != b"opt_b" ||
+      naiveModel.lastSelectedId.utf8 != b"opt_b"
+  ) {
+    return 58i32
+  }
+  0i32
+}
+
+/// Re-opens the MenuFlyout and light-dismisses it by an outside click, then by Escape.
+private fun testMenuDismiss(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut NewBtnsModel,
+  naiveModel: &mut NewBtnsModel,
+  items: &Buf<FluentMenuItem>,
+  dropDownBounds: Rect
+): I32 {
+  var dropDownPressEvents = Bytes()
+  clickPointDown(dropDownPressEvents, dropDownBounds.x + 14.0f32, dropDownBounds.y + 16.0f32)
+  var dropDownReleaseEvents = Bytes()
+  clickPointUp(dropDownReleaseEvents, dropDownBounds.x + 14.0f32, dropDownBounds.y + 16.0f32)
+  // Re-open MenuFlyout and light-dismiss by clicking outside
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, dropDownPressEvents)
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, dropDownReleaseEvents)
+  if (!fastModel.lastOpen || !naiveModel.lastOpen) { return 59i32 }
+
+  var outsideClickEvents = Bytes()
+  clickPointDown(outsideClickEvents, 700.0f32, 500.0f32)
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, outsideClickEvents)
+  if (fastModel.lastOpen || naiveModel.lastOpen) { return 60i32 }
+
+  // Re-open MenuFlyout and light-dismiss with Escape key
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, dropDownPressEvents)
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, dropDownReleaseEvents)
+  if (!fastModel.lastOpen || !naiveModel.lastOpen) { return 65i32 }
+  var escapeEvents = Bytes()
+  encodeInputEvent(escapeEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, escapeEvents)
+  if (fastModel.lastOpen || naiveModel.lastOpen) { return 66i32 }
+  0i32
+}
+
+/// Tab focus rings, then Alt+Down and F4 open the MenuFlyout and Escape closes it.
+private fun testSplitKeyboard(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut NewBtnsModel,
+  naiveModel: &mut NewBtnsModel,
+  items: &Buf<FluentMenuItem>
+): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  var escapeEvents = Bytes()
+  encodeInputEvent(escapeEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  // Keyboard Tab focus -> verify `isFocusVisible` dual-layer focus ring (`focusStrokeOuter` 2px)
+  var tabEvents = Bytes()
+  encodeInputEvent(tabEvents, InputEvent.KeyDown(KEY_TAB, 0u32, 0u32))
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, tabEvents)
+  if (
+    !hasFocusRingQuad(fastRuntime.prevScene, lightColors.focusStrokeOuter) ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 61i32
+  }
+
+  // Tab once more to focus `fluentToggleSplitButton` primary, then verify `Alt+Down` and `F4`
+  // open the MenuFlyout and `Escape` closes it.
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, tabEvents)
+  if (
+    !hasFocusRingQuad(fastRuntime.prevScene, lightColors.focusStrokeOuter) ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 76i32
+  }
+
+  // Alt+Down opens MenuFlyout when ToggleSplitButton is focused
+  var altDownEvents = Bytes()
+  encodeInputEvent(altDownEvents, InputEvent.KeyDown(KEY_ARROW_DOWN, MOD_ALT, 0u32))
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, altDownEvents)
+  if (
+    !fastModel.lastOpen || !naiveModel.lastOpen ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 77i32
+  }
+  // Escape closes MenuFlyout
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, escapeEvents)
+  if (fastModel.lastOpen || naiveModel.lastOpen) { return 78i32 }
+
+  // F4 (keyCode 115) opens MenuFlyout when ToggleSplitButton is focused
+  var function4Events = Bytes()
+  encodeInputEvent(function4Events, InputEvent.KeyDown(KEY_F4, 0u32, 0u32))
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, function4Events)
+  if (
+    !fastModel.lastOpen || !naiveModel.lastOpen ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 79i32
+  }
+  // Escape closes MenuFlyout
+  stepTwins(fastRuntime, naiveRuntime, fastModel, naiveModel, items, escapeEvents)
+  if (fastModel.lastOpen || naiveModel.lastOpen) { return 80i32 }
+  0i32
+}
+
+/// Dark + RTL parity (fast == naive) and mirrored connected corners.
+private fun testSplitDarkRtl(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastModel: &mut NewBtnsModel,
+  naiveModel: &mut NewBtnsModel,
+  items: &Buf<FluentMenuItem>
+): I32 {
+  val darkColors = fluentColorsDark(fluentDefaultAccentPalette())
+  stepTwinsIn(
+    fastRuntime,
+    naiveRuntime,
+    fastModel,
+    naiveModel,
+    items,
+    Bytes(),
+    FluentThemeMode.Dark,
+    true
+  )
+  if (
+    !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 62i32
+  }
+  if (!verifyToggleSplitArenaOrder(fastRuntime, true)) { return 82i32 }
+  // Checked ToggleSplitButton in Dark RTL: primary (right) has (0,4,4,0) + (0,1,1,0)
+  if (
+    !findBorderQuad(
+      fastRuntime.prevScene,
+      0.0f32,
+      1.0f32,
+      1.0f32,
+      0.0f32,
+      0.0f32,
+      4.0f32,
+      4.0f32,
+      0.0f32,
+      darkColors.controlStrokeOnAccentDefault,
+      false
+    )
+  ) {
+    return 67i32
+  }
+  0i32
+}
+
+/// PaintSink balance across SubtleButton + ToggleSplitButton (closed & open).
+private fun testSplitPaintSink(items: &Buf<FluentMenuItem>, dropDownBounds: Rect): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var dropDownPressEvents = Bytes()
+  clickPointDown(dropDownPressEvents, dropDownBounds.x + 14.0f32, dropDownBounds.y + 16.0f32)
+  var dropDownReleaseEvents = Bytes()
+  clickPointUp(dropDownReleaseEvents, dropDownBounds.x + 14.0f32, dropDownBounds.y + 16.0f32)
+  var paintSinkRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var paintSinkModel = NewBtnsModel(0u32, false, 0u32, false, -1i32, "")
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      newBtnsBuild(this, paintSinkModel, items, FluentThemeMode.Light, false)
+    }
+  }
+  if (
+    !psIsBalanced(paintSinkRuntime.prevPaintSink) || !verifyPaintSinkOpsBalanced(fastPaint) ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.subtle") ||
+      !fluentPaintSinkHasTestId(fastPaint, "tid.tsb")
+  ) {
+    return 63i32
+  }
+  // Open menu in PaintSink mode and verify balance
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      dropDownPressEvents,
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      newBtnsBuild(this, paintSinkModel, items, FluentThemeMode.Light, false)
+    }
+  }
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      dropDownReleaseEvents,
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      newBtnsBuild(this, paintSinkModel, items, FluentThemeMode.Light, false)
+    }
+  }
+  if (
+    !paintSinkModel.lastOpen || !psIsBalanced(paintSinkRuntime.prevPaintSink) ||
+      !verifyPaintSinkOpsBalanced(fastPaint)
+  ) {
+    return 64i32
+  }
+  0i32
+}
+
+private fun testSubtleAndToggleSplitButton(): I32 {
+  val items = makeSplitMenuItems()
+  var fastRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var fastModel = NewBtnsModel(0u32, false, 0u32, false, -1i32, "")
+  var naiveModel = NewBtnsModel(0u32, false, 0u32, false, -1i32, "")
+  val mountResult = testSplitMount(fastRuntime, naiveRuntime, fastModel, naiveModel, items)
+  if (mountResult != 0i32) { return mountResult }
+
+  // Locate SubtleButton, ToggleSplitButton primary, and secondary chevron rects via A11y tree
+  val subtleBounds = labelledRect(fastRuntime, A11yRole.Button, b"Cancel")
+  val primaryBounds = labelledRect(fastRuntime, A11yRole.Button, b"Bullets")
+  val dropDownBounds = labelledRect(fastRuntime, A11yRole.Button, b"More options")
+  if (
+    subtleBounds.width <= 0.0f32 || primaryBounds.width <= 0.0f32 || dropDownBounds.width <= 0.0f32
+  ) {
+    return 52i32
+  }
+
+  val subtleResult =
+    testSubtleClick(fastRuntime, naiveRuntime, fastModel, naiveModel, items, subtleBounds)
+  if (subtleResult != 0i32) { return subtleResult }
+  val primaryResult =
+    testPrimaryToggle(fastRuntime, naiveRuntime, fastModel, naiveModel, items, primaryBounds)
+  if (primaryResult != 0i32) { return primaryResult }
+  val pickResult =
+    testMenuPick(fastRuntime, naiveRuntime, fastModel, naiveModel, items, dropDownBounds)
+  if (pickResult != 0i32) { return pickResult }
+  val dismissResult =
+    testMenuDismiss(fastRuntime, naiveRuntime, fastModel, naiveModel, items, dropDownBounds)
+  if (dismissResult != 0i32) { return dismissResult }
+  val keyboardResult = testSplitKeyboard(fastRuntime, naiveRuntime, fastModel, naiveModel, items)
+  if (keyboardResult != 0i32) { return keyboardResult }
+  val rtlResult = testSplitDarkRtl(fastRuntime, naiveRuntime, fastModel, naiveModel, items)
+  if (rtlResult != 0i32) { return rtlResult }
+  testSplitPaintSink(items, dropDownBounds)
+}
+
+export fun toggleSplitButtonSmoke(): I32 {
+  val buttonResult = testSubtleAndToggleSplitButton()
+  if (buttonResult != 0i32) { return buttonResult }
+  1i32
+}

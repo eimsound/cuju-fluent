@@ -1,0 +1,527 @@
+package cuju.fluent
+
+import cuju.*
+import cuju.icons.fluent.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// Field surface painting shared by TextBox / PasswordBox / NumberBox / AutoSuggestBox:
+// background, text, selection, caret, IME preedit and trailing action.
+
+/// Horizontal padding of the native input a paint-sink host places over the field.
+private const FL_TXT_NATIVE_PADDING_X: F32 = 8.0f32
+
+/// Trailing inline button action painted inside a single-line text field.
+@derive(Eq)
+internal enum FlTxtTrailingAction {
+  None,
+  Clear,
+  RevealPassword,
+  HidePassword
+}
+
+/// Resolved hover fill and foreground icon color for an inline trailing field button.
+private data FlTxtTrailingButtonColors(
+  val hoverFill: U32,
+  val iconColor: U32
+)
+
+@noabort
+private fun flTxtResolveTrailingButtonColors(
+  field: FlTxtField,
+  theme: &FluentTheme
+): FlTxtTrailingButtonColors {
+  val hovered = field.enabled && field.trailingHovered
+  val hoverFill = if (hovered) {
+    if (theme.highContrast) {
+      theme.colors.accentFillDefault
+    } else {
+      theme.colors.subtleFillSecondary
+    }
+  } else {
+    0u32
+  }
+  val iconColor = if (!field.enabled) {
+    theme.colors.textDisabled
+  } else if (hovered && theme.highContrast) {
+    theme.colors.textOnAccentPrimary
+  } else if (hovered) {
+    theme.colors.textPrimary
+  } else {
+    theme.colors.textSecondary
+  }
+  FlTxtTrailingButtonColors(hoverFill, iconColor)
+}
+
+/// Resolved colors and strokes of one field (also used by ComboBox).
+internal data FlTxtFieldLook(
+  val background: U32,
+  val border: U32,
+  val edge: U32,
+  val edgeSide: FluentStrokeEdge,
+  val mainThickness: F32,
+  val edgeThickness: F32,
+  val text: U32,
+  val focusVisible: Bool
+)
+
+@noabort
+private fun flTxtTrailingActionCode(trailingAction: FlTxtTrailingAction): U64 =
+  when (trailingAction) {
+    FlTxtTrailingAction.None -> 0u64
+    FlTxtTrailingAction.Clear -> 1u64
+    FlTxtTrailingAction.RevealPassword -> 2u64
+    FlTxtTrailingAction.HidePassword -> 3u64
+  }
+
+@noabort
+internal fun flTxtTrailingWidth(trailingAction: FlTxtTrailingAction): F32 =
+  when (trailingAction) {
+    FlTxtTrailingAction.None -> 0.0f32
+    FlTxtTrailingAction.Clear -> 28.0f32
+    FlTxtTrailingAction.RevealPassword -> 28.0f32
+    FlTxtTrailingAction.HidePassword -> 28.0f32
+  }
+
+private fun flTxtTrailingIcon(trailingAction: FlTxtTrailingAction): FluentSystemIcon? =
+  when (trailingAction) {
+    FlTxtTrailingAction.None -> null
+    FlTxtTrailingAction.Clear -> Some(fluentIconDismiss12Regular())
+    FlTxtTrailingAction.RevealPassword -> Some(fluentIconEye16Regular())
+    FlTxtTrailingAction.HidePassword -> Some(fluentIconEyeOff16Regular())
+  }
+
+private fun flTxtResolveLook(ui: &Ui, field: FlTxtField, theme: &FluentTheme): FlTxtFieldLook {
+  val background = if (!field.enabled) {
+    theme.colors.controlFillDisabled
+  } else if (field.focused) {
+    theme.colors.controlFillInputActive
+  } else if (field.hovered) {
+    theme.colors.controlFillSecondary
+  } else {
+    theme.colors.controlFillDefault
+  }
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val showsError = field.invalid && field.enabled && !field.focused
+  val borderColor = if (showsError) {
+    theme.colors.systemCritical
+  } else if (field.enabled && field.focused && theme.highContrast) {
+    theme.colors.textPrimary
+  } else {
+    theme.colors.controlStrokeDefault
+  }
+  val edgeColor = if (!field.enabled) {
+    0u32
+  } else if (showsError) {
+    theme.colors.systemCritical
+  } else if (field.focused) {
+    theme.colors.accentFillDefault
+  } else if (theme.highContrast) {
+    0u32
+  } else {
+    theme.colors.controlStrongStrokeDefault
+  }
+  val edgeSide = if (!field.enabled) {
+    FluentStrokeEdge.None
+  } else if (field.focused) {
+    FluentStrokeEdge.Bottom
+  } else if (theme.highContrast) {
+    FluentStrokeEdge.None
+  } else {
+    FluentStrokeEdge.Bottom
+  }
+  val textColor = if (!field.enabled) {
+    theme.colors.textDisabled
+  } else if (field.isEmpty) {
+    theme.colors.textSecondary
+  } else {
+    theme.colors.textPrimary
+  }
+  FlTxtFieldLook(
+    background = background,
+    border = borderColor,
+    edge = edgeColor,
+    edgeSide = edgeSide,
+    mainThickness = borderWidth,
+    edgeThickness = if (field.enabled && field.focused) { 2.0f32 } else { borderWidth },
+    text = textColor,
+    focusVisible = field.enabled && ui.isFocusVisible(field.nodeId)
+  )
+}
+
+private fun flTxtFieldLeaf(
+  ui: &Ui,
+  field: FlTxtField,
+  look: FlTxtFieldLook,
+  trailingColors: FlTxtTrailingButtonColors,
+  displayText: &String,
+  rawBytes: &Bytes,
+  trailingAction: FlTxtTrailingAction,
+  idBytes: &Bytes,
+  highContrast: Bool
+): FluentLeaf {
+  val flags = (if (field.focused) { 1u64 } else { 0u64 }) |
+    (if (field.isEmpty) { 2u64 } else { 0u64 }) |
+    (if (ui.isRtl()) { 4u64 } else { 0u64 }) |
+    (if (field.trailingHovered) { 8u64 } else { 0u64 }) |
+    (if (field.readOnly) { 16u64 } else { 0u64 }) |
+    (if (field.isPassword) { 32u64 } else { 0u64 }) |
+    (if (field.enabled) { 64u64 } else { 0u64 }) |
+    (if (look.focusVisible) { 128u64 } else { 0u64 }) |
+    (fluentStrokeEdgeCode(look.edgeSide) << 8u64) |
+    (if (highContrast) { 1024u64 } else { 0u64 })
+  var propertiesHash = flInpHash2(field.nodeId, flags)
+  propertiesHash = flInpHash2(propertiesHash, field.cursor)
+  propertiesHash = flInpHash2(propertiesHash, field.anchor)
+  propertiesHash = flInpHashU32x4(
+    propertiesHash,
+    f32ToBits(look.mainThickness),
+    f32ToBits(look.edgeThickness),
+    f32ToBits(field.scrollX),
+    0u32
+  )
+  propertiesHash = flInpHashStr(propertiesHash, displayText)
+  propertiesHash = flInpHashStr(propertiesHash, ui.imePreedit(field.nodeId))
+  propertiesHash = flInpHash2(propertiesHash, flTxtTrailingActionCode(trailingAction))
+  propertiesHash = widgetIdMixBytes(propertiesHash, rawBytes)
+  propertiesHash = widgetIdMixBytes(propertiesHash, idBytes)
+  var appearanceHash =
+    flInpHashU32x4(FNV1A_OFFSET_64, look.background, look.border, look.edge, look.text)
+  if (trailingAction != FlTxtTrailingAction.None) {
+    appearanceHash = flInpHashU32x4(
+      appearanceHash,
+      trailingColors.hoverFill,
+      trailingColors.iconColor,
+      0u32,
+      0u32
+    )
+  }
+  FluentLeaf(field.nodeId, propertiesHash, appearanceHash, field.bounds)
+}
+
+internal fun flTxtPaintFieldBackground(ui: &mut Ui, bounds: Rect, look: FlTxtFieldLook) {
+  val _ = fluentPaintElevationSurface(
+    ui,
+    bounds,
+    look.background,
+    look.border,
+    look.edge,
+    look.edgeSide,
+    look.mainThickness,
+    look.edgeThickness,
+    cornerRadiiUniform(FLUENT_RADIUS_CONTROL),
+    true
+  )
+}
+
+/// Paints the field (never reused while focused) and records it as its container's next child.
+/// `displayText` is what is drawn; `rawBytes` is the edited text that `cursor` / `anchor` index.
+internal fun flTxtPaintFieldSurface(
+  ui: &mut Ui,
+  field: FlTxtField,
+  displayText: &String,
+  rawBytes: &Bytes,
+  trailingAction: FlTxtTrailingAction,
+  idBytes: &Bytes,
+  theme: &FluentTheme
+) {
+  val look = flTxtResolveLook(ui, field, theme)
+  val trailingColors = flTxtResolveTrailingButtonColors(field, theme)
+  val leaf =
+    flTxtFieldLeaf(
+      ui,
+      field,
+      look,
+      trailingColors,
+      displayText,
+      rawBytes,
+      trailingAction,
+      idBytes,
+      theme.highContrast
+    )
+  if (!field.focused) {
+    val reused = fluentTryReuseLeaf(ui, leaf)
+    if (reused != null) {
+      fluentRecordLeaf(ui, leaf, reused)
+      ui.recordChildMeta(field.arenaIndex, reused)
+      return
+    }
+  }
+  val span = fluentRepaintLeaf(ui, leaf, idBytes) {
+    flTxtPaintFieldBackground(this, field.bounds, look)
+    val composing = syncNativeTextComposing(field.nodeId, field.focused)
+    if (usesNativeTextFields()) {
+      if (field.isEmpty && !composing) {
+        flTxtPaintNativePlaceholder(this, field, displayText, trailingAction, look.text)
+      }
+      val inputBounds = flTxtNativeRect(this, field.bounds, trailingAction)
+      flTxtPlaceNativeField(this, field, inputBounds, rawBytes, look.text)
+    } else {
+      flTxtPaintFieldText(
+        this,
+        field,
+        displayText,
+        rawBytes,
+        trailingAction,
+        look.text,
+        theme.colors
+      )
+    }
+    flTxtPaintTrailingButton(this, field, trailingAction, trailingColors)
+    if (look.focusVisible && theme.highContrast) {
+      fluentPaintFocusRing(this, theme.colors, field.bounds, FLUENT_RADIUS_CONTROL)
+    }
+  }
+  fluentRecordLeaf(ui, leaf, span)
+  ui.recordChildMeta(field.arenaIndex, span)
+}
+
+/// `PaintOp.PlaceTextField` carries no placeholder: it is painted under the empty native input,
+/// where that input starts its own text: on the left, like the text of GPU hosts, also in RTL.
+private fun flTxtPaintNativePlaceholder(
+  ui: &mut Ui,
+  field: FlTxtField,
+  placeholder: &String,
+  trailingAction: FlTxtTrailingAction,
+  color: U32
+) {
+  if (placeholder.len == 0u64) { return }
+  val nativeBounds = flTxtNativeRect(ui, field.bounds, trailingAction)
+  val x = nativeBounds.x + FL_TXT_NATIVE_PADDING_X
+  val scaledSize = ui.scaledFontSize(field.fontSize)
+  val y = field.bounds.y + (field.bounds.height - scaledSize) * 0.5f32
+  val clipBounds = Rect(
+    nativeBounds.x + 2.0f32,
+    nativeBounds.y + 1.0f32,
+    f32Max(1.0f32, nativeBounds.width - 4.0f32),
+    f32Max(1.0f32, nativeBounds.height - 2.0f32)
+  )
+  val clip = fluentPushClip(ui, clipBounds, 0.0f32)
+  ui.paintText(x, y, placeholder, field.fontSize, color, false)
+  fluentPopClip(ui, clip)
+}
+
+/// The part of the field its native input covers: all but the trailing button, which would not
+/// get the pointer otherwise. Its text then keeps the distance to the button that
+/// `flTxtPaintFieldText` keeps.
+private fun flTxtNativeRect(
+  ui: &Ui,
+  bounds: Rect,
+  trailingAction: FlTxtTrailingAction
+): Rect {
+  val trailingWidth = flTxtTrailingWidth(trailingAction)
+  if (!(trailingWidth > 0.0f32)) { return bounds }
+  val inset = trailingWidth + 6.0f32 - FL_TXT_NATIVE_PADDING_X
+  val x = if (ui.isRtl()) { bounds.x + inset } else { bounds.x }
+  Rect(x, bounds.y, f32Max(0.0f32, bounds.width - inset), bounds.height)
+}
+
+/// Paint-sink hosts overlay a native input, which draws text, selection and caret itself.
+private fun flTxtPlaceNativeField(
+  ui: &mut Ui,
+  field: FlTxtField,
+  inputBounds: Rect,
+  rawBytes: &Bytes,
+  textColor: U32
+) {
+  var fieldFlags = 0u32
+  if (field.isPassword) { fieldFlags = fieldFlags | TEXT_FIELD_FLAG_PASSWORD }
+  if (field.readOnly) { fieldFlags = fieldFlags | TEXT_FIELD_FLAG_READ_ONLY }
+  if (!field.enabled) { fieldFlags = fieldFlags | TEXT_FIELD_FLAG_DISABLED }
+  if (field.focused) { fieldFlags = fieldFlags | TEXT_FIELD_FLAG_FOCUSED }
+  val selectionStart =
+    if (field.cursor < field.anchor) { field.cursor.truncU32() } else { field.anchor.truncU32() }
+  val selectionEnd =
+    if (field.cursor > field.anchor) { field.cursor.truncU32() } else { field.anchor.truncU32() }
+  ui.placeNativeTextField(
+    field.nodeId,
+    inputBounds,
+    fieldFlags,
+    selectionStart,
+    selectionEnd,
+    field.fontSize,
+    textColor,
+    rawBytes
+  )
+}
+
+/// Horizontal origin of the painted text inside `bounds`, shared by paint and hit-testing.
+internal fun flTxtTextStartX(ui: &Ui, bounds: Rect, trailingWidth: F32): F32 =
+  if (ui.isRtl()) { bounds.x + trailingWidth + 6.0f32 } else { bounds.x + 10.0f32 }
+
+/// Visible text viewport inside `bounds`, excluding horizontal padding and any trailing button.
+internal fun flTxtViewportRect(ui: &Ui, bounds: Rect, trailingWidth: F32): Rect {
+  val left = flTxtTextStartX(ui, bounds, trailingWidth)
+  val rightInset = if (ui.isRtl()) {
+    10.0f32
+  } else if (trailingWidth > 0.0f32) {
+    trailingWidth + 6.0f32
+  } else {
+    10.0f32
+  }
+  val right = bounds.x + bounds.width - rightInset
+  Rect(
+    left,
+    bounds.y + 1.0f32,
+    f32Max(1.0f32, right - left),
+    f32Max(1.0f32, bounds.height - 2.0f32)
+  )
+}
+
+/// Hit-test bounds for the text area, excluding any trailing action button (`trailingWidth > 0`).
+internal fun flTxtHitRect(ui: &Ui, bounds: Rect, trailingWidth: F32): Rect {
+  if (!(trailingWidth > 0.0f32)) { return bounds }
+  val inset = trailingWidth + 2.0f32
+  val x = if (ui.isRtl()) { bounds.x + inset } else { bounds.x }
+  Rect(x, bounds.y, f32Max(0.0f32, bounds.width - inset), bounds.height)
+}
+
+private fun flTxtCountCharsUpTo(text: &Bytes, bytePosition: U64): U32 {
+  val limit = if (bytePosition < text.len) { bytePosition } else { text.len }
+  var count = 0u32
+  var index = 0u64
+  while (index < limit) decreases (limit -% index) {
+    val next = utf8NextChar(text, index)
+    count = count +% 1u32
+    index = if (next > index) { next } else { index +% 1u64 }
+  }
+  count
+}
+
+/// Horizontal offset of byte `bytePosition` from the start of the (possibly masked) text,
+/// using the active host proportional advances so caret, selection, and hit-testing match rendering.
+internal fun flTxtOffsetAtBytes(
+  ui: &Ui,
+  rawBytes: &Bytes,
+  bytePosition: U64,
+  fontSize: F32,
+  isPassword: Bool
+): F32 = if (isPassword) {
+  flTxtCountCharsUpTo(rawBytes, bytePosition).toF32() * ui.measureCodepoint(0x2022u32, fontSize)
+} else {
+  ui.measureBytesPrefix(rawBytes, bytePosition, fontSize)
+}
+
+/// Horizontal offset of byte `bytePosition` from the start of the (possibly masked) text.
+private fun flTxtOffsetAt(ui: &Ui, field: FlTxtField, rawBytes: &Bytes, bytePosition: U64): F32 =
+  flTxtOffsetAtBytes(ui, rawBytes, bytePosition, field.fontSize, field.isPassword)
+
+private fun flTxtPaintFieldText(
+  ui: &mut Ui,
+  field: FlTxtField,
+  displayText: &String,
+  rawBytes: &Bytes,
+  trailingAction: FlTxtTrailingAction,
+  textColor: U32,
+  colors: &FluentColors
+) {
+  val bounds = field.bounds
+  val trailingWidth = flTxtTrailingWidth(trailingAction)
+  val textStartX = flTxtTextStartX(ui, bounds, trailingWidth)
+  val drawOriginX = if (field.isEmpty) { textStartX } else { textStartX - field.scrollX }
+  val clipBounds = flTxtViewportRect(ui, bounds, trailingWidth)
+  val scaledSize = ui.scaledFontSize(field.fontSize)
+  val textY = bounds.y + (bounds.height - scaledSize) * 0.5f32
+  val clip = fluentPushClip(ui, clipBounds, 0.0f32)
+  if (field.focused && field.cursor != field.anchor && !field.isEmpty) {
+    flTxtPaintSelection(ui, field, rawBytes, drawOriginX, colors)
+  }
+  if (displayText.len > 0u64) {
+    ui.paintText(drawOriginX, textY, displayText, field.fontSize, textColor, false)
+  }
+  if (field.focused && !field.readOnly) {
+    val caretOffset = flTxtOffsetAt(ui, field, rawBytes, field.cursor)
+    val caretX = drawOriginX + caretOffset
+    val caretBounds =
+      Rect(caretX, bounds.y + 5.0f32, 1.5f32, f32Max(4.0f32, bounds.height - 10.0f32))
+    val _ = ui.paintQuad(caretBounds, colors.textPrimary, 0u32, 0.0f32, 0.0f32)
+    val preeditText =
+      ui.syncImePreedit(field.nodeId, field.focused && !field.readOnly && !field.isPassword)
+    if (!field.isPassword && preeditText.len > 0u64) {
+      flTxtPaintPreedit(ui, caretX, textY, preeditText, field.fontSize, colors)
+    }
+    if (ui.isImeActive()) {
+      // The headless editor claimed IME before this frame's scrollX was computed; re-claim at
+      // the post-scroll caret position clamped to the text viewport so candidates never lag.
+      val imeX = clampF32(
+        caretX,
+        clipBounds.x,
+        clipBounds.x + f32Max(0.0f32, clipBounds.width - 1.0f32)
+      )
+      ui.claimIme(Rect(imeX, bounds.y, 1.0f32, bounds.height))
+    }
+  }
+  fluentPopClip(ui, clip)
+}
+
+private fun flTxtPaintSelection(
+  ui: &mut Ui,
+  field: FlTxtField,
+  rawBytes: &Bytes,
+  textStartX: F32,
+  colors: &FluentColors
+) {
+  val startByte = if (field.cursor < field.anchor) { field.cursor } else { field.anchor }
+  val endByte = if (field.cursor > field.anchor) { field.cursor } else { field.anchor }
+  val startOffset = flTxtOffsetAt(ui, field, rawBytes, startByte)
+  val endOffset = flTxtOffsetAt(ui, field, rawBytes, endByte)
+  val selectionX = textStartX + startOffset
+  val selectionWidth = f32Max(2.0f32, endOffset - startOffset)
+  val selectionBounds = Rect(
+    selectionX,
+    field.bounds.y + 4.0f32,
+    selectionWidth,
+    f32Max(4.0f32, field.bounds.height - 8.0f32)
+  )
+  val _ = ui.paintQuad(
+    selectionBounds,
+    withAlphaRgba8(colors.accentFillSelectedTextBackground, 0x66u8),
+    0u32,
+    0.0f32,
+    2.0f32
+  )
+}
+
+/// Draws the IME composition string after the caret with an accent underline.
+private fun flTxtPaintPreedit(
+  ui: &mut Ui,
+  caretX: F32,
+  textY: F32,
+  preeditText: &String,
+  fontSize: F32,
+  colors: &FluentColors
+) {
+  if (preeditText.len == 0u64) { return }
+  val scaledSize = ui.scaledFontSize(fontSize)
+  ui.paintText(caretX + 2.0f32, textY, preeditText, fontSize, colors.textPrimary, false)
+  val preeditWidth = ui.measureText(preeditText, fontSize).width
+  val underlineBounds =
+    Rect(caretX + 2.0f32, textY + scaledSize + 1.0f32, f32Max(4.0f32, preeditWidth), 2.0f32)
+  ui.paintUnderline(underlineBounds, colors.accentFillDefault, 2.0f32, 1u32)
+}
+
+private fun flTxtPaintTrailingButton(
+  ui: &mut Ui,
+  field: FlTxtField,
+  trailingAction: FlTxtTrailingAction,
+  trailingColors: FlTxtTrailingButtonColors
+) {
+  val icon = flTxtTrailingIcon(trailingAction) ?: return
+  val buttonBounds = flTxtTrailingButtonRect(ui, field.bounds)
+  if (trailingColors.hoverFill != 0u32) {
+    val _ = ui.paintQuad(
+      buttonBounds,
+      trailingColors.hoverFill,
+      0u32,
+      0.0f32,
+      FLUENT_RADIUS_CONTROL
+    )
+  }
+  val baseIconSize = if (icon.size > 0u32) { icon.size.toF32() } else { 16.0f32 }
+  val iconSize = f32Min(baseIconSize, f32Min(buttonBounds.width, buttonBounds.height))
+  val iconX = buttonBounds.x + (buttonBounds.width - iconSize) * 0.5f32
+  val iconY = buttonBounds.y + (buttonBounds.height - iconSize) * 0.5f32
+  val iconBounds = Rect(iconX, iconY, iconSize, iconSize)
+  fluentSystemIconPaintAt(ui, icon, iconBounds, trailingColors.iconColor)
+}

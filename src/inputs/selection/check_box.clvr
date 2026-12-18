@@ -1,0 +1,298 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// WinUI 3 `CheckBox`: check state, two-state and tri-state variants.
+
+@derive(Eq, Show)
+enum FluentCheckState: U8 {
+  Unchecked = 0,
+  Checked = 1,
+  Indeterminate = 2,
+}
+
+@noabort
+fun fluentCheckStateToCheckState(state: FluentCheckState): CheckState = when (state) {
+  FluentCheckState.Unchecked -> CheckState.Unchecked
+  FluentCheckState.Checked -> CheckState.Checked
+  FluentCheckState.Indeterminate -> CheckState.Indeterminate
+}
+
+@noabort
+fun fluentCheckStateFromCheckState(state: CheckState): FluentCheckState = when (state) {
+  CheckState.Unchecked -> FluentCheckState.Unchecked
+  CheckState.Checked -> FluentCheckState.Checked
+  CheckState.Indeterminate -> FluentCheckState.Indeterminate
+}
+
+private fun selScaleAlphaRgba8(rgba: U32, factor: F32): U32 = flScaleAlphaRgba8(rgba, factor)
+
+private data FlCheckColors(
+  val boxBackground: U32,
+  val boxBorder: U32,
+  val glyphColor: U32,
+  val labelColor: U32
+)
+
+private fun flSelCheckColors(
+  colors: &FluentColors,
+  checkState: CheckState,
+  state: InteractionState,
+  highContrast: Bool
+): FlCheckColors {
+  val isActive = checkState == CheckState.Checked || checkState == CheckState.Indeterminate
+  val labelColor = if (state == InteractionState.Disabled) {
+    colors.textDisabled
+  } else {
+    colors.textPrimary
+  }
+  if (isActive) {
+    when (state) {
+      InteractionState.Disabled -> FlCheckColors(
+        colors.accentFillDisabled,
+        if (highContrast) { colors.textDisabled } else { colors.accentFillDisabled },
+        colors.textOnBrandDisabled,
+        labelColor
+      )
+      InteractionState.Pressed -> FlCheckColors(
+        colors.brandFillTertiary,
+        if (highContrast) { colors.controlStrokeDefault } else { colors.brandFillTertiary },
+        colors.textOnBrandPrimary,
+        labelColor
+      )
+      InteractionState.Hovered -> FlCheckColors(
+        colors.brandFillSecondary,
+        if (highContrast) { colors.controlStrokeDefault } else { colors.brandFillSecondary },
+        colors.textOnBrandPrimary,
+        labelColor
+      )
+      InteractionState.Focused -> FlCheckColors(
+        colors.brandFillDefault,
+        if (highContrast) { colors.controlStrokeDefault } else { colors.brandFillDefault },
+        colors.textOnBrandPrimary,
+        labelColor
+      )
+      InteractionState.Idle -> FlCheckColors(
+        colors.brandFillDefault,
+        if (highContrast) { colors.controlStrokeDefault } else { colors.brandFillDefault },
+        colors.textOnBrandPrimary,
+        labelColor
+      )
+    }
+  } else {
+    when (state) {
+      InteractionState.Disabled -> FlCheckColors(
+        colors.controlAlternativeFillTransparent,
+        colors.textDisabled,
+        0u32,
+        labelColor
+      )
+      InteractionState.Pressed -> FlCheckColors(
+        colors.controlAlternativeFillQuarternary,
+        colors.controlStrongStrokeDefault,
+        0u32,
+        labelColor
+      )
+      InteractionState.Hovered -> FlCheckColors(
+        colors.controlAlternativeFillTertiary,
+        colors.controlStrongStrokeDefault,
+        0u32,
+        labelColor
+      )
+      InteractionState.Focused -> FlCheckColors(
+        colors.controlAlternativeFillSecondary,
+        colors.controlStrongStrokeDefault,
+        0u32,
+        labelColor
+      )
+      InteractionState.Idle -> FlCheckColors(
+        colors.controlAlternativeFillSecondary,
+        colors.controlStrongStrokeDefault,
+        0u32,
+        labelColor
+      )
+    }
+  }
+}
+
+/// Animated appearance of one check box.
+private data FlCheckFace(
+  val boxBackground: U32,
+  val boxBorder: U32,
+  val glyphColor: U32,
+  val labelColor: U32,
+  val glyphProgress: F32,
+  val focusVisible: Bool
+)
+
+private fun flSelCheckFace(
+  ui: &mut Ui,
+  checkable: &HeadlessCheckableOut,
+  id: &String,
+  enabled: Bool,
+  theme: &FluentTheme
+): FlCheckFace {
+  val focusVisible = enabled && ui.isFocusVisible(checkable.nodeId)
+  val colors =
+    flSelCheckColors(theme.colors, checkable.checkState, checkable.state, theme.highContrast)
+  val isActive =
+    checkable.checkState == CheckState.Checked || checkable.checkState == CheckState.Indeterminate
+  val boxBackground =
+    ui.useAnimatedColor("${id}.boxBg", colors.boxBackground, 83u32, EaseCurve.Linear)
+  val progress = ui.useAnimatedF32(
+    "${id}.chk",
+    if (isActive) { 1.0f32 } else { 0.0f32 },
+    167u32,
+    EaseCurve.FastOutSlowIn
+  )
+  FlCheckFace(
+    boxBackground = boxBackground,
+    boxBorder = if (isActive && !theme.highContrast) { boxBackground } else { colors.boxBorder },
+    glyphColor = selScaleAlphaRgba8(colors.glyphColor, progress),
+    labelColor = colors.labelColor,
+    glyphProgress = progress,
+    focusVisible = focusVisible
+  )
+}
+
+private fun flSelCheckLeaf(
+  ui: &Ui,
+  checkable: &HeadlessCheckableOut,
+  face: FlCheckFace,
+  bounds: Rect,
+  label: &String,
+  idBytes: &Bytes
+): FluentLeaf {
+  val flags = checkable.checkState.discriminant.toU64() |
+    (if (face.focusVisible) { 8u64 } else { 0u64 }) |
+    (if (ui.isRtl()) { 16u64 } else { 0u64 })
+  val animationHash = flInpHash2(
+    flInpHash2(checkable.nodeId, flags),
+    face.boxBackground.toU64() | (f32ToBits(face.glyphProgress).toU64() << 32u64)
+  )
+  val propertiesHash = widgetIdMixBytes(flInpHashStr(animationHash, label), idBytes)
+  val appearanceHash = flInpHashU32x4(
+    FNV1A_OFFSET_64,
+    face.boxBackground,
+    face.boxBorder,
+    face.glyphColor,
+    face.labelColor
+  )
+  FluentLeaf(checkable.nodeId, propertiesHash, appearanceHash, bounds)
+}
+
+private fun flSelPaintCheckGlyph(ui: &mut Ui, box: Rect, checkState: CheckState, color: U32) {
+  if (color == 0u32) { return }
+  if (checkState == CheckState.Checked) {
+    val glyphBounds =
+      Rect(box.x + 3.0f32, box.y + 3.0f32, box.width - 6.0f32, box.height - 6.0f32)
+    flInpPaintCheckmark(ui, glyphBounds, color)
+  } else if (checkState == CheckState.Indeterminate) {
+    val dashBounds =
+      Rect(box.x + 5.0f32, box.y + box.height * 0.5f32 - 1.0f32, box.width - 10.0f32, 2.0f32)
+    val _ = ui.paintQuad(dashBounds, color, 0u32, 0.0f32, 1.0f32)
+  }
+}
+
+private fun flSelCheckBoxCore(
+  ui: &mut Ui,
+  id: String,
+  label: String,
+  currentState: CheckState,
+  allowIndeterminate: Bool,
+  enabled: Bool,
+  size: FlInpLayout
+): HeadlessCheckableOut {
+  val theme = ui.readFluentTheme()
+  val row = flSelAllocRow(ui, theme, label, size)
+  val idBytes = fluentTestIdBytes(id, size.testId)
+  val checkable = ui.headlessCheckable(
+    id.share(),
+    row.bounds,
+    currentState,
+    allowIndeterminate,
+    !enabled,
+    A11yRole.CheckBox,
+    label.share()
+  )
+  val arenaIndex = flInpLastArenaIdx(ui)
+  val face = flSelCheckFace(ui, checkable, id, enabled, theme)
+  val leaf = flSelCheckLeaf(ui, checkable, face, row.bounds, label, idBytes)
+  val span = fluentPaintLeaf(ui, leaf, idBytes) {
+    val box = flSelGlyphRect(this, row.bounds, label.len > 0u64)
+    val borderWidth = fluentStrokeWidth(theme.highContrast)
+    val _ = paintQuad(box, face.boxBackground, face.boxBorder, borderWidth, FLUENT_RADIUS_CONTROL)
+    flSelPaintCheckGlyph(this, box, checkable.checkState, face.glyphColor)
+    flSelPaintRowLabel(this, row, box.x, label, face.labelColor)
+    if (face.focusVisible) {
+      fluentPaintFocusRing(this, theme.colors, row.bounds, FLUENT_RADIUS_CONTROL)
+    }
+  }
+  ui.recordChildMeta(arenaIndex, span)
+  checkable
+}
+
+impl Ui {
+  /// Fluent 2 two-state CheckBox (WinUI 3 20x20 box, 4px radius, Accent fill + checkmark).
+  fun fluentCheckBox(
+    &mut this,
+    id: String,
+    label: String,
+    checked: &mut Bool,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): Bool {
+    val currentState = checkStateFromBool(checked)
+    val checkable = flSelCheckBoxCore(
+      this,
+      id,
+      label,
+      currentState,
+      false,
+      enabled,
+      FlInpLayout(width, minWidth, height, compact, testId)
+    )
+    val nextChecked = checkable.checkState == CheckState.Checked
+    if (nextChecked != checked) {
+      checked = nextChecked
+    }
+    checkable.changed
+  }
+
+  /// Fluent 2 three-state CheckBox cycling `Unchecked -> Checked -> Indeterminate -> Unchecked`.
+  fun fluentTriStateCheckBox(
+    &mut this,
+    id: String,
+    label: String,
+    state: &mut FluentCheckState,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): Bool {
+    val currentState = fluentCheckStateToCheckState(state)
+    val checkable = flSelCheckBoxCore(
+      this,
+      id,
+      label,
+      currentState,
+      true,
+      enabled,
+      FlInpLayout(width, minWidth, height, compact, testId)
+    )
+    val nextState = fluentCheckStateFromCheckState(checkable.checkState)
+    if (nextState != state) {
+      state = nextState
+    }
+    checkable.changed
+  }
+}

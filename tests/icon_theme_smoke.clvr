@@ -1,0 +1,105 @@
+package cuju.fluent
+
+import cuju.*
+import cuju.icons.fluent.*
+import self.theming.*
+
+// An icon drawn without a color takes the primary text color of the Fluent theme, whatever the theme
+// of the window.
+
+private const WHITE_INK: U32 = 0xffff_ffffu32
+private const BLACK_INK: U32 = 0x0000_00e4u32
+private const CUSTOM_INK: U32 = 0x1234_56ffu32
+
+private fun iconColor(operation: &PaintOp): U32? = when (operation) {
+  is PaintOp.DrawPath -> Some(operation.colorRgba8)
+  else -> null
+}
+
+private fun iconColors(paint: &Bytes): Buf<U32> {
+  var colors = Buf<U32>()
+  var offset = 0u64
+  while (offset < paint.len) decreases (paint.len -% offset) {
+    val decoded = decodePaintOp(paint, offset) ?: break
+    val color = iconColor(decoded.operation)
+    if (color != null && colors.get(colors.len -% 1u64) != Some(color)) { colors.push(color) }
+    if (decoded.nextOffset <= offset) { break }
+    offset = decoded.nextOffset
+  }
+  colors
+}
+
+private fun iconThemeFrame(
+  runtime: &mut UiRuntime,
+  body: once(&mut Ui).() -> Unit
+): Buf<U32> {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ = uiStepFast(
+    runtime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y,
+    body
+  )
+  iconColors(paint)
+}
+
+private fun iconInkIs(colors: &Buf<U32>, expected: U32): Bool =
+  colors.len == 1u64 && colors[0u64] == expected
+
+private fun paintIcon(ui: &mut Ui, id: String) {
+  ui.fluentSystemIcon(id, fluentIconAdd20Regular())
+}
+
+export fun iconThemeSmoke(): I32 {
+  var runtime = uiRuntimeNew(200u32, 200u32, 1.0f32, ThemeMode.Light)
+  val dark = fluentThemeConfigDefault().copy(mode = FluentThemeMode.Dark)
+  val plain = iconThemeFrame(runtime) { paintIcon(this, "a") }
+  if (!iconInkIs(plain, BLACK_INK)) { return 10i32 }
+  val set = iconThemeFrame(runtime) {
+    setFluentTheme(dark)
+    paintIcon(this, "b")
+  }
+  if (!iconInkIs(set, WHITE_INK)) { return 11i32 }
+  val kept = iconThemeFrame(runtime) { paintIcon(this, "c") }
+  if (!iconInkIs(kept, WHITE_INK)) { return 12i32 }
+
+  val scoped = iconThemeFrame(runtime) {
+    withFluentMode(FluentThemeMode.Light) { paintIcon(this, "d") }
+  }
+  if (!iconInkIs(scoped, BLACK_INK)) { return 13i32 }
+  val after = iconThemeFrame(runtime) {
+    withFluentMode(FluentThemeMode.Light) {}
+    paintIcon(this, "e")
+  }
+  if (!iconInkIs(after, WHITE_INK)) { return 14i32 }
+
+  val custom = fluentColorsLight(fluentDefaultAccentPalette()).copy(textPrimary = CUSTOM_INK)
+  val recolored = iconThemeFrame(runtime) {
+    withFluentColors(custom) {
+      withFluentMode(FluentThemeMode.Light) { paintIcon(this, "f") }
+    }
+  }
+  if (!iconInkIs(recolored, CUSTOM_INK)) { return 15i32 }
+
+  val changedInside = iconThemeFrame(runtime) {
+    withFluentMode(FluentThemeMode.Dark) {
+      setFluentTheme(dark.copy(mode = FluentThemeMode.Light))
+    }
+    paintIcon(this, "g")
+  }
+  if (!iconInkIs(changedInside, BLACK_INK)) { return 16i32 }
+  val system = iconThemeFrame(runtime) {
+    setFluentTheme(fluentThemeConfigDefault())
+    setThemeMode(ThemeMode.Dark)
+    paintIcon(this, "h")
+  }
+  if (!iconInkIs(system, WHITE_INK)) { return 17i32 }
+  1i32
+}

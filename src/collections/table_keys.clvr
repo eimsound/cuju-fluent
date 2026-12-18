@@ -1,0 +1,127 @@
+package cuju.fluent
+
+import cuju.*
+
+// TableView keys and focus of the rows.
+
+/// Widget id of a row. It follows the row when a sort moves it, and so does the focus.
+internal fun colTableRowId(id: &String, row: U32): String = colIndexedId(id, ".row.", row)
+
+/// The one row that Tab reaches: the active one, or the first while none is.
+internal fun colTableTabStop(order: &ColTableOrder, activeRow: U32?): U32 {
+  if (activeRow != null && activeRow < order.count) { activeRow } else { colTableRowAt(
+    order,
+    0u32
+  ) }
+}
+
+/// Where the rows to build show: those in view and the one that Tab reaches, which keeps the focus
+/// and its place in the Tab order when it is scrolled away.
+internal fun colTableBuiltRows(order: &ColTableOrder, rows: ColRows, tabStop: U32): Buf<U32> {
+  val range = colVisibleRows(rows)
+  var away = tabStop < rows.count
+  for (i in range.startIndex until range.endIndex) {
+    if (colTableRowAt(order, i) == tabStop) { away = false }
+  }
+  colBuiltRows(rows, if (away) { colTableDisplayIndex(order, tabStop) } else { INDEX_NONE })
+}
+
+/// Scrolls to the row `focused` when the keyboard has brought the focus to the rows.
+internal fun colTableShowFocus(
+  ui: &mut Ui,
+  slot: U64,
+  order: &ColTableOrder,
+  rows: &mut ColRows,
+  focused: U32
+) {
+  val inRows = focused < rows.count
+  val wasInRows = ui.rememberBoolById(slot, false)
+  if (inRows && !wasInRows && ui.isAnyFocusVisible()) {
+    colScrollToRow(rows, colTableDisplayIndex(order, focused))
+  }
+  ui.saveBoolById(slot, inRows)
+}
+
+/// The focused row among those that show, else `tabStop` if focused, else `INDEX_NONE`.
+internal fun colTableFocusedRow(
+  ui: &Ui,
+  id: &String,
+  order: &ColTableOrder,
+  rows: ColRows,
+  tabStop: U32
+): U32 {
+  val range = colVisibleRows(rows)
+  for (i in range.startIndex until range.endIndex) {
+    val row = colTableRowAt(order, i)
+    if (ui.isFocused(ui.childId(colTableRowId(id, row)))) { return row }
+  }
+  val isAway = tabStop < rows.count && ui.isFocused(ui.childId(colTableRowId(id, tabStop)))
+  if (isAway) { tabStop } else { INDEX_NONE }
+}
+
+private fun colTableIndexForKey(keyCode: U32, from: U32, rows: ColRows): U32 {
+  if (keyCode != KEY_PAGE_UP && keyCode != KEY_PAGE_DOWN) {
+    return colRowForKey(keyCode, from, rows.count)
+  }
+  val fit = colFiniteClamp(f32Floor(rows.viewHeight / rows.rowHeight), 1.0f32, 1.0f32, COL_MAX_DIM)
+  val page = fit.truncU32()
+  if (keyCode == KEY_PAGE_UP) {
+    if (from > page) { from -% page } else { 0u32 }
+  } else {
+    val last = rows.count -% 1u32
+    if (last -% from > page) { from +% page } else { last }
+  }
+}
+
+/// Keys of the row `focused`: arrows, Page Up / Down, Home and End move it and select, with Shift
+/// a range and with Ctrl nothing; Space toggles it, Ctrl+A selects every row and Enter invokes it.
+/// Returns `true` when it handled the key.
+internal fun colTableKeys(
+  ui: &mut Ui,
+  id: &String,
+  order: &ColTableOrder,
+  rows: &mut ColRows,
+  model: &mut TableModel,
+  focused: U32,
+  multiSelect: Bool
+): Bool {
+  if (focused >= rows.count || !ui.input.keyDown || ui.keyConsumed()) { return false }
+  val keyCode = ui.input.keyDownCode
+  val modifiers = colTableHeldMods(ui.input.keyDownModifiers)
+  if ((modifiers & MOD_ALT) != 0u32) { return false }
+  if (keyCode == KEY_ENTER) {
+    if (hasCommandModifier(modifiers)) { return false }
+    model = model.copy(invokedRow = Some(focused))
+    ui.markKeyConsumed()
+    return true
+  }
+  // Alone, Shift changes nothing about Space. Otherwise only `multiSelect` uses modifiers.
+  val plain = modifiers == 0u32 || (keyCode == KEY_SPACE && modifiers == MOD_SHIFT)
+  if (!multiSelect && !plain) { return false }
+  val gesture = colTableGesture(modifiers, multiSelect)
+  if (keyCode == KEY_A && gesture.toggle && !gesture.extend) {
+    var all = Buf<U32>.withCapacity(rows.count.toU64())
+    for (i in 0u32 until rows.count) { all.push(i) }
+    model = model.copy(selectedRow = Some(focused), selectedRows = all)
+    ui.markKeyConsumed()
+    return true
+  }
+  val at = colTableDisplayIndex(order, focused)
+  if (keyCode == KEY_SPACE) {
+    val flips = ColTableGesture(gesture.toggle || !gesture.extend, gesture.extend)
+    colTableSelect(model, order, at, flips, multiSelect)
+    ui.markKeyConsumed()
+    return true
+  }
+  val next = colTableIndexForKey(keyCode, at, rows)
+  if (next >= rows.count) { return false }
+  if (gesture.toggle && !gesture.extend) {
+    model = model.copy(activeRow = Some(colTableRowAt(order, next)))
+  } else {
+    colTableSelect(model, order, next, gesture, multiSelect)
+  }
+  ui.requestFocus(ui.childId(colTableRowId(id, colTableRowAt(order, next))))
+  colScrollToRow(rows, next)
+  ui.markKeyConsumed()
+  true
+}

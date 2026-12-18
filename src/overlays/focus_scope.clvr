@@ -1,0 +1,57 @@
+package cuju.fluent
+
+import cuju.*
+
+// Keyboard focus of overlays: what is inside, where Tab goes, and what had the focus before.
+
+internal fun ovBeginFocusScope(ui: &Ui): FocusScopeMark = ui.beginFocusScope()
+
+internal fun ovTabPressed(ui: &Ui): Bool =
+  ui.input.keyDown && ui.input.keyDownCode == KEY_TAB &&
+  (ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META)) == 0u32
+
+/// Brings a focus that Tab moved out of the overlay back to its other end. Returns `false` when
+/// nothing inside takes the focus.
+internal fun ovWrapTabFocus(ui: &mut Ui, scope: FocusScopeMark): Bool {
+  val reverse = (ui.input.keyDownModifiers & MOD_SHIFT) != 0u32
+  ui.wrapFocusScopeTab(scope, reverse)
+}
+
+/// Keeps the focus inside the modal overlay `nodeId`.
+internal fun ovTrapFocus(ui: &mut Ui, nodeId: U64, scope: FocusScopeMark) {
+  if (ui.isFocusWithin(nodeId)) { return }
+  if (ovTabPressed(ui) && ovWrapTabFocus(ui, scope)) { return }
+  ui.requestFocus(nodeId)
+  ui.requestAnimationFrame()
+}
+
+/// Tab cycles inside a non-modal overlay once the focus is there. `slot` remembers that it was.
+internal fun ovCycleTabFocus(
+  ui: &mut Ui,
+  slot: U64,
+  nodeId: U64,
+  scope: FocusScopeMark,
+  justOpened: Bool
+) {
+  val wasWithin = ui.rememberBoolById(slot, false) && !justOpened
+  var within = ui.isFocusWithin(nodeId)
+  if (!within && wasWithin && ovTabPressed(ui)) {
+    within = ovWrapTabFocus(ui, scope)
+  }
+  ui.saveBoolById(slot, within)
+}
+
+/// Moves the focus to `nodeId` and keeps the previous one in `slot`.
+internal fun ovTakeFocus(ui: &mut Ui, slot: U64, nodeId: U64) {
+  var previous = Bytes()
+  writeU64Le(previous, ui.focusedId())
+  ui.saveBytesById(slot, previous)
+  ui.requestFocus(nodeId)
+}
+
+/// Gives the focus back to what had it before `ovTakeFocus`, once.
+internal fun ovRestoreFocus(ui: &mut Ui, slot: U64) {
+  val previous = readU64Le(ui.rememberBytesById(slot, Bytes()), 0u64) ?: return
+  ui.setFocus(previous)
+  ui.saveBytesById(slot, Bytes())
+}

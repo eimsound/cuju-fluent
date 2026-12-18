@@ -1,0 +1,803 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: show/hide, list stagger, dynamic steps, and per-property timing card titles,
+// descriptions, and labels are adapted from `EnterExitPage` in
+// `samples/Gallery/Gallery/Pages/Motion/EnterExitPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Enter/exit presence page.
+// A message, a list, a step-by-step card and per-property timing, then three presences side by
+// side. Opacity, translation and scale are painted by hand from `useAnimatedPresence` progress or
+// remembered start times.
+
+/// Records a hand-painted node's span and arena entry keyed by `hash`.
+private fun eeFinishNode(
+  ui: &mut Ui,
+  nodeId: U64,
+  bounds: Rect,
+  hash: U64,
+  spanStart: PrimitiveSpan,
+  opened: Bool
+) {
+  if (opened) { ui.endPaintNode() }
+  val finalSpan = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  ui.recordMemoEntry(nodeId, nodeId, hash, bounds, finalSpan)
+  val arenaIndex =
+    ui.pushArenaNode(nodeId, NodeKind.Box, NODE_FLAG_VISIBLE, nodeId, hash, bounds, NODE_NONE)
+  ui.recordChildMeta(arenaIndex, finalSpan)
+}
+
+/// `bounds` scaled by `scale` about its centre and moved by (`dx`, `dy`).
+private fun eeTransform(bounds: Rect, scale: F32, dx: F32, dy: F32): Rect {
+  val width = bounds.width * scale
+  val height = bounds.height * scale
+  Rect(
+    bounds.x + (bounds.width - width) * 0.5f32 + dx,
+    bounds.y + (bounds.height - height) * 0.5f32 + dy,
+    width,
+    height
+  )
+}
+
+/// Millisecond fraction of `durationMilliseconds` elapsed `delayMilliseconds` after `startMilliseconds` (1 under reduced motion).
+private fun eeFrac(
+  ui: &Ui,
+  startMilliseconds: U64,
+  delayMilliseconds: U32,
+  durationMilliseconds: U32
+): F32 {
+  if (ui.reducedMotion() || durationMilliseconds == 0u32) { return 1.0f32 }
+  val elapsed = animElapsedMs(ui.timestampMs(), startMilliseconds)
+  val delay = delayMilliseconds.toU64()
+  if (elapsed < delay) { return 0.0f32 }
+  clampF32((elapsed -% delay).toF32() / durationMilliseconds.toF32(), 0.0f32, 1.0f32)
+}
+
+internal fun renderEnterExitPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(200.0f32, contentWidth - 32.0f32)
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val cardWidth = f32Min(innerWidth, 560.0f32)
+
+  galleryPageHeader(ui, page)
+
+  enterExitShowCard(ui, state, cardWidth)
+  enterExitListCard(ui, state, cardWidth)
+  enterExitDynamicCard(ui, state, cardWidth)
+  enterExitTimingCard(ui, state, cardWidth)
+  enterExitCascadeCard(ui, state, colors, cardWidth)
+}
+
+// Card 1: A message
+
+/// The Success InfoBar ("Saved", "Your changes are safe.") painted at `opacity`, `scale` and `dy`.
+private fun eePaintSavedInfoBar(
+  ui: &mut Ui,
+  id: String,
+  presence: &AnimatedPresence,
+  width: F32
+) {
+  if (!presence.visible) { return }
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val progress = clampF32(presence.progress, 0.0f32, 1.0f32)
+  // Enter from opacity 0, 12 px up; exit to opacity 0 at 95 %.
+  val dy = if (presence.exiting) { 0.0f32 } else { -12.0f32 * (1.0f32 - progress) }
+  val scale = if (presence.exiting) { 0.95f32 + 0.05f32 * progress } else { 1.0f32 }
+  val nodeId = ui.childId(id)
+  val bounds = ui.allocRect(width, 64.0f32)
+  val transformedBounds = eeTransform(bounds, scale, 0.0f32, dy)
+  val severity = FluentSeverity.Success
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(nodeId, bounds, id.utf8)
+  val _ = ui.paintQuad(
+    transformedBounds,
+    motionScaleAlpha(fluentSeverityBackgroundColor(colors, severity), progress),
+    motionScaleAlpha(colors.cardStrokeDefault, progress),
+    borderWidth,
+    FLUENT_RADIUS_CONTROL
+  )
+  val iconBounds = Rect(
+    transformedBounds.x + 16.0f32,
+    transformedBounds.y + (transformedBounds.height - 16.0f32) * 0.5f32,
+    16.0f32,
+    16.0f32
+  )
+  fluentSystemIconPaintAt(
+    ui,
+    fluentSeverityIcon(severity),
+    iconBounds,
+    motionScaleAlpha(fluentSeverityAccentColor(colors, severity), progress)
+  )
+  val titleTypography = fluentTypographyStyle(FluentTypeRamp.BodyStrong, theme.compactDensity)
+  val bodyTypography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)
+  val title = "Saved"
+  val body = "Your changes are safe."
+  val textColor = motionScaleAlpha(colors.textPrimary, progress)
+  val titleSize = ui.measureText(title, titleTypography.fontSize, bold = true)
+  val bodySize = ui.measureText(body, bodyTypography.fontSize)
+  val fullTextWidth = f32Max(1.0f32, transformedBounds.width - 60.0f32)
+  val bodyX = transformedBounds.x + 60.0f32 + titleSize.width
+  val inlineAvailable = (transformedBounds.x + transformedBounds.width - 12.0f32) - bodyX
+  if (inlineAvailable >= bodySize.width) {
+    val textY = transformedBounds.y + (transformedBounds.height - titleTypography.fontSize) * 0.5f32
+    ui.paintTextClipped(
+      transformedBounds.x + 48.0f32,
+      textY,
+      fullTextWidth,
+      titleTypography.fontSize + 6.0f32,
+      title,
+      titleTypography.fontSize,
+      textColor,
+      true
+    )
+    ui.paintTextClipped(
+      bodyX,
+      textY,
+      f32Max(1.0f32, inlineAvailable),
+      bodyTypography.fontSize + 6.0f32,
+      body,
+      bodyTypography.fontSize,
+      textColor,
+      false
+    )
+  } else {
+    ui.paintTextClipped(
+      transformedBounds.x + 48.0f32,
+      transformedBounds.y + 12.0f32,
+      fullTextWidth,
+      titleTypography.fontSize + 6.0f32,
+      title,
+      titleTypography.fontSize,
+      textColor,
+      true
+    )
+    ui.paintTextClipped(
+      transformedBounds.x + 48.0f32,
+      transformedBounds.y + 12.0f32 + titleTypography.fontSize + 4.0f32,
+      fullTextWidth,
+      bodyTypography.fontSize + 6.0f32,
+      body,
+      bodyTypography.fontSize,
+      textColor,
+      false
+    )
+  }
+  eeFinishNode(ui, nodeId, bounds, f32ToBits(progress).toU64(), spanStart, opened)
+}
+
+private fun enterExitShowCard(ui: &mut Ui, state: &mut GalleryState, cardWidth: F32) {
+  val code =
+    "column(Style(id = \"ee.show\", gap = 10.0f32)) {\n  var shown = rememberBool(\"ee.shown\", true)\n  val _ = fluentToggleSwitch(\"sw\", \"Show the message\", shown)\n  saveBool(\"ee.shown\", shown)\n  // Stays visible while it exits; an interrupted exit turns back from where it is\n  val presence = useAnimatedPresence(\"pres\", shown, FLUENT_DURATION_NORMAL_MS, FLUENT_DURATION_FAST_MS)\n  if (presence.visible) {\n    val colors = readFluentColors()\n    val severity = FluentSeverity.Success\n    val progress = clampF32(presence.progress, 0.0f32, 1.0f32)\n    // Enter: opacity 0 and 12 px up. Exit: opacity 0 at scale 0.95.\n    val dy = if (presence.exiting) { 0.0f32 } else { -12.0f32 * (1.0f32 - progress) }\n    val scale = if (presence.exiting) { 0.95f32 + 0.05f32 * progress } else { 1.0f32 }\n    val bounds = allocRect(f32Min(availableWidth(), 560.0f32), 64.0f32)\n    val scaledWidth = bounds.width * scale\n    val scaledHeight = bounds.height * scale\n    val transformedBounds = Rect(bounds.x + (bounds.width - scaledWidth) * 0.5f32, bounds.y + (bounds.height - scaledHeight) * 0.5f32 + dy, scaledWidth, scaledHeight)\n    val alpha = f32Round(progress * 255.0f32).truncU32().truncU8()\n    val _ = paintQuad(transformedBounds, withAlphaRgba8(fluentSeverityBackgroundColor(colors, severity), alpha),\n      withAlphaRgba8(colors.cardStrokeDefault, alpha), 1.0f32, FLUENT_RADIUS_CONTROL)\n    val iconBounds = Rect(transformedBounds.x + 16.0f32, transformedBounds.y + (transformedBounds.height - 16.0f32) * 0.5f32, 16.0f32, 16.0f32)\n    fluentSystemIconPaintAt(this, fluentSeverityIcon(severity), iconBounds, withAlphaRgba8(fluentSeverityAccentColor(colors, severity), alpha))\n    val textColor = withAlphaRgba8(colors.textPrimary, alpha)\n    paintTextClipped(transformedBounds.x + 48.0f32, transformedBounds.y + 12.0f32, f32Max(1.0f32, transformedBounds.width - 60.0f32), 20.0f32, \"Saved\", 14.0f32, textColor, true)\n    paintTextClipped(transformedBounds.x + 48.0f32, transformedBounds.y + 32.0f32, f32Max(1.0f32, transformedBounds.width - 60.0f32), 20.0f32, \"Your changes are safe.\", 14.0f32, textColor, false)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "enter-exit-show",
+    "A message",
+    "Toggle quickly: an exit that is interrupted turns back from where it is, and so does an entrance.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var shown = state.enterShown
+    val _ = fluentToggleSwitch("ee.sw", "Show the message", shown, testId = "enter-exit-toggle")
+    if (shown != state.enterShown) { state = state.copy(enterShown = shown) }
+    val presence = useAnimatedPresence(
+      "ee.main.pres",
+      state.enterShown,
+      FLUENT_DURATION_NORMAL_MS,
+      FLUENT_DURATION_FAST_MS
+    )
+    box("ee.stage", Style(width = cardWidth, height = 72.0f32)) {
+      eePaintSavedInfoBar(this, "ee.card.main", presence, cardWidth)
+    }
+  }
+}
+
+// Card 2: Items of a list
+
+// One list entry: number, creation time, stagger delay and removal time (0 while alive), 24 bytes.
+private const ENTER_EXIT_ITEM_BYTES: U64 = 24u64
+
+private fun eeItemPush(
+  output: &mut Buf<U8>,
+  number: U32,
+  createdMilliseconds: U64,
+  delayMilliseconds: U32,
+  removedMilliseconds: U64
+) {
+  writeU32Le(output, number)
+  writeU64Le(output, createdMilliseconds)
+  writeU32Le(output, delayMilliseconds)
+  writeU64Le(output, removedMilliseconds)
+}
+
+private fun eeItemsInit(): Bytes {
+  var buffer = Bytes()
+  eeItemPush(buffer, 1u32, 0u64, 0u32, 0u64)
+  eeItemPush(buffer, 2u32, 0u64, 0u32, 0u64)
+  eeItemPush(buffer, 3u32, 0u64, 0u32, 0u64)
+  buffer
+}
+
+private fun eeItemCount(bytes: &Bytes): U64 = bytes.len / ENTER_EXIT_ITEM_BYTES
+
+private fun eeItemNumber(bytes: &Bytes, index: U64): U32 =
+  readU32Le(bytes, index * ENTER_EXIT_ITEM_BYTES) ?: 0u32
+
+private fun eeItemCreated(bytes: &Bytes, index: U64): U64 =
+  readU64Le(bytes, index * ENTER_EXIT_ITEM_BYTES + 4u64) ?: 0u64
+
+private fun eeItemDelay(bytes: &Bytes, index: U64): U32 =
+  readU32Le(bytes, index * ENTER_EXIT_ITEM_BYTES + 12u64) ?: 0u32
+
+private fun eeItemRemoved(bytes: &Bytes, index: U64): U64 =
+  readU64Le(bytes, index * ENTER_EXIT_ITEM_BYTES + 16u64) ?: 0u64
+
+private fun eeItemCopy(output: &mut Buf<U8>, bytes: &Bytes, index: U64, removedMilliseconds: U64) {
+  eeItemPush(
+    output,
+    eeItemNumber(bytes, index),
+    eeItemCreated(bytes, index),
+    eeItemDelay(bytes, index),
+    removedMilliseconds
+  )
+}
+
+private fun eeAliveCount(bytes: &Bytes): U64 {
+  var count = 0u64
+  for (i in 0u64 until eeItemCount(bytes)) {
+    if (eeItemRemoved(bytes, i) == 0u64) { count = count +% 1u64 }
+  }
+  count
+}
+
+/// Adds three items; each waits 40 ms more than the one before (its position in the batch).
+private fun eeItemsAddThree(bytes: &Bytes, next: U32, now: U64): Bytes {
+  var output = Bytes()
+  for (i in 0u64 until eeItemCount(bytes)) { eeItemCopy(output, bytes, i, eeItemRemoved(bytes, i)) }
+  val alive = eeAliveCount(bytes)
+  for (k in 0u32 until 3u32) {
+    val position = (alive +% k.toU64()) % 3u64
+    eeItemPush(output, next +% k, now, (40u64 * position).truncU32(), 0u64)
+  }
+  output
+}
+
+/// Marks the first live item as removed: it fades out where it was.
+private fun eeItemsRemoveFirst(bytes: &Bytes, now: U64): Bytes {
+  var output = Bytes()
+  var done = false
+  for (i in 0u64 until eeItemCount(bytes)) {
+    val removed = eeItemRemoved(bytes, i)
+    if (!done && removed == 0u64) {
+      eeItemCopy(output, bytes, i, if (now == 0u64) { 1u64 } else { now })
+      done = true
+    } else {
+      eeItemCopy(output, bytes, i, removed)
+    }
+  }
+  output
+}
+
+/// Moves the first live item to the end.
+private fun eeItemsShuffle(bytes: &Bytes): Bytes {
+  var output = Bytes()
+  var firstIndex = eeItemCount(bytes)
+  for (i in 0u64 until eeItemCount(bytes)) {
+    if (firstIndex == eeItemCount(bytes) && eeItemRemoved(bytes, i) == 0u64) {
+      firstIndex = i
+    } else {
+      eeItemCopy(output, bytes, i, eeItemRemoved(bytes, i))
+    }
+  }
+  if (firstIndex < eeItemCount(bytes)) { eeItemCopy(output, bytes, firstIndex, 0u64) }
+  output
+}
+
+/// Drops items whose exit has finished.
+private fun eeItemsPurge(ui: &Ui, bytes: &Bytes): Bytes {
+  var output = Bytes()
+  for (i in 0u64 until eeItemCount(bytes)) {
+    val removed = eeItemRemoved(bytes, i)
+    if (removed == 0u64 || eeFrac(ui, removed, 0u32, FLUENT_DURATION_FAST_MS) < 1.0f32) {
+      eeItemCopy(output, bytes, i, removed)
+    }
+  }
+  output
+}
+
+/// One "Item N" row: slides in 24 px from the end with opacity, fades out when removed.
+private fun eePaintItem(ui: &mut Ui, items: &Bytes, index: U64, width: F32): Bool {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val number = eeItemNumber(items, index)
+  val removed = eeItemRemoved(items, index)
+  val enterProgress = evalEase(
+    EaseCurve.FastOutSlowIn,
+    eeFrac(ui, eeItemCreated(items, index), eeItemDelay(items, index), FLUENT_DURATION_NORMAL_MS)
+  )
+  val exitProgress = if (removed == 0u64) {
+    0.0f32
+  } else {
+    evalEase(EaseCurve.FastOutSlowIn, eeFrac(ui, removed, 0u32, FLUENT_DURATION_FAST_MS))
+  }
+  val opacity = enterProgress * (1.0f32 - exitProgress)
+  val dx = 24.0f32 * (1.0f32 - enterProgress)
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)
+  val height = typography.fontSize + 16.0f32 + 4.0f32
+  val id = "ee.item.${number}"
+  val nodeId = ui.childId(id)
+  val bounds = ui.allocRect(width, height)
+  val transformedBounds = eeTransform(bounds, 1.0f32, dx, 0.0f32)
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(nodeId, bounds, id.utf8)
+  val _ = ui.paintQuad(
+    transformedBounds,
+    motionScaleAlpha(colors.cardBackgroundDefault, opacity),
+    motionScaleAlpha(colors.cardStrokeDefault, opacity),
+    borderWidth,
+    FLUENT_RADIUS_CONTROL
+  )
+  ui.paintTextClipped(
+    transformedBounds.x + 12.0f32,
+    transformedBounds.y + (height - typography.fontSize) * 0.5f32,
+    f32Max(1.0f32, transformedBounds.width - 24.0f32),
+    height,
+    "Item ${number}",
+    typography.fontSize,
+    motionScaleAlpha(colors.textPrimary, opacity),
+    false
+  )
+  eeFinishNode(
+    ui,
+    nodeId,
+    bounds,
+    f32ToBits(opacity).toU64() ^ (f32ToBits(dx).toU64() << 32u64),
+    spanStart,
+    opened
+  )
+  enterProgress < 1.0f32 || exitProgress > 0.0f32
+}
+
+private fun enterExitListCard(ui: &mut Ui, state: &GalleryState, cardWidth: F32) {
+  val code =
+    "column(Style(id = \"ee.list\", gap = 6.0f32)) {\n  val colors = readFluentColors()\n  val contentWidth = f32Min(availableWidth(), 560.0f32)\n  val now = timestampMs()\n  var count = rememberI32(\"ee.list.n\", 3i32)\n  var addedAt = readU64Le(rememberBytes(\"ee.list.add\", Bytes()), 0u64) ?: 0u64\n  var removedAt = readU64Le(rememberBytes(\"ee.list.rm\", Bytes()), 0u64) ?: 0u64\n  wrap(Style(id = \"ee.list.bar\", gap = 8.0f32, rowGap = 8.0f32, width = contentWidth)) {\n    { val _ = fluentButton(\"add\", \"Add three\") { count = count +% 3i32; addedAt = now } }\n    { val _ = fluentButton(\"rm\", \"Remove the first\", enabled = count > 0i32) {\n      removedAt = if (now == 0u64) { 1u64 } else { now }\n    } }\n  }\n  val exitElapsed = animElapsedMs(now, removedAt)\n  val exitFraction = if (removedAt == 0u64) { 0.0f32 } else {\n    clampF32(exitElapsed.toF32() / FLUENT_DURATION_FAST_MS.toF32(), 0.0f32, 1.0f32)\n  }\n  if (removedAt != 0u64 && exitFraction >= 1.0f32 && count > 0i32) {\n    count = count -% 1i32\n    removedAt = 0u64\n  }\n  saveI32(\"ee.list.n\", count)\n  var addedBuffer = Bytes()\n  writeU64Le(addedBuffer, addedAt)\n  saveBytes(\"ee.list.add\", addedBuffer)\n  var removedBuffer = Bytes()\n  writeU64Le(removedBuffer, removedAt)\n  saveBytes(\"ee.list.rm\", removedBuffer)\n  // Added items stagger in by 40 ms (sliding 24 px); the removed first item fades out in place\n  val itemCount = if (count > 0i32) { count.truncU32() } else { 0u32 }\n  box(\"ee.list.clip\", Style(width = contentWidth, clip = true)) {\n    column(Style(id = \"ee.list.col\", gap = 4.0f32, width = contentWidth)) {\n      for (i in 0u32 until itemCount) {\n        val delay = (40u32 *% (i % 3u32)).toU64()\n        val elapsed = animElapsedMs(now, addedAt)\n        val enterFraction = if (addedAt == 0u64) { 1.0f32 } else if (elapsed < delay) { 0.0f32 } else {\n          clampF32((elapsed -% delay).toF32() / FLUENT_DURATION_NORMAL_MS.toF32(), 0.0f32, 1.0f32)\n        }\n        val enterProgress = evalEase(EaseCurve.FastOutSlowIn, enterFraction)\n        val exitProgress = if (i == 0u32 && removedAt != 0u64) { evalEase(EaseCurve.FastOutSlowIn, exitFraction) } else { 0.0f32 }\n        val opacity = enterProgress * (1.0f32 - exitProgress)\n        val dx = 24.0f32 * (1.0f32 - enterProgress)\n        val alpha = f32Round(opacity * 255.0f32).truncU32().truncU8()\n        val bounds = allocRect(contentWidth, 34.0f32)\n        val transformedBounds = Rect(bounds.x + dx, bounds.y, bounds.width, bounds.height)\n        val _ = paintQuad(transformedBounds, withAlphaRgba8(colors.cardBackgroundDefault, alpha),\n          withAlphaRgba8(colors.cardStrokeDefault, alpha), 1.0f32, FLUENT_RADIUS_CONTROL)\n        paintTextClipped(transformedBounds.x + 12.0f32, transformedBounds.y + 10.0f32, f32Max(1.0f32, transformedBounds.width - 24.0f32), 20.0f32, \"Item \${i +% 1u32}\", 14.0f32, withAlphaRgba8(colors.textPrimary, alpha), false)\n        if (enterFraction < 1.0f32 || (i == 0u32 && removedAt != 0u64)) { requestAnimationFrame() }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "enter-exit-list",
+    "Items of a list",
+    "Added items slide in, each 40 ms after the one before; removed ones fade out where they were.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val now = timestampMs()
+    val stored = rememberBytes("ee.list.items", eeItemsInit())
+    var items = eeItemsPurge(this, stored)
+    var next = rememberI32("ee.list.next", 4i32)
+    var addThree = false
+    var removeFirst = false
+    var shuffle = false
+    wrap(Style(id = "ee.list.bar", gap = 8.0f32, rowGap = 8.0f32, width = cardWidth)) {
+      {
+        val _ = fluentButton("ee.list.add", "Add three", testId = "enter-exit-add") {
+          addThree = true
+        }
+      }
+      {
+        val _ = fluentButton("ee.list.rm", "Remove the first") { removeFirst = true }
+      }
+      {
+        val _ = fluentButton("ee.list.sh", "Shuffle") { shuffle = true }
+      }
+    }
+    if (addThree) {
+      items = eeItemsAddThree(items, next.checkedU32(), now)
+      next = next + 3i32
+    }
+    if (removeFirst) { items = eeItemsRemoveFirst(items, now) }
+    if (shuffle && eeAliveCount(items) > 1u64) { items = eeItemsShuffle(items) }
+
+    var moving = false
+    box("ee.list.clip", Style(width = cardWidth, clip = true)) {
+      column(Style(id = "ee.list.col", gap = 4.0f32, width = cardWidth)) {
+        for (i in 0u64 until eeItemCount(items)) {
+          if (eePaintItem(this, items, i, cardWidth)) { moving = true }
+        }
+      }
+    }
+    if (moving) { requestAnimationFrame() }
+    saveBytes("ee.list.items", items)
+    saveI32("ee.list.next", next)
+  }
+}
+
+// Card 3: Switching content
+
+private fun eeStepTitle(step: U32): String =
+  if (step == 0u32) {
+    "Choose a plan"
+  } else if (step == 1u32) {
+    "Enter your details"
+  } else {
+    "Confirm and pay"
+  }
+
+/// Paints one step card into the shared stage: entering from +32 px, exiting to -32 px.
+private fun eePaintStepCard(ui: &mut Ui, stage: Rect, step: U32, presence: &AnimatedPresence) {
+  if (!presence.visible) { return }
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val progress = clampF32(presence.progress, 0.0f32, 1.0f32)
+  val dx =
+    if (presence.exiting) { -32.0f32 * (1.0f32 - progress) } else { 32.0f32 * (1.0f32 - progress) }
+  val transformedBounds = eeTransform(stage, 1.0f32, dx, 0.0f32)
+  val _ = ui.paintQuad(
+    transformedBounds,
+    motionScaleAlpha(colors.cardBackgroundDefault, progress),
+    motionScaleAlpha(colors.cardStrokeDefault, progress),
+    borderWidth,
+    FLUENT_RADIUS_OVERLAY
+  )
+  val typography = fluentTypographyStyle(FluentTypeRamp.Subtitle, theme.compactDensity)
+  val text = "Step ${step +% 1u32}: ${eeStepTitle(step)}"
+  val textSize = ui.measureText(text, typography.fontSize, bold = true)
+  val maxTextWidth = f32Max(1.0f32, transformedBounds.width - 24.0f32)
+  val textX = if (textSize.width <= maxTextWidth) {
+    transformedBounds.x + (transformedBounds.width - textSize.width) * 0.5f32
+  } else {
+    transformedBounds.x + 12.0f32
+  }
+  ui.paintTextClipped(
+    textX,
+    transformedBounds.y + (transformedBounds.height - typography.fontSize) * 0.5f32,
+    maxTextWidth,
+    typography.fontSize + 8.0f32,
+    text,
+    typography.fontSize,
+    motionScaleAlpha(colors.textPrimary, progress),
+    true
+  )
+}
+
+private fun enterExitDynamicCard(ui: &mut Ui, state: &GalleryState, cardWidth: F32) {
+  val code =
+    "column(Style(id = \"ee.dyn\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val stageWidth = f32Min(availableWidth(), 560.0f32)\n  var step = rememberI32(\"ee.step\", 0i32)\n  row(Style(id = \"ee.dyn.bar\", gap = 8.0f32)) {\n    { val _ = fluentButton(\"back\", \"Back\", enabled = step > 0i32) { step = step -% 1i32 } }\n    { val _ = fluentButton(\"next\", \"Next\", kind = Some(FluentButtonKind.Accent), enabled = step < 2i32) {\n      step = step +% 1i32\n    } }\n  }\n  saveI32(\"ee.step\", step)\n  box(\"ee.dyn.clip\", Style(width = stageWidth, height = 96.0f32, clip = true)) {\n    val stage = allocRect(stageWidth, 96.0f32)\n    // One presence per step, so the outgoing card exits while the incoming one enters\n    for (i in 0u32 until 3u32) {\n      val presence = useAnimatedPresence(\"step.\${i}\", step == i.truncI32(), FLUENT_DURATION_NORMAL_MS, FLUENT_DURATION_FAST_MS)\n      if (presence.visible) {\n        val title = if (i == 0u32) { \"Step 1: Choose a plan\" } else if (i == 1u32) { \"Step 2: Enter your details\" } else { \"Step 3: Confirm and pay\" }\n        val progress = clampF32(presence.progress, 0.0f32, 1.0f32)\n        val dx = if (presence.exiting) { -32.0f32 * (1.0f32 - progress) } else { 32.0f32 * (1.0f32 - progress) }\n        val transformedBounds = Rect(stage.x + dx, stage.y, stage.width, stage.height)\n        val alpha = f32Round(progress * 255.0f32).truncU32().truncU8()\n        val _ = paintQuad(transformedBounds, withAlphaRgba8(colors.cardBackgroundDefault, alpha),\n          withAlphaRgba8(colors.cardStrokeDefault, alpha), 1.0f32, FLUENT_RADIUS_OVERLAY)\n        paintTextClipped(transformedBounds.x + 16.0f32, transformedBounds.y + 38.0f32, f32Max(1.0f32, transformedBounds.width - 32.0f32), 26.0f32, title, 18.0f32, withAlphaRgba8(colors.textPrimary, alpha), true)\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "enter-exit-dynamic",
+    "Switching content",
+    "The outgoing card fades out to one side while the incoming one fades in from the other.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var step = rememberI32("ee.dyn.step", 0i32)
+    var back = false
+    var forward = false
+    row(Style(id = "ee.dyn.bar", gap = 8.0f32, align = Align.Center)) {
+      {
+        val _ = fluentButton("ee.dyn.back", "Back", enabled = step > 0i32) { back = true }
+      }
+      {
+        val _ = fluentButton(
+          "ee.dyn.next",
+          "Next",
+          kind = Some(FluentButtonKind.Accent),
+          enabled = step < 2i32
+        ) {
+          forward = true
+        }
+      }
+    }
+    if (back && step > 0i32) { step = step - 1i32 }
+    if (forward && step < 2i32) { step = step + 1i32 }
+    saveI32("ee.dyn.step", step)
+
+    val presence0 = useAnimatedPresence(
+      "ee.dyn.0",
+      step == 0i32,
+      FLUENT_DURATION_NORMAL_MS,
+      FLUENT_DURATION_FAST_MS
+    )
+    val presence1 = useAnimatedPresence(
+      "ee.dyn.1",
+      step == 1i32,
+      FLUENT_DURATION_NORMAL_MS,
+      FLUENT_DURATION_FAST_MS
+    )
+    val presence2 = useAnimatedPresence(
+      "ee.dyn.2",
+      step == 2i32,
+      FLUENT_DURATION_NORMAL_MS,
+      FLUENT_DURATION_FAST_MS
+    )
+    box("ee.dyn.clip", Style(width = cardWidth, height = 96.0f32, clip = true)) {
+      val nodeId = childId("ee.dyn.stage")
+      val stage = allocRect(cardWidth, 96.0f32)
+      val spanStart = beginSpan()
+      val nodeKey = "ee.dyn.stage"
+      val opened = beginPaintNode(nodeId, stage, nodeKey.utf8)
+      eePaintStepCard(this, stage, 0u32, presence0)
+      eePaintStepCard(this, stage, 1u32, presence1)
+      eePaintStepCard(this, stage, 2u32, presence2)
+      val hash = widgetIdMixU64(
+        widgetIdMixU64(
+          f32ToBits(presence0.progress).toU64(),
+          f32ToBits(presence1.progress).toU64()
+        ),
+        f32ToBits(presence2.progress).toU64()
+      )
+      eeFinishNode(this, nodeId, stage, hash, spanStart, opened)
+    }
+  }
+}
+
+// Card 4: Timing per property
+private fun enterExitTimingCard(ui: &mut Ui, state: &GalleryState, cardWidth: F32) {
+  val code =
+    "column(Style(id = \"ee.timing\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val stageWidth = f32Min(availableWidth(), 560.0f32)\n  val now = timestampMs()\n  var open = rememberBool(\"ee.open\", false)\n  var openedAt = readU64Le(rememberBytes(\"ee.at\", Bytes()), 0u64) ?: 0u64\n  val _ = fluentButton(\"toggle\", \"Toggle the card\") {\n    open = !open\n    if (open) { openedAt = now }\n  }\n  saveBool(\"ee.open\", open)\n  var openedAtOutput = Bytes()\n  writeU64Le(openedAtOutput, openedAt)\n  saveBytes(\"ee.at\", openedAtOutput)\n  // Exit: opacity 0 over 167 ms\n  val presence = useAnimatedPresence(\"pres\", open, 0u32, FLUENT_DURATION_FAST_MS)\n  val elapsed = animElapsedMs(now, openedAt)\n  // Enter: the slide takes 367 ms on cubic-bezier(0, 0, 0, 1)...\n  val slideProgress = clampF32(elapsed.toF32() / 367.0f32, 0.0f32, 1.0f32)\n  val slide = cubicBezier(0.0f32, 0.0f32, 0.0f32, 1.0f32, slideProgress)\n  // ...while the fade waits 83 ms and takes 83 ms\n  val fade = if (elapsed < 83u64) { 0.0f32 } else { clampF32((elapsed -% 83u64).toF32() / 83.0f32, 0.0f32, 1.0f32) }\n  val dy = if (presence.exiting) { 0.0f32 } else { -40.0f32 * (1.0f32 - slide) }\n  val opacity = if (presence.exiting) { clampF32(presence.progress, 0.0f32, 1.0f32) } else { fade }\n  if (open && slideProgress < 1.0f32) { requestAnimationFrame() }\n  box(\"ee.tm.clip\", Style(width = stageWidth, height = 118.0f32, clip = true)) {\n    if (presence.visible) {\n      val cardContentWidth = f32Min(stageWidth - 16.0f32, 320.0f32)\n      val base = allocRect(stageWidth, 118.0f32)\n      val cardBounds = Rect(base.x + 8.0f32, base.y + 8.0f32 + dy, cardContentWidth, 82.0f32)\n      val alpha = f32Round(opacity * 255.0f32).truncU32().truncU8()\n      val shadowAlpha = f32Round(opacity * 66.0f32).truncU32().truncU8()\n      paintShadow(cardBounds, FLUENT_RADIUS_OVERLAY, 16.0f32, withAlphaRgba8(0x0000_0042u32, shadowAlpha), 0.0f32, 8.0f32)\n      val _ = paintQuad(cardBounds, withAlphaRgba8(colors.solidBackgroundTertiary, alpha),\n        withAlphaRgba8(colors.cardStrokeDefault, alpha), 1.0f32, FLUENT_RADIUS_OVERLAY)\n      val textWidth = f32Max(1.0f32, cardContentWidth - 32.0f32)\n      val textColor = withAlphaRgba8(colors.textPrimary, alpha)\n      paintTextClipped(cardBounds.x + 16.0f32, cardBounds.y + 16.0f32, textWidth, 20.0f32, \"A card\", 14.0f32, textColor, true)\n      paintTextClipped(cardBounds.x + 16.0f32, cardBounds.y + 38.0f32, textWidth, 20.0f32, \"It slides and fades as WinUI's flyouts do.\", 14.0f32, textColor, false)\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "enter-exit-timing",
+    "Timing per property",
+    "As in WinUI's popups, the slide takes 367 ms while the fade waits 83 ms and takes 83 ms.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val now = timestampMs()
+    val openSlot = childId("ee.tm.open")
+    var open = rememberBoolById(openSlot, false)
+    val openedAtBytes = rememberBytes("ee.tm.at", Bytes())
+    var openedAt = readU64Le(openedAtBytes, 0u64) ?: 0u64
+    var toggled = false
+    val _ = fluentButton("ee.tm.btn", "Toggle the card") { toggled = true }
+    if (toggled) {
+      open = !open
+      if (open) { openedAt = now }
+    }
+    saveBoolById(openSlot, open)
+    var openedAtOutput = Bytes()
+    writeU64Le(openedAtOutput, openedAt)
+    saveBytes("ee.tm.at", openedAtOutput)
+
+    val presence = useAnimatedPresence("ee.tm.pres", open, 0u32, FLUENT_DURATION_FAST_MS)
+    val slideProgress = eeFrac(this, openedAt, 0u32, 367u32)
+    val slide = cubicBezier(0.0f32, 0.0f32, 0.0f32, 1.0f32, slideProgress)
+    val fade = eeFrac(this, openedAt, 83u32, 83u32)
+    if (open && slideProgress < 1.0f32) { requestAnimationFrame() }
+    val dy = if (presence.exiting) { 0.0f32 } else { -40.0f32 * (1.0f32 - slide) }
+    val opacity =
+      if (presence.exiting) { clampF32(presence.progress, 0.0f32, 1.0f32) } else { fade }
+
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val strongTypography = fluentTypographyStyle(FluentTypeRamp.BodyStrong, theme.compactDensity)
+    val bodyTypography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)
+    val body = "It slides and fades as WinUI's flyouts do."
+    val bodySize = measureText(body, bodyTypography.fontSize)
+    val cardContentWidth = f32Max(80.0f32, f32Min(cardWidth - 16.0f32, bodySize.width + 32.0f32))
+    val maxTextWidth = f32Max(40.0f32, cardContentWidth - 32.0f32)
+    val bodyBytes = body.utf8
+    val bodyRows = textDocWrapLine(
+      bodyBytes,
+      maxTextWidth,
+      scaledFontSize(bodyTypography.fontSize),
+      Some(textFace(false))
+    )
+    val lineHeight = bodyTypography.fontSize + 4.0f32
+    val lineCount = if (bodyRows.len == 0u64) { 1u64 } else { bodyRows.len }
+    val cardHeight =
+      16.0f32 + strongTypography.fontSize + 8.0f32 + lineCount.toF32() * lineHeight + 16.0f32
+    val stageHeight = f32Max(118.0f32, cardHeight + 28.0f32)
+
+    box("ee.tm.clip", Style(width = cardWidth, height = stageHeight, clip = true)) {
+      val nodeId = childId("ee.tm.stage")
+      val stage = allocRect(cardWidth, stageHeight)
+      val spanStart = beginSpan()
+      val nodeKey = "ee.tm.stage"
+      val opened = beginPaintNode(nodeId, stage, nodeKey.utf8)
+      if (presence.visible) {
+        val cardBounds = Rect(stage.x + 8.0f32, stage.y + 8.0f32 + dy, cardContentWidth, cardHeight)
+        paintShadow(
+          cardBounds,
+          FLUENT_RADIUS_OVERLAY,
+          16.0f32,
+          motionScaleAlpha(0x0000_0042u32, opacity),
+          0.0f32,
+          8.0f32
+        )
+        val _ = paintQuad(
+          cardBounds,
+          motionScaleAlpha(colors.solidBackgroundTertiary, opacity),
+          motionScaleAlpha(colors.cardStrokeDefault, opacity),
+          fluentStrokeWidth(theme.highContrast),
+          FLUENT_RADIUS_OVERLAY
+        )
+        val textColor = motionScaleAlpha(colors.textPrimary, opacity)
+        paintTextClipped(
+          cardBounds.x + 16.0f32,
+          cardBounds.y + 16.0f32,
+          maxTextWidth,
+          strongTypography.fontSize + 6.0f32,
+          "A card",
+          strongTypography.fontSize,
+          textColor,
+          true
+        )
+        val bodyTop = cardBounds.y + 16.0f32 + strongTypography.fontSize + 8.0f32
+        for (i in 0u64 until bodyRows.len) {
+          val row = bodyRows[i]
+          val lineText = String.fromUtf8(sliceBytes(bodyBytes, row)) ?: ""
+          paintTextClipped(
+            cardBounds.x + 16.0f32,
+            bodyTop + i.toF32() * lineHeight,
+            maxTextWidth,
+            lineHeight + 4.0f32,
+            lineText,
+            bodyTypography.fontSize,
+            textColor,
+            false
+          )
+        }
+      }
+      val hash = widgetIdMixU64(f32ToBits(opacity).toU64(), f32ToBits(dy).toU64())
+      eeFinishNode(this, nodeId, stage, hash, spanStart, opened)
+    }
+  }
+}
+
+// Card 5: Choreographed timing comparison
+
+private fun renderPresenceCard(
+  ui: &mut Ui,
+  id: String,
+  title: String,
+  subtitle: String,
+  presence: &AnimatedPresence,
+  cardWidth: F32,
+  accentColor: U32
+) {
+  if (!presence.visible) { return }
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val progress = clampF32(presence.progress, 0.0f32, 1.0f32)
+  val insetX = (1.0f32 - progress) * 14.0f32
+  val drawWidth = f32Max(80.0f32, cardWidth - insetX * 2.0f32)
+  val drawHeight = f32Max(20.0f32, 34.0f32 + progress * 34.0f32)
+
+  val background = motionScaleAlpha(colors.cardBackgroundSecondary, progress)
+  val border = motionScaleAlpha(colors.cardStrokeDefault, progress)
+  val barColor = motionScaleAlpha(accentColor, progress)
+  val textColor = motionScaleAlpha(colors.textPrimary, progress)
+  val subtitleColor = motionScaleAlpha(colors.textSecondary, progress)
+
+  val nodeId = ui.childId(id)
+  val bounds = ui.allocRect(cardWidth, drawHeight)
+  val cardBounds = Rect(bounds.x + insetX, bounds.y, drawWidth, drawHeight)
+
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(nodeId, bounds, id.utf8)
+  {
+    val _ = ui.paintQuad(cardBounds, background, border, borderWidth, FLUENT_RADIUS_OVERLAY)
+  }
+  {
+    val _ = ui.paintQuad(
+      Rect(
+        cardBounds.x + 8.0f32,
+        cardBounds.y + 10.0f32,
+        4.0f32,
+        f32Max(6.0f32, drawHeight - 20.0f32)
+      ),
+      barColor,
+      0u32,
+      0.0f32,
+      2.0f32
+    )
+  }
+  if (progress > 0.25f32) {
+    val titleTypography = fluentTypographyStyle(FluentTypeRamp.BodyStrong, theme.compactDensity)
+    val captionTypography = fluentTypographyStyle(FluentTypeRamp.Caption, theme.compactDensity)
+    val textWidth = f32Max(1.0f32, drawWidth - 30.0f32)
+    ui.paintTextClipped(
+      cardBounds.x + 22.0f32,
+      cardBounds.y + 12.0f32,
+      textWidth,
+      titleTypography.fontSize + 6.0f32,
+      title,
+      titleTypography.fontSize,
+      textColor,
+      true
+    )
+    if (progress > 0.55f32) {
+      ui.paintTextClipped(
+        cardBounds.x + 22.0f32,
+        cardBounds.y + 34.0f32,
+        textWidth,
+        captionTypography.fontSize + 6.0f32,
+        subtitle,
+        captionTypography.fontSize,
+        subtitleColor,
+        false
+      )
+    }
+  }
+  eeFinishNode(ui, nodeId, bounds, f32ToBits(progress).toU64(), spanStart, opened)
+}
+
+private fun enterExitCascadeCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  colors: &FluentColors,
+  cardWidth: F32
+) {
+  val codeEnterCascade =
+    "column(Style(id = \"ee.cascade\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val cardWidth = f32Min(availableWidth(), 560.0f32)\n  var shown = rememberBool(\"ee.cas.shown\", true)\n  val _ = fluentToggleSwitch(\"sw\", \"Show cards\", shown)\n  saveBool(\"ee.cas.shown\", shown)\n  val presence0 = useAnimatedPresence(\"fast\", shown, FLUENT_DURATION_FAST_MS, 120u32)\n  val presence1 = useAnimatedPresence(\"normal\", shown, FLUENT_DURATION_NORMAL_MS, FLUENT_DURATION_FAST_MS)\n  val presence2 = useAnimatedPresence(\"slow\", shown, FLUENT_DURATION_SLOW_MS, 220u32)\n  if (presence0.visible) {\n    val alpha0 = f32Round(clampF32(presence0.progress, 0.0f32, 1.0f32) * 255.0f32).truncU32().truncU8()\n    box(\"c0\", Style(width = cardWidth, height = 34.0f32 + presence0.progress * 34.0f32, pad = 10.0f32,\n      bg = withAlphaRgba8(colors.cardBackgroundSecondary, alpha0), border = withAlphaRgba8(colors.accentFillDefault, alpha0), borderWidth = 1.0f32, radius = FLUENT_RADIUS_OVERLAY, clip = true)) {\n      column(Style(id = \"c0.col\", gap = 2.0f32)) {\n        fluentTextBlock(\"c0.t\", \"Fast enter · 167 ms / 120 ms\", FluentTypeRamp.BodyStrong)\n        fluentTextBlock(\"c0.s\", \"As fast as a tooltip\", FluentTypeRamp.Caption, true)\n      }\n    }\n  }\n  if (presence1.visible) {\n    val alpha1 = f32Round(clampF32(presence1.progress, 0.0f32, 1.0f32) * 255.0f32).truncU32().truncU8()\n    box(\"c1\", Style(width = cardWidth, height = 34.0f32 + presence1.progress * 34.0f32, pad = 10.0f32,\n      bg = withAlphaRgba8(colors.cardBackgroundSecondary, alpha1), border = withAlphaRgba8(colors.systemCaution, alpha1), borderWidth = 1.0f32, radius = FLUENT_RADIUS_OVERLAY, clip = true)) {\n      column(Style(id = \"c1.col\", gap = 2.0f32)) {\n        fluentTextBlock(\"c1.t\", \"Normal enter · 250 ms / 167 ms\", FluentTypeRamp.BodyStrong)\n        fluentTextBlock(\"c1.s\", \"The usual speed of a panel\", FluentTypeRamp.Caption, true)\n      }\n    }\n  }\n  if (presence2.visible) {\n    val alpha2 = f32Round(clampF32(presence2.progress, 0.0f32, 1.0f32) * 255.0f32).truncU32().truncU8()\n    box(\"c2\", Style(width = cardWidth, height = 34.0f32 + presence2.progress * 34.0f32, pad = 10.0f32,\n      bg = withAlphaRgba8(colors.cardBackgroundSecondary, alpha2), border = withAlphaRgba8(colors.systemCritical, alpha2), borderWidth = 1.0f32, radius = FLUENT_RADIUS_OVERLAY, clip = true)) {\n      column(Style(id = \"c2.col\", gap = 2.0f32)) {\n        fluentTextBlock(\"c2.t\", \"Slow enter · 333 ms / 220 ms\", FluentTypeRamp.BodyStrong)\n        fluentTextBlock(\"c2.s\", \"For something large\", FluentTypeRamp.Caption, true)\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "enter-exit-cascade",
+    "Three speeds",
+    "Three cards that follow \"Show the message\" above, entering over 167, 250 and 333 ms and leaving over 120, 167 and 220 ms.",
+    codeEnterCascade,
+    state.showExampleCodeByDefault
+  ) {
+    val presence0 = useAnimatedPresence("ee.c0", state.enterShown, FLUENT_DURATION_FAST_MS, 120u32)
+    val presence1 = useAnimatedPresence(
+      "ee.c1",
+      state.enterShown,
+      FLUENT_DURATION_NORMAL_MS,
+      FLUENT_DURATION_FAST_MS
+    )
+    val presence2 = useAnimatedPresence("ee.c2", state.enterShown, FLUENT_DURATION_SLOW_MS, 220u32)
+
+    column(Style(id = "ee.cas.col", gap = 8.0f32, width = cardWidth)) {
+      renderPresenceCard(
+        this,
+        "ee.cas.0",
+        "Fast enter · 167 ms / 120 ms",
+        "As fast as a tooltip",
+        presence0,
+        cardWidth,
+        colors.accentFillDefault
+      )
+      renderPresenceCard(
+        this,
+        "ee.cas.1",
+        "Normal enter · 250 ms / 167 ms",
+        "The usual speed of a panel",
+        presence1,
+        cardWidth,
+        colors.systemCaution
+      )
+      renderPresenceCard(
+        this,
+        "ee.cas.2",
+        "Slow enter · 333 ms / 220 ms",
+        "For something large",
+        presence2,
+        cardWidth,
+        colors.systemCritical
+      )
+      if (!presence0.visible && !presence1.visible && !presence2.visible) {
+        galleryMutedNote(
+          this,
+          "All three cards are gone. Turn on \"Show the message\" above to bring them back."
+        )
+      }
+    }
+  }
+}

@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: type-ramp, weights, wrapping, rich-text, selectable-text, and multilingual
+// script/direction sample copy and card descriptions are adapted from `TextPage` (`TypeRamp`,
+// `Weights`, `Wrapping`, `RichText`, `SelectableText`, `Scripts`) in
+// `samples/Gallery/Gallery/Pages/Text/TextPage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Text page: type ramp, weights, wrapping, rich text, selection, scripts and the colour hierarchy.
+
+// Wrapped paragraph of one style, in its own direction.
+private fun tpParagraph(ui: &mut Ui, id: String, content: String, width: F32, color: U32) {
+  var spans = Buf<RichTextSpan>()
+  spans.push(richSpan(content))
+  val _ = ui.richText(id, spans, maxWidth = width, fontSize = 14.0f32, textColor = color)
+}
+
+// The "Width" slider row above a box of that width.
+private fun tpWidthRow(ui: &mut Ui, id: String, innerWidth: F32, width: &mut F32) {
+  ui.wrap(
+    Style(
+      id = "${id}.row",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    fluentTextBlock("${id}.lbl", "Width", FluentTypeRamp.Body)
+    val _ = fluentSlider(
+      "${id}.slider",
+      width,
+      160.0f32,
+      600.0f32,
+      10.0f32,
+      width = f32Min(240.0f32, innerWidth)
+    )
+  }
+}
+
+private fun renderRampRow(
+  ui: &mut Ui,
+  id: String,
+  sample: String,
+  ramp: FluentTypeRamp,
+  specification: String,
+  innerWidth: F32
+) {
+  ui.column(Style(id = "${id}.row", gap = 2.0f32, width = innerWidth)) {
+    fluentTextBlock("${id}.sample", sample, ramp, false, width = innerWidth, wrap = true)
+    fluentTextBlock(
+      "${id}.meta",
+      specification,
+      FluentTypeRamp.Caption,
+      true,
+      width = innerWidth,
+      wrap = true
+    )
+  }
+}
+
+private fun renderColorHierarchyTile(
+  ui: &mut Ui,
+  id: String,
+  roleName: String,
+  sample: String,
+  colorRgba8: U32,
+  tileWidth: F32
+) {
+  val colors = ui.readFluentColors()
+  val textWidth = f32Max(100.0f32, tileWidth - 20.0f32)
+  ui.box(
+    "${id}.tile",
+    Style(
+      width = tileWidth,
+      bg = colors.layerFillDefault,
+      border = colors.cardStrokeDefault,
+      borderWidth = 1.0f32,
+      radius = FLUENT_RADIUS_CONTROL,
+      pad = 10.0f32
+    )
+  ) {
+    column(Style(id = "${id}.col", gap = 6.0f32, width = textWidth)) {
+      row(Style(id = "${id}.hdr", gap = 8.0f32, align = Align.Center)) {
+        box(
+          "${id}.dot",
+          Style(
+            width = 12.0f32,
+            height = 12.0f32,
+            bg = colorRgba8,
+            border = colors.controlStrokeDefault,
+            borderWidth = 1.0f32,
+            radius = 6.0f32
+          )
+        ) {}
+        fluentTextBlock("${id}.role", roleName, FluentTypeRamp.Caption, true)
+      }
+      var spans = Buf<RichTextSpan>()
+      spans.push(richSpan(sample))
+      val _ = richText(
+        "${id}.val",
+        spans,
+        maxWidth = textWidth,
+        fontSize = 14.0f32,
+        textColor = colorRgba8
+      )
+    }
+  }
+}
+
+internal fun renderTextPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+
+  typographyRampCard(ui, state)
+  typographyWeightsCard(ui, state)
+  typographyWrappingCard(ui, state)
+  typographyRichCard(ui, state)
+  typographySelectableCard(ui, state)
+  typographyScriptsCard(ui, state)
+  typographyHierarchyCard(ui, state)
+}
+
+// Card 1: The Fluent type ramp, largest first
+private fun typographyRampCard(ui: &mut Ui, state: &GalleryState) {
+  val code =
+    "val innerWidth = f32Max(200.0f32, availableWidth())\ncolumn(Style(id = \"tr.col\", gap = 6.0f32, width = innerWidth)) {\n  fluentTextBlock(\"display\", \"Display\", FluentTypeRamp.Display, width = innerWidth, wrap = true)\n  fluentTextBlock(\"titlel\", \"Title large\", FluentTypeRamp.TitleLarge, width = innerWidth, wrap = true)\n  fluentTextBlock(\"title\", \"Title\", FluentTypeRamp.Title, width = innerWidth, wrap = true)\n  fluentTextBlock(\"sub\", \"Subtitle\", FluentTypeRamp.Subtitle, width = innerWidth, wrap = true)\n  fluentTextBlock(\"bodyl\", \"Body large\", FluentTypeRamp.BodyLarge, width = innerWidth, wrap = true)\n  fluentTextBlock(\"bodys\", \"Body strong\", FluentTypeRamp.BodyStrong, width = innerWidth, wrap = true)\n  fluentTextBlock(\"body\", \"Body\", FluentTypeRamp.Body, width = innerWidth, wrap = true)\n  fluentTextBlock(\"cap\", \"Caption\", FluentTypeRamp.Caption, width = innerWidth, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-ramp",
+    "The type ramp",
+    "The sizes of WinUI's TextBlock styles.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    renderRampRow(
+      this,
+      "tr.display",
+      "Display",
+      FluentTypeRamp.Display,
+      "68 / 92 px · Bold",
+      innerWidth
+    )
+    renderRampRow(
+      this,
+      "tr.titlel",
+      "Title large",
+      FluentTypeRamp.TitleLarge,
+      "40 / 52 px · Bold",
+      innerWidth
+    )
+    renderRampRow(
+      this,
+      "tr.title",
+      "Title",
+      FluentTypeRamp.Title,
+      "28 / 36 px · Bold",
+      innerWidth
+    )
+    renderRampRow(
+      this,
+      "tr.sub",
+      "Subtitle",
+      FluentTypeRamp.Subtitle,
+      "20 / 28 px · Bold",
+      innerWidth
+    )
+    renderRampRow(
+      this,
+      "tr.bodyl",
+      "Body large",
+      FluentTypeRamp.BodyLarge,
+      "18 / 24 px · Regular",
+      innerWidth
+    )
+    renderRampRow(
+      this,
+      "tr.bodys",
+      "Body strong",
+      FluentTypeRamp.BodyStrong,
+      "14 / 20 px · Bold",
+      innerWidth
+    )
+    renderRampRow(this, "tr.body", "Body", FluentTypeRamp.Body, "14 / 20 px · Regular", innerWidth)
+    renderRampRow(
+      this,
+      "tr.cap",
+      "Caption",
+      FluentTypeRamp.Caption,
+      "12 / 16 px · Regular",
+      innerWidth
+    )
+  }
+}
+
+// Card 2: Weights. Cuju draws two weights (400 and 700) and no italic face.
+private fun typographyWeightsCard(ui: &mut Ui, state: &GalleryState) {
+  val code =
+    "wrap(Style(id = \"tw.wrap\", gap = 24.0f32, rowGap = 8.0f32)) {\n  val colors = readFluentColors()\n  text(\"Regular 400\", 14.0f32, colors.textPrimary, false, false, \"tw.reg\")\n  text(\"Bold 700\", 14.0f32, colors.textPrimary, true, false, \"tw.bold\")\n  text(\"Secondary colour\", 14.0f32, colors.textSecondary, false, false, \"tw.sec\")\n  text(\"Accent colour\", 14.0f32, colors.accentTextPrimary, false, false, \"tw.acc\")\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-weights",
+    "Weights and colours",
+    "",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    wrap(Style(id = "tw.wrap", gap = 24.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      text("Regular 400", 14.0f32, colors.textPrimary, false, false, "tw.reg")
+      text("Bold 700", 14.0f32, colors.textPrimary, true, false, "tw.bold")
+      text("Secondary colour", 14.0f32, colors.textSecondary, false, false, "tw.sec")
+      text("Accent colour", 14.0f32, colors.accentTextPrimary, false, false, "tw.acc")
+    }
+  }
+}
+
+// Card 3: Wrapping, shortening and alignment in a box of the slider's width
+private fun typographyWrappingCard(ui: &mut Ui, state: &GalleryState) {
+  val code =
+    "column(Style(id = \"twr.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  var width = rememberF32(\"twr.boxW\", 360.0f32)\n  wrap(Style(id = \"twr.w.row\", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    fluentTextBlock(\"twr.w.lbl\", \"Width\", FluentTypeRamp.Body)\n    val _ = fluentSlider(\"twr.width\", width, 160.0f32, 600.0f32, 10.0f32, width = f32Min(240.0f32, innerWidth))\n  }\n  saveF32(\"twr.boxW\", width)\n  val boxWidth = f32Min(innerWidth, width)\n  val textWidth = f32Max(80.0f32, boxWidth - 18.0f32)\n  var spans = Buf<RichTextSpan>()\n  spans.push(richSpan(\"A paragraph wraps to the width it is given.\"))\n  box(\"twr.frame\", Style(width = boxWidth, pad = 8.0f32, gap = 12.0f32, border = colors.cardStrokeDefault, borderWidth = 1.0f32)) {\n    val _ = richText(\"twr.para\", spans, maxWidth = textWidth)\n    val line = \"A single line that does not fit ends with an ellipsis.\"\n    text(truncateText(line, 14.0f32, textWidth), 14.0f32, colors.textSecondary, false, false, \"twr.short\")\n    row(Style(id = \"twr.center\", width = textWidth, justify = Justify.Center)) {\n      text(\"Centred\", 14.0f32, colors.textPrimary, false, false, \"twr.center.t\")\n    }\n    row(Style(id = \"twr.end\", width = textWidth, justify = Justify.End)) {\n      text(\"At the end edge\", 14.0f32, colors.textPrimary, false, false, \"twr.end.t\")\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-wrapping",
+    "Wrapping, shortening and alignment",
+    "Change the width: the paragraph wraps, and the single line is cut short with an ellipsis.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    val key = "text.wrapping.width"
+    var width = rememberF32(key, 360.0f32)
+    tpWidthRow(this, "twr.w", innerWidth, width)
+    saveF32(key, width)
+    val boxWidth = f32Min(innerWidth, width)
+    val textWidth = f32Max(80.0f32, boxWidth - 18.0f32)
+    val paragraph =
+      "A paragraph wraps to the width it is given: lines break between words, and a word too long for the line is broken between characters."
+    box(
+      "twr.box",
+      Style(
+        width = boxWidth,
+        pad = 8.0f32,
+        gap = 12.0f32,
+        border = colors.cardStrokeDefault,
+        borderWidth = 1.0f32
+      )
+    ) {
+      tpParagraph(this, "twr.para", paragraph, textWidth, colors.textPrimary)
+      text(
+        truncateText("A single line that does not fit ends with an ellipsis.", 14.0f32, textWidth),
+        14.0f32,
+        colors.textSecondary,
+        false,
+        false,
+        "twr.short"
+      )
+      row(Style(id = "twr.center", width = textWidth, justify = Justify.Center)) {
+        text("Centred", 14.0f32, colors.textPrimary, false, false, "twr.center.t")
+      }
+      row(Style(id = "twr.end", width = textWidth, justify = Justify.End)) {
+        text("At the end edge", 14.0f32, colors.textPrimary, false, false, "twr.end.t")
+      }
+    }
+  }
+}
+
+// Card 4: Rich text and a link
+private fun typographyRichCard(ui: &mut Ui, state: &GalleryState) {
+  val code =
+    "column(Style(id = \"trich.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val colors = readFluentColors()\n  var opened = rememberI32(\"trich.opened\", 0i32)\n  var spans = Buf<RichTextSpan>()\n  spans.push(richSpan(\"Rich text mixes \"))\n  spans.push(richSpan(\"bold\", bold = true))\n  spans.push(richSpan(\", \"))\n  spans.push(richSpan(\"underlined\", underline = true))\n  spans.push(richSpan(\", \"))\n  spans.push(richSpan(\"struck\", strikethrough = true))\n  spans.push(richSpan(\", \"))\n  spans.push(richSpan(\"coloured\", color = colors.accentTextPrimary))\n  spans.push(richSpan(\" and \"))\n  spans.push(richSpan(\"larger\", fontSize = 20.0f32))\n  spans.push(richSpan(\" spans, and \"))\n  spans.push(richHyperlinkSpan(\"a link\", \"link\"))\n  spans.push(richSpan(\" in the middle of a sentence that wraps.\"))\n  val result = richText(\"trich.rt\", spans, maxWidth = innerWidth)\n  if (result.clickedLinkId.len > 0u64) {\n    opened = opened +% 1i32\n    saveI32(\"trich.opened\", opened)\n  }\n  fluentTextBlock(\"trich.count\", \"The link was opened \${opened} times\", FluentTypeRamp.Body, true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-rich",
+    "Rich text and links",
+    "Spans with their own weight, colour and decorations; links are Tab stops and open with Enter.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    val key = "text.rich.opened"
+    var opened = rememberI32(key, 0i32)
+    var spans = Buf<RichTextSpan>()
+    spans.push(richSpan("Rich text mixes "))
+    spans.push(richSpan("bold", bold = true))
+    spans.push(richSpan(", "))
+    spans.push(richSpan("underlined", underline = true))
+    spans.push(richSpan(", "))
+    spans.push(richSpan("struck", strikethrough = true))
+    spans.push(richSpan(", "))
+    spans.push(richSpan("coloured", color = colors.accentTextPrimary))
+    spans.push(richSpan(" and "))
+    spans.push(richSpan("larger", fontSize = 20.0f32))
+    spans.push(richSpan(" spans, and "))
+    spans.push(richHyperlinkSpan("a link", "link"))
+    spans.push(richSpan(" in the middle of a sentence that wraps."))
+    val result = richText(
+      "trich.rt",
+      spans,
+      maxWidth = innerWidth,
+      fontSize = 14.0f32,
+      textColor = colors.textPrimary,
+      linkColor = colors.accentTextPrimary
+    )
+    if (result.clickedLinkId.len > 0u64) {
+      opened = opened +% 1i32
+      saveI32(key, opened)
+    }
+    fluentTextBlock(
+      "trich.count",
+      "The link was opened ${opened} times",
+      FluentTypeRamp.Body,
+      true,
+      testId = "text-link-count"
+    )
+  }
+}
+
+// Card 5: Selectable text
+private fun typographySelectableCard(ui: &mut Ui, state: &GalleryState) {
+  val code =
+    "column(Style(id = \"tsel.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  // Keep selection in your app model across frames; initialized here so the example compiles standalone\n  var selection = selectionAreaStateNew()\n  val _ = selectionArea(\"tsel.area\", selection, Style(id = \"tsel.area\", gap = 12.0f32, width = innerWidth)) { scope ->\n    { val _ = selectableParagraph(scope, \"p1\", \"Select this paragraph, or a word of it, and copy it with the system's copy key.\", innerWidth) }\n    { val _ = selectableParagraph(scope, \"p2\", \"Error code 0x80070005: selectable, for users who must copy it.\", innerWidth) }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-selectable",
+    "Selectable text",
+    "Drag to select, double-click a word, triple-click a paragraph, then copy.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    var selection = selpLoad(this, "text.selectable.live", selectionAreaStateNew())
+    val _ = selectionArea(
+      "tsel.area",
+      selection,
+      Style(id = "tsel.area", gap = 12.0f32, width = innerWidth)
+    ) { scope ->
+        {
+          val _ = selectableParagraph(
+            scope,
+            "tsel.p1",
+            "Select this paragraph, or a word of it, and copy it with the system's copy key.",
+            innerWidth,
+            14.0f32,
+            colors.textPrimary
+          )
+        }
+      {
+        val _ = selectableParagraph(
+          scope,
+          "tsel.p2",
+          "Error code 0x80070005: selectable, for users who must copy it.",
+          innerWidth,
+          14.0f32,
+          colors.textPrimary
+        )
+      }
+    }
+    selpSave(this, "text.selectable.live", selection)
+  }
+}
+
+// Card 6: Text in several scripts and directions
+private fun typographyScriptsCard(ui: &mut Ui, state: &GalleryState) {
+  val code =
+    "column(Style(id = \"tscr.col\", gap = 6.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val textColor = readFluentColors().textPrimary\n  // Each paragraph takes its direction from its first strong character\n  var englishSpans = Buf<RichTextSpan>()\n  englishSpans.push(richSpan(\"English: The quick brown fox jumps over the lazy dog.\"))\n  { val _ = richText(\"en\", englishSpans, maxWidth = innerWidth, textColor = textColor) }\n  var japaneseSpans = Buf<RichTextSpan>()\n  japaneseSpans.push(richSpan(\"日本語：いろはにほへと ちりぬるを、漢字とカタカナも。\"))\n  { val _ = richText(\"ja\", japaneseSpans, maxWidth = innerWidth, textColor = textColor) }\n  var chineseSpans = Buf<RichTextSpan>()\n  chineseSpans.push(richSpan(\"中文：我能吞下玻璃而不伤身体。\"))\n  { val _ = richText(\"zh\", chineseSpans, maxWidth = innerWidth, textColor = textColor) }\n  var hebrewSpans = Buf<RichTextSpan>()\n  hebrewSpans.push(richSpan(\"עברית: דג סקרן שט בים מאוכזב ולפתע מצא חברה.\"))\n  { val _ = richText(\"he\", hebrewSpans, maxWidth = innerWidth, textColor = textColor) }\n  var arabicSpans = Buf<RichTextSpan>()\n  arabicSpans.push(richSpan(\"العربية: نص حكيم له سر قاطع وذو شأن عظيم، مكتوب على ثوب أخضر.\"))\n  { val _ = richText(\"ar\", arabicSpans, maxWidth = innerWidth, textColor = textColor) }\n  var mixedSpans = Buf<RichTextSpan>()\n  mixedSpans.push(richSpan(\"Mixed: the word שלום (peace) and the number 123 in one line.\"))\n  { val _ = richText(\"mix\", mixedSpans, maxWidth = innerWidth, textColor = textColor) }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-scripts",
+    "Scripts and directions",
+    "Each paragraph takes its direction from its first strong character. Emoji have a page of their own, Emoji and colour fonts.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val textColor = readFluentColors().textPrimary
+    column(Style(id = "tscr.col", gap = 6.0f32, width = innerWidth)) {
+      tpParagraph(
+        this,
+        "tscr.en",
+        "English: The quick brown fox jumps over the lazy dog.",
+        innerWidth,
+        textColor
+      )
+      tpParagraph(
+        this,
+        "tscr.el",
+        "Ελληνικά: Γαζέες καὶ μυρτιὲς δὲν θὰ βρῶ πιὰ στὸ χρυσαφὶ ξέφωτο.",
+        innerWidth,
+        textColor
+      )
+      tpParagraph(
+        this,
+        "tscr.ru",
+        "Русский: Съешь же ещё этих мягких французских булок.",
+        innerWidth,
+        textColor
+      )
+      tpParagraph(
+        this,
+        "tscr.ja",
+        "日本語：いろはにほへと ちりぬるを、漢字とカタカナも。",
+        innerWidth,
+        textColor
+      )
+      tpParagraph(this, "tscr.zh", "中文：我能吞下玻璃而不伤身体。", innerWidth, textColor)
+      tpParagraph(this, "tscr.ko", "한국어: 다람쥐 헌 쳇바퀴에 타고파.", innerWidth, textColor)
+      tpParagraph(
+        this,
+        "tscr.hi",
+        "हिन्दी: ऋषियों को सताने वाले दुष्ट राक्षसों के राजा रावण का सर्वनाश।",
+        innerWidth,
+        textColor
+      )
+      tpParagraph(this, "tscr.th", "ไทย: เป็นมนุษย์สุดประเสริฐเลิศคุณค่า", innerWidth, textColor)
+      tpParagraph(
+        this,
+        "tscr.he",
+        "עברית: דג סקרן שט בים מאוכזב ולפתע מצא חברה.",
+        innerWidth,
+        textColor
+      )
+      tpParagraph(
+        this,
+        "tscr.ar",
+        "العربية: نص حكيم له سر قاطع وذو شأن عظيم، مكتوب على ثوب أخضر.",
+        innerWidth,
+        textColor
+      )
+      tpParagraph(
+        this,
+        "tscr.mix",
+        "Mixed: the word שלום (peace) and the number 123 in one line.",
+        innerWidth,
+        textColor
+      )
+      tpParagraph(
+        this,
+        "tscr.em",
+        "Emoji: 👋 🎉 🧑‍💻 🇯🇵 (more on the Emoji page)",
+        innerWidth,
+        textColor
+      )
+    }
+  }
+}
+
+// Card 7: Text hierarchy colours (Primary, Secondary, Tertiary, Disabled, Accent)
+private fun typographyHierarchyCard(ui: &mut Ui, state: &GalleryState) {
+  val codeHierarchy =
+    "val innerWidth = f32Max(200.0f32, availableWidth())\nval colors = readFluentColors()\nval tileWidth = f32Min(innerWidth, 220.0f32)\nval textWidth = f32Max(100.0f32, tileWidth - 20.0f32)\nvar roles = Buf<String>()\nroles.push(\"Primary\")\nroles.push(\"Secondary\")\nroles.push(\"Tertiary\")\nroles.push(\"Disabled\")\nroles.push(\"Accent\")\nvar samples = Buf<String>()\nsamples.push(\"Primary foreground text\")\nsamples.push(\"Secondary supporting text\")\nsamples.push(\"Tertiary subtle caption\")\nsamples.push(\"Disabled control text\")\nsamples.push(\"Accent link & highlight\")\nvar foregroundColors = Buf<U32>()\nforegroundColors.push(colors.textPrimary)\nforegroundColors.push(colors.textSecondary)\nforegroundColors.push(colors.textTertiary)\nforegroundColors.push(colors.textDisabled)\nforegroundColors.push(colors.accentTextPrimary)\nwrap(Style(id = \"tc.wrap\", gap = 10.0f32, rowGap = 10.0f32, width = innerWidth)) {\n  for (i in 0u64 until roles.len) {\n    box(\"tc.\${i}.tile\", Style(width = tileWidth, bg = colors.layerFillDefault,\n      border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL, pad = 10.0f32)) {\n      column(Style(id = \"tc.\${i}.col\", gap = 6.0f32, width = textWidth)) {\n        row(Style(id = \"tc.\${i}.hdr\", gap = 8.0f32, align = Align.Center)) {\n          box(\"tc.\${i}.dot\", Style(width = 12.0f32, height = 12.0f32, bg = foregroundColors[i],\n            border = colors.controlStrokeDefault, borderWidth = 1.0f32, radius = 6.0f32)) {}\n          fluentTextBlock(\"tc.\${i}.role\", roles[i].share(), FluentTypeRamp.Caption, true)\n        }\n        var spans = Buf<RichTextSpan>()\n        spans.push(richSpan(samples[i].share()))\n        val _ = richText(\"tc.\${i}.val\", spans, maxWidth = textWidth, fontSize = 14.0f32, textColor = foregroundColors[i])\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "text-hierarchy",
+    "Text colour hierarchy",
+    "Semantic Fluent 2 foreground tokens that adapt automatically across Light, Dark, and High Contrast themes.",
+    codeHierarchy,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val colors = readFluentColors()
+    val tileWidth = f32Min(innerWidth, 220.0f32)
+    wrap(Style(id = "txt.col.wrap", gap = 10.0f32, rowGap = 10.0f32, width = innerWidth)) {
+      renderColorHierarchyTile(
+        this,
+        "tc.pri",
+        "Primary",
+        "Primary foreground text",
+        colors.textPrimary,
+        tileWidth
+      )
+      renderColorHierarchyTile(
+        this,
+        "tc.sec",
+        "Secondary",
+        "Secondary supporting text",
+        colors.textSecondary,
+        tileWidth
+      )
+      renderColorHierarchyTile(
+        this,
+        "tc.ter",
+        "Tertiary",
+        "Tertiary subtle caption",
+        colors.textTertiary,
+        tileWidth
+      )
+      renderColorHierarchyTile(
+        this,
+        "tc.dis",
+        "Disabled",
+        "Disabled control text",
+        colors.textDisabled,
+        tileWidth
+      )
+      renderColorHierarchyTile(
+        this,
+        "tc.acc",
+        "Accent",
+        "Accent link & highlight",
+        colors.accentTextPrimary,
+        tileWidth
+      )
+    }
+  }
+}

@@ -1,0 +1,432 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Shared Fluent 2 button kind, visual token resolution, sizing, and spinner helpers.
+// Lives in `primitives` (zero widget dependencies) so `inputs`, `overlays`, and `feedback`
+// all render consistent Fluent 2 split-stroke buttons without cross-layer cycles.
+
+@derive(Eq, Show)
+enum FluentButtonKind: U8 {
+  Standard = 0,
+  Accent = 1,
+  Subtle = 2,
+}
+
+private const FL_BTN_SPIN_PERIOD_MS: U32 = 1400u32
+internal const FL_BTN_SPIN_GAP_PX: F32 = 8.0f32
+
+internal data FlBtnProps(
+  val kind: FluentButtonKind? = null,
+  val enabled: Bool = true,
+  val width: F32 = 0.0f32,
+  val minWidth: F32 = 0.0f32,
+  val height: F32 = 0.0f32,
+  val compact: Bool = false,
+  val testId: String = "",
+  val loading: Bool = false
+)
+
+@noabort
+internal fun flBtnResolveVisualState(
+  clickableState: InteractionState,
+  enabled: Bool,
+  loading: Bool
+): InteractionState = if (loading && enabled) { InteractionState.Idle } else { clickableState }
+
+internal data FlBtnVisual(
+  val background: U32,
+  val border: U32,
+  val edgeStroke: U32,
+  val edge: FluentStrokeEdge,
+  val foreground: U32,
+  val borderWidth: F32,
+  val insideBorder: Bool
+)
+
+@noabort
+internal fun flBtnKindCode(kind: FluentButtonKind): U64 = when (kind) {
+  FluentButtonKind.Standard -> 0u64
+  FluentButtonKind.Accent -> 1u64
+  FluentButtonKind.Subtle -> 2u64
+}
+
+private fun flBtnStandardVisual(
+  colors: &FluentColors,
+  state: InteractionState,
+  isDark: Bool,
+  highContrast: Bool
+): FlBtnVisual {
+  val borderWidth = fluentStrokeWidth(highContrast)
+  val standardEdge = if (highContrast) {
+    FluentStrokeEdge.None
+  } else if (isDark) {
+    FluentStrokeEdge.Top
+  } else {
+    FluentStrokeEdge.Bottom
+  }
+  when (state) {
+    InteractionState.Disabled -> FlBtnVisual(
+      colors.controlFillDisabled,
+      if (highContrast) { colors.textDisabled } else { colors.controlStrokeDefault },
+      0u32,
+      FluentStrokeEdge.None,
+      colors.textDisabled,
+      borderWidth,
+      true
+    )
+    InteractionState.Pressed -> FlBtnVisual(
+      colors.controlFillTertiary,
+      colors.controlStrokeDefault,
+      0u32,
+      FluentStrokeEdge.None,
+      colors.textPrimary,
+      borderWidth,
+      true
+    )
+    InteractionState.Hovered -> FlBtnVisual(
+      colors.controlFillSecondary,
+      if (highContrast) { colors.accentFillDefault } else { colors.controlStrokeDefault },
+      if (highContrast) { 0u32 } else { colors.controlStrokeSecondary },
+      standardEdge,
+      colors.textPrimary,
+      borderWidth,
+      true
+    )
+    InteractionState.Focused -> FlBtnVisual(
+      colors.controlFillDefault,
+      colors.controlStrokeDefault,
+      if (highContrast) { 0u32 } else { colors.controlStrokeSecondary },
+      standardEdge,
+      colors.textPrimary,
+      borderWidth,
+      true
+    )
+    InteractionState.Idle -> FlBtnVisual(
+      colors.controlFillDefault,
+      colors.controlStrokeDefault,
+      if (highContrast) { 0u32 } else { colors.controlStrokeSecondary },
+      standardEdge,
+      colors.textPrimary,
+      borderWidth,
+      true
+    )
+  }
+}
+
+private fun flBtnAccentVisual(
+  colors: &FluentColors,
+  state: InteractionState,
+  highContrast: Bool
+): FlBtnVisual {
+  val borderWidth = fluentStrokeWidth(highContrast)
+  val accentEdge = if (highContrast) { FluentStrokeEdge.None } else { FluentStrokeEdge.Bottom }
+  when (state) {
+    InteractionState.Disabled -> FlBtnVisual(
+      colors.accentFillDisabled,
+      if (highContrast) { colors.textDisabled } else { 0u32 },
+      0u32,
+      FluentStrokeEdge.None,
+      colors.textOnBrandDisabled,
+      if (highContrast) { borderWidth } else { 0.0f32 },
+      false
+    )
+    InteractionState.Pressed -> FlBtnVisual(
+      colors.brandFillTertiary,
+      if (highContrast) { colors.controlStrokeDefault } else { 0u32 },
+      0u32,
+      FluentStrokeEdge.None,
+      colors.textOnBrandPrimary,
+      if (highContrast) { borderWidth } else { 0.0f32 },
+      false
+    )
+    InteractionState.Hovered -> FlBtnVisual(
+      colors.brandFillSecondary,
+      if (highContrast) { colors.brandFillDefault } else { colors.controlStrokeOnAccentDefault },
+      if (highContrast) { 0u32 } else { colors.controlStrokeOnAccentSecondary },
+      accentEdge,
+      colors.textOnBrandPrimary,
+      borderWidth,
+      false
+    )
+    InteractionState.Focused -> FlBtnVisual(
+      colors.brandFillDefault,
+      if (highContrast) { colors.brandFillDefault } else { colors.controlStrokeOnAccentDefault },
+      if (highContrast) { 0u32 } else { colors.controlStrokeOnAccentSecondary },
+      accentEdge,
+      colors.textOnBrandPrimary,
+      borderWidth,
+      false
+    )
+    InteractionState.Idle -> FlBtnVisual(
+      colors.brandFillDefault,
+      if (highContrast) { colors.brandFillDefault } else { colors.controlStrokeOnAccentDefault },
+      if (highContrast) { 0u32 } else { colors.controlStrokeOnAccentSecondary },
+      accentEdge,
+      colors.textOnBrandPrimary,
+      borderWidth,
+      false
+    )
+  }
+}
+
+private fun flBtnSubtleVisual(
+  colors: &FluentColors,
+  state: InteractionState,
+  highContrast: Bool
+): FlBtnVisual {
+  val borderWidth = fluentStrokeWidth(highContrast)
+  when (state) {
+    InteractionState.Disabled -> FlBtnVisual(
+      colors.subtleFillDisabled,
+      0u32,
+      0u32,
+      FluentStrokeEdge.None,
+      colors.textDisabled,
+      0.0f32,
+      true
+    )
+    InteractionState.Pressed -> FlBtnVisual(
+      colors.subtleFillTertiary,
+      if (highContrast) { colors.controlStrokeDefault } else { 0u32 },
+      0u32,
+      FluentStrokeEdge.None,
+      colors.textPrimary,
+      if (highContrast) { borderWidth } else { 0.0f32 },
+      true
+    )
+    InteractionState.Hovered -> FlBtnVisual(
+      colors.subtleFillSecondary,
+      if (highContrast) { colors.accentFillDefault } else { 0u32 },
+      0u32,
+      FluentStrokeEdge.None,
+      colors.textPrimary,
+      if (highContrast) { borderWidth } else { 0.0f32 },
+      true
+    )
+    InteractionState.Focused -> FlBtnVisual(
+      colors.subtleFillTransparent,
+      0u32,
+      0u32,
+      FluentStrokeEdge.None,
+      colors.textSecondary,
+      0.0f32,
+      true
+    )
+    InteractionState.Idle -> FlBtnVisual(
+      colors.subtleFillTransparent,
+      0u32,
+      0u32,
+      FluentStrokeEdge.None,
+      colors.textSecondary,
+      0.0f32,
+      true
+    )
+  }
+}
+
+internal fun flBtnResolveVisual(
+  colors: &FluentColors,
+  kind: FluentButtonKind,
+  state: InteractionState,
+  isDark: Bool,
+  highContrast: Bool
+): FlBtnVisual = when (kind) {
+  FluentButtonKind.Standard -> flBtnStandardVisual(colors, state, isDark, highContrast)
+  FluentButtonKind.Accent -> flBtnAccentVisual(colors, state, highContrast)
+  FluentButtonKind.Subtle -> flBtnSubtleVisual(colors, state, highContrast)
+}
+
+internal fun flBtnResolveWidth(properties: &FlBtnProps, intrinsicWidth: F32): F32 =
+  fluentResolveWidth(properties.width, properties.minWidth, intrinsicWidth)
+
+internal fun flBtnResolveHeight(properties: &FlBtnProps, compactTheme: Bool): F32 =
+  fluentResolveHeight(
+    properties.height,
+    32.0f32,
+    28.0f32,
+    compactTheme || properties.compact,
+    24.0f32
+  )
+
+internal fun flBtnPadX(properties: &FlBtnProps, compactTheme: Bool): F32 =
+  if (properties.compact || compactTheme) { 8.0f32 } else { 12.0f32 }
+
+private fun flBtnSpinPathId(nodeId: U64, isArc: Bool): U32 {
+  val salt = if (isArc) { FL_SALT_BTN_SPIN_ARC } else { FL_SALT_BTN_SPIN_TRACK }
+  val mixed = widgetIdMixU64(nodeId, salt)
+  val folded = (mixed ^ (mixed >> 32u64)).truncU32()
+  val arcBit = if (isArc) { 1u32 } else { 0u32 }
+  0x4653_0000u32 | (folded & 0x0000_fffeu32) | arcBit
+}
+
+internal fun flBtnPaintSpinner(
+  ui: &mut Ui,
+  nodeId: U64,
+  bounds: Rect,
+  spinnerPhase: F32,
+  colorRgba8: U32,
+  highContrast: Bool
+) {
+  val size = f32Min(bounds.width, bounds.height)
+  if (!(size > 2.0f32) || rgbaA(colorRgba8) == 0u8) { return }
+  val strokeWidth = f32Max(1.5f32, size * 0.13f32)
+  val centerX = bounds.width * 0.5f32
+  val centerY = bounds.height * 0.5f32
+  val radius = f32Max(2.0f32, (size - strokeWidth) * 0.5f32 - 0.25f32)
+
+  if (!highContrast) {
+    val trackAlpha = (rgbaA(colorRgba8).toU32() / 4u32).truncU8()
+    if (trackAlpha > 0u8) {
+      val trackSvg = fluentBuildCircleSvg(centerX, centerY, radius)
+      fluentEmitVectorStroke(
+        ui,
+        flBtnSpinPathId(nodeId, false),
+        trackSvg,
+        bounds,
+        strokeWidth,
+        withAlphaRgba8(colorRgba8, trackAlpha)
+      )
+    }
+  }
+
+  val startDegrees = if (ui.reducedMotion()) { 0.0f32 } else { spinnerPhase * 720.0f32 }
+  val sweepDegrees = if (ui.reducedMotion()) {
+    120.0f32
+  } else {
+    val breath = if (spinnerPhase < 0.5f32) {
+      evalEase(EaseCurve.EasyEase, spinnerPhase * 2.0f32)
+    } else {
+      1.0f32 - evalEase(EaseCurve.EasyEase, (spinnerPhase - 0.5f32) * 2.0f32)
+    }
+    40.0f32 + breath * 160.0f32
+  }
+  val arcSvg = fluentBuildArcSvg(centerX, centerY, radius, startDegrees, sweepDegrees)
+  fluentEmitVectorStroke(
+    ui,
+    flBtnSpinPathId(nodeId, true),
+    arcSvg,
+    bounds,
+    strokeWidth,
+    colorRgba8
+  )
+}
+
+internal fun flBtnSpinnerSize(properties: &FlBtnProps, compactTheme: Bool): F32 =
+  if (properties.compact || compactTheme) { 12.0f32 } else { 14.0f32 }
+
+internal fun flBtnSpinnerExtraW(
+  properties: &FlBtnProps,
+  label: &String,
+  compactTheme: Bool
+): F32 {
+  if (!properties.loading) { return 0.0f32 }
+  val spinnerSize = flBtnSpinnerSize(properties, compactTheme)
+  if (label.len > 0u64) { spinnerSize + FL_BTN_SPIN_GAP_PX } else { spinnerSize }
+}
+
+internal fun flBtnSpinPhase(ui: &mut Ui, spinnerId: String, loading: Bool): F32 {
+  if (!loading) { return 0.0f32 }
+  ui.useLoopProgress(spinnerId, FL_BTN_SPIN_PERIOD_MS, true)
+}
+
+internal fun flBtnMaybeLoadingCursor(ui: &mut Ui, bounds: Rect, loading: Bool) {
+  if (loading && rectContains(bounds, ui.pointerX(), ui.pointerY())) {
+    ui.emitPlatformCmd(PlatformCmd.SetCursor(CursorShape.Default))
+  }
+}
+
+/// Type size and content-driven size of one button, before `width` / `minWidth` overrides.
+internal data FlBtnMetrics(
+  val fontSize: F32,
+  val contentWidth: F32,
+  val height: F32
+)
+
+internal fun flBtnMeasure(
+  ui: &Ui,
+  label: &String,
+  properties: &FlBtnProps,
+  theme: &FluentTheme
+): FlBtnMetrics {
+  val typography =
+    fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity || properties.compact)
+  val textSize = ui.measureText(label, typography.fontSize)
+  val horizontalPadding = flBtnPadX(properties, theme.compactDensity)
+  val spinnerExtraWidth = flBtnSpinnerExtraW(properties, label, theme.compactDensity)
+  val baseHeight = flBtnResolveHeight(properties, theme.compactDensity)
+  val isExplicitHeight = fluentSanitizeDim(properties.height) > 0.0f32
+  val height = if (isExplicitHeight || ui.fontScale() == 1.0f32) {
+    baseHeight
+  } else {
+    f32Max(baseHeight, ui.scaledFontSize(typography.fontSize) + 12.0f32)
+  }
+  FlBtnMetrics(
+    fontSize = typography.fontSize,
+    contentWidth = textSize.width + spinnerExtraWidth + horizontalPadding * 2.0f32,
+    height = height
+  )
+}
+
+/// One interactive button target as resolved by its headless primitive this frame.
+internal data FlBtnTarget(
+  val nodeId: U64,
+  val arenaIndex: U32,
+  val bounds: Rect,
+  val state: InteractionState
+)
+
+/// Must run right after `headlessClickable`, while its arena node is still the last one pushed.
+internal fun flBtnClickTarget(
+  ui: &Ui,
+  clickable: &HeadlessClickableOut,
+  bounds: Rect
+): FlBtnTarget =
+  FlBtnTarget(clickable.nodeId, flLastArenaIdx(ui), bounds, clickable.state)
+
+@noabort
+internal fun flBtnInteractive(properties: &FlBtnProps): Bool =
+  properties.enabled && !properties.loading
+
+/// Resolved and animated appearance of one button target.
+internal data FlBtnFace(
+  val kind: FluentButtonKind,
+  val visual: FlBtnVisual,
+  val fontSize: F32,
+  val focusVisible: Bool,
+  val highContrast: Bool,
+  val loading: Bool,
+  val spinnerSize: F32,
+  val spinnerPhase: F32
+)
+
+/// Animates the fill (`<animationKey>.bg`) and spinner (`<animationKey>.spin`) and sets the loading cursor.
+internal fun flBtnResolveFace(
+  ui: &mut Ui,
+  target: FlBtnTarget,
+  animationKey: &String,
+  kind: FluentButtonKind,
+  properties: &FlBtnProps,
+  theme: &FluentTheme
+): FlBtnFace {
+  val typography =
+    fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity || properties.compact)
+  val visualState = flBtnResolveVisualState(target.state, properties.enabled, properties.loading)
+  val visual = flBtnResolveVisual(theme.colors, kind, visualState, theme.isDark, theme.highContrast)
+  val animatedBackground =
+    ui.useAnimatedColor("${animationKey}.bg", visual.background, 83u32, EaseCurve.Linear)
+  val focusVisible = flBtnInteractive(properties) && ui.isFocusVisible(target.nodeId)
+  val spinnerPhase = flBtnSpinPhase(ui, "${animationKey}.spin", properties.loading)
+  flBtnMaybeLoadingCursor(ui, target.bounds, properties.loading)
+  FlBtnFace(
+    kind = kind,
+    visual = visual.copy(background = animatedBackground),
+    fontSize = typography.fontSize,
+    focusVisible = focusVisible,
+    highContrast = theme.highContrast,
+    loading = properties.loading,
+    spinnerSize = flBtnSpinnerSize(properties, theme.compactDensity),
+    spinnerPhase = spinnerPhase
+  )
+}

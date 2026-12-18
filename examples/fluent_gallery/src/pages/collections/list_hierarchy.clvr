@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: outline hierarchy sample items and card labels are adapted from `ListPage`
+// (`Outline`) in `samples/Gallery/Gallery/Pages/Collections/ListPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// List page: "HierarchyList" card (Fuju `ListPage.Outline`).
+
+private const ML_OUTLINE_LEN: U64 = 15u64
+private const ML_OUTLINE_ID_BASE: U64 = 300u64
+
+private fun mlOutlineTitle(nodeIndex: U32): String = when (nodeIndex) {
+  0u32 -> "Introduction"
+  1u32 -> "Why Cuju"
+  2u32 -> "Principles"
+  3u32 -> "Native code first"
+  4u32 -> "No waste"
+  5u32 -> "Speed over size"
+  6u32 -> "Nodes"
+  7u32 -> "Conditions and loops"
+  8u32 -> "Components"
+  9u32 -> "Styles"
+  10u32 -> "Layout"
+  11u32 -> "Rows and columns"
+  12u32 -> "Grid"
+  13u32 -> "Scrolling"
+  14u32 -> "The lazy list"
+  else -> "Heading #${nodeIndex}"
+}
+
+private fun mlOutlineTitles(): Buf<String> {
+  var titles = Buf<String>()
+  for (i in 0u32 until ML_OUTLINE_LEN.truncU32()) { titles.push(mlOutlineTitle(i)) }
+  titles
+}
+
+private fun mlIsOutline(nodes: &Buf<TreeNodeSpec>): Bool {
+  if (nodes.len != ML_OUTLINE_LEN) { return false }
+  val first = nodes.get(0u64)
+  first != null && first.id == ML_OUTLINE_ID_BASE
+}
+
+internal fun mlSetAllHierarchyExpanded(nodes: &mut Buf<TreeNodeSpec>, expanded: Bool) {
+  val nodeCount = nodes.len
+  for (i in 0u64 until nodeCount) {
+    val node = nodes[i]
+    if (node.hasChildren && node.expanded != expanded) {
+      nodes[i] = node.copy(expanded = expanded)
+    }
+  }
+}
+
+internal fun renderListHierCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  innerWidth: F32,
+  nodes: &mut Buf<TreeNodeSpec>,
+  hierarchyState: &mut HierarchyListState
+) {
+  // State persisted by an older gallery build held a different tree: start from the outline.
+  if (!mlIsOutline(nodes)) {
+    nodes = mlDefaultHierarchyNodes()
+    hierarchyState = hierarchyListStateNew()
+  }
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val rtl = ui.isRtl()
+  val bodyTypography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity || compact)
+  val codeHierarchy =
+    "column(Style(id = \"hl.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var open = rememberBool(\"hl.open\", true)\n  var nodes = Buf<TreeNodeSpec>()\n  nodes.push(TreeNodeSpec(1u64, INDEX_NONE, 0u32, true, open))\n  nodes.push(TreeNodeSpec(2u64, 0u32, 1u32, false, false))\n  nodes.push(TreeNodeSpec(3u64, 0u32, 1u32, false, false))\n  nodes.push(TreeNodeSpec(4u64, INDEX_NONE, 0u32, false, false))\n  var titles = Buf<String>()\n  titles.push(\"Introduction\")\n  titles.push(\"Why Cuju\")\n  titles.push(\"Principles\")\n  titles.push(\"Layout\")\n  var hierarchyState = HierarchyListState(\n    activeRow = rememberI32(\"hl.row\", 0i32).truncU32(),\n    selectedNodeIndex = rememberI32(\"hl.sel\", -1i32).truncU32(),\n    scrollY = rememberF32(\"hl.scroll\", 0.0f32)\n  )\n  val result = fluentHierarchyList(\n    \"hl.tree\", nodes, width, 220.0f32, hierarchyState,\n    indentPerDepth = 20.0f32, bordered = true, nodeLabels = Some(titles.share())\n  ) { entry, contentRectangle ->\n    val textY = contentRectangle.y + (contentRectangle.height - 14.0f32) * 0.5f32\n    val lead = if (entry.hasChildren) { 0.0f32 } else { 20.0f32 }\n    if (!entry.hasChildren) {\n      fluentSystemIconPaintAt(this, fluentIconCircle12Filled(), Rect(contentRectangle.x, contentRectangle.y + (contentRectangle.height - 12.0f32) * 0.5f32, 12.0f32, 12.0f32), colors.textTertiary)\n    }\n    paintTextClipped(contentRectangle.x + lead, textY, f32Max(40.0f32, contentRectangle.width - lead), contentRectangle.height, titles[entry.nodeIndex.toU64()], 14.0f32, colors.textPrimary, entry.depth == 0u32)\n  }\n  if (result.toggledNodeIndex == 0u32) { open = nodes[0u64].expanded }\n  wrap(Style(id = \"hl.ctrl.bar\", gap = 8.0f32, rowGap = 6.0f32, width = width)) {\n    { val _ = fluentButton(\"hl.exp.all\", \"Expand all\", compact = true) { open = true } }\n    { val _ = fluentButton(\"hl.col.all\", \"Collapse all\", compact = true) { open = false } }\n  }\n  saveBool(\"hl.open\", open)\n  saveI32(\"hl.row\", hierarchyState.activeRow.truncI32())\n  saveI32(\"hl.sel\", hierarchyState.selectedNodeIndex.truncI32())\n  saveF32(\"hl.scroll\", hierarchyState.scrollY)\n}"
+
+  galleryExampleCardWithCode(
+    ui,
+    "list-hierarchy",
+    "HierarchyList",
+    "The visible rows of a hierarchy, each painted by the app, which gets the item and its depth. Arrow keys move, Right and Left expand and collapse, and typing finds a title.",
+    codeHierarchy,
+    showCodeByDefault
+  ) {
+    column(Style(id = "hl.card.col", gap = 10.0f32, width = innerWidth)) {
+      box("list-outline", Style(width = innerWidth)) {
+        val _ = fluentHierarchyList(
+          "hl.tree",
+          nodes,
+          innerWidth,
+          220.0f32,
+          hierarchyState,
+          indentPerDepth = 20.0f32,
+          compact = compact,
+          bordered = true,
+          nodeLabels = Some(mlOutlineTitles())
+        ) { entry, contentRectangle ->
+            listHierRow(this, entry, contentRectangle, theme, colors, rtl, bodyTypography)
+        }
+      }
+      // Cuju-only extra: expand / collapse every heading at once.
+      var shouldExpandAll = false
+      var shouldCollapseAll = false
+      listHierControls(this, innerWidth, shouldExpandAll, shouldCollapseAll)
+      if (shouldExpandAll) {
+        mlSetAllHierarchyExpanded(nodes, true)
+      } else if (shouldCollapseAll) {
+        mlSetAllHierarchyExpanded(nodes, false)
+      }
+    }
+  }
+}
+
+private fun listHierControls(
+  ui: &mut Ui,
+  innerWidth: F32,
+  shouldExpandAll: &mut Bool,
+  shouldCollapseAll: &mut Bool
+) {
+  ui.wrap(Style(id = "hl.ctrl.bar", gap = 8.0f32, rowGap = 6.0f32, width = innerWidth)) {
+    {
+      val _ = fluentButton(
+        "hl.exp.all",
+        "Expand all",
+        compact = true,
+        testId = "hier-expand-all"
+      ) {
+        shouldExpandAll = true
+      }
+    }
+    {
+      val _ = fluentButton(
+        "hl.col.all",
+        "Collapse all",
+        compact = true,
+        testId = "hier-collapse-all"
+      ) {
+        shouldCollapseAll = true
+      }
+    }
+  }
+}
+
+private fun listHierRow(
+  ui: &mut Ui,
+  entry: HierarchyRowEntry,
+  contentRectangle: Rect,
+  theme: &FluentTheme,
+  colors: &FluentColors,
+  rtl: Bool,
+  bodyTypography: &FluentTypographyStyle
+) {
+  val textColor = if (entry.selected && theme.highContrast) {
+    colors.textOnAccentPrimary
+  } else {
+    colors.textPrimary
+  }
+  val dotSize = 12.0f32
+  val dotY = contentRectangle.y + (contentRectangle.height - dotSize) * 0.5f32
+  val textY = contentRectangle.y + (contentRectangle.height - bodyTypography.fontSize) * 0.5f32
+  val title = mlOutlineTitle(entry.nodeIndex)
+  val lead = if (entry.hasChildren) { 0.0f32 } else { dotSize + 8.0f32 }
+  val maxTitleWidth = f32Max(40.0f32, contentRectangle.width - lead)
+  if (rtl) {
+    if (!entry.hasChildren) {
+      fluentSystemIconPaintAt(
+        ui,
+        fluentIconCircle12Filled(),
+        Rect(contentRectangle.x + contentRectangle.width - dotSize, dotY, dotSize, dotSize),
+        colors.textTertiary
+      )
+    }
+    val titleWidth = f32Min(maxTitleWidth, ui.measureText(title, bodyTypography.fontSize).width)
+    ui.paintTextClipped(
+      f32Max(contentRectangle.x, contentRectangle.x + contentRectangle.width - lead - titleWidth),
+      textY,
+      maxTitleWidth,
+      contentRectangle.height,
+      title,
+      bodyTypography.fontSize,
+      textColor,
+      entry.depth == 0u32
+    )
+  } else {
+    if (!entry.hasChildren) {
+      fluentSystemIconPaintAt(
+        ui,
+        fluentIconCircle12Filled(),
+        Rect(contentRectangle.x, dotY, dotSize, dotSize),
+        colors.textTertiary
+      )
+    }
+    ui.paintTextClipped(
+      contentRectangle.x + lead,
+      textY,
+      maxTitleWidth,
+      contentRectangle.height,
+      title,
+      bodyTypography.fontSize,
+      textColor,
+      entry.depth == 0u32
+    )
+  }
+}

@@ -1,0 +1,414 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+import self.pages.desktop.*
+
+// Smoke: desktop pages answer clicks, drags, dialogs and effect results.
+
+private data DaPageSmoke(
+  val runtime: UiRuntime,
+  val desktopState: GalleryDesktopAsyncState,
+  val effects: EffectQueue,
+  val page: GalleryPageMeta
+)
+
+private fun daPageSmokeRuntime(): UiRuntime =
+  uiRuntimeNew(1100u32, 2200u32, 1.0f32, ThemeMode.Light)
+
+private fun daPageSmokeNew(pageId: String): DaPageSmoke = DaPageSmoke(
+  daPageSmokeRuntime(),
+  galleryDesktopAsyncStateDefault(),
+  effectQueueNew(),
+  daSmokeMeta(pageId.share(), pageId, "")
+)
+
+/// Renders one frame; returns its paint stream, and its platform commands in `commands`.
+private fun daPageSmokeFrame(
+  smoke: &mut DaPageSmoke,
+  input: &Bytes,
+  commands: &mut Buf<U8>
+): Bytes {
+  var runtime = smoke.runtime.share()
+  var desktopState = smoke.desktopState.share()
+  var effects = smoke.effects.share()
+  val page = smoke.page.share()
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var a11y = Bytes()
+  val _ = uiStepFast(
+    runtime,
+    input,
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    filePickersTakeDialogs(this, desktopState, effects)
+    daRenderStandaloneHost(
+      this,
+      FluentThemeMode.Light,
+      false,
+      false,
+      false,
+      desktopState,
+      effects,
+      page
+    )
+  }
+  smoke = DaPageSmoke(runtime, desktopState, effects, page)
+  paintSink
+}
+
+private fun daPageSmokeFind(
+  smoke: &mut DaPageSmoke,
+  timestampMilliseconds: U64,
+  testId: &Bytes
+): Rect? {
+  // A new runtime paints every node, so the control can be found.
+  smoke = DaPageSmoke(
+    daPageSmokeRuntime(),
+    smoke.desktopState.share(),
+    smoke.effects.share(),
+    smoke.page.share()
+  )
+  var commands = Bytes()
+  val paintSink = daPageSmokeFrame(smoke, daMakeTick(timestampMilliseconds), commands)
+  if (!daCheckPaintSinkBalanced(paintSink)) { return null }
+  daFindPaintNodeRect(paintSink, testId)
+}
+
+/// Clicks a control, and returns the platform commands of that frame.
+private fun daPageSmokeClick(
+  smoke: &mut DaPageSmoke,
+  timestampMilliseconds: U64,
+  testId: &Bytes
+): Bytes? {
+  val bounds = daPageSmokeFind(smoke, timestampMilliseconds, testId) ?: return null
+  var commands = Bytes()
+  val _ = daPageSmokeFrame(
+    smoke,
+    daMakeClickAt(timestampMilliseconds +% 16u64, bounds),
+    commands
+  )
+  Some(commands)
+}
+
+private fun daPageSmokeEffects(smoke: &mut DaPageSmoke): Buf<EffectCmd> {
+  var effects = smoke.effects.share()
+  val commands = drainEffectList(effects)
+  smoke = DaPageSmoke(
+    smoke.runtime.share(),
+    smoke.desktopState.share(),
+    effects,
+    smoke.page.share()
+  )
+  commands
+}
+
+private fun daPageSmokeEvent(smoke: &mut DaPageSmoke, event: EffectEvent) {
+  var filePickers = smoke.desktopState.filePickers.share()
+  filePickersPageOnEffect(filePickers, event)
+  var notifications = smoke.desktopState.notifications.share()
+  notificationsPageOnEffect(notifications, event)
+  val desktopState = GalleryDesktopAsyncState(
+    filePickers,
+    smoke.desktopState.dragDrop.share(),
+    notifications
+  )
+  smoke = DaPageSmoke(
+    smoke.runtime.share(),
+    desktopState,
+    smoke.effects.share(),
+    smoke.page.share()
+  )
+}
+
+private fun daPageSmokePick(
+  smoke: &mut DaPageSmoke,
+  timestampMilliseconds: U64,
+  requestId: U32,
+  accepted: U32,
+  path: &Bytes
+) {
+  var input = Bytes()
+  encodeInputEvent(input, InputEvent.Tick(timestampMilliseconds))
+  encodeInputEvent(
+    input,
+    InputEvent.FileDialogResult(requestId, accepted, sliceBytes(path, ByteSpan(0u64, path.len)))
+  )
+  var commands = Bytes()
+  val _ = daPageSmokeFrame(smoke, input, commands)
+}
+
+private fun daSmokeOpenFile(): U32 {
+  var smoke = daPageSmokeNew("file-pickers")
+  val asked = daPageSmokeClick(smoke, 1000u64, b"file-pickers-open-one") ?: return 20u32
+  val requestId = daFileDialogAsked(asked, 0u32) ?: return 21u32
+  daPageSmokePick(smoke, 1100u64, requestId +% 7u32, 1u32, b"/tmp/not-asked.txt")
+  if (daPageSmokeEffects(smoke).len != 0u64) { return 22u32 }
+  daPageSmokePick(smoke, 1200u64, requestId, 1u32, b"/tmp/some folder/demo.txt")
+  val commands = daPageSmokeEffects(smoke)
+  val read = commands.get(0u64) ?: return 23u32
+  if (read.kind != EffectCmdKind.ReadFile || read.target != "/tmp/some folder/demo.txt") {
+    return 24u32
+  }
+  daPageSmokeEvent(smoke, effectEventFileData(read.taskId, b"twelve bytes"))
+  if (smoke.desktopState.filePickers.openStatus != "demo.txt: 12 bytes") { return 25u32 }
+
+  val again = daPageSmokeClick(smoke, 1300u64, b"file-pickers-open-one") ?: return 26u32
+  val second = daFileDialogAsked(again, 0u32) ?: return 27u32
+  daPageSmokePick(smoke, 1400u64, second, 0u32, b"")
+  if (smoke.desktopState.filePickers.openStatus != "No file chosen") { return 28u32 }
+  if (daPageSmokeEffects(smoke).len != 0u64) { return 29u32 }
+
+  val choose = daPageSmokeClick(smoke, 1500u64, b"file-pickers-folder-choose") ?: return 30u32
+  val third = daFileDialogAsked(choose, 2u32) ?: return 31u32
+  daPageSmokePick(smoke, 1600u64, third, 1u32, b"/tmp/some folder")
+  if (smoke.desktopState.filePickers.folderStatus != "/tmp/some folder") { return 32u32 }
+  0u32
+}
+
+private fun daSmokeSaveFile(): U32 {
+  var smoke = daPageSmokeNew("file-pickers")
+  { val _ = daPageSmokeClick(smoke, 1000u64, b"file-pickers-save-again") ?: return 40u32 }
+  if (daPageSmokeEffects(smoke).len != 0u64) { return 41u32 }
+  val asked = daPageSmokeClick(smoke, 1100u64, b"file-pickers-save-as") ?: return 42u32
+  val requestId = daFileDialogAsked(asked, 3u32) ?: return 43u32
+  daPageSmokePick(smoke, 1200u64, requestId, 1u32, b"/tmp/notes.txt")
+  val commands = daPageSmokeEffects(smoke)
+  val write = commands.get(0u64) ?: return 44u32
+  if (
+    write.kind != EffectCmdKind.WriteFile || write.target != "/tmp/notes.txt" ||
+      write.payload != smoke.desktopState.filePickers.notes.utf8
+  ) {
+    return 45u32
+  }
+  daPageSmokeEvent(smoke, effectEventTaskError(write.taskId, 500u32, "disk full"))
+  if (
+    !smoke.desktopState.filePickers.saveFailed ||
+      smoke.desktopState.filePickers.saveStatus != "Failed: disk full"
+  ) {
+    return 46u32
+  }
+
+  { val _ = daPageSmokeClick(smoke, 1300u64, b"file-pickers-save-again") ?: return 47u32 }
+  val retries = daPageSmokeEffects(smoke)
+  val retry = retries.get(0u64) ?: return 48u32
+  if (retry.target != "/tmp/notes.txt") { return 49u32 }
+  daPageSmokeEvent(smoke, effectEventTaskOk(retry.taskId))
+  if (
+    smoke.desktopState.filePickers.saveFailed ||
+      smoke.desktopState.filePickers.saveStatus != "Saved to /tmp/notes.txt"
+  ) {
+    return 50u32
+  }
+  0u32
+}
+
+private fun daCenterX(bounds: Rect): F32 = bounds.x + bounds.width * 0.5f32
+
+private fun daCenterY(bounds: Rect): F32 = bounds.y + bounds.height * 0.5f32
+
+/// Drags from one place to another, one frame per step, and renders the frame after the drop.
+private fun daPageSmokeDrag(
+  smoke: &mut DaPageSmoke,
+  timestampMilliseconds: U64,
+  from: Rect,
+  to: Rect
+) {
+  var commands = Bytes()
+  var down = Bytes()
+  encodeInputEvent(down, InputEvent.Tick(timestampMilliseconds))
+  encodeInputEvent(down, InputEvent.PointerMove(daCenterX(from), daCenterY(from), 0u32))
+  encodeInputEvent(
+    down,
+    InputEvent.PointerDown(daCenterX(from), daCenterY(from), PointerButton.Primary, 1u32, 0u32)
+  )
+  { val _ = daPageSmokeFrame(smoke, down, commands) }
+  for (i in 1u64 until 4u64) {
+    var move = Bytes()
+    encodeInputEvent(move, InputEvent.Tick(timestampMilliseconds +% i *% 16u64))
+    encodeInputEvent(
+      move,
+      InputEvent.PointerMove(daCenterX(to) + i.toF32(), daCenterY(to), 0u32)
+    )
+    val _ = daPageSmokeFrame(smoke, move, commands)
+  }
+  var up = Bytes()
+  encodeInputEvent(up, InputEvent.Tick(timestampMilliseconds +% 64u64))
+  encodeInputEvent(
+    up,
+    InputEvent.PointerUp(daCenterX(to) + 3.0f32, daCenterY(to), PointerButton.Primary, 0u32)
+  )
+  { val _ = daPageSmokeFrame(smoke, up, commands) }
+  { val _ = daPageSmokeFrame(smoke, daMakeTick(timestampMilliseconds +% 80u64), commands) }
+}
+
+internal fun daSmokeDragDrop(): U32 {
+  var smoke = daPageSmokeNew("drag-drop")
+  val card = daPageSmokeFind(smoke, 1000u64, b"dd.task.box.0") ?: return 60u32
+  val here = daPageSmokeFind(smoke, 1010u64, b"dd.here") ?: return 61u32
+  val there = daPageSmokeFind(smoke, 1020u64, b"dd.there") ?: return 62u32
+  val inner = daPageSmokeFind(smoke, 1030u64, b"dd.inner.target") ?: return 63u32
+  val target = daPageSmokeFind(smoke, 1040u64, b"dd.main.target") ?: return 64u32
+  val text = daPageSmokeFind(smoke, 1050u64, b"dd.src.text.box") ?: return 65u32
+
+  // A card dropped back on its own list stays in its place.
+  val before = daCopyStrBuf(smoke.desktopState.dragDrop.tasks)
+  daPageSmokeDrag(smoke, 1100u64, card, here)
+  if (
+    smoke.desktopState.dragDrop.tasks.len != 3u64 ||
+      smoke.desktopState.dragDrop.thereTasks.len != 0u64
+  ) {
+    return 66u32
+  }
+  for (i in 0u64 until 3u64) {
+    if (smoke.desktopState.dragDrop.tasks[i] != before[i]) { return 67u32 }
+  }
+
+  daPageSmokeDrag(smoke, 1300u64, card, there)
+  if (
+    smoke.desktopState.dragDrop.tasks.len != 2u64 ||
+      smoke.desktopState.dragDrop.thereTasks.len != 1u64
+  ) {
+    return 68u32
+  }
+  if (smoke.desktopState.dragDrop.thereTasks[0u64] != before[0u64]) { return 69u32 }
+
+  daPageSmokeDrag(smoke, 1500u64, card, inner)
+  if (
+    smoke.desktopState.dragDrop.tasks.len != 1u64 ||
+      smoke.desktopState.dragDrop.droppedTasks.len != 1u64
+  ) {
+    return 70u32
+  }
+
+  daPageSmokeDrag(smoke, 1700u64, card, target)
+  if (
+    smoke.desktopState.dragDrop.dropCount != 0u32 || smoke.desktopState.dragDrop.tasks.len != 1u64
+  ) {
+    return 71u32
+  }
+  daPageSmokeDrag(smoke, 1900u64, text, target)
+  if (
+    smoke.desktopState.dragDrop.dropCount != 1u32 || smoke.desktopState.dragDrop.enterCount == 0u32
+  ) {
+    return 72u32
+  }
+  if (smoke.desktopState.dragDrop.sourceStatus != "The text was taken") { return 73u32 }
+  0u32
+}
+
+private fun daSmokeNotificationEvent(
+  smoke: &mut DaPageSmoke,
+  kind: NotificationEventKind,
+  id: U64,
+  actionId: String = "",
+  interactive: Bool = false
+) {
+  daPageSmokeEvent(
+    smoke,
+    effectEventNotification(SystemNotificationEvent(kind, id, actionId, interactive))
+  )
+}
+
+private fun daSmokeNotification(): U32 {
+  var smoke = daPageSmokeNew("notifications")
+  { val _ = daPageSmokeClick(smoke, 1000u64, b"notification-withdraw") ?: return 80u32 }
+  if (daPageSmokeEffects(smoke).len != 0u64) { return 81u32 }
+
+  { val _ = daPageSmokeClick(smoke, 1100u64, b"notification-show") ?: return 82u32 }
+  val shows = daPageSmokeEffects(smoke)
+  val show = shows.get(0u64) ?: return 83u32
+  if (
+    show.kind != EffectCmdKind.Notification ||
+      smoke.desktopState.notifications.simple.id != show.taskId
+  ) {
+    return 84u32
+  }
+  val command = decodeSystemNotificationCmd(show.payload) ?: return 85u32
+  if (command.specification.title != "Cuju Gallery" || command.notificationId != show.taskId) {
+    return 86u32
+  }
+  daSmokeNotificationEvent(smoke, NotificationEventKind.Shown, show.taskId, interactive = true)
+  if (
+    !smoke.desktopState.notifications.simple.onScreen ||
+      smoke.desktopState.notifications.buttons.onScreen
+  ) {
+    return 87u32
+  }
+
+  { val _ = daPageSmokeClick(smoke, 1200u64, b"notification-withdraw") ?: return 88u32 }
+  val withdraws = daPageSmokeEffects(smoke)
+  val withdraw = withdraws.get(0u64) ?: return 89u32
+  val asked = decodeSystemNotificationCmd(withdraw.payload) ?: return 90u32
+  if (
+    asked.kind != SystemNotificationCmdKind.Withdraw || asked.notificationId != show.taskId
+  ) {
+    return 91u32
+  }
+  { val _ = daPageSmokeClick(smoke, 1250u64, b"notification-withdraw") ?: return 96u32 }
+  if (daPageSmokeEffects(smoke).len != 0u64) { return 97u32 }
+  daPageSmokeEvent(smoke, effectEventTaskOk(withdraw.taskId))
+  if (smoke.desktopState.notifications.simple.onScreen) { return 98u32 }
+  daSmokeNotificationEvent(smoke, NotificationEventKind.Withdrawn, show.taskId)
+  if (smoke.desktopState.notifications.simple.status != "Withdrawn") { return 92u32 }
+
+  { val _ = daPageSmokeClick(smoke, 1300u64, b"notification-show") ?: return 93u32 }
+  val refused = daPageSmokeEffects(smoke)
+  val none = refused.get(0u64) ?: return 94u32
+  daPageSmokeEvent(smoke, effectEventTaskError(none.taskId, 503u32, "nothing shows notifications"))
+  if (
+    !smoke.desktopState.notifications.simple.failed ||
+      smoke.desktopState.notifications.simple.status != "Failed: nothing shows notifications"
+  ) {
+    return 95u32
+  }
+  0u32
+}
+
+private fun daSmokeNotificationButtons(): U32 {
+  var smoke = daPageSmokeNew("notifications")
+  val _ = daPageSmokeClick(smoke, 1000u64, b"notification-buttons-show") ?: return 100u32
+  val shows = daPageSmokeEffects(smoke)
+  val show = shows.get(0u64) ?: return 101u32
+  daSmokeNotificationEvent(smoke, NotificationEventKind.Shown, show.taskId, interactive = true)
+  daSmokeNotificationEvent(smoke, NotificationEventKind.ActionClicked, show.taskId, "reply")
+  daSmokeNotificationEvent(smoke, NotificationEventKind.Dismissed, show.taskId)
+  if (
+    smoke.desktopState.notifications.buttons.status != "You chose Reply" ||
+      smoke.desktopState.notifications.buttons.onScreen
+  ) {
+    return 102u32
+  }
+
+  for (i in 1u32 until 3u32) {
+    val _ = daPageSmokeClick(smoke, 1000u64 + i.toU64() * 100u64, b"notification-counter-show") ?:
+      return 103u32
+    val counts = daPageSmokeEffects(smoke)
+    val count = counts.get(0u64) ?: return 104u32
+    val command = decodeSystemNotificationCmd(count.payload) ?: return 105u32
+    if (
+      command.specification.tag != "gallery.counter" ||
+        command.specification.body != "Counted to ${i}"
+    ) {
+      return 106u32
+    }
+  }
+  0u32
+}
+
+internal fun daSmokeFilePickers(): U32 {
+  val open = daSmokeOpenFile()
+  if (open != 0u32) { return open }
+  daSmokeSaveFile()
+}
+
+internal fun daSmokeNotifications(): U32 {
+  val simple = daSmokeNotification()
+  if (simple != 0u32) { return simple }
+  daSmokeNotificationButtons()
+}

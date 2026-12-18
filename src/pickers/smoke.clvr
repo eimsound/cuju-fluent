@@ -1,0 +1,1046 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Pickers smoke: date / time / color math, interactions, and fast == naive parity.
+
+private fun pkSmokeClick(
+  runtime: &mut UiRuntime,
+  x: F32,
+  y: F32,
+  build: (&mut Ui) -> Unit
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var downEvents = Bytes()
+  encodeInputEvent(downEvents, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(downEvents, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  {
+    val _ =
+      uiStepFast(
+        runtime,
+        downEvents,
+        RenderMode.GpuScene.discriminant,
+        scene,
+        paint,
+        commands,
+        a11y
+      ) {
+        build(this)
+      }
+  }
+  var upEvents = Bytes()
+  encodeInputEvent(upEvents, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+  {
+    val _ =
+      uiStepFast(
+        runtime,
+        upEvents,
+        RenderMode.GpuScene.discriminant,
+        scene,
+        paint,
+        commands,
+        a11y
+      ) {
+        build(this)
+      }
+  }
+}
+
+private fun pkSmokeParityTree(
+  ui: &mut Ui,
+  calendarDate: &mut FluentDate,
+  datePickerDate: &mut FluentDate,
+  calendarDatePickerDate: &mut FluentDate,
+  timePickerTime: &mut FluentTime,
+  colorPickerColor: &mut U32
+) {
+  ui.column(Style(id = "pk.parity", pad = 8.0f32, gap = 8.0f32)) {
+    calendarDate = fluentCalendarView("cal", calendarDate)
+    datePickerDate = fluentDatePicker("dp", datePickerDate, header = "Birth date")
+    calendarDatePickerDate =
+      fluentCalendarDatePicker("cdp", calendarDatePickerDate, header = "Arrival")
+    timePickerTime =
+      fluentTimePicker("tp", timePickerTime, header = "Alarm", minuteIncrement = 15i32)
+    colorPickerColor = fluentColorPicker("cp", colorPickerColor)
+  }
+}
+
+// Pure Date Math (leap years, days-in-month, Sakamoto day-of-week, clamp, serial, format)
+private fun pkCheckDateTimeColorMath(): U32 {
+  if (!fluentIsLeapYear(2000i32) || !fluentIsLeapYear(2024i32)) { return 10u32 }
+  if (fluentIsLeapYear(1900i32) || fluentIsLeapYear(2026i32)) { return 11u32 }
+  if (fluentDaysInMonth(2024i32, 2i32) != 29i32 || fluentDaysInMonth(2026i32, 2i32) != 28i32) {
+    return 12u32
+  }
+  if (fluentDaysInMonth(2026i32, 4i32) != 30i32 || fluentDaysInMonth(2026i32, 12i32) != 31i32) {
+    return 13u32
+  }
+  // 2026-12-08 is Tuesday (2), 2026-01-01 is Thursday (4), 2000-02-29 is Tuesday (2)
+  if (fluentDateDayOfWeek(2026i32, 12i32, 8i32) != 2i32) { return 14u32 }
+  if (fluentDateDayOfWeek(2026i32, 1i32, 1i32) != 4i32) { return 15u32 }
+  if (fluentDateDayOfWeek(2000i32, 2i32, 29i32) != 2i32) { return 16u32 }
+
+  val sampleDate = FluentDate(2026i32, 12i32, 8i32)
+  if (fluentDateFormat(sampleDate, false) != "Dec 8, 2026") { return 17u32 }
+  if (fluentDateFormat(sampleDate, true) != "2026-12-08") { return 18u32 }
+  val clampedDate = fluentDateClamp(
+    FluentDate(2026i32, 2i32, 31i32),
+    FluentDate(2026i32, 1i32, 1i32),
+    FluentDate(2026i32, 12i32, 31i32)
+  )
+  if (clampedDate != FluentDate(2026i32, 2i32, 28i32)) { return 19u32 }
+  if (fluentDateAddDays(
+    FluentDate(2024i32, 2i32, 28i32),
+    2i32
+  ) != FluentDate(2024i32, 3i32, 1i32)) {
+    return 20u32
+  }
+  if (fluentDateFromSerial(fluentDateToSerial(sampleDate)) != sampleDate) { return 21u32 }
+
+  // 2. Pure Time Math (12h/24h formatting & conversion)
+  if (fluentTimeFormat(FluentTime(0i32, 5i32), false) != "12:05 AM") { return 22u32 }
+  if (fluentTimeFormat(FluentTime(14i32, 30i32), false) != "2:30 PM") { return 23u32 }
+  if (fluentTimeFormat(FluentTime(9i32, 5i32), true) != "09:05") { return 24u32 }
+  if (fluentTimeFrom12h(12i32, 15i32, false) != FluentTime(0i32, 15i32)) { return 25u32 }
+  if (fluentTimeFrom12h(12i32, 45i32, true) != FluentTime(12i32, 45i32)) { return 26u32 }
+  if (fluentTimeFrom12h(3i32, 10i32, true) != FluentTime(15i32, 10i32)) { return 27u32 }
+
+  // 3. Pure HSV <-> RGBA8 & Hex Round-Trips
+  var samples = Buf<U32>()
+  samples.push(0xff00_00ffu32) // Red
+  samples.push(0x00ff_00ffu32) // Green
+  samples.push(0x0000_ffffu32) // Blue
+  samples.push(0x0078_d4ffu32) // Windows 11 Fluent Blue
+  samples.push(0xffb9_0080u32) // Translucent Amber
+  samples.push(0x8080_80ffu32) // Neutral Gray
+  samples.push(0xffff_ffffu32) // White
+  samples.push(0x0000_00ffu32) // Black
+  for (i in 0u64 until samples.len) {
+    val sampleColor = samples[i]
+    val hsv = fluentRgba8ToHsv(sampleColor)
+    val roundTripColor =
+      fluentHsvToRgba8(hsv.hue, hsv.saturation, hsv.value, rgbaA(sampleColor))
+    val redDifference = rgbaR(sampleColor).toI32() -% rgbaR(roundTripColor).toI32()
+    val greenDifference = rgbaG(sampleColor).toI32() -% rgbaG(roundTripColor).toI32()
+    val blueDifference = rgbaB(sampleColor).toI32() -% rgbaB(roundTripColor).toI32()
+    if (
+      redDifference < -1i32 || redDifference > 1i32 || greenDifference < -1i32 ||
+        greenDifference > 1i32 || blueDifference < -1i32 || blueDifference > 1i32
+    ) {
+      return 30u32 +% i.truncU32()
+    }
+    if (rgbaA(sampleColor) != rgbaA(roundTripColor)) { return 39u32 }
+  }
+  val hex6 = fluentRgba8ToHex(0x0078_d4ffu32, false)
+  val hex8 = fluentRgba8ToHex(0x0078_d480u32, true)
+  if (hex6 != "#0078D4" || hex8 != "#0078D480") { return 40u32 }
+  val parsed6 = fluentHexToRgba8(hex6) ?: return 41u32
+  val parsed8 = fluentHexToRgba8(hex8) ?: return 42u32
+  if (parsed6 != 0x0078_d4ffu32 || parsed8 != 0x0078_d480u32) { return 43u32 }
+  val parsedShort = fluentHexToRgba8("#0af") ?: return 44u32
+  if (parsedShort != 0x00aa_ffffu32) { return 45u32 }
+  if (fluentHexToRgba8("#GGGGGG") != null) { return 46u32 }
+
+  1u32
+}
+
+// Light / Dark / HighContrast / RTL parity (`uiStepFast == uiStepNaive`)
+private fun pkCheckThemeParity(): U32 {
+  var fastRuntime = uiRuntimeNew(800u32, 900u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 900u32, 1.0f32, ThemeMode.Light)
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+
+  var fastCalendarDate = FluentDate(2026i32, 12i32, 8i32)
+  var fastDatePickerDate = FluentDate(2026i32, 12i32, 8i32)
+  var fastCalendarDatePickerDate = FluentDate(2026i32, 12i32, 8i32)
+  var fastTimePickerTime = FluentTime(14i32, 30i32)
+  var fastColorPickerColor = 0x0078_d4ffu32
+  var naiveCalendarDate = fastCalendarDate
+  var naiveDatePickerDate = fastDatePickerDate
+  var naiveCalendarDatePickerDate = fastCalendarDatePickerDate
+  var naiveTimePickerTime = fastTimePickerTime
+  var naiveColorPickerColor = fastColorPickerColor
+
+  for (step in 0u32 until 4u32) {
+    val mode = if (step == 0u32) {
+      FluentThemeMode.Light
+    } else if (step == 1u32) {
+      FluentThemeMode.Dark
+    } else if (step == 2u32) {
+      FluentThemeMode.HighContrast
+    } else {
+      FluentThemeMode.Light
+    }
+    val rtl = step == 3u32
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaint,
+        fastCommands,
+        fastA11y
+      ) {
+        setRtl(rtl)
+        withFluentMode(mode) {
+          pkSmokeParityTree(
+            this,
+            fastCalendarDate,
+            fastDatePickerDate,
+            fastCalendarDatePickerDate,
+            fastTimePickerTime,
+            fastColorPickerColor
+          )
+        }
+      }
+    }
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaint,
+        naiveCommands,
+        naiveA11y
+      ) {
+        setRtl(rtl)
+        withFluentMode(mode) {
+          pkSmokeParityTree(
+            this,
+            naiveCalendarDate,
+            naiveDatePickerDate,
+            naiveCalendarDatePickerDate,
+            naiveTimePickerTime,
+            naiveColorPickerColor
+          )
+        }
+      }
+    }
+    if (
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene) ||
+        !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena)
+    ) {
+      return 50u32 +% step
+    }
+  }
+
+  1u32
+}
+
+// Interactive CalendarView: select day, drill Month->Year->Decade, pick year->month->day
+private fun pkCheckCalendarInteractions(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var calendarRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var calendarSelected = FluentDate(2026i32, 12i32, 8i32)
+  // Frame 1: initial layout (card at 0,0, width=294, headerH=40, dowH=32, dayCell=40)
+  {
+    val _ = uiStepFast(
+      calendarRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      calendarSelected = fluentCalendarView("cal", calendarSelected)
+    }
+  }
+  // Click Dec 15, 2026: Dec 1 is Tuesday (col 2), so Dec 15 is row 2, col 2 -> x = 7 + 2.5*40 = 107, y = 41 + 32 + 2.5*40 = 173
+  pkSmokeClick(calendarRuntime, 107.0f32, 173.0f32) { ui ->
+      calendarSelected = ui.fluentCalendarView("cal", calendarSelected)
+  }
+  if (calendarSelected != FluentDate(2026i32, 12i32, 15i32)) { return 60u32 }
+
+  // Click header title button (x=60, y=20) to switch Month -> Year, then click again Year -> Decade
+  pkSmokeClick(calendarRuntime, 60.0f32, 20.0f32) { ui ->
+      calendarSelected = ui.fluentCalendarView("cal", calendarSelected)
+  }
+  pkSmokeClick(calendarRuntime, 60.0f32, 20.0f32) { ui ->
+      calendarSelected = ui.fluentCalendarView("cal", calendarSelected)
+  }
+  // In Decade mode (2020..2031), cell (row=1, col=1) is index 5 = year 2025 (x = 7 + 1.5*70 = 112, y = 41 + 1.5*90.6 = 177)
+  pkSmokeClick(calendarRuntime, 112.0f32, 177.0f32) { ui ->
+      calendarSelected = ui.fluentCalendarView("cal", calendarSelected)
+  }
+  // Now in Year mode (2025), cell (row=0, col=0) is Jan (x = 7 + 0.5*70 = 42, y = 41 + 0.5*90.6 = 86)
+  pkSmokeClick(calendarRuntime, 42.0f32, 86.0f32) { ui ->
+      calendarSelected = ui.fluentCalendarView("cal", calendarSelected)
+  }
+  // Now in Month mode (Jan 2025: Jan 1 is Wed col 3), click Jan 1 (row 0, col 3 -> x = 7 + 3.5*40 = 147, y = 41 + 32 + 20 = 93)
+  pkSmokeClick(calendarRuntime, 147.0f32, 93.0f32) { ui ->
+      calendarSelected = ui.fluentCalendarView("cal", calendarSelected)
+  }
+  if (calendarSelected != FluentDate(2025i32, 1i32, 1i32)) { return 61u32 }
+
+  // 6. Interactive CalendarDatePicker: open flyout, pick a day, verify date updated & flyout closed
+  var calendarDatePickerRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var calendarDatePickerValue = FluentDate(2026i32, 12i32, 8i32)
+  {
+    val _ = uiStepFast(
+      calendarDatePickerRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      calendarDatePickerValue = fluentCalendarDatePicker("cdp", calendarDatePickerValue)
+    }
+  }
+  // Click trigger button (0,0, 180x32) to open flyout
+  pkSmokeClick(calendarDatePickerRuntime, 80.0f32, 16.0f32) { ui ->
+      calendarDatePickerValue = ui.fluentCalendarDatePicker("cdp", calendarDatePickerValue)
+  }
+  if (calendarDatePickerRuntime.openPopupId == 0u64) { return 62u32 }
+  // Flyout opens below trigger at y = 32..351; Dec 10, 2026 is row 1, col 4 -> x = 7 + 4.5*40 = 187, y = 32 + 41 + 32 + 1.5*40 = 165
+  pkSmokeClick(calendarDatePickerRuntime, 187.0f32, 165.0f32) { ui ->
+      calendarDatePickerValue = ui.fluentCalendarDatePicker("cdp", calendarDatePickerValue)
+  }
+  if (calendarDatePickerValue != FluentDate(2026i32, 12i32, 10i32)) { return 63u32 }
+  // Sync frame closes popup cleanly
+  {
+    val _ = uiStepFast(
+      calendarDatePickerRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      calendarDatePickerValue = fluentCalendarDatePicker("cdp", calendarDatePickerValue)
+    }
+  }
+  if (calendarDatePickerRuntime.openPopupId != 0u64) { return 64u32 }
+
+  // Re-open CalendarDatePicker and verify light-dismiss on outside click
+  pkSmokeClick(calendarDatePickerRuntime, 80.0f32, 16.0f32) { ui ->
+      calendarDatePickerValue = ui.fluentCalendarDatePicker("cdp", calendarDatePickerValue)
+  }
+  if (calendarDatePickerRuntime.openPopupId == 0u64) { return 65u32 }
+  pkSmokeClick(calendarDatePickerRuntime, 700.0f32, 500.0f32) { ui ->
+      calendarDatePickerValue = ui.fluentCalendarDatePicker("cdp", calendarDatePickerValue)
+  }
+  if (calendarDatePickerRuntime.openPopupId != 0u64) { return 66u32 }
+
+  1u32
+}
+
+// Interactive DatePicker: open flyout, step Day down (+1), click Accept -> commits new date
+private fun pkCheckDateTimeFlyouts(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var datePickerRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var datePickerValue = FluentDate(2026i32, 12i32, 8i32)
+  {
+    val _ = uiStepFast(
+      datePickerRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      datePickerValue = fluentDatePicker("dp", datePickerValue)
+    }
+  }
+  pkSmokeClick(datePickerRuntime, 100.0f32, 16.0f32) { ui ->
+      datePickerValue = ui.fluentDatePicker("dp", datePickerValue)
+  }
+  if (datePickerRuntime.openPopupId == 0u64) { return 67u32 }
+  // Flyout at (0, 32), w=240, colsH=240, actH=40. Day col is x=120..180, down button is near y = 32 + 240 - 15 = 257
+  pkSmokeClick(datePickerRuntime, 150.0f32, 257.0f32) { ui ->
+      datePickerValue = ui.fluentDatePicker("dp", datePickerValue)
+  }
+  // Accept button is left half of action bar: x = 60, y = 32 + 241 + 20 = 293
+  pkSmokeClick(datePickerRuntime, 60.0f32, 293.0f32) { ui ->
+      datePickerValue = ui.fluentDatePicker("dp", datePickerValue)
+  }
+  if (datePickerValue != FluentDate(2026i32, 12i32, 9i32)) { return 68u32 }
+
+  // Re-open DatePicker and verify Escape dismisses without changing value
+  pkSmokeClick(datePickerRuntime, 100.0f32, 16.0f32) { ui ->
+      datePickerValue = ui.fluentDatePicker("dp", datePickerValue)
+  }
+  if (datePickerRuntime.openPopupId == 0u64) { return 69u32 }
+  var escapeEvents = Bytes()
+  encodeInputEvent(escapeEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      datePickerRuntime,
+      escapeEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      datePickerValue = fluentDatePicker("dp", datePickerValue)
+    }
+  }
+  if (datePickerRuntime.openPopupId != 0u64 || datePickerValue != FluentDate(
+    2026i32,
+    12i32,
+    9i32
+  )) {
+    return 70u32
+  }
+
+  // 8. Interactive TimePicker: open flyout, step Minute down (+15), click Accept
+  var timePickerRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var timePickerValue = FluentTime(14i32, 15i32)
+  {
+    val _ = uiStepFast(
+      timePickerRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      timePickerValue =
+        fluentTimePicker("tp", timePickerValue, use24HourClock = false, minuteIncrement = 15i32)
+    }
+  }
+  pkSmokeClick(timePickerRuntime, 100.0f32, 16.0f32) { ui ->
+      timePickerValue =
+      ui.fluentTimePicker("tp", timePickerValue, use24HourClock = false, minuteIncrement = 15i32)
+  }
+  if (timePickerRuntime.openPopupId == 0u64) { return 71u32 }
+  // Flyout w=210, 3 columns (each 70px): Minute col is x=70..140, down button at y = 32 + 240 - 15 = 257
+  pkSmokeClick(timePickerRuntime, 105.0f32, 257.0f32) { ui ->
+      timePickerValue =
+      ui.fluentTimePicker("tp", timePickerValue, use24HourClock = false, minuteIncrement = 15i32)
+  }
+  // Accept button at x=50, y=293
+  pkSmokeClick(timePickerRuntime, 50.0f32, 293.0f32) { ui ->
+      timePickerValue =
+      ui.fluentTimePicker("tp", timePickerValue, use24HourClock = false, minuteIncrement = 15i32)
+  }
+  if (timePickerValue != FluentTime(14i32, 30i32)) { return 72u32 }
+
+  1u32
+}
+
+// Interactive ColorPicker: click spectrum, click preset swatch, increment R channel
+private fun pkCheckColorPickerClicks(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var colorPickerRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var colorPickerValue = 0x0078_d4ffu32
+  val _ = uiStepFast(
+    colorPickerRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    colorPickerValue = fluentColorPicker("cp", colorPickerValue)
+  }
+  // Click spectrum near top-right (S ~ 1.0, V ~ 1.0): card pad=12, specW=218, specH=160 -> click (220, 16)
+  val beforeSpectrum = colorPickerValue
+  pkSmokeClick(colorPickerRuntime, 220.0f32, 16.0f32) { ui ->
+      colorPickerValue = ui.fluentColorPicker("cp", colorPickerValue)
+  }
+  if (colorPickerValue == beforeSpectrum) { return 73u32 }
+
+  // Click preset swatch #5 (Red #E81123): y = 12 + 160 + 10 + 20 + 10 + 20 + 10 = 242, swatch 5 x ~ 12 + 5*(28.75+6) + 14 = 200
+  pkSmokeClick(colorPickerRuntime, 200.0f32, 254.0f32) { ui ->
+      colorPickerValue = ui.fluentColorPicker("cp", colorPickerValue)
+  }
+  if ((colorPickerValue & 0xffff_ff00u32) != 0xe811_2300u32) { return 74u32 }
+
+  1u32
+}
+
+// Direct pkFlyoutColumn out-of-range currentIndex clamping check
+private fun pkCheckFlyoutColumnClamp(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var columnClampRuntime = uiRuntimeNew(300u32, 300u32, 1.0f32, ThemeMode.Light)
+  var columnLow = -1i32
+  var columnHigh = -1i32
+  var columnEmpty = -1i32
+  val _ = uiStepFast(
+    columnClampRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    val theme = readFluentTheme()
+    val lowBounds = Rect(0.0f32, 0.0f32, 100.0f32, 240.0f32)
+    val highBounds = Rect(100.0f32, 0.0f32, 100.0f32, 240.0f32)
+    columnLow = pkFlyoutColumn(
+      this,
+      "cl.lo",
+      lowBounds,
+      -5i32,
+      12i32,
+      36.0f32,
+      { index -> pkI32ToString(index) },
+      theme
+    )
+    columnHigh = pkFlyoutColumn(
+      this,
+      "cl.hi",
+      highBounds,
+      99i32,
+      12i32,
+      36.0f32,
+      { index -> pkI32ToString(index) },
+      theme
+    )
+    columnEmpty = pkFlyoutColumn(
+      this,
+      "cl.em",
+      lowBounds,
+      3i32,
+      0i32,
+      36.0f32,
+      { index -> pkI32ToString(index) },
+      theme
+    )
+  }
+  if (columnLow != 0i32 || columnHigh != 11i32 || columnEmpty != 0i32) { return 76u32 }
+  // Clicking Down on clamped-low column steps 0 -> 1; clicking Up on clamped-high column steps 11 -> 10
+  pkSmokeClick(columnClampRuntime, 50.0f32, 225.0f32) { ui ->
+      val theme = ui.readFluentTheme()
+    val lowBounds = Rect(0.0f32, 0.0f32, 100.0f32, 240.0f32)
+    val highBounds = Rect(100.0f32, 0.0f32, 100.0f32, 240.0f32)
+    columnLow = pkFlyoutColumn(
+      ui,
+      "cl.lo",
+      lowBounds,
+      -5i32,
+      12i32,
+      36.0f32,
+      { index -> pkI32ToString(index) },
+      theme
+    )
+    columnHigh = pkFlyoutColumn(
+      ui,
+      "cl.hi",
+      highBounds,
+      99i32,
+      12i32,
+      36.0f32,
+      { index -> pkI32ToString(index) },
+      theme
+    )
+  }
+  if (columnLow != 1i32) { return 77u32 }
+  pkSmokeClick(columnClampRuntime, 150.0f32, 15.0f32) { ui ->
+      val theme = ui.readFluentTheme()
+    val lowBounds = Rect(0.0f32, 0.0f32, 100.0f32, 240.0f32)
+    val highBounds = Rect(100.0f32, 0.0f32, 100.0f32, 240.0f32)
+    columnLow = pkFlyoutColumn(
+      ui,
+      "cl.lo",
+      lowBounds,
+      -5i32,
+      12i32,
+      36.0f32,
+      { index -> pkI32ToString(index) },
+      theme
+    )
+    columnHigh = pkFlyoutColumn(
+      ui,
+      "cl.hi",
+      highBounds,
+      99i32,
+      12i32,
+      36.0f32,
+      { index -> pkI32ToString(index) },
+      theme
+    )
+  }
+  if (columnHigh != 10i32) { return 78u32 }
+
+  1u32
+}
+
+// Verify PaintSink mode renders cleanly with zero errors across all 5 pickers
+private fun pkCheckPaintSink(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var paintSinkRuntime = uiRuntimeNew(800u32, 900u32, 1.0f32, ThemeMode.Dark)
+  var calendarDate = FluentDate(2026i32, 12i32, 8i32)
+  var datePickerDate = FluentDate(2026i32, 12i32, 8i32)
+  var calendarDatePickerDate = FluentDate(2026i32, 12i32, 8i32)
+  var timePickerTime = FluentTime(9i32, 45i32)
+  var colorPickerColor = 0x0078_d4ffu32
+  val _ = uiStepFast(
+    paintSinkRuntime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    pkSmokeParityTree(
+      this,
+      calendarDate,
+      datePickerDate,
+      calendarDatePickerDate,
+      timePickerTime,
+      colorPickerColor
+    )
+  }
+  if (paint.len == 0u64) { return 75u32 }
+
+  1u32
+}
+
+private fun pkFindA11yLast(tree: &A11yTree, nodeId: U64): A11yNode? {
+  var found: A11yNode? = null
+  for (i in 0u64 until tree.nodes.len) {
+    val node = tree.nodes[i].share()
+    if (node.nodeId == nodeId) {
+      found = Some(node)
+    }
+  }
+  found
+}
+
+private fun pkFindByteIndex(bytes: &Bytes, target: U8): U64 {
+  for (i in 0u64 until bytes.len) {
+    if ((bytes.get(i) ?: 0u8) == target) { return i }
+  }
+  bytes.len
+}
+
+private fun pkFindHexClipIndex(scene: &GpuScene, hexBounds: Rect): U32 {
+  val clipLeft = hexBounds.x + 10.0f32
+  var hexClipIndex = SCENE_CLIP_ROOT
+  for (i in 0u64 until scene.clips.len) {
+    val clipCommand = scene.clips[i]
+    val clipX = bitsToF32(clipCommand.boundsX)
+    val clipY = bitsToF32(clipCommand.boundsY)
+    val clipWidth = bitsToF32(clipCommand.boundsWidth)
+    val clipHeight = bitsToF32(clipCommand.boundsHeight)
+    if (
+      (clipX - clipLeft).abs() <= 1.0f32 &&
+        (clipY - (hexBounds.y + 2.0f32)).abs() <= 1.0f32 &&
+        (clipWidth - (hexBounds.width - 20.0f32)).abs() <= 1.0f32 &&
+        (clipHeight - (hexBounds.height - 4.0f32)).abs() <= 1.0f32
+    ) {
+      hexClipIndex = i.truncU32()
+    }
+  }
+  hexClipIndex
+}
+
+private fun pkRenderClipHexPicker(ui: &mut Ui, color: &mut U32): U64 {
+  var hexNodeId = 0u64
+  ui.column(Style(id = "cp.clip.wrap", width = 640.0f32, align = Align.Center)) {
+    hexNodeId = childId("cp.clip.hex")
+    color = fluentColorPicker(
+      "cp.clip",
+      color,
+      isAlphaEnabled = true,
+      showHex = true,
+      showChannels = false,
+      showSwatches = false,
+      width = 200.0f32
+    )
+  }
+  hexNodeId
+}
+
+// Verify ColorPicker hex field clips inside its inner viewport, horizontally scrolls long input,
+// hit-tests pointer clicks at the scrolled origin, and shrinks scrollX back to 0 when shortened.
+private fun pkCheckHexFieldClipAndScroll(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var runtime = uiRuntimeNew(640u32, 480u32, 1.0f32, ThemeMode.Light)
+  var color = 0x0078_d4ffu32
+  var hexNodeId = 0u64
+  {
+    val _ = uiStepFast(
+      runtime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      hexNodeId = pkRenderClipHexPicker(this, color)
+    }
+  }
+  val hexIndex = arenaFindByNodeId(runtime.prevArena, hexNodeId)
+  if (hexIndex == NODE_NONE) { return 81u32 }
+  val hexBounds = rectFromBits(runtime.prevArena.nodes[hexIndex.toU64()].boundsBits)
+  val clipLeft = hexBounds.x + 10.0f32
+  val clipRight = hexBounds.x + hexBounds.width - 10.0f32
+  val clickY = hexBounds.y + hexBounds.height * 0.5f32
+  // Click near the right side to focus with the caret at the end of "#0078D4FF".
+  pkSmokeClick(runtime, clipRight - 2.0f32, clickY) { ui ->
+      val _ = pkRenderClipHexPicker(ui, color)
+  }
+  var typeEvents = Bytes()
+  encodeInputEvent(typeEvents, InputEvent.TextInput(b"0123456789ABCDEF012345"))
+  {
+    val _ = uiStepFast(
+      runtime,
+      typeEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      val _ = pkRenderClipHexPicker(this, color)
+    }
+  }
+  val hexClipIndex = pkFindHexClipIndex(runtime.prevScene, hexBounds)
+  if (hexClipIndex == SCENE_CLIP_ROOT) { return 82u32 }
+  var sawScrolledGlyph = false
+  for (i in 0u64 until runtime.prevScene.monoSprites.len) {
+    val sprite = runtime.prevScene.monoSprites[i]
+    if (sprite.clip == hexClipIndex && bitsToF32(sprite.boundsX) < clipLeft - 1.0f32) {
+      sawScrolledGlyph = true
+    }
+  }
+  if (!sawScrolledGlyph) { return 83u32 }
+  var sawCaretInside = false
+  for (i in 0u64 until runtime.prevScene.quads.len) {
+    val quad = runtime.prevScene.quads[i]
+    val quadX = bitsToF32(quad.boundsX)
+    val quadWidth = bitsToF32(quad.boundsWidth)
+    if (
+      quad.clip == hexClipIndex && quadWidth >= 1.0f32 && quadWidth <= 2.5f32 &&
+        quadX >= clipLeft - 0.5f32 && quadX + quadWidth <= clipRight + 0.5f32
+    ) {
+      sawCaretInside = true
+    }
+  }
+  if (!sawCaretInside) { return 84u32 }
+
+  // Click near the left edge of the scrolled viewport: hit-testing must apply saved scrollX
+  // so typing inserts well past the unscrolled "#0078D4FF" prefix rather than near index 1..2.
+  pkSmokeClick(runtime, clipLeft + 12.0f32, clickY) { ui ->
+      val _ = pkRenderClipHexPicker(ui, color)
+  }
+  var markerEvents = Bytes()
+  encodeInputEvent(markerEvents, InputEvent.TextInput(b"X"))
+  {
+    val _ = uiStepFast(
+      runtime,
+      markerEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      val _ = pkRenderClipHexPicker(this, color)
+    }
+  }
+  val scrolledA11y = pkFindA11yLast(runtime.prevA11y, hexNodeId) ?: return 85u32
+  val markerIndex = pkFindByteIndex(scrolledA11y.value.utf8, 0x58u8)
+  if (markerIndex < 10u64 || markerIndex >= 30u64) { return 86u32 }
+
+  // Shortening/deleting the text must shrink scrollX back to 0.0f32.
+  var selectAllEvents = Bytes()
+  encodeInputEvent(selectAllEvents, InputEvent.KeyDown(KEY_A, MOD_CONTROL, 0u32))
+  {
+    val _ = uiStepFast(
+      runtime,
+      selectAllEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      val _ = pkRenderClipHexPicker(this, color)
+    }
+  }
+  var shortenEvents = Bytes()
+  encodeInputEvent(shortenEvents, InputEvent.TextInput(b"#123456"))
+  {
+    val _ = uiStepFast(
+      runtime,
+      shortenEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      val _ = pkRenderClipHexPicker(this, color)
+    }
+  }
+  var backspaceEvents = Bytes()
+  encodeInputEvent(backspaceEvents, InputEvent.KeyDown(KEY_BACKSPACE, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      runtime,
+      backspaceEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      val _ = pkRenderClipHexPicker(this, color)
+    }
+  }
+  val shortenedA11y = pkFindA11yLast(runtime.prevA11y, hexNodeId) ?: return 87u32
+  if (shortenedA11y.value != "#12345") { return 88u32 }
+  val shortenedClipIndex = pkFindHexClipIndex(runtime.prevScene, hexBounds)
+  if (shortenedClipIndex == SCENE_CLIP_ROOT) { return 89u32 }
+  var sawShortenedGlyph = false
+  var sawNegativeScrolledGlyph = false
+  for (i in 0u64 until runtime.prevScene.monoSprites.len) {
+    val sprite = runtime.prevScene.monoSprites[i]
+    if (sprite.clip == shortenedClipIndex) {
+      sawShortenedGlyph = true
+      if (bitsToF32(sprite.boundsX) < clipLeft - 1.0f32) {
+        sawNegativeScrolledGlyph = true
+      }
+    }
+  }
+  if (!sawShortenedGlyph || sawNegativeScrolledGlyph) { return 90u32 }
+
+  // Clicking at the start of the shortened field must hit index 0 (scrollX == 0.0f32).
+  pkSmokeClick(runtime, clipLeft + 1.0f32, clickY) { ui ->
+      val _ = pkRenderClipHexPicker(ui, color)
+  }
+  var prefixMarkerEvents = Bytes()
+  encodeInputEvent(prefixMarkerEvents, InputEvent.TextInput(b"Y"))
+  {
+    val _ = uiStepFast(
+      runtime,
+      prefixMarkerEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      val _ = pkRenderClipHexPicker(this, color)
+    }
+  }
+  val resetOriginA11y = pkFindA11yLast(runtime.prevA11y, hexNodeId) ?: return 91u32
+  if (resetOriginA11y.value != "Y#12345") { return 92u32 }
+  1u32
+}
+
+// Verify smooth physical-pixel-aligned spectrum strips at 1.0x and 1.25x scale,
+// reticle painted cleanly after clip pop, and fast == naive parity.
+private fun pkCheckSmoothSpectrumGradients(): U32 {
+  for (caseIndex in 0u32 until 2u32) {
+    val scale = if (caseIndex == 0u32) { 1.0f32 } else { 1.25f32 }
+    val expectedStripWidth = f32Ceil(2.0f32 * scale) / scale
+    var fastRuntime = uiRuntimeNew(640u32, 480u32, scale, ThemeMode.Light)
+    var naiveRuntime = uiRuntimeNew(640u32, 480u32, scale, ThemeMode.Light)
+    var fastScene = Bytes()
+    var fastPaint = Bytes()
+    var fastCommands = Bytes()
+    var fastA11y = Bytes()
+    var naiveScene = Bytes()
+    var naivePaint = Bytes()
+    var naiveCommands = Bytes()
+    var naiveA11y = Bytes()
+    var fastColor = 0x0078_d4ffu32
+    var naiveColor = 0x0078_d4ffu32
+    var spectrumNodeId = 0u64
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaint,
+        fastCommands,
+        fastA11y
+      ) {
+        spectrumNodeId = childId("cp.grad.spec")
+        fastColor = fluentColorPicker(
+          "cp.grad",
+          fastColor,
+          showHex = false,
+          showChannels = false,
+          showSwatches = false
+        )
+      }
+    }
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaint,
+        naiveCommands,
+        naiveA11y
+      ) {
+        naiveColor = fluentColorPicker(
+          "cp.grad",
+          naiveColor,
+          showHex = false,
+          showChannels = false,
+          showSwatches = false
+        )
+      }
+    }
+    if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) {
+      return 93u32 +% caseIndex
+    }
+    val spectrumIndex = arenaFindByNodeId(fastRuntime.prevArena, spectrumNodeId)
+    if (spectrumIndex == NODE_NONE) { return 95u32 }
+    val spectrumBounds = rectFromBits(fastRuntime.prevArena.nodes[spectrumIndex.toU64()].boundsBits)
+    var spectrumClipIndex = SCENE_CLIP_ROOT
+    for (i in 0u64 until fastRuntime.prevScene.clips.len) {
+      val clipCommand = fastRuntime.prevScene.clips[i]
+      if (
+        (bitsToF32(clipCommand.boundsX) - spectrumBounds.x * scale).abs() <= 1.0f32 &&
+          (bitsToF32(clipCommand.boundsY) - spectrumBounds.y * scale).abs() <= 1.0f32 &&
+          (bitsToF32(clipCommand.boundsWidth) - spectrumBounds.width * scale).abs() <= 1.0f32 &&
+          (bitsToF32(clipCommand.boundsHeight) - spectrumBounds.height * scale).abs() <= 1.0f32
+      ) {
+        spectrumClipIndex = i.truncU32()
+      }
+    }
+    if (spectrumClipIndex == SCENE_CLIP_ROOT) { return 96u32 }
+    var verticalStripCount = 0u32
+    var horizontalStripCount = 0u32
+    var unclippedReticleRingCount = 0u32
+    for (i in 0u64 until fastRuntime.prevScene.quads.len) {
+      val quad = fastRuntime.prevScene.quads[i]
+      val quadWidth = bitsToF32(quad.boundsWidth)
+      val quadHeight = bitsToF32(quad.boundsHeight)
+      if (quad.clip == spectrumClipIndex) {
+        if (
+          (quadWidth - expectedStripWidth).abs() <= 0.05f32 &&
+            (quadHeight - spectrumBounds.height).abs() <= 0.5f32
+        ) {
+          verticalStripCount = verticalStripCount +% 1u32
+        } else if (
+          (quadWidth - spectrumBounds.width).abs() <= 0.5f32 &&
+            (quadHeight - expectedStripWidth).abs() <= 0.05f32
+        ) {
+          horizontalStripCount = horizontalStripCount +% 1u32
+        }
+      } else if (
+        ((quadWidth - 14.0f32).abs() <= 0.1f32 && (quadHeight - 14.0f32).abs() <= 0.1f32) ||
+          ((quadWidth - 12.0f32).abs() <= 0.1f32 && (quadHeight - 12.0f32).abs() <= 0.1f32)
+      ) {
+        unclippedReticleRingCount = unclippedReticleRingCount +% 1u32
+      }
+    }
+    val expectedColumns = f32Ceil(spectrumBounds.width / expectedStripWidth).truncU32()
+    val expectedRows = f32Ceil(spectrumBounds.height / expectedStripWidth).truncU32()
+    if (verticalStripCount != expectedColumns || horizontalStripCount != expectedRows) {
+      return 97u32
+    }
+    if (unclippedReticleRingCount < 2u32) { return 98u32 }
+  }
+  1u32
+}
+
+/// Comprehensive smoke test returning `1u32` on success or a non-1 error code on failure.
+/// Give every new section its own `test` block below as well.
+export fun pickersSmoke(): U32 {
+  val mathResult = pkCheckDateTimeColorMath()
+  if (mathResult != 1u32) { return mathResult }
+  val themeParityResult = pkCheckThemeParity()
+  if (themeParityResult != 1u32) { return themeParityResult }
+  val calendarResult = pkCheckCalendarInteractions()
+  if (calendarResult != 1u32) { return calendarResult }
+  val flyoutsResult = pkCheckDateTimeFlyouts()
+  if (flyoutsResult != 1u32) { return flyoutsResult }
+  val colorClicksResult = pkCheckColorPickerClicks()
+  if (colorClicksResult != 1u32) { return colorClicksResult }
+  val columnClampResult = pkCheckFlyoutColumnClamp()
+  if (columnClampResult != 1u32) { return columnClampResult }
+  val paintSinkResult = pkCheckPaintSink()
+  if (paintSinkResult != 1u32) { return paintSinkResult }
+  val hexClipResult = pkCheckHexFieldClipAndScroll()
+  if (hexClipResult != 1u32) { return hexClipResult }
+  val smoothSpectrumResult = pkCheckSmoothSpectrumGradients()
+  if (smoothSpectrumResult != 1u32) { return smoothSpectrumResult }
+  1u32
+}
+
+// One test per section: `clever test` gives each block a fixed budget of 50 million steps, too few for `pickersSmoke`
+// as a whole.
+test "pickers smoke: date, time and color math" {
+  checkEq(pkCheckDateTimeColorMath(), 1u32)
+}
+
+test "pickers smoke: theme parity" {
+  checkEq(pkCheckThemeParity(), 1u32)
+}
+
+test "pickers smoke: calendar interactions" {
+  checkEq(pkCheckCalendarInteractions(), 1u32)
+}
+
+test "pickers smoke: date and time flyouts" {
+  checkEq(pkCheckDateTimeFlyouts(), 1u32)
+}
+
+test "pickers smoke: color picker clicks" {
+  checkEq(pkCheckColorPickerClicks(), 1u32)
+}
+
+test "pickers smoke: flyout column clamp" {
+  checkEq(pkCheckFlyoutColumnClamp(), 1u32)
+}
+
+test "pickers smoke: PaintSink" {
+  checkEq(pkCheckPaintSink(), 1u32)
+}
+
+test "pickers smoke: hex field clip and scroll" {
+  checkEq(pkCheckHexFieldClipAndScroll(), 1u32)
+}
+
+test "pickers smoke: smooth spectrum gradients" {
+  checkEq(pkCheckSmoothSpectrumGradients(), 1u32)
+}

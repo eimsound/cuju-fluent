@@ -1,0 +1,185 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+
+// Drop-down list of the ComboBox. It shows up to ten rows, as many as fit on one side of the field, and scrolls by
+// whole rows. The focus stays on the field.
+
+private const FL_COMBO_MAX_ROWS: U64 = 10u64
+
+/// Row the user clicked or -1, and whether the list closed because of a press elsewhere or Escape.
+internal data FlComboPopupOut(val clickedIndex: I32, val dismissed: Bool)
+
+/// Scroll range of a list that shows `shown` of its `total` rows.
+private data FlComboScroll(val rowHeight: F32, val shown: U64, val total: U64)
+
+/// Rows that a list of `total` items shows at once.
+internal fun flComboShownRows(ui: &Ui, metrics: FlTxtMetrics, total: U64): U64 {
+  val above = f32Round(metrics.bounds.y)
+  val below = f32Round(ui.viewportHeight()) - above - f32Round(metrics.bounds.height)
+  val room = f32Max(above, below) - FL_TXT_POPUP_PAD_PX * 2.0f32
+  val most = FL_COMBO_MAX_ROWS.truncU32().toF32()
+  val fit = clampF32(f32Floor(room / flTxtPopupRowHeight(ui, metrics)), 1.0f32, most)
+  val shown = fit.truncU32().toU64()
+  if (total > shown) { shown } else { total }
+}
+
+/// Item whose row has the focus, or -1. A press gives it to the row, and so do assistive technologies.
+internal fun flComboFocusedRow(ui: &Ui, id: &String, itemCount: U32): I32 {
+  val popupId = ui.childId(flComboPopupTag(id))
+  for (i in 0u32 until itemCount) {
+    if (ui.isFocused(widgetIdMixTag(popupId, flComboRowTag(i.toU64())))) { return i.truncI32() }
+  }
+  -1i32
+}
+
+private fun flComboPopupTag(id: &String): String = "${id}.popup"
+
+private fun flComboRowTag(index: U64): String = flTxtPopupRowKey("item", index)
+
+private fun flComboScrollMax(scroll: FlComboScroll): F32 =
+  (scroll.total -% scroll.shown).toF32() * scroll.rowHeight
+
+private fun flComboScrollClamp(scroll: FlComboScroll, offset: F32): F32 =
+  if (f32IsFinite(offset)) { clampF32(offset, 0.0f32, flComboScrollMax(scroll)) } else { 0.0f32 }
+
+private fun flComboFirstRow(scroll: FlComboScroll, offset: F32): U64 {
+  val row = f32Round(flComboScrollClamp(scroll, offset) / f32Max(1.0f32, scroll.rowHeight))
+    .truncU32()
+    .toU64()
+  val last = scroll.total -% scroll.shown
+  if (row > last) { last } else { row }
+}
+
+/// Nearest offset at which row `index` is in view.
+private fun flComboScrollTo(scroll: FlComboScroll, offset: F32, index: I32): F32 {
+  if (index < 0i32) { return offset }
+  val top = index.toF32() * scroll.rowHeight
+  val lowest = top - (scroll.shown -% 1u64).toF32() * scroll.rowHeight
+  flComboScrollClamp(scroll, f32Max(lowest, f32Min(top, offset)))
+}
+
+private fun flComboStepWheel(ui: &mut Ui, bounds: Rect, scroll: FlComboScroll, offset: &mut F32) {
+  if (!fluentPopupCaptureWheel(ui, bounds)) { return }
+  offset = flComboScrollClamp(scroll, offset + ui.wheelDelta().y)
+}
+
+private fun flComboRows(
+  ui: &mut Ui,
+  popup: FlTxtPopup,
+  items: &Buf<String>,
+  first: U64,
+  highlighted: I32,
+  selectedIndex: I32,
+  theme: &FluentTheme
+): I32 {
+  var clickedIndex = -1i32
+  for (row in 0u64 until popup.rows) {
+    val itemOffset = first +% row
+    val index = itemOffset.truncU32().truncI32()
+    val selected = index == selectedIndex
+    val key = flComboRowTag(itemOffset)
+    val lit = selected || index == highlighted
+    if (
+      flTxtPopupRow(
+        ui,
+        popup,
+        row,
+        key,
+        items[itemOffset],
+        lit,
+        selected,
+        theme.colors,
+        tabStop = false
+      )
+    ) {
+      clickedIndex = index
+    }
+  }
+  clickedIndex
+}
+
+/// `reveal` scrolls to the highlighted row. A press on the list leaves the focus on the field `nodeId`.
+internal fun flComboPopup(
+  ui: &mut Ui,
+  id: &String,
+  nodeId: U64,
+  items: &Buf<String>,
+  metrics: FlTxtMetrics,
+  label: String,
+  isOpen: Bool,
+  highlighted: I32,
+  selectedIndex: I32,
+  reveal: Bool,
+  theme: &FluentTheme
+): FlComboPopupOut {
+  val shown = flComboShownRows(ui, metrics, items.len)
+  val hasScrollbar = items.len > shown
+  val desiredWidth = if (isOpen && items.len > 0u64) {
+    flTxtPopupRequiredWidth(flTxtMaxItemWidth(ui, items, metrics.fontSize), hasScrollbar)
+  } else {
+    metrics.width
+  }
+  val popup = flTxtPlacePopup(ui, metrics, shown, desiredWidth, hasScrollbar)
+  val scroll = FlComboScroll(popup.rowHeight, shown, items.len)
+  val scrollSlot = widgetIdMixU64(nodeId, FL_SALT_COMBO_SCROLL)
+  val viewHeight = shown.toF32() * popup.rowHeight
+  val view =
+    Rect(popup.bounds.x, popup.bounds.y + FL_TXT_POPUP_PAD_PX, popup.bounds.width, viewHeight)
+  var clickedIndex = -1i32
+  val overlay = fluentWithPopupHost(
+    ui,
+    flComboPopupTag(id),
+    isOpen,
+    metrics.bounds,
+    popup.width,
+    popup.height,
+    popup.bounds,
+    OverlaySide.Bottom,
+    true
+  ) {
+    flTxtPaintPopupList(this, popup, theme, "listbox", label.share())
+    val pressed =
+      this.input.pointerDown && rectContains(popup.bounds, pointerX(), pointerY())
+    var offset = flComboScrollClamp(scroll, rememberF32ById(scrollSlot, 0.0f32))
+    if (reveal) { offset = flComboScrollTo(scroll, offset, highlighted) }
+    if (items.len > shown) {
+      val _ = pushArenaNode(
+        childId("scroll"),
+        NodeKind.Scroll,
+        NODE_FLAG_VISIBLE,
+        nodeId,
+        items.len,
+        view,
+        NODE_NONE
+      )
+      flComboStepWheel(this, view, scroll, offset)
+    }
+    val totalHeight = items.len.toF32() * popup.rowHeight
+    val bar = interactiveScrollBarStep(
+      "vbar",
+      view,
+      offset,
+      viewHeight,
+      totalHeight,
+      ScrollBarAxis.Vertical,
+      flScrollbarStyle(theme)
+    )
+    offset = bar.nextOffset
+    clickedIndex = flComboRows(
+      this,
+      popup,
+      items,
+      flComboFirstRow(scroll, offset),
+      highlighted,
+      selectedIndex,
+      theme
+    )
+    interactiveScrollBarPaint(bar)
+    saveF32ById(scrollSlot, offset)
+    if (pressed) { requestFocus(nodeId) }
+  }
+  FlComboPopupOut(clickedIndex, overlay.dismissed)
+}

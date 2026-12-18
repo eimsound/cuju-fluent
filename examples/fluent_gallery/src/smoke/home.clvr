@@ -1,0 +1,226 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+import self.pages.*
+
+// Smoke: the home page's links say which page they open, its list follows the view picked,
+// and its 8 overview cards pack into a gap-free Masonry layout across desktop, medium, narrow,
+// RTL, and interactive state changes.
+
+private fun homeFramePaint(
+  runtime: &mut UiRuntime,
+  state: &mut GalleryState,
+  input: &Bytes
+): Bytes {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ = uiStepFast(
+    runtime,
+    input,
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    gRenderPageOnly(this, state)
+  }
+  paint
+}
+
+private fun homeFrame(runtime: &mut UiRuntime, state: &mut GalleryState, input: &Bytes) {
+  val _ = homeFramePaint(runtime, state, input)
+}
+
+private fun homeCollectCardRects(paint: &Bytes): Buf<Rect>? {
+  var cardBounds = Buf<Rect>()
+  val buttonsCard = gFindPaintNodeRect(paint, b"card:buttons") ?: return null
+  val checkboxCard = gFindPaintNodeRect(paint, b"card:check-box") ?: return null
+  val sliderCard = gFindPaintNodeRect(paint, b"card:slider") ?: return null
+  val textFieldCard = gFindPaintNodeRect(paint, b"card:text-field") ?: return null
+  val listViewCard = gFindPaintNodeRect(paint, b"card:list-view") ?: return null
+  val informationBarCard = gFindPaintNodeRect(paint, b"card:info-bar") ?: return null
+  val iconsCard = gFindPaintNodeRect(paint, b"card:icons") ?: return null
+  val menusCard = gFindPaintNodeRect(paint, b"card:menus") ?: return null
+  cardBounds.push(buttonsCard)
+  cardBounds.push(checkboxCard)
+  cardBounds.push(sliderCard)
+  cardBounds.push(textFieldCard)
+  cardBounds.push(listViewCard)
+  cardBounds.push(informationBarCard)
+  cardBounds.push(iconsCard)
+  cardBounds.push(menusCard)
+  for (i in 0u64 until cardBounds.len) {
+    val bounds = cardBounds[i]
+    if (bounds.width <= 0.0f32 || bounds.height <= 0.0f32) { return null }
+  }
+  Some(cardBounds)
+}
+
+private fun homeCheckMasonryLayout(
+  cardBounds: &Buf<Rect>,
+  expectedColumns: U32,
+  maxContentWidth: F32,
+  errorBase: U32
+): U32 {
+  if (cardBounds.len != 8u64) { return errorBase }
+
+  var columnXs = Buf<F32>()
+  var columnWidths = Buf<F32>()
+  for (i in 0u64 until cardBounds.len) {
+    val bounds = cardBounds[i]
+    var found = false
+    for (columnIndex in 0u64 until columnXs.len) {
+      if ((bounds.x - columnXs[columnIndex]).abs() <= 2.0f32) {
+        if ((bounds.width - columnWidths[columnIndex]).abs() > 2.0f32) { return errorBase +% 1u32 }
+        found = true
+        break
+      }
+    }
+    if (!found) {
+      columnXs.push(bounds.x)
+      columnWidths.push(bounds.width)
+    }
+  }
+  if (columnXs.len != expectedColumns.toU64()) { return errorBase +% 2u32 }
+
+  // Sort columns left-to-right by x.
+  for (i in 0u64 until columnXs.len) {
+    var minIndex = i
+    for (j in i +% 1u64 until columnXs.len) {
+      if (columnXs[j] < columnXs[minIndex]) { minIndex = j }
+    }
+    if (minIndex != i) {
+      val temporaryX = columnXs[i]
+      val temporaryWidth = columnWidths[i]
+      columnXs[i] = columnXs[minIndex]
+      columnWidths[i] = columnWidths[minIndex]
+      columnXs[minIndex] = temporaryX
+      columnWidths[minIndex] = temporaryWidth
+    }
+  }
+
+  // Non-overlapping columns with 12px horizontal gap and total span within contentWidth.
+  for (columnIndex in 0u64 until columnXs.len -% 1u64) {
+    val horizontalGap =
+      columnXs[columnIndex +% 1u64] - (columnXs[columnIndex] + columnWidths[columnIndex])
+    if (horizontalGap < 10.0f32 || horizontalGap > 14.0f32) { return errorBase +% 3u32 }
+  }
+  val totalSpan =
+    (columnXs[columnXs.len -% 1u64] + columnWidths[columnWidths.len -% 1u64]) - columnXs[0u64]
+  if (totalSpan > maxContentWidth + 1.0f32) { return errorBase +% 4u32 }
+
+  // Zero vertical holes within every column: consecutive cards are separated by 12px.
+  for (columnIndex in 0u64 until columnXs.len) {
+    var columnCards = Buf<Rect>()
+    for (i in 0u64 until cardBounds.len) {
+      val bounds = cardBounds[i]
+      if ((bounds.x - columnXs[columnIndex]).abs() <= 2.0f32) {
+        columnCards.push(bounds)
+      }
+    }
+    if (columnCards.len == 0u64) { return errorBase +% 5u32 }
+    for (i in 0u64 until columnCards.len) {
+      var minIndex = i
+      for (j in i +% 1u64 until columnCards.len) {
+        if (columnCards[j].y < columnCards[minIndex].y) { minIndex = j }
+      }
+      if (minIndex != i) {
+        val temporary = columnCards[i]
+        columnCards[i] = columnCards[minIndex]
+        columnCards[minIndex] = temporary
+      }
+    }
+    for (k in 0u64 until columnCards.len -% 1u64) {
+      val firstCard = columnCards[k]
+      val secondCard = columnCards[k +% 1u64]
+      val expectedY = firstCard.y + firstCard.height + 12.0f32
+      if ((secondCard.y - expectedY).abs() > 2.0f32) { return errorBase +% 6u32 }
+    }
+  }
+
+  0u32
+}
+
+internal fun gSmokeHomeMasonry(): U32 {
+  if (homeMasonryColumnCount(611.0f32) != 1u32) { return 476u32 }
+  if (homeMasonryColumnCount(612.0f32) != 2u32) { return 477u32 }
+  if (homeMasonryColumnCount(923.0f32) != 2u32) { return 478u32 }
+  if (homeMasonryColumnCount(924.0f32) != 3u32) { return 479u32 }
+
+  // 1. Desktop width -> 3 columns (contentWidth = 1040).
+  var desktopRuntime = uiRuntimeNew(1280u32, 2400u32, 1.0f32, ThemeMode.Light)
+  var desktopState = galleryStateInit().copy(currentPage = "home", paneOpen = false)
+  val desktopPaint = homeFramePaint(desktopRuntime, desktopState, Bytes())
+  val desktopBounds = homeCollectCardRects(desktopPaint) ?: return 480u32
+  val desktopCode = homeCheckMasonryLayout(desktopBounds, 3u32, 1040.0f32, 481u32)
+  if (desktopCode != 0u32) { return desktopCode }
+  // Row-2 cards in shorter columns pack above Choices' bottom (proving no rigid grid gap).
+  val desktopChoicesBottom = desktopBounds[1u64].y + desktopBounds[1u64].height
+  if (
+    desktopBounds[3u64].y >= desktopChoicesBottom || desktopBounds[4u64].y >= desktopChoicesBottom
+  ) {
+    return 488u32
+  }
+
+  // Interactive stability: collapsing Expander and hiding InfoBar keeps all cards in their columns.
+  desktopState = desktopState.copy(homeDetailsOpen = false, homeUpdateShown = false)
+  val desktopPaintAfter = homeFramePaint(desktopRuntime, desktopState, Bytes())
+  val desktopBoundsAfter = homeCollectCardRects(desktopPaintAfter) ?: return 489u32
+  val desktopAfterCode = homeCheckMasonryLayout(desktopBoundsAfter, 3u32, 1040.0f32, 490u32)
+  if (desktopAfterCode != 0u32) { return desktopAfterCode }
+  if (desktopBoundsAfter[5u64].height >= desktopBounds[5u64].height) { return 497u32 }
+  for (i in 0u64 until 8u64) {
+    if ((desktopBoundsAfter[i].x - desktopBounds[i].x).abs() > 1.0f32) { return 498u32 }
+  }
+
+  // 2. Medium width -> 2 columns (viewWidth = 800 -> contentWidth = 752).
+  var mediumRuntime = uiRuntimeNew(800u32, 2400u32, 1.0f32, ThemeMode.Light)
+  var mediumState = galleryStateInit().copy(currentPage = "home", paneOpen = false)
+  val mediumPaint = homeFramePaint(mediumRuntime, mediumState, Bytes())
+  val mediumBounds = homeCollectCardRects(mediumPaint) ?: return 500u32
+  val mediumCode = homeCheckMasonryLayout(mediumBounds, 2u32, 752.0f32, 501u32)
+  if (mediumCode != 0u32) { return mediumCode }
+  val mediumChoicesBottom = mediumBounds[1u64].y + mediumBounds[1u64].height
+  if (mediumBounds[2u64].y >= mediumChoicesBottom) { return 508u32 }
+
+  // 3. Narrow width -> 1 column (viewWidth = 500 -> contentWidth = 452).
+  var narrowRuntime = uiRuntimeNew(500u32, 3200u32, 1.0f32, ThemeMode.Light)
+  var narrowState = galleryStateInit().copy(currentPage = "home", paneOpen = false)
+  val narrowPaint = homeFramePaint(narrowRuntime, narrowState, Bytes())
+  val narrowBounds = homeCollectCardRects(narrowPaint) ?: return 510u32
+  val narrowCode = homeCheckMasonryLayout(narrowBounds, 1u32, 452.0f32, 511u32)
+  if (narrowCode != 0u32) { return narrowCode }
+
+  // 4. RTL desktop width -> 3 columns mirrored right-to-left, zero overlap or holes.
+  var rtlRuntime = uiRuntimeNew(1280u32, 2400u32, 1.0f32, ThemeMode.Light)
+  var rtlState = galleryStateInit().copy(currentPage = "home", paneOpen = false, rtl = true)
+  val rtlPaint = homeFramePaint(rtlRuntime, rtlState, Bytes())
+  val rtlBounds = homeCollectCardRects(rtlPaint) ?: return 520u32
+  val rtlCode = homeCheckMasonryLayout(rtlBounds, 3u32, 1040.0f32, 521u32)
+  if (rtlCode != 0u32) { return rtlCode }
+  if (rtlBounds[0u64].x <= rtlBounds[2u64].x) { return 528u32 }
+
+  0u32
+}
+
+internal fun gSmokeHomePage(): U32 {
+  var runtime = uiRuntimeNew(1280u32, 1600u32, 1.0f32, ThemeMode.Light)
+  var state = galleryStateInit().copy(currentPage = "home", paneOpen = false)
+  homeFrame(runtime, state, Bytes())
+  if (gNamedRect(runtime, "Open page: Buttons") == null) { return 470u32 }
+  if (gNamedRect(runtime, "Open page: List view") == null) { return 471u32 }
+  if (gNamedRect(runtime, "Northbound — Glass Harbour") == null) { return 472u32 }
+
+  val favourites = gNamedRect(runtime, "Favourites") ?: return 473u32
+  homeFrame(runtime, state, gMakeClickInput(favourites))
+  homeFrame(runtime, state, Bytes())
+  if (gNamedRect(runtime, "Northbound — Glass Harbour") != null) { return 474u32 }
+  if (gNamedRect(runtime, "First Snow — Ines Vale") == null) { return 475u32 }
+
+  gSmokeHomeMasonry()
+}

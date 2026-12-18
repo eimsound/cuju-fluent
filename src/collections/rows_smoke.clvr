@@ -1,0 +1,75 @@
+package cuju.fluent
+
+import cuju.*
+
+// Row viewport smoke: wheel scrolling on both axes and chaining at the limits.
+
+private data ColWheelResult(val x: F32, val y: F32, val consumed: Bool)
+
+/// One wheel event over rows scrolled to (`x`, `y`) that can go to (200, 100).
+private fun colWheelFrame(x: F32, y: F32, dx: F32, dy: F32, modifiers: U32 = 0u32): ColWheelResult {
+  var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.Scroll(50.0f32, 50.0f32, dx, dy, modifiers))
+  var ui = uiBeginFrame(runtime, events, RenderMode.GpuScene.discriminant, true, true, false)
+  val bounds = Rect(0.0f32, 0.0f32, 300.0f32, 100.0f32)
+  val start = colReadRows(ui, bounds, 100.0f32, 20.0f32, 14.0f32, 10u32, 1u64)
+  var rows = start.copy(scrollX = x, scrollY = y, maxScrollX = 200.0f32)
+  colStepWheel(ui, 1u64, bounds, rows)
+  ColWheelResult(rows.scrollX, rows.scrollY, ui.scrollConsumed())
+}
+
+private fun colWheelIs(result: ColWheelResult, x: F32, y: F32, consumed: Bool): Bool =
+  result.x == x && result.y == y && result.consumed == consumed
+
+/// Whether rows 100px high, of which a scroll view shows the upper half, take the wheel at `at`.
+private fun colWheelClipped(at: F32): Bool {
+  var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var taken = false
+  for (i in 0u32 until 2u32) {
+    var events = Bytes()
+    encodeInputEvent(events, InputEvent.Scroll(50.0f32, at, 0.0f32, 30.0f32, 0u32))
+    var scene = Bytes()
+    var paintState = Bytes()
+    var commands = Bytes()
+    var a11y = Bytes()
+    val _ = uiStepFast(
+      runtime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintState,
+      commands,
+      a11y
+    ) {
+      val _ = scrollView("view", 300.0f32, 50.0f32) {
+        val bounds = Rect(0.0f32, 0.0f32, 300.0f32, 100.0f32)
+        var rows = colReadRows(this, bounds, 100.0f32, 20.0f32, 14.0f32, 10u32, 1u64)
+        colStepWheel(this, 1u64, bounds, rows)
+        taken = rows.scrollY > 0.0f32
+      }
+    }
+  }
+  taken
+}
+
+internal fun colRowsWheelSmoke(): I32 {
+  val down = colWheelFrame(0.0f32, 0.0f32, 0.0f32, 30.0f32)
+  if (!colWheelIs(down, 0.0f32, 30.0f32, true)) { return 1001i32 }
+  val toLimit = colWheelFrame(0.0f32, 90.0f32, 0.0f32, 30.0f32)
+  if (!colWheelIs(toLimit, 0.0f32, 100.0f32, true)) { return 1002i32 }
+  val atBottom = colWheelFrame(0.0f32, 100.0f32, 0.0f32, 30.0f32)
+  if (!colWheelIs(atBottom, 0.0f32, 100.0f32, false)) { return 1003i32 }
+  val atTop = colWheelFrame(0.0f32, 0.0f32, 0.0f32, -30.0f32)
+  if (!colWheelIs(atTop, 0.0f32, 0.0f32, false)) { return 1004i32 }
+  val sideways = colWheelFrame(0.0f32, 100.0f32, 40.0f32, 30.0f32)
+  if (!colWheelIs(sideways, 40.0f32, 100.0f32, true)) { return 1005i32 }
+  val atRight = colWheelFrame(200.0f32, 0.0f32, 40.0f32, 0.0f32)
+  if (!colWheelIs(atRight, 200.0f32, 0.0f32, false)) { return 1006i32 }
+  val broken = colWheelFrame(10.0f32, 20.0f32, bitsToF32(0x7fc0_0000u32), f32PosInf())
+  if (!colWheelIs(broken, 10.0f32, 20.0f32, false)) { return 1007i32 }
+  val shift = colWheelFrame(0.0f32, 0.0f32, 0.0f32, 30.0f32, MOD_SHIFT)
+  if (!colWheelIs(shift, 30.0f32, 0.0f32, true)) { return 1008i32 }
+  if (!colWheelClipped(25.0f32) || colWheelClipped(75.0f32)) { return 1009i32 }
+  1i32
+}

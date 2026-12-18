@@ -1,0 +1,235 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.feedback.*
+import self.overlays.*
+
+// Smoke of toasts over a page: the focus, the wheel, the fade and the frames they ask for.
+
+private data TpPage(val toasts: FluentToasts, val root: U64, val list: U64)
+
+private fun tpPage(): TpPage = TpPage(fluentToastsNew(), 0u64, 0u64)
+
+private fun tpRuntime(): UiRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+
+/// Runs one frame and returns how soon it asked for the next one.
+private fun tpFrame(
+  runtime: &mut UiRuntime,
+  page: &mut TpPage,
+  events: &Bytes,
+  nowMilliseconds: U64
+): U64 {
+  var eventsBuffer = Buf<U8>()
+  encodeInputEvent(eventsBuffer, InputEvent.Tick(nowMilliseconds))
+  eventsBuffer.append(events)
+  var toasts = page.toasts.share()
+  var root = 0u64
+  var list = 0u64
+  val frame =
+    fbSmokeStep(runtime, eventsBuffer, RenderMode.GpuScene) {
+      root = currentId()
+      fbSmokeButton(this, "page", "Page")
+      val _ =
+        scrollView("sv", 300.0f32, 200.0f32) {
+          list = childId("list")
+          box("list", Style(width = 200.0f32, height = 900.0f32)) {}
+        }
+      fluentToastHost("tp", toasts)
+    }
+  page = TpPage(toasts, root, list)
+  frame.wakeMilliseconds
+}
+
+private fun tpNode(page: &TpPage, tag: &String): U64 = widgetIdMixTag(page.root, tag)
+
+private fun tpFocused(runtime: &UiRuntime, page: &TpPage, tag: &String): Bool =
+  runtime.focusVisible && runtime.focusedId == tpNode(page, tag)
+
+private fun tpKey(code: U32): Bytes {
+  var events = Buf<U8>()
+  fbEncodeKey(events, code)
+  events
+}
+
+/// Presses Tab until `tag` has the focus.
+private fun tpTabTo(
+  runtime: &mut UiRuntime,
+  page: &mut TpPage,
+  tag: &String,
+  nowMilliseconds: U64
+): Bool {
+  for (_ in 0u64 until 12u64) {
+    if (tpFocused(runtime, page, tag)) { return true }
+    val _ = tpFrame(runtime, page, tpKey(KEY_TAB), nowMilliseconds)
+  }
+  false
+}
+
+/// The focus on a toast stops the clock. From a closed toast it goes to its neighbour, and from the
+/// last one to where it was.
+private fun tpCheckFocus(): I32 {
+  var runtime = tpRuntime()
+  var page = tpPage()
+  for (i in 0u32 until 3u32) {
+    page.toasts.show("Toast ${i}")
+  }
+  { val _ = tpFrame(runtime, page, Bytes(), 1000u64) }
+  { val _ = tpFrame(runtime, page, Bytes(), 1500u64) }
+  if (!tpTabTo(runtime, page, "page", 1600u64)) { return 150i32 }
+  if (!tpTabTo(runtime, page, "tp.2.close", 1600u64)) { return 151i32 }
+  { val _ = tpFrame(runtime, page, Bytes(), 90000u64) }
+  if (page.toasts.items.len != 3u64) { return 152i32 }
+  if (tpFrame(runtime, page, tpKey(KEY_ENTER), 90100u64) != 0u64) { return 153i32 }
+  if (page.toasts.items.len != 2u64 || !tpFocused(runtime, page, "tp.3.close")) { return 154i32 }
+  { val _ = tpFrame(runtime, page, tpKey(KEY_ENTER), 90200u64) }
+  if (page.toasts.items.len != 1u64 || !tpFocused(runtime, page, "tp.1.close")) { return 155i32 }
+  { val _ = tpFrame(runtime, page, tpKey(KEY_ENTER), 90300u64) }
+  if (page.toasts.items.len != 0u64 || !tpFocused(runtime, page, "page")) { return 156i32 }
+  1i32
+}
+
+/// A click that closes a toast gives the focus back at once.
+private fun tpCheckClickFocus(): I32 {
+  var runtime = tpRuntime()
+  var page = tpPage()
+  page.toasts.show("One")
+  page.toasts.show("Two")
+  { val _ = tpFrame(runtime, page, Bytes(), 1000u64) }
+  if (!tpTabTo(runtime, page, "page", 1600u64)) { return 157i32 }
+  val at = fbClickCenter(runtime, tpNode(page, "tp.1.close")) ?: return 158i32
+  var events = Buf<U8>()
+  fbEncodeClick(events, at)
+  { val _ = tpFrame(runtime, page, events, 1700u64) }
+  if (page.toasts.items.len != 1u64) { return 159i32 }
+  if (runtime.focusedId != tpNode(page, "page")) { return 160i32 }
+  1i32
+}
+
+/// The page still scrolls beside the toasts.
+private fun tpCheckWheel(): I32 {
+  var runtime = tpRuntime()
+  var page = tpPage()
+  page.toasts.show("Saved")
+  { val _ = tpFrame(runtime, page, Bytes(), 1000u64) }
+  val before = fbNodeRect(runtime, page.list) ?: return 161i32
+  var events = Buf<U8>()
+  encodeInputEvent(events, InputEvent.Scroll(100.0f32, 120.0f32, 0.0f32, 80.0f32, 0u32))
+  { val _ = tpFrame(runtime, page, events, 1100u64) }
+  val after = fbNodeRect(runtime, page.list) ?: return 162i32
+  if ((before.y - after.y - 80.0f32).abs() > 1.0f32) { return 163i32 }
+  1i32
+}
+
+private fun tpInked(scene: &GpuScene): Bool {
+  for (i in 1u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    if (bitsToF32(quad.backgroundAlpha) > 0.0f32 || bitsToF32(quad.borderColorAlpha) > 0.0f32) {
+      return true
+    }
+  }
+  for (i in 0u64 until scene.monoSprites.len) {
+    if (bitsToF32(scene.monoSprites[i].colorAlpha) > 0.0f32) { return true }
+  }
+  false
+}
+
+/// All of a toast fades in, its button too.
+private fun tpCheckFade(): I32 {
+  var runtime = tpRuntime()
+  var toasts = fluentToastsNew()
+  val _ = toasts.showWithAction("Deleted", "Undo")
+  for (step in 0u64 until 2u64) {
+    var events = Buf<U8>()
+    encodeInputEvent(events, InputEvent.Tick(1000u64 +% step *% 500u64))
+    val _ = fbSmokeFrame(runtime, events, RenderMode.GpuScene) {
+      fluentToastHost("tp", toasts)
+    }
+    if (tpInked(runtime.prevScene) != (step == 1u64)) { return 164i32 }
+  }
+  1i32
+}
+
+/// Frames of a page with toasts, once they have come to rest.
+private fun tpSettle(runtime: &mut UiRuntime, page: &mut TpPage, nowMilliseconds: U64): U64 {
+  for (i in 0u64 until 4u64) {
+    val _ = tpFrame(runtime, page, Bytes(), nowMilliseconds +% i *% 900u64)
+  }
+  tpFrame(runtime, page, Bytes(), nowMilliseconds +% 3600u64)
+}
+
+/// Only a toast whose time runs wakes the window, when it ends.
+private fun tpCheckWake(): I32 {
+  var runtime = tpRuntime()
+  var page = tpPage()
+  page.toasts.show("Timed")
+  if (tpSettle(runtime, page, 1000u64) != 3400u64) { return 165i32 }
+  val at = fbClickCenter(runtime, tpNode(page, "tp.1")) ?: return 166i32
+  var events = Buf<U8>()
+  encodeInputEvent(events, InputEvent.PointerMove(at.x, at.y, 0u32))
+  val _ = tpFrame(runtime, page, events, 4700u64)
+  if (tpSettle(runtime, page, 4800u64) != CUJU_NO_NEXT_FRAME) { return 167i32 }
+
+  runtime = tpRuntime()
+  page = tpPage()
+  for (i in 0u32 until 4u32) {
+    page.toasts.show("Stays ${i}", durationMilliseconds = 0u64)
+  }
+  page.toasts.show("Waits")
+  if (tpSettle(runtime, page, 1000u64) != CUJU_NO_NEXT_FRAME) { return 168i32 }
+  1i32
+}
+
+/// A click on a toast leaves the button of a dialog under it alone.
+private fun tpCheckCovers(): I32 {
+  var runtime = tpRuntime()
+  var toasts = fluentToastsNew()
+  toasts.show("Saved")
+  var open = true
+  var result = FluentDialogResult.None
+  var card = 0u64
+  for (step in 0u64 until 5u64) {
+    var events = Buf<U8>()
+    encodeInputEvent(events, InputEvent.Tick(1000u64 +% step *% 500u64))
+    if (step >= 3u64) {
+      val at = fbClickCenter(runtime, card) ?: return 169i32
+      val close = fbSmokeA11yRect(runtime, A11yRole.Button, b"Leave")
+      if (!rectContains(close, at.x, at.y)) { return 170i32 }
+      events.append(if (step == 3u64) { fbSmokePress(
+        at.x,
+        at.y
+      ) } else { fbSmokeRelease(at.x, at.y) })
+    }
+    val _ = fbSmokeFrame(runtime, events, RenderMode.GpuScene) {
+      fluentContentDialog(
+        "dlg",
+        "Dialog",
+        open,
+        result,
+        closeText = "Leave",
+        width = 780.0f32,
+        height = 580.0f32
+      ) {}
+      fluentToastHost("tp", toasts)
+      card = childId("tp.1")
+    }
+    if (!open) { return 171i32 }
+  }
+  1i32
+}
+
+export fun toastPageSmoke(): I32 {
+  val focus = tpCheckFocus()
+  if (focus != 1i32) { return focus }
+  val click = tpCheckClickFocus()
+  if (click != 1i32) { return click }
+  val wheel = tpCheckWheel()
+  if (wheel != 1i32) { return wheel }
+  val covers = tpCheckCovers()
+  if (covers != 1i32) { return covers }
+  val fade = tpCheckFade()
+  if (fade != 1i32) { return fade }
+  tpCheckWake()
+}
+
+export fun main(): I32 = toastPageSmoke()

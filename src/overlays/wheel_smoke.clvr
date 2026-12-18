@@ -1,0 +1,118 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Overlays smoke: the wheel over a page with a dialog, flyout or menu open on it.
+
+private enum OvWheelFront {
+  Dialog,
+  Flyout,
+  Menu
+}
+
+private data OvWheelRun(
+  val runtime: UiRuntime,
+  val front: OvWheelFront,
+  val open: Bool,
+  val page: U64 = 0u64,
+  val list: U64 = 0u64
+)
+
+private fun ovWheelList(ui: &mut Ui): U64 {
+  val nodeId = ui.childId("list")
+  val _ = ui.scrollView("list", 200.0f32, 60.0f32) {
+    val _ = allocRect(180.0f32, 160.0f32)
+  }
+  nodeId
+}
+
+private fun ovWheelFront(ui: &mut Ui, front: OvWheelFront, open: Bool): U64 {
+  val anchor = Rect(300.0f32, 200.0f32, 80.0f32, 30.0f32)
+  var isOpen = open
+  var list = 0u64
+  when (front) {
+    OvWheelFront.Dialog -> {
+      var result = FluentDialogResult.None
+      ui.fluentContentDialog("front", "Title", isOpen, result) { list = ovWheelList(this) }
+    }
+    OvWheelFront.Flyout ->
+      ui.fluentFlyout("front", anchor, isOpen, width = 240.0f32, height = 120.0f32) {
+        list = ovWheelList(this)
+      }
+    OvWheelFront.Menu -> {
+      var clicked = -1i32
+      ui.fluentMenuFlyout("front", anchor, ovMakeSampleMenu(), isOpen, clicked)
+    }
+  }
+  list
+}
+
+private fun ovWheelFrame(run: &mut OvWheelRun, input: &Bytes) {
+  var runtime = run.runtime.share()
+  val front = run.front
+  val open = run.open
+  var page = 0u64
+  var list = 0u64
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, input, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      page = childId("page")
+      val _ = scrollView("page", 800.0f32, 600.0f32) {
+        list = ovWheelFront(this, front, open)
+        val _ = allocRect(780.0f32, 2000.0f32)
+      }
+    }
+  run = OvWheelRun(runtime, front, open, page, list)
+}
+
+private fun ovWheelAt(run: &mut OvWheelRun, point: Point) {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.Scroll(point.x, point.y, 0.0f32, 500.0f32, 0u32))
+  ovWheelFrame(run, bytes)
+  ovWheelFrame(run, Bytes())
+}
+
+private fun ovWheelOffset(run: &OvWheelRun, nodeId: U64): F32 {
+  val record = slotTableGet(run.runtime.slotTable, nodeId)
+  if (record == null) { return 0.0f32 }
+  readF32Bits(record.payload, 0u64) ?: 0.0f32
+}
+
+// Middle of the list in front, or a point in the menu.
+private fun ovWheelTarget(run: &OvWheelRun): Point {
+  val bounds = ovNodeRect(run.runtime, run.list) ?: return Point(320.0f32, 250.0f32)
+  Point(bounds.x + bounds.width * 0.5f32, bounds.y + bounds.height * 0.5f32)
+}
+
+private fun ovCheckWheelFront(front: OvWheelFront, hasList: Bool): I32 {
+  var run = OvWheelRun(uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light), front, true)
+  ovWheelFrame(run, Bytes())
+  ovWheelFrame(run, Bytes())
+  val beside = Point(20.0f32, 580.0f32)
+  ovWheelAt(run, ovWheelTarget(run))
+  if (hasList && ovWheelOffset(run, run.list) != 100.0f32) { return 2i32 }
+  ovWheelAt(run, ovWheelTarget(run))
+  if (ovWheelOffset(run, run.page) != 0.0f32) { return 3i32 }
+  ovWheelAt(run, beside)
+  if (ovWheelOffset(run, run.page) != 0.0f32) { return 4i32 }
+  run = run.copy(runtime = run.runtime.share(), open = false)
+  ovWheelFrame(run, Bytes())
+  ovWheelFrame(run, Bytes())
+  ovWheelAt(run, beside)
+  if (ovWheelOffset(run, run.page) != 500.0f32) { return 5i32 }
+  1i32
+}
+
+internal fun ovCheckWheelBehindOverlays(): I32 {
+  val dialog = ovCheckWheelFront(OvWheelFront.Dialog, true)
+  if (dialog != 1i32) { return 900i32 +% dialog }
+  val flyout = ovCheckWheelFront(OvWheelFront.Flyout, true)
+  if (flyout != 1i32) { return 910i32 +% flyout }
+  val menu = ovCheckWheelFront(OvWheelFront.Menu, false)
+  if (menu != 1i32) { return 920i32 +% menu }
+  1i32
+}

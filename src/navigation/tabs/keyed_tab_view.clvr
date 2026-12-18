@@ -1,0 +1,209 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Keyed `TabView`: stable tab identity, overflow scrolling, drag reorder, tear-out, add / close and keyboard shortcuts.
+
+/// Appearance hash of the strip, known only once scrolling and dragging have settled.
+private fun ktvStripHash(state: &KtvState, selectedKey: &String): U64 = widgetIdMixU64(
+  widgetIdMixTag(f32ToBits(state.scrollX).toU64(), selectedKey),
+  (if (state.dragging) { 1u64 } else { 0u64 }) |
+    (if (state.tearingOut) { 2u64 } else { 0u64 }) |
+    (state.dropIndex.truncU32().toU64() << 4u64)
+)
+
+private fun ktvResult(
+  outcome: &KtvOutcome,
+  state: &KtvState,
+  addClicked: Bool
+): FluentKeyedTabViewResult = FluentKeyedTabViewResult(
+  selectedKey = outcome.selectedKey.share(),
+  selectionChanged = outcome.selectionChanged,
+  closedKey = outcome.closedKey.share(),
+  addClicked = addClicked,
+  movedKey = outcome.movedKey.share(),
+  moveFromIndex = outcome.moveFromIndex,
+  moveToIndex = outcome.moveToIndex,
+  tornOutKey = outcome.tornOutKey.share(),
+  isDragging = state.dragging,
+  isTearingOut = state.tearingOut
+)
+
+private fun ktvResolveStrip(
+  id: String,
+  options: &KtvOpts,
+  layout: KtvLayout,
+  compact: Bool
+): KtvStrip = KtvStrip(
+  id = id,
+  layout = layout,
+  canReorder = options.canReorder,
+  canTearOut = options.canTearOut,
+  tearThreshold = options.tearOutThreshold,
+  fontSize = fluentTypographyStyle(FluentTypeRamp.Caption, compact).fontSize
+)
+
+/// Ctrl+Tab / Ctrl+Shift+Tab with the focus in the panel body, which had the first chance to take it.
+private fun ktvCyclePanelTab(
+  ui: &mut Ui,
+  stripId: &String,
+  nodeId: U64,
+  items: &Buf<FluentKeyedTabItem>,
+  result: FluentKeyedTabViewResult
+): FluentKeyedTabViewResult {
+  val selected = ktvFindIndexByKey(items, result.selectedKey)
+  if (selected < 0i32) { return result }
+  val count = items.len.truncU32()
+  val target = navTakeTabCycle(ui, nodeId, selected.truncU32(), count) ?: return result
+  val key = items[target.toU64()].key.share()
+  ktvFocusTab(ui, stripId, key)
+  val slot = widgetIdMixU64(ui.childId(stripId), FL_SALT_KEYED_TAB_STATE)
+  val state = ktvReadState(ui, slot)
+  ktvWriteState(ui, slot, state.copy(revealSelected = true))
+  result.copy(selectedKey = key, selectionChanged = true)
+}
+
+impl Ui {
+  /// WinUI 3 keyed items-source `TabView` strip with stable key widget identity,
+  /// horizontal scroll overflow buttons (`32 x 24`, `50px` step), add/close buttons,
+  /// drag-to-reorder past `8px` threshold with sibling shifting, vertical tear-out hook,
+  /// RTL support, and keyboard navigation: Left/Right/Home/End, Ctrl+Tab, and closing keys.
+  fun fluentKeyedTabView(
+    &mut this,
+    id: String,
+    items: &Buf<FluentKeyedTabItem>,
+    selectedKey: String,
+    width: F32 = 0.0f32,
+    tabWidth: F32 = 160.0f32,
+    showAddButton: Bool = true,
+    canReorder: Bool = true,
+    canTearOut: Bool = false,
+    tearOutThreshold: F32 = 40.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): FluentKeyedTabViewResult {
+    val options = KtvOpts(
+      width = width,
+      tabWidth = tabWidth,
+      showAddButton = showAddButton,
+      canReorder = canReorder,
+      canTearOut = canTearOut,
+      tearOutThreshold = tearOutThreshold,
+      compact = compact,
+      testId = testId
+    )
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || options.compact
+    val layout = ktvAllocLayout(this, options, items.len.truncU32(), effectiveCompact)
+    val nodeId = childId(id)
+    val testIdBytes = fluentTestIdBytes(id, options.testId)
+    val strip = ktvResolveStrip(id, options, layout, effectiveCompact)
+
+    val stateSlot = widgetIdMixU64(nodeId, FL_SALT_KEYED_TAB_STATE)
+    var state = ktvReadState(this, stateSlot)
+    ktvReconcileDrag(items, state)
+    var outcome = ktvResolveSelection(items, selectedKey)
+    ktvCancelDrag(this, state)
+    state = state.copy(scrollX = clampF32(state.scrollX, 0.0f32, layout.maxScroll))
+    ktvRevealSelected(layout, outcome.selectedIndex, state)
+    ktvHandleWheel(this, layout, state)
+
+    val spanStart = beginSpan()
+    val scope =
+      navOpenTabStrip(this, strip.id, nodeId, layout.stripBounds, 0u64, testIdBytes, theme.colors)
+    val idleButton = KtvButton(0u64, InteractionState.Idle, false)
+    var scrollButtons = KtvScrollButtons(idleButton, idleButton)
+    if (layout.hasOverflow) {
+      scrollButtons = ktvStepScrollButtons(this, strip.id, layout, state)
+    }
+    val add = if (options.showAddButton) {
+      ktvStepAddButton(this, strip.id, layout.addBounds)
+    } else {
+      idleButton
+    }
+    var metadataList = ktvHitTabs(this, strip, items, state, outcome)
+    ktvHandleTabCycle(this, strip, items, nodeId, outcome)
+    state = state.copy(scrollX = clampF32(outcome.scrollTarget, 0.0f32, layout.maxScroll))
+    ktvSettleTabs(this, layout, items, state.scrollX, outcome.selectedIndex, metadataList)
+    ktvTrackDrag(this, strip, items, state, outcome)
+    ktvWriteState(this, stateSlot, state)
+    setArenaNodeHashes(scope.arenaIndex, nodeId, ktvStripHash(state, outcome.selectedKey))
+
+    if (layout.hasOverflow) {
+      ktvPaintScrollButtons(this, layout, scrollButtons, state.scrollX, theme.colors)
+    }
+    if (options.showAddButton) {
+      ktvPaintActionButton(
+        this,
+        theme.colors,
+        layout.addBounds,
+        fluentIconAdd12Regular(),
+        12.0f32,
+        add.state,
+        add.nodeId,
+        true
+      )
+    }
+    ktvPaintTabs(this, strip, items, metadataList, state, outcome.selectedIndex, theme)
+    fluentCloseInlineNode(this, scope, spanStart)
+    ktvPaintTearGhost(this, strip, items, metadataList, state, outcome.selectedIndex, theme)
+    ktvResult(outcome, state, add.clicked)
+  }
+
+  /// WinUI 3 keyed `TabView` with a Fluent 2 content panel rendered below the strip.
+  /// Ctrl+Tab / Ctrl+Shift+Tab also work inside the panel.
+  fun fluentKeyedTabViewPanel(
+    &mut this,
+    id: String,
+    items: &Buf<FluentKeyedTabItem>,
+    selectedKey: String,
+    width: F32 = 0.0f32,
+    tabWidth: F32 = 160.0f32,
+    showAddButton: Bool = true,
+    canReorder: Bool = true,
+    canTearOut: Bool = false,
+    tearOutThreshold: F32 = 40.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    body: once(&mut Ui).() -> Unit
+  ): FluentKeyedTabViewResult {
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val borderWidth = fluentStrokeWidth(theme.highContrast)
+    val totalWidth = fluentResolveWidth(width, 0.0f32, f32Max(160.0f32, availableWidth()))
+    val wrapper = fluentBeginVerticalWrapper(
+      this,
+      id,
+      totalWidth,
+      widgetIdMixTag(FNV1A_OFFSET_64, selectedKey)
+    )
+    val result = fluentKeyedTabView(
+      "${id}.strip",
+      items,
+      selectedKey,
+      width = totalWidth,
+      tabWidth = tabWidth,
+      showAddButton = showAddButton,
+      canReorder = canReorder,
+      canTearOut = canTearOut,
+      tearOutThreshold = tearOutThreshold,
+      compact = compact,
+      testId = testId
+    )
+    val panelStyle = Style(
+      pad = 12.0f32,
+      gap = 8.0f32,
+      width = totalWidth,
+      bg = colors.solidBackgroundTertiary,
+      border = colors.cardStrokeDefault,
+      borderWidth = borderWidth,
+      radius = FLUENT_RADIUS_CONTROL
+    )
+    box("${id}.panel", panelStyle, body)
+    val cycled = ktvCyclePanelTab(this, "${id}.strip", wrapper.surfaceFrame.nodeId, items, result)
+    fluentEndVerticalWrapper(this, wrapper, id.share())
+    cycled
+  }
+}

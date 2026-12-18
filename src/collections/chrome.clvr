@@ -1,0 +1,103 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+
+// Chrome shared by the list, tree and table views: row colors, clipped text, selection pill, widget ids.
+
+internal const COL_MAX_DIM: F32 = FLUENT_MAX_COORD
+
+internal fun colFiniteClamp(value: F32, fallback: F32, low: F32, high: F32): F32 =
+  fluentFiniteClamp(value, fallback, low, high)
+
+internal fun colIndexedId(prefix: &String, suffix: &String, index: U32): String =
+  flIndexedId(prefix, suffix, index)
+
+/// Part of `bounds` inside `clip`, or an empty rectangle on the clip's edge.
+internal fun colVisiblePart(bounds: Rect, clip: Rect): Rect {
+  val x0 = clampF32(bounds.x, clip.x, clip.x + clip.width)
+  val y0 = clampF32(bounds.y, clip.y, clip.y + clip.height)
+  val x1 = clampF32(bounds.x + bounds.width, clip.x, clip.x + clip.width)
+  val y1 = clampF32(bounds.y + bounds.height, clip.y, clip.y + clip.height)
+  Rect(x0, y0, x1 - x0, y1 - y0)
+}
+
+internal fun colRowFill(
+  colors: &FluentColors,
+  state: InteractionState,
+  selected: Bool,
+  highContrast: Bool,
+  alternate: Bool
+): U32 {
+  if (highContrast) {
+    return if (selected) {
+      colors.accentFillDefault
+    } else if (state == InteractionState.Hovered || state == InteractionState.Pressed) {
+      colors.controlFillSecondary
+    } else {
+      0u32
+    }
+  }
+  if (selected) {
+    if (state == InteractionState.Pressed || state == InteractionState.Hovered) {
+      colors.subtleFillTertiary
+    } else {
+      colors.subtleFillSecondary
+    }
+  } else if (state == InteractionState.Pressed) {
+    colors.subtleFillTertiary
+  } else if (state == InteractionState.Hovered) {
+    colors.subtleFillSecondary
+  } else if (alternate) {
+    colors.cardBackgroundSecondary
+  } else {
+    0u32
+  }
+}
+
+internal fun colRowFg(
+  colors: &FluentColors,
+  state: InteractionState,
+  selected: Bool,
+  highContrast: Bool
+): U32 {
+  if (highContrast && selected) {
+    return colors.textOnAccentPrimary
+  }
+  if (state == InteractionState.Pressed) {
+    colors.textSecondary
+  } else {
+    colors.textPrimary
+  }
+}
+
+internal fun colPaintCellTextClipped(
+  ui: &mut Ui,
+  x: F32,
+  y: F32,
+  maxWidth: F32,
+  maxHeight: F32,
+  text: &String,
+  fontSize: F32,
+  colorRgba: U32,
+  bold: Bool,
+  rtl: Bool
+) {
+  fluentPaintClippedText(ui, x, y, maxWidth, maxHeight, text, fontSize, colorRgba, bold, rtl)
+}
+
+internal fun colPaintSelectionPill(
+  ui: &mut Ui,
+  colors: &FluentColors,
+  rowBounds: Rect,
+  rtl: Bool,
+  highContrast: Bool
+) {
+  val pillHeight = f32Max(12.0f32, f32Min(16.0f32, rowBounds.height - 12.0f32))
+  val pillX = if (rtl) { rowBounds.x + rowBounds.width - 5.0f32 } else { rowBounds.x + 2.0f32 }
+  val pillY = rowBounds.y + (rowBounds.height - pillHeight) * 0.5f32
+  val pillColor = if (highContrast) { colors.textOnAccentPrimary } else { colors.accentFillDefault }
+  val pillBounds = fluentSnapRect(ui, Rect(pillX, pillY, 3.0f32, pillHeight))
+  val _ = ui.paintQuad(pillBounds, pillColor, 0u32, 0.0f32, 1.5f32)
+}

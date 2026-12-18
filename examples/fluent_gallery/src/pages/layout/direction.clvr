@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: side-by-side LTR/RTL and paragraph-direction card titles, descriptions, and
+// multilingual text samples are adapted from `DirectionPage` in
+// `samples/Gallery/Gallery/Pages/Layout/DirectionPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Direction (LTR/RTL) page.
+
+private fun directionBreadcrumbItems(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Workspace")
+  items.push("Fluent 2")
+  items.push("Direction")
+  items
+}
+
+private fun renderDirectionSubtreePreview(
+  ui: &mut Ui,
+  id: String,
+  title: String,
+  rtl: Bool,
+  panelWidth: F32,
+  checked: &mut Bool
+) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val innerWidth = f32Max(160.0f32, panelWidth - 24.0f32)
+  val breadcrumbs = directionBreadcrumbItems()
+
+  ui.withDirection(rtl) {
+    box(
+      "${id}.box",
+      Style(
+        width = panelWidth,
+        bg = colors.cardBackgroundSecondary,
+        border = colors.controlStrokeDefault,
+        borderWidth = borderWidth,
+        radius = FLUENT_RADIUS_OVERLAY,
+        pad = 12.0f32
+      )
+    ) {
+      column(Style(id = "${id}.col", gap = 10.0f32, width = innerWidth)) {
+        row(
+          Style(
+            id = "${id}.hdr",
+            width = innerWidth,
+            gap = 8.0f32,
+            align = Align.Center,
+            justify = Justify.SpaceBetween
+          )
+        ) {
+          row(Style(id = "${id}.hl", gap = 8.0f32, align = Align.Center)) {
+            fluentSystemIcon(
+              "${id}.ic",
+              fluentSystemIconWithMirroredRtl(fluentIconChevronRight16Regular(), true),
+              16.0f32,
+              colors.accentTextPrimary
+            )
+            fluentTextBlock("${id}.t", title, FluentTypeRamp.BodyStrong, false)
+          }
+          galleryStatusPill(this, if (rtl) { "RTL" } else { "LTR" })
+        }
+
+        var clickedBreadcrumb = -1i32
+        fluentBreadcrumbBar("${id}.bc", breadcrumbs, clickedBreadcrumb, compact = true)
+
+        wrap(Style(id = "${id}.wrap", width = innerWidth, gap = 6.0f32, rowGap = 6.0f32)) {
+          mlsmSwatch(this, "${id}.w1", "First", 58.0f32, 26.0f32, 0u32)
+          mlsmSwatch(this, "${id}.w2", "Second", 66.0f32, 26.0f32, 1u32)
+          mlsmSwatch(this, "${id}.w3", "Third", 58.0f32, 26.0f32, 1u32)
+          mlsmSwatch(this, "${id}.w4", "Fourth", 64.0f32, 26.0f32, 0u32)
+        }
+
+        grid(3u32, Style(id = "${id}.grid", width = innerWidth, gap = 6.0f32, rowGap = 6.0f32)) {
+          mlsmSwatch(this, "${id}.g1", "1", availableWidth(), 28.0f32, 0u32)
+          mlsmSwatch(this, "${id}.g2", "2", availableWidth(), 28.0f32, 1u32)
+          mlsmSwatch(this, "${id}.g3", "3", availableWidth(), 28.0f32, 1u32)
+        }
+
+        val _ = fluentCheckBox("${id}.chk", "Mirror controls and labels", checked, compact = true)
+
+        row(Style(id = "${id}.btns", gap = 8.0f32, align = Align.Center)) {
+          {
+            val _ = fluentButton(
+              "${id}.send",
+              "Send",
+              kind = FluentButtonKind.Accent,
+              compact = true
+            ) {}
+          }
+          {
+            val _ = fluentButton(
+              "${id}.cancel",
+              "Cancel",
+              kind = FluentButtonKind.Standard,
+              compact = true
+            ) {}
+          }
+        }
+      }
+    }
+  }
+}
+
+// The side-by-side sample, described once.
+private fun directionSideSample(
+  ui: &mut Ui,
+  id: String,
+  rtl: Bool,
+  sampleWidth: F32,
+  notify: &mut Bool
+) {
+  val inner = mlsmAreaInner(ui, sampleWidth)
+  ui.withDirection(rtl) {
+    box("${id}.area", mlsmAreaStyle(this, width = sampleWidth)) {
+      column(Style(id = "${id}.col", gap = 12.0f32, width = inner)) {
+        row(Style(
+          id = "${id}.hdr",
+          width = inner,
+          gap = 8.0f32,
+          align = Align.Center,
+          justify = Justify.SpaceBetween
+        )) {
+          row(Style(id = "${id}.hl", gap = 8.0f32, align = Align.Center)) {
+            fluentSystemIcon(
+              "${id}.ic",
+              fluentSystemIconWithMirroredRtl(fluentIconSend20Regular(), true),
+              20.0f32
+            )
+            fluentTextBlock("${id}.t", "Message", FluentTypeRamp.BodyStrong, false)
+          }
+          mlsmSwatch(this, "${id}.end", "End")
+        }
+        val _ = fluentToggleSwitch("${id}.notify", "Notify me", notify)
+        row(Style(id = "${id}.btns", gap = 8.0f32)) {
+          { val _ = fluentButton("${id}.send", "Send", kind = FluentButtonKind.Accent) {} }
+          { val _ = fluentButton("${id}.cancel", "Cancel") {} }
+        }
+      }
+    }
+  }
+}
+
+// The text sample.
+private fun directionTextSample(ui: &mut Ui, id: String, rtl: Bool, sampleWidth: F32) {
+  val inner = mlsmAreaInner(ui, sampleWidth)
+  ui.withDirection(rtl) {
+    box("${id}.area", mlsmAreaStyle(this, width = sampleWidth)) {
+      column(Style(id = "${id}.col", gap = 4.0f32, width = inner)) {
+        fluentTextBlock("${id}.en", "Hello, world.", FluentTypeRamp.Body, false)
+        fluentTextBlock("${id}.ar", "مرحبا بالعالم", FluentTypeRamp.Body, false)
+        fluentTextBlock("${id}.he", "שלום עולם", FluentTypeRamp.Body, false)
+      }
+    }
+  }
+}
+
+internal fun renderDirectionPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(240.0f32, contentWidth - 32.0f32)
+
+  galleryPageHeader(ui, page)
+
+  // Example 1: The same subtree in both directions
+  val codeSide =
+    "column(Style(id = \"dir.side.root\", gap = 12.0f32)) {\n  val colors = readFluentColors()\n  val containerWidth = availableWidth()\n  val sampleWidth = f32Min(260.0f32, containerWidth)\n  var notify = rememberBool(\"dir.side.notify\", false)\n  wrap(Style(id = \"dir.side.pair\", gap = 16.0f32, rowGap = 12.0f32, width = containerWidth)) {\n    for (i in 0u32 until 2u32) {\n      val rtl = i == 1u32\n      val tag = if (rtl) { \"rtl\" } else { \"ltr\" }\n      withDirection(rtl) {\n        box(\"\${tag}.area\", Style(width = sampleWidth, pad = 12.0f32,\n          bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n          borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n          column(Style(id = \"\${tag}.col\", gap = 12.0f32, width = availableWidth())) {\n            row(Style(id = \"\${tag}.hdr\", width = availableWidth(), gap = 8.0f32,\n              align = Align.Center, justify = Justify.SpaceBetween)) {\n              row(Style(id = \"\${tag}.hl\", gap = 8.0f32, align = Align.Center)) {\n                fluentSystemIcon(\"\${tag}.ic\",\n                  fluentSystemIconWithMirroredRtl(fluentIconSend20Regular(), true), 20.0f32)\n                fluentTextBlock(\"\${tag}.t\", \"Message\", FluentTypeRamp.BodyStrong)\n              }\n              fluentTextBlock(\"\${tag}.end\", \"End\", FluentTypeRamp.Caption, muted = true)\n            }\n            val _ = fluentToggleSwitch(\"\${tag}.notify\", \"Notify me\", notify)\n            row(Style(id = \"\${tag}.btns\", gap = 8.0f32)) {\n              { val _ = fluentButton(\"\${tag}.send\", \"Send\", kind = FluentButtonKind.Accent) {} }\n              { val _ = fluentButton(\"\${tag}.cancel\", \"Cancel\") {} }\n            }\n          }\n        }\n      }\n    }\n  }\n  saveBool(\"dir.side.notify\", notify)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "direction-side-by-side",
+    "The same subtree in both directions",
+    "Rows, padding, alignment, icons that mirror and controls, described once.",
+    codeSide,
+    state.showExampleCodeByDefault
+  ) {
+    val slot = childId("dir.side.notify.state")
+    var notify = rememberBoolById(slot, false)
+    val sampleWidth = f32Min(260.0f32, innerWidth)
+    wrap(Style(id = "dir.side", gap = 16.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      directionSideSample(this, "dir.side.ltr", false, sampleWidth, notify)
+      directionSideSample(this, "dir.side.rtl", true, sampleWidth, notify)
+    }
+    saveBoolById(slot, notify)
+  }
+
+  // Example 2: Text
+  val codeText =
+    "column(Style(id = \"dir.txt.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val containerWidth = availableWidth()\n  val sampleWidth = f32Min(200.0f32, containerWidth)\n  wrap(Style(id = \"dir.txt\", gap = 16.0f32, rowGap = 12.0f32, width = containerWidth)) {\n    for (i in 0u32 until 2u32) {\n      val rtl = i == 1u32\n      val tag = if (rtl) { \"rtl\" } else { \"ltr\" }\n      withDirection(rtl) {\n        box(\"\${tag}.area\", Style(width = sampleWidth, pad = 12.0f32,\n          bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n          borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n          column(Style(id = \"\${tag}.col\", gap = 4.0f32, width = availableWidth())) {\n            fluentTextBlock(\"\${tag}.en\", \"Hello, world.\")\n            fluentTextBlock(\"\${tag}.ar\", \"مرحبا بالعالم\")\n            fluentTextBlock(\"\${tag}.he\", \"שלום עולם\")\n          }\n        }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "direction-text",
+    "Text",
+    "The paragraph's direction comes from its text; alignment to the start follows the layout.",
+    codeText,
+    state.showExampleCodeByDefault
+  ) {
+    val textSampleWidth = f32Min(200.0f32, innerWidth)
+    wrap(Style(id = "dir.txt", gap = 16.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      directionTextSample(this, "dir.txt.ltr", false, textSampleWidth)
+      directionTextSample(this, "dir.txt.rtl", true, textSampleWidth)
+    }
+  }
+
+  // Example 3: A direction that is switched
+  val codeDirectionLive =
+    "column(Style(id = \"dir.live.root\", gap = 12.0f32)) {\n  val colors = readFluentColors()\n  val containerWidth = availableWidth()\n  var rtl = rememberBool(\"dir.live.rtl\", false)\n  var checked = rememberBool(\"dir.live.chk\", true)\n  wrap(Style(id = \"dir.bar\", gap = 12.0f32, rowGap = 8.0f32, width = containerWidth, align = Align.Center)) {\n    val _ = fluentToggleSwitch(\"dir.toggle\", \"Preview direction\", rtl,\n      onText = \"Right to left (RTL)\", offText = \"Left to right (LTR)\")\n    fluentTextBlock(\"dir.pill\", if (rtl) { \"Scoped RTL\" } else { \"Scoped LTR\" },\n      FluentTypeRamp.Caption, muted = true)\n  }\n  saveBool(\"dir.live.rtl\", rtl)\n  var breadcrumbs = Buf<String>()\n  breadcrumbs.push(\"Workspace\")\n  breadcrumbs.push(\"Fluent 2\")\n  breadcrumbs.push(\"Direction\")\n  var clicked = -1i32\n  val panelWidth = f32Min(containerWidth, 480.0f32)\n  val boxInnerWidth = f32Max(160.0f32, panelWidth - 24.0f32)\n  withDirection(rtl) {\n    box(\"dir.box\", Style(width = panelWidth, pad = 12.0f32, bg = colors.cardBackgroundSecondary,\n      border = colors.controlStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_OVERLAY)) {\n      column(Style(id = \"dir.sub\", gap = 10.0f32, width = boxInnerWidth)) {\n        row(Style(id = \"dir.hdr\", width = boxInnerWidth, gap = 8.0f32,\n          align = Align.Center, justify = Justify.SpaceBetween)) {\n          row(Style(id = \"dir.hl\", gap = 8.0f32, align = Align.Center)) {\n            fluentSystemIcon(\"dir.ic\",\n              fluentSystemIconWithMirroredRtl(fluentIconChevronRight16Regular(), true),\n              16.0f32, colors.accentTextPrimary)\n            fluentTextBlock(\"dir.t\",\n              if (rtl) { \"Right-to-left subtree\" } else { \"Left-to-right subtree\" },\n              FluentTypeRamp.BodyStrong)\n          }\n          fluentTextBlock(\"dir.badge\", if (rtl) { \"RTL\" } else { \"LTR\" },\n            FluentTypeRamp.Caption, muted = true)\n        }\n        fluentBreadcrumbBar(\"bc\", breadcrumbs, clicked, compact = true)\n        wrap(Style(id = \"dir.wrap\", width = boxInnerWidth, gap = 6.0f32, rowGap = 6.0f32)) {\n          val chip = Style(pad = 6.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)\n          box(\"w1\", chip.share()) { fluentTextBlock(\"w1.t\", \"First\") }\n          box(\"w2\", chip.share()) { fluentTextBlock(\"w2.t\", \"Second\") }\n          box(\"w3\", chip.share()) { fluentTextBlock(\"w3.t\", \"Third\") }\n          box(\"w4\", chip) { fluentTextBlock(\"w4.t\", \"Fourth\") }\n        }\n        grid(3u32, Style(id = \"dir.grid\", width = boxInnerWidth, gap = 6.0f32, rowGap = 6.0f32)) {\n          box(\"g1\", Style(width = availableWidth(), pad = 6.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"g1.t\", \"1\") }\n          box(\"g2\", Style(width = availableWidth(), pad = 6.0f32, bg = colors.cardBackgroundDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"g2.t\", \"2\") }\n          box(\"g3\", Style(width = availableWidth(), pad = 6.0f32, bg = colors.cardBackgroundDefault, radius = FLUENT_RADIUS_CONTROL)) { fluentTextBlock(\"g3.t\", \"3\") }\n        }\n        val _ = fluentCheckBox(\"chk\", \"Mirror controls and labels\", checked, compact = true)\n        row(Style(id = \"dir.btns\", gap = 8.0f32, align = Align.Center)) {\n          { val _ = fluentButton(\"send\", \"Send\", kind = FluentButtonKind.Accent, compact = true) {} }\n          { val _ = fluentButton(\"cancel\", \"Cancel\", compact = true) {} }\n        }\n      }\n    }\n  }\n  saveBool(\"dir.live.chk\", checked)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "direction-live",
+    "Switching the direction",
+    "Mirrors a row, a wrap, a grid, a breadcrumb bar, a check box and buttons without changing the rest of the gallery.",
+    codeDirectionLive,
+    state.showExampleCodeByDefault
+  ) {
+    wrap(Style(
+      id = "dir.bar",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )) {
+      var rtl = state.directionDemonstrationRtl
+      val _ = fluentToggleSwitch(
+        "dir.toggle",
+        "Preview direction",
+        rtl,
+        onText = "Right to left (RTL)",
+        offText = "Left to right (LTR)",
+        testId = "dir-demo-rtl"
+      )
+      if (rtl != state.directionDemonstrationRtl) { state = state.copy(directionDemonstrationRtl = rtl) }
+      galleryStatusPill(
+        this,
+        if (state.directionDemonstrationRtl) { "Scoped RTL" } else { "Scoped LTR" }
+      )
+    }
+
+    val liveCheckedSlot = childId("dir.live.chk.state")
+    var liveChecked = rememberBoolById(liveCheckedSlot, true)
+    renderDirectionSubtreePreview(
+      this,
+      "dir.live",
+      if (state.directionDemonstrationRtl) { "Right-to-left subtree" } else { "Left-to-right subtree" },
+      state.directionDemonstrationRtl,
+      f32Min(innerWidth, 480.0f32),
+      liveChecked
+    )
+    saveBoolById(liveCheckedSlot, liveChecked)
+  }
+}

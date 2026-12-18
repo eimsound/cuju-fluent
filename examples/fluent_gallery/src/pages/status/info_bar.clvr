@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: severities, closable-with-action, and long-message card titles, descriptions, and
+// status messages are adapted from `InfoBarPage` in
+// `samples/Gallery/Gallery/Pages/Status/InfoBarPage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// InfoBar page.
+
+internal fun renderInfoBarPage(ui: &mut Ui, state: &mut GalleryState) {
+  val innerWidth = soInnerWidth(ui)
+
+  infoBarSeveritiesCard(ui, state, innerWidth)
+  infoBarClosableCard(ui, state, innerWidth)
+  infoBarLongCard(ui, state, innerWidth)
+  infoBarCompanionCard(ui, state, innerWidth)
+}
+
+private fun infoBarSeveritiesCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeInfoBarSeverities =
+    "column(Style(id = \"ib.sev.col\", gap = 8.0f32)) {\n  // Without a close button the application's state alone decides whether a bar shows\n  var open = true\n  fluentInfoBar(\"ib.info\", \"Update available\", open,\n    message = \"Version 2.1 is ready to install.\",\n    severity = Some(FluentSeverity.Informational), closable = false)\n  fluentInfoBar(\"ib.succ\", \"Saved\", open,\n    message = \"Your changes are safe.\",\n    severity = Some(FluentSeverity.Success), closable = false)\n  fluentInfoBar(\"ib.warn\", \"Offline\", open,\n    message = \"Changes will be sent when you reconnect.\",\n    severity = Some(FluentSeverity.Warning), closable = false)\n  fluentInfoBar(\"ib.err\", \"Sync failed\", open,\n    message = \"The server could not be reached.\",\n    severity = Some(FluentSeverity.Error), closable = false)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "info-bar-severities",
+    "The four severities",
+    "",
+    codeInfoBarSeverities,
+    state.showExampleCodeByDefault
+  ) {
+    column(Style(id = "ib.sev.col", gap = 8.0f32, width = innerWidth)) {
+      var open = true
+      fluentInfoBar(
+        "ib.info",
+        "Update available",
+        open,
+        message = "Version 2.1 is ready to install.",
+        severity = Some(FluentSeverity.Informational),
+        closable = false,
+        width = innerWidth,
+        testId = "infobar-info"
+      )
+      fluentInfoBar(
+        "ib.succ",
+        "Saved",
+        open,
+        message = "Your changes are safe.",
+        severity = Some(FluentSeverity.Success),
+        closable = false,
+        width = innerWidth,
+        testId = "infobar-success"
+      )
+      fluentInfoBar(
+        "ib.warn",
+        "Offline",
+        open,
+        message = "Changes will be sent when you reconnect.",
+        severity = Some(FluentSeverity.Warning),
+        closable = false,
+        width = innerWidth,
+        testId = "infobar-warning"
+      )
+      fluentInfoBar(
+        "ib.err",
+        "Sync failed",
+        open,
+        message = "The server could not be reached.",
+        severity = Some(FluentSeverity.Error),
+        closable = false,
+        width = innerWidth,
+        testId = "infobar-error"
+      )
+    }
+  }
+}
+
+private fun infoBarClosableCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeInfoBarClose =
+    "column(Style(id = \"ib.close.col\", gap = 12.0f32)) {\n  var isOpen = rememberBool(\"open\", true)\n  var retries = rememberI32(\"retries\", 0i32)\n  fluentInfoBarWithAction(\"disk\", \"Low disk space\", isOpen, \"Retry\",\n    message = \"Free some space to keep syncing.\",\n    severity = Some(FluentSeverity.Warning), closable = true\n  ) {\n    retries = retries +% 1i32\n  }\n  wrap(Style(id = \"row\", gap = 12.0f32, rowGap = 8.0f32, width = availableWidth(), align = Align.Center)) {\n    fluentButton(\"reopen\", \"Show it again\", enabled = !isOpen) { isOpen = true }\n    fluentTextBlock(\"count\", \"Retries: \${retries}\")\n  }\n  saveBool(\"open\", isOpen)\n  saveI32(\"retries\", retries)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "info-bar-closable",
+    "Closable, with an action",
+    "The close button sets the application's own open flag to false; the action leaves the bar open.",
+    codeInfoBarClose,
+    state.showExampleCodeByDefault
+  ) {
+    var isOpen = rememberBool("ib.close.open", true)
+    var retries = rememberI32("ib.close.retries", 0i32)
+    column(Style(id = "ib.close.col", gap = 12.0f32, width = innerWidth)) {
+      fluentInfoBarWithAction(
+        "ib.close",
+        "Low disk space",
+        isOpen,
+        "Retry",
+        message = "Free some space to keep syncing.",
+        severity = Some(FluentSeverity.Warning),
+        closable = true,
+        width = innerWidth,
+        testId = "info-bar-closable"
+      ) {
+        retries = retries +% 1i32
+      }
+      wrap(
+        Style(
+          id = "ib.close.row",
+          gap = 12.0f32,
+          rowGap = 8.0f32,
+          width = innerWidth,
+          align = Align.Center
+        )
+      ) {
+        fluentButton(
+          "ib.close.reopen",
+          "Show it again",
+          enabled = !isOpen,
+          testId = "info-bar-reopen"
+        ) {
+          isOpen = true
+        }
+        fluentTextBlock("ib.close.retries", "Retries: ${retries}", testId = "info-bar-retries")
+      }
+    }
+    saveBool("ib.close.open", isOpen)
+    saveI32("ib.close.retries", retries)
+  }
+}
+
+private fun infoBarLongCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeInfoBarLong =
+    "column(Style(id = \"ib.long.col\", gap = 8.0f32)) {\n  var open = true\n  fluentInfoBar(\"ib.long\", \"Scheduled maintenance\", open,\n    message = \"The service will be unavailable on Saturday from two to four in the morning while the database is moved to a new server. Work saved before then is kept.\",\n    severity = Some(FluentSeverity.Informational), closable = false)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "info-bar-long",
+    "A long message",
+    "Title and message share a row while they fit, else the message goes below.",
+    codeInfoBarLong,
+    state.showExampleCodeByDefault
+  ) {
+    var open = true
+    fluentInfoBar(
+      "ib.long",
+      "Scheduled maintenance",
+      open,
+      message =
+        "The service will be unavailable on Saturday from two to four in the morning while the database is moved to a new server. Work saved before then is kept.",
+      severity = Some(FluentSeverity.Informational),
+      closable = false,
+      width = innerWidth,
+      testId = "info-bar-long"
+    )
+  }
+}
+
+// InfoBadge, Tag, and PersonPicture
+private fun infoBarCompanionCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeInfoBarCompanion =
+    "val innerWidth = availableWidth()\ncolumn(Style(id = \"ib.cmp.col\", gap = 12.0f32)) {\n  fluentTextBlock(\"ib.cmp.b.lbl\", \"InfoBadge (Dot & Value severities)\", FluentTypeRamp.BodyStrong, width = innerWidth, wrap = true)\n  wrap(Style(id = \"ib.cmp.badges\", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth)) {\n    fluentInfoBadge(\"ib.dot.info\", 0i32, FluentSeverity.Informational, true)\n    fluentInfoBadge(\"ib.dot.succ\", 0i32, FluentSeverity.Success, true)\n    fluentInfoBadge(\"ib.dot.warn\", 0i32, FluentSeverity.Warning, true)\n    fluentInfoBadge(\"ib.dot.err\", 0i32, FluentSeverity.Error, true)\n    fluentInfoBadge(\"ib.num.1\", 3i32, FluentSeverity.Informational, false)\n    fluentInfoBadge(\"ib.num.2\", 14i32, FluentSeverity.Success, false)\n    fluentInfoBadge(\"ib.num.3\", 120i32, FluentSeverity.Error, false)\n  }\n  fluentTextBlock(\"ib.cmp.t.lbl\", \"Tag (Standard, Accent & Dismissible)\", FluentTypeRamp.BodyStrong, width = innerWidth, wrap = true)\n  var staticClosed = false\n  var tagClosed1 = rememberBool(\"ib.tag.closed.1\", false)\n  var tagClosed2 = rememberBool(\"ib.tag.closed.2\", false)\n  wrap(Style(id = \"ib.cmp.tags\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {\n    fluentTag(\"ib.tag.std\", \"Standard\", staticClosed, false, false)\n    fluentTag(\"ib.tag.acc\", \"Accent\", staticClosed, true, false)\n    fluentTag(\"ib.tag.dis1\", \"Dismissible\", tagClosed1, false, true)\n    fluentTag(\"ib.tag.dis2\", \"Beta tag\", tagClosed2, true, true)\n    if (tagClosed1 || tagClosed2) {\n      fluentButton(\"ib.tag.reset\", \"Restore tags\", kind = Some(FluentButtonKind.Subtle)) {\n        tagClosed1 = false\n        tagClosed2 = false\n      }\n    }\n  }\n  saveBool(\"ib.tag.closed.1\", tagClosed1)\n  saveBool(\"ib.tag.closed.2\", tagClosed2)\n  fluentTextBlock(\"ib.cmp.p.lbl\", \"PersonPicture (Initials, Presence, Numeric Badge & Silhouette)\", FluentTypeRamp.BodyStrong, width = innerWidth, wrap = true)\n  wrap(Style(id = \"ib.cmp.people\", gap = 16.0f32, rowGap = 12.0f32, width = innerWidth)) {\n    fluentPersonPicture(\"ib.p0\", displayName = \"Ada Lovelace\", size = 44.0f32, presence = Some(FluentPresenceKind.Available))\n    fluentPersonPicture(\"ib.p1\", displayName = \"Grace Hopper\", size = 44.0f32, showRing = true, presence = Some(FluentPresenceKind.Busy))\n    fluentPersonPicture(\"ib.p2\", displayName = \"Alan Turing\", size = 44.0f32, presence = Some(FluentPresenceKind.Away))\n    fluentPersonPicture(\"ib.p3\", displayName = \"Mira Hale\", size = 44.0f32, badgeCount = 5u32)\n    fluentPersonPicture(\"ib.p4\", displayName = \"\", initials = \"\", size = 44.0f32, presence = Some(FluentPresenceKind.Offline))\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "info-bar-companion",
+    "InfoBadge, Tag, and PersonPicture",
+    "Status dots and numeric badges, standard/accent/dismissible tags, and circular avatars with presence indicators.",
+    codeInfoBarCompanion,
+    state.showExampleCodeByDefault
+  ) {
+    // InfoBadge strip
+    fluentTextBlock(
+      "ib.cmp.b.lbl",
+      "InfoBadge (Dot & Value severities)",
+      FluentTypeRamp.BodyStrong,
+      width = innerWidth,
+      wrap = true
+    )
+    wrap(Style(id = "ib.cmp.badges", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      row(Style(id = "ib.b.d0", gap = 6.0f32, align = Align.Center)) {
+        fluentInfoBadge("ib.badge.dot0", 0i32, FluentSeverity.Informational, true)
+        fluentTextBlock("ib.b.d0.t", "Info dot", FluentTypeRamp.Caption, true)
+      }
+      row(Style(id = "ib.b.d1", gap = 6.0f32, align = Align.Center)) {
+        fluentInfoBadge("ib.badge.dot1", 0i32, FluentSeverity.Success, true)
+        fluentTextBlock("ib.b.d1.t", "Success dot", FluentTypeRamp.Caption, true)
+      }
+      row(Style(id = "ib.b.d2", gap = 6.0f32, align = Align.Center)) {
+        fluentInfoBadge("ib.badge.dot2", 0i32, FluentSeverity.Warning, true)
+        fluentTextBlock("ib.b.d2.t", "Warning dot", FluentTypeRamp.Caption, true)
+      }
+      row(Style(id = "ib.b.d3", gap = 6.0f32, align = Align.Center)) {
+        fluentInfoBadge("ib.badge.dot3", 0i32, FluentSeverity.Error, true)
+        fluentTextBlock("ib.b.d3.t", "Error dot", FluentTypeRamp.Caption, true)
+      }
+      fluentInfoBadge("ib.badge.v1", 3i32, FluentSeverity.Informational, false)
+      fluentInfoBadge("ib.badge.v2", 14i32, FluentSeverity.Success, false)
+      fluentInfoBadge("ib.badge.v3", 120i32, FluentSeverity.Error, false)
+    }
+
+    fluentSeparator("ib.cmp.sep1", false, width = innerWidth)
+
+    // Tag strip
+    fluentTextBlock(
+      "ib.cmp.t.lbl",
+      "Tag (Standard, Accent & Dismissible)",
+      FluentTypeRamp.BodyStrong,
+      width = innerWidth,
+      wrap = true
+    )
+    val tagSlot1 = widgetIdMixU64(childId("ib.tag.d1.slot"), 0x5441_4731u64)
+    val tagSlot2 = widgetIdMixU64(childId("ib.tag.d2.slot"), 0x5441_4732u64)
+    var tagClosed1 = rememberBoolById(tagSlot1, false)
+    var tagClosed2 = rememberBoolById(tagSlot2, false)
+    wrap(Style(id = "ib.cmp.tags", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      var staticClosed = false
+      fluentTag("ib.tag.std", "Standard", staticClosed, false, false)
+      fluentTag("ib.tag.acc", "Accent", staticClosed, true, false)
+      fluentTag("ib.tag.dis1", "Dismissible", tagClosed1, false, true, testId = "tag-dismiss-1")
+      fluentTag("ib.tag.dis2", "Beta tag", tagClosed2, true, true, testId = "tag-dismiss-2")
+      if (tagClosed1 || tagClosed2) {
+        val _ = fluentButton(
+          "ib.tag.reset",
+          "Restore tags",
+          kind = Some(FluentButtonKind.Subtle)
+        ) {
+          tagClosed1 = false
+          tagClosed2 = false
+        }
+      }
+    }
+    saveBoolById(tagSlot1, tagClosed1)
+    saveBoolById(tagSlot2, tagClosed2)
+
+    fluentSeparator("ib.cmp.sep2", false, width = innerWidth)
+
+    // PersonPicture strip
+    fluentTextBlock(
+      "ib.cmp.p.lbl",
+      "PersonPicture (Initials, Presence, Numeric Badge & Silhouette)",
+      FluentTypeRamp.BodyStrong,
+      width = innerWidth,
+      wrap = true
+    )
+    infoBarPeople(this, innerWidth)
+  }
+}
+
+private fun infoBarPeople(ui: &mut Ui, innerWidth: F32) {
+  ui.wrap(Style(id = "ib.cmp.people", gap = 16.0f32, rowGap = 12.0f32, width = innerWidth)) {
+    column(Style(id = "ib.pp.0", gap = 4.0f32, align = Align.Center)) {
+      val _ = fluentPersonPicture(
+        "ib.person.0",
+        displayName = "Ada Lovelace",
+        size = 44.0f32,
+        presence = Some(FluentPresenceKind.Available)
+      )
+      fluentTextBlock("ib.pp.0.t", "Available", FluentTypeRamp.Caption, true)
+    }
+    column(Style(id = "ib.pp.1", gap = 4.0f32, align = Align.Center)) {
+      val _ = fluentPersonPicture(
+        "ib.person.1",
+        displayName = "Grace Hopper",
+        size = 44.0f32,
+        showRing = true,
+        presence = Some(FluentPresenceKind.Busy)
+      )
+      fluentTextBlock("ib.pp.1.t", "Busy + Ring", FluentTypeRamp.Caption, true)
+    }
+    column(Style(id = "ib.pp.2", gap = 4.0f32, align = Align.Center)) {
+      val _ = fluentPersonPicture(
+        "ib.person.2",
+        displayName = "Alan Turing",
+        size = 44.0f32,
+        presence = Some(FluentPresenceKind.Away)
+      )
+      fluentTextBlock("ib.pp.2.t", "Away", FluentTypeRamp.Caption, true)
+    }
+    column(Style(id = "ib.pp.3", gap = 4.0f32, align = Align.Center)) {
+      val _ = fluentPersonPicture(
+        "ib.person.3",
+        displayName = "Mira Hale",
+        size = 44.0f32,
+        badgeCount = 5u32
+      )
+      fluentTextBlock("ib.pp.3.t", "Badge (5)", FluentTypeRamp.Caption, true)
+    }
+    column(Style(id = "ib.pp.4", gap = 4.0f32, align = Align.Center)) {
+      val _ = fluentPersonPicture(
+        "ib.person.4",
+        displayName = "",
+        initials = "",
+        size = 44.0f32,
+        presence = Some(FluentPresenceKind.Offline)
+      )
+      fluentTextBlock("ib.pp.4.t", "Silhouette", FluentTypeRamp.Caption, true)
+    }
+  }
+}

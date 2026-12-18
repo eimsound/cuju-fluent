@@ -1,0 +1,72 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Horizontal strip shared by MenuBar and CommandBar: sizing, background, divider and node scope.
+
+/// `height` is the resolved height before pixel snapping; buttons are centered in it.
+internal data OvBarMetrics(
+  val bounds: Rect,
+  val height: F32,
+  val fontSize: F32,
+  val compact: Bool
+)
+
+internal fun ovAllocBar(ui: &mut Ui, theme: &FluentTheme, size: &FluentLayoutProps): OvBarMetrics {
+  val effectiveCompact = theme.compactDensity || size.compact
+  val autoWidth = ovFiniteClamp(ui.availableWidth(), 200.0f32, 200.0f32, OV_MAX_COORD)
+  val barWidth = fluentResolveWidth(size.width, size.minWidth, autoWidth)
+  val barHeight = fluentResolveHeight(size.height, 40.0f32, 34.0f32, effectiveCompact, 28.0f32)
+  OvBarMetrics(
+    bounds = ui.allocRect(barWidth, barHeight),
+    height = barHeight,
+    fontSize = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact).fontSize,
+    compact = effectiveCompact
+  )
+}
+
+/// Opens the strip's paint node and scope. Close with `fluentCloseInlineNode`.
+internal fun ovOpenBar(
+  ui: &mut Ui,
+  id: &String,
+  bar: OvBarMetrics,
+  role: A11yRole,
+  appearanceKey: U64,
+  testIdBytes: &Bytes,
+  colors: &FluentColors
+): FluentNodeScope {
+  val bounds = bar.bounds
+  val nodeId = ui.childId(id)
+  val opened = ui.beginPaintNode(nodeId, bounds, testIdBytes)
+  { val _ = ui.paintQuad(bounds, colors.solidBackgroundBase, 0u32, 0.0f32, 0.0f32) }
+  val dividerBounds =
+    fluentSnapRect(ui, Rect(bounds.x, bounds.y + bounds.height - 1.0f32, bounds.width, 1.0f32))
+  { val _ = ui.paintQuad(dividerBounds, colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32) }
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Container,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    appearanceKey,
+    bounds,
+    NODE_NONE
+  )
+  ui.pushA11yNode(nodeId, role, 0u32, bounds, id.share(), "")
+  fluentEnterNodeScope(ui, nodeId, arenaIndex, bounds, opened)
+}
+
+/// Cursor for the first button: leading edge, 6px inset.
+internal fun ovBarStartX(ui: &Ui, bar: OvBarMetrics): F32 =
+  if (ui.isRtl()) { bar.bounds.x + bar.bounds.width - 6.0f32 } else { bar.bounds.x + 6.0f32 }
+
+/// Button of width `width` at cursor `x` (its leading edge).
+internal fun ovBarButtonRect(ui: &Ui, bar: OvBarMetrics, x: F32, width: F32): Rect {
+  val height = f32Max(22.0f32, bar.height - 8.0f32)
+  val left = if (ui.isRtl()) { x - width } else { x }
+  fluentSnapRect(ui, Rect(left, bar.bounds.y + (bar.height - height) * 0.5f32, width, height))
+}
+
+/// Cursor after a button of width `width` and a 4px gap.
+internal fun ovBarAdvance(ui: &Ui, x: F32, width: F32): F32 =
+  if (ui.isRtl()) { x - width - 4.0f32 } else { x + width + 4.0f32 }

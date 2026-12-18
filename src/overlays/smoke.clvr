@@ -1,0 +1,914 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Overlays smoke entry: sample data, fast == naive parity, and per-control interaction checks.
+
+internal fun ovNodeRect(runtime: &UiRuntime, nodeId: U64): Rect? {
+  val index = arenaFindByNodeId(runtime.prevArena, nodeId)
+  if (index == NODE_NONE) { return null }
+  val nodeOption = runtime.prevArena.nodes.get(index.toU64()) ?: return null
+  Some(rectFromBits(nodeOption.boundsBits))
+}
+
+internal fun ovClickCenter(runtime: &UiRuntime, nodeId: U64): Point? {
+  val index = arenaFindByNodeId(runtime.prevArena, nodeId)
+  if (index == NODE_NONE) { return null }
+  val nodeOption = runtime.prevArena.nodes.get(index.toU64()) ?: return null
+  val bounds = rectFromBits(nodeOption.boundsBits)
+  Some(Point(bounds.x + bounds.width * 0.5f32, bounds.y + bounds.height * 0.5f32))
+}
+
+internal fun ovEncodeClick(output: &mut Buf<U8>, point: Point) {
+  encodeInputEvent(output, InputEvent.PointerMove(point.x, point.y, 0u32))
+  encodeInputEvent(
+    output,
+    InputEvent.PointerDown(point.x, point.y, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(output, InputEvent.PointerUp(point.x, point.y, PointerButton.Primary, 0u32))
+}
+
+internal fun ovMakeSampleMenu(): Buf<FluentMenuItem> {
+  var items = Buf<FluentMenuItem>()
+  items.push(fluentMenuItem("new", "New File", "Ctrl+N", fluentIconDocumentAdd20Regular()))
+  items.push(fluentMenuItem("copy", "Copy", "Ctrl+C", fluentIconCopy16Regular(), true, true))
+  items.push(fluentMenuSeparator("sep1"))
+  items.push(fluentMenuItem("del", "Delete", "Del", fluentIconDelete16Regular(), false, false))
+  items.push(fluentMenuItem("edit", "Rename", "F2", fluentIconRename16Regular()))
+  items
+}
+
+internal fun ovMakeSampleCommands(): Buf<FluentCommandItem> {
+  var commands = Buf<FluentCommandItem>()
+  commands.push(fluentCommandItem("add", "Add", fluentIconAdd16Regular(), true, true))
+  commands.push(fluentCommandItem("edit", "Edit", fluentIconEdit16Regular(), true, true))
+  commands.push(fluentCommandItem("copy", "Copy", fluentIconCopy16Regular(), true, true))
+  commands.push(fluentCommandItem("del", "Delete", fluentIconDelete16Regular(), true, false))
+  commands
+}
+
+private fun ovBuildParityTree(
+  ui: &mut Ui,
+  flyoutOpen: &mut Bool,
+  teachingTipOpen: &mut Bool,
+  dialogOpen: &mut Bool,
+  openMenu: &mut I32
+) {
+  val menuItems = ovMakeSampleMenu()
+  val commands = ovMakeSampleCommands()
+  var titles = Buf<String>()
+  titles.push("File")
+  titles.push("Edit")
+  var menus = Buf<Buf<FluentMenuItem>>()
+  menus.push(ovMakeSampleMenu())
+  menus.push(ovMakeSampleMenu())
+
+  var clickedMenuIndex = -1i32
+  var clickedItemIndex = -1i32
+  var commandIndex = -1i32
+  var teachingTipAction = false
+  var dialogResult = FluentDialogResult.None
+
+  ui.column(Style(id = "ov.root", pad = 8.0f32, gap = 8.0f32, width = 760.0f32)) {
+    fluentMenuBar("mbar", titles, menus, openMenu, clickedMenuIndex, clickedItemIndex)
+    fluentCommandBar("cbar", commands, commandIndex, maxPrimary = 2u32)
+    fluentFlyout("fly1", Rect(20.0f32, 100.0f32, 90.0f32, 32.0f32), flyoutOpen) {
+      label("fly.lbl", "Flyout Body")
+    }
+    fluentTeachingTip(
+      "ttip",
+      "Pro Tip",
+      Rect(320.0f32, 100.0f32, 90.0f32, 32.0f32),
+      teachingTipOpen,
+      teachingTipAction,
+      subtitle = "Use keyboard shortcuts to navigate faster.",
+      actionLabel = "Got it",
+      closeLabel = "Dismiss"
+    )
+    var contextMenuOpen = false
+    var contextMenuIndex = -1i32
+    fluentContextMenu("ctx", 40.0f32, 40.0f32, menuItems, contextMenuOpen, contextMenuIndex)
+    fluentContentDialog(
+      "dlg",
+      "Confirm Action",
+      dialogOpen,
+      dialogResult,
+      primaryText = "Confirm",
+      secondaryText = "Maybe",
+      closeText = "Cancel"
+    ) {
+      label("dlg.lbl", "Are you sure you want to proceed?")
+    }
+  }
+}
+
+// Light / Dark / HighContrast / RTL parity (`uiStepFast == uiStepNaive`)
+private fun ovCheckThemeParity(): I32 {
+  var fastRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+
+  for (step in 0u32 until 4u32) {
+    val mode = if (step == 0u32) {
+      FluentThemeMode.Light
+    } else if (step == 1u32) {
+      FluentThemeMode.Dark
+    } else if (step == 2u32) {
+      FluentThemeMode.HighContrast
+    } else {
+      FluentThemeMode.Light
+    }
+    val rtl = step == 3u32
+    var fastFlyoutOpen = step == 0u32
+    var naiveFlyoutOpen = step == 0u32
+    var fastTeachingTipOpen = step == 1u32
+    var naiveTeachingTipOpen = step == 1u32
+    var fastDialogOpen = step == 2u32
+    var naiveDialogOpen = step == 2u32
+    var fastOpenMenu = if (step == 3u32) { 0i32 } else { -1i32 }
+    var naiveOpenMenu = if (step == 3u32) { 0i32 } else { -1i32 }
+
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaint,
+        fastCommands,
+        fastA11y
+      ) {
+        setRtl(rtl)
+        withFluentMode(mode) {
+          ovBuildParityTree(
+            this,
+            fastFlyoutOpen,
+            fastTeachingTipOpen,
+            fastDialogOpen,
+            fastOpenMenu
+          )
+        }
+      }
+    }
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaint,
+        naiveCommands,
+        naiveA11y
+      ) {
+        setRtl(rtl)
+        withFluentMode(mode) {
+          ovBuildParityTree(
+            this,
+            naiveFlyoutOpen,
+            naiveTeachingTipOpen,
+            naiveDialogOpen,
+            naiveOpenMenu
+          )
+        }
+      }
+    }
+    if (
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene) ||
+        !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena)
+    ) {
+      return 10i32 +% step.truncI32()
+    }
+  }
+
+  1i32
+}
+
+// MenuFlyout keyboard Up/Down skipping separator & disabled item + Enter selection + Escape dismiss
+private fun ovCheckMenuFlyoutKeyboard(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+
+  var menuRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val menuItems = ovMakeSampleMenu()
+  var menuFlyoutOpen = true
+  var menuFlyoutClicked = -1i32
+  val anchor = Rect(40.0f32, 40.0f32, 100.0f32, 32.0f32)
+
+  // Frame 1: opens menu (active = 0)
+  {
+    val _ = uiStepFast(
+      menuRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuFlyout("mf", anchor, menuItems, menuFlyoutOpen, menuFlyoutClicked)
+    }
+  }
+  if (!menuFlyoutOpen || menuFlyoutClicked != -1i32) { return 20i32 }
+
+  // Frame 2: Down (0 -> 1)
+  var downEvents = Bytes()
+  encodeInputEvent(downEvents, InputEvent.KeyDown(KEY_ARROW_DOWN, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      menuRuntime,
+      downEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuFlyout("mf", anchor, menuItems, menuFlyoutOpen, menuFlyoutClicked)
+    }
+  }
+  if (!menuFlyoutOpen) { return 21i32 }
+
+  // Frame 3: Down again (1 -> skips sep 2 & disabled 3 -> lands on 4)
+  {
+    val _ = uiStepFast(
+      menuRuntime,
+      downEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuFlyout("mf", anchor, menuItems, menuFlyoutOpen, menuFlyoutClicked)
+    }
+  }
+  if (!menuFlyoutOpen) { return 22i32 }
+
+  // Frame 4: Enter selects item 4 and closes menu
+  var enterEvents = Bytes()
+  encodeInputEvent(enterEvents, InputEvent.KeyDown(KEY_ENTER, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      menuRuntime,
+      enterEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuFlyout("mf", anchor, menuItems, menuFlyoutOpen, menuFlyoutClicked)
+    }
+  }
+  if (menuFlyoutOpen || menuFlyoutClicked != 4i32) { return 23i32 }
+
+  // Frame 5: Close sync frame resets overlay slot
+  {
+    val _ = uiStepFast(
+      menuRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentMenuFlyout("mf", anchor, menuItems, menuFlyoutOpen, menuFlyoutClicked)
+    }
+  }
+
+  // Frame 6 & 7: Re-open context menu and dismiss with Escape
+  var contextMenuOpen = true
+  var contextMenuClicked = -1i32
+  {
+    val _ = uiStepFast(
+      menuRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentContextMenu("ctx", 100.0f32, 100.0f32, menuItems, contextMenuOpen, contextMenuClicked)
+    }
+  }
+  var escapeEvents = Bytes()
+  encodeInputEvent(escapeEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      menuRuntime,
+      escapeEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentContextMenu("ctx", 100.0f32, 100.0f32, menuItems, contextMenuOpen, contextMenuClicked)
+    }
+  }
+  if (contextMenuOpen || contextMenuClicked != -1i32) { return 24i32 }
+
+  1i32
+}
+
+// Flyout (default bottom + explicit placement = OverlaySide.Top), interior click consumed & light-dismiss
+private fun ovCheckFlyoutDismiss(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+
+  var flyoutRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var flyoutOpen = true
+  var underConsumed = false
+  val flyoutAnchor = Rect(50.0f32, 50.0f32, 80.0f32, 30.0f32)
+  {
+    val _ = uiStepFast(
+      flyoutRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentFlyout("fly", flyoutAnchor, flyoutOpen) {
+        label("in.lbl", "Inside")
+      }
+    }
+  }
+  // Click inside flyout bounds (x=100, y=110) -> stays open AND consumes pointer
+  var insideEvents = Bytes()
+  encodeInputEvent(insideEvents, InputEvent.PointerMove(100.0f32, 110.0f32, 0u32))
+  encodeInputEvent(
+    insideEvents,
+    InputEvent.PointerDown(100.0f32, 110.0f32, PointerButton.Primary, 1u32, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      flyoutRuntime,
+      insideEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentFlyout("fly", flyoutAnchor, flyoutOpen) {
+        label("in.lbl", "Inside")
+      }
+      underConsumed = pointerConsumed()
+    }
+  }
+  if (!flyoutOpen || !underConsumed) { return 30i32 }
+
+  // Click outside flyout bounds (x=700, y=500) -> light-dismisses!
+  var outsideEvents = Bytes()
+  encodeInputEvent(outsideEvents, InputEvent.PointerMove(700.0f32, 500.0f32, 0u32))
+  encodeInputEvent(
+    outsideEvents,
+    InputEvent.PointerDown(700.0f32, 500.0f32, PointerButton.Primary, 1u32, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      flyoutRuntime,
+      outsideEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentFlyout("fly", flyoutAnchor, flyoutOpen) {
+        label("in.lbl", "Inside")
+      }
+    }
+  }
+  if (flyoutOpen) { return 31i32 }
+
+  // Explicit placement via placement = OverlaySide.Top places above anchor
+  var topFlyoutOpen = true
+  var topFlyoutSurfaceId = 0u64
+  val topFlyoutAnchor = Rect(50.0f32, 300.0f32, 80.0f32, 30.0f32)
+  {
+    val _ = uiStepFast(
+      flyoutRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      topFlyoutSurfaceId = childId("flyTop.surface")
+      fluentFlyout("flyTop", topFlyoutAnchor, topFlyoutOpen, placement = OverlaySide.Top) {
+        label("top.lbl", "Top Flyout")
+      }
+    }
+  }
+  val topFlyoutBounds = ovNodeRect(flyoutRuntime, topFlyoutSurfaceId) ?: return 32i32
+  if (
+    !topFlyoutOpen || topFlyoutBounds.y + topFlyoutBounds.height > topFlyoutAnchor.y + 1.0f32
+  ) {
+    return 33i32
+  }
+
+  1i32
+}
+
+// MenuBar click open, hover switch, CommandBar overflow click, CommandBarFlyout click
+private fun ovCheckMenuBarAndCommandBar(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var enterEvents = Bytes()
+  encodeInputEvent(enterEvents, InputEvent.KeyDown(KEY_ENTER, 0u32, 0u32))
+  var escapeEvents = Bytes()
+  encodeInputEvent(escapeEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+
+  var barRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var titles = Buf<String>()
+  titles.push("File")
+  titles.push("Edit")
+  var menus = Buf<Buf<FluentMenuItem>>()
+  menus.push(ovMakeSampleMenu())
+  menus.push(ovMakeSampleMenu())
+  val commands = ovMakeSampleCommands()
+  var openMenuIndex = -1i32
+  var clickedMenu = -1i32
+  var clickedItem = -1i32
+  var commandClicked = -1i32
+  var trigger0Id = 0u64
+  var trigger1Id = 0u64
+  var moreId = 0u64
+
+  {
+    val _ = uiStepFast(
+      barRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "bars", width = 760.0f32, gap = 8.0f32)) {
+        trigger0Id = childId("mb.trigger.0")
+        trigger1Id = childId("mb.trigger.1")
+        fluentMenuBar("mb", titles, menus, openMenuIndex, clickedMenu, clickedItem)
+        moreId = childId("cb.more")
+        fluentCommandBar("cb", commands, commandClicked, maxPrimary = 2u32)
+      }
+    }
+  }
+  val trigger0Point = ovClickCenter(barRuntime, trigger0Id) ?: return 40i32
+  val trigger1Point = ovClickCenter(barRuntime, trigger1Id) ?: return 41i32
+  var clickTrigger0Events = Bytes()
+  ovEncodeClick(clickTrigger0Events, trigger0Point)
+  {
+    val _ = uiStepFast(
+      barRuntime,
+      clickTrigger0Events,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "bars", width = 760.0f32, gap = 8.0f32)) {
+        fluentMenuBar("mb", titles, menus, openMenuIndex, clickedMenu, clickedItem)
+        fluentCommandBar("cb", commands, commandClicked, maxPrimary = 2u32)
+      }
+    }
+  }
+  if (openMenuIndex != 0i32) { return 42i32 }
+
+  // Hover trigger 1 while menu 0 is open -> switches smoothly to menu 1
+  var hoverTrigger1Events = Bytes()
+  encodeInputEvent(
+    hoverTrigger1Events,
+    InputEvent.PointerMove(trigger1Point.x, trigger1Point.y, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      barRuntime,
+      hoverTrigger1Events,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "bars", width = 760.0f32, gap = 8.0f32)) {
+        fluentMenuBar("mb", titles, menus, openMenuIndex, clickedMenu, clickedItem)
+        fluentCommandBar("cb", commands, commandClicked, maxPrimary = 2u32)
+      }
+    }
+  }
+  if (openMenuIndex != 1i32) { return 43i32 }
+
+  // Close menu bar via Escape, then open CommandBar overflow menu
+  {
+    val _ = uiStepFast(
+      barRuntime,
+      escapeEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "bars", width = 760.0f32, gap = 8.0f32)) {
+        fluentMenuBar("mb", titles, menus, openMenuIndex, clickedMenu, clickedItem)
+        fluentCommandBar("cb", commands, commandClicked, maxPrimary = 2u32)
+      }
+    }
+  }
+  if (openMenuIndex != -1i32) { return 44i32 }
+
+  val morePoint = ovClickCenter(barRuntime, moreId) ?: return 45i32
+  var moreEvents = Bytes()
+  ovEncodeClick(moreEvents, morePoint)
+  {
+    val _ = uiStepFast(
+      barRuntime,
+      moreEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "bars", width = 760.0f32, gap = 8.0f32)) {
+        fluentMenuBar("mb", titles, menus, openMenuIndex, clickedMenu, clickedItem)
+        fluentCommandBar("cb", commands, commandClicked, maxPrimary = 2u32)
+      }
+    }
+  }
+  // Press Enter to activate first overflow item (original index 2: "Copy")
+  {
+    val _ = uiStepFast(
+      barRuntime,
+      enterEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "bars", width = 760.0f32, gap = 8.0f32)) {
+        fluentMenuBar("mb", titles, menus, openMenuIndex, clickedMenu, clickedItem)
+        fluentCommandBar("cb", commands, commandClicked, maxPrimary = 2u32)
+      }
+    }
+  }
+  if (commandClicked != 2i32) { return 46i32 }
+
+  1i32
+}
+
+// CommandBarFlyout primary click & TeachingTip action click
+private fun ovCheckCommandFlyoutAndTeachingTip(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  val commands = ovMakeSampleCommands()
+
+  var commandBarFlyoutRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var commandBarFlyoutOpen = true
+  var commandBarFlyoutClicked = -1i32
+  var commandBarFlyoutPrimary0Id = 0u64
+  {
+    val _ = uiStepFast(
+      commandBarFlyoutRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentCommandBarFlyout(
+        "cbf",
+        Rect(60.0f32, 60.0f32, 80.0f32, 30.0f32),
+        commands,
+        commandBarFlyoutOpen,
+        commandBarFlyoutClicked
+      )
+      // Locate primary item 0 inside cbf scope
+      var ids = this.idStack.share()
+      val _ = idStackPushTag(ids, "cbf")
+      commandBarFlyoutPrimary0Id = idStackPushTag(ids, "prim.0")
+    }
+  }
+  val primary0Point =
+    ovClickCenter(commandBarFlyoutRuntime, commandBarFlyoutPrimary0Id) ?: return 50i32
+  var primary0Events = Bytes()
+  ovEncodeClick(primary0Events, primary0Point)
+  {
+    val _ = uiStepFast(
+      commandBarFlyoutRuntime,
+      primary0Events,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentCommandBarFlyout(
+        "cbf",
+        Rect(60.0f32, 60.0f32, 80.0f32, 30.0f32),
+        commands,
+        commandBarFlyoutOpen,
+        commandBarFlyoutClicked
+      )
+    }
+  }
+  if (commandBarFlyoutOpen || commandBarFlyoutClicked != 0i32) { return 51i32 }
+
+  var teachingTipOpen = true
+  var teachingTipAction = false
+  var teachingTipActionId = 0u64
+  {
+    val _ = uiStepFast(
+      commandBarFlyoutRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentTeachingTip(
+        "tt",
+        "Welcome",
+        Rect(400.0f32, 60.0f32, 80.0f32, 30.0f32),
+        teachingTipOpen,
+        teachingTipAction,
+        subtitle = "Try out the toolbar",
+        actionLabel = "Try it"
+      )
+      var ids = this.idStack.share()
+      val _ = idStackPushTag(ids, "tt")
+      teachingTipActionId = idStackPushTag(ids, "action")
+    }
+  }
+  val teachingTipActionPoint =
+    ovClickCenter(commandBarFlyoutRuntime, teachingTipActionId) ?: return 52i32
+  var teachingTipActionEvents = Bytes()
+  ovEncodeClick(teachingTipActionEvents, teachingTipActionPoint)
+  {
+    val _ = uiStepFast(
+      commandBarFlyoutRuntime,
+      teachingTipActionEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentTeachingTip(
+        "tt",
+        "Welcome",
+        Rect(400.0f32, 60.0f32, 80.0f32, 30.0f32),
+        teachingTipOpen,
+        teachingTipAction,
+        subtitle = "Try out the toolbar",
+        actionLabel = "Try it"
+      )
+    }
+  }
+  if (!teachingTipAction) { return 53i32 }
+
+  1i32
+}
+
+// ContentDialog: the page gets no background clicks + Primary click + Escape -> Close
+private fun ovCheckContentDialog(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var escapeEvents = Bytes()
+  encodeInputEvent(escapeEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+
+  var dialogRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var dialogOpen = true
+  var dialogResult = FluentDialogResult.None
+  var backgroundPressed = true
+  var dialogPrimaryId = 0u64
+
+  {
+    val _ = uiStepFast(
+      dialogRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      dialogPrimaryId = childId("dlg.primary")
+      fluentContentDialog(
+        "dlg",
+        "Delete item?",
+        dialogOpen,
+        dialogResult,
+        "Delete",
+        "Archive",
+        "Cancel"
+      ) {
+        label("d1.lbl", "This action cannot be undone.")
+      }
+    }
+  }
+  // A click on the scrim at (10, 10) must not reach the page, and leaves the dialog open
+  var scrimEvents = Bytes()
+  encodeInputEvent(scrimEvents, InputEvent.PointerMove(10.0f32, 10.0f32, 0u32))
+  encodeInputEvent(
+    scrimEvents,
+    InputEvent.PointerDown(10.0f32, 10.0f32, PointerButton.Primary, 1u32, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      dialogRuntime,
+      scrimEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentContentDialog(
+        "dlg",
+        "Delete item?",
+        dialogOpen,
+        dialogResult,
+        "Delete",
+        "Archive",
+        "Cancel"
+      ) {
+        label("d1.lbl", "This action cannot be undone.")
+      }
+      backgroundPressed = this.input.pointerDown
+    }
+  }
+  if (!dialogOpen || backgroundPressed) { return 60i32 }
+
+  // Primary button click closes dialog with FluentDialogResult.Primary
+  val primaryPoint = ovClickCenter(dialogRuntime, dialogPrimaryId) ?: return 61i32
+  var dialogPrimaryEvents = Bytes()
+  ovEncodeClick(dialogPrimaryEvents, primaryPoint)
+  {
+    val _ = uiStepFast(
+      dialogRuntime,
+      dialogPrimaryEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentContentDialog(
+        "dlg",
+        "Delete item?",
+        dialogOpen,
+        dialogResult,
+        "Delete",
+        "Archive",
+        "Cancel"
+      ) {
+        label("d1.lbl", "This action cannot be undone.")
+      }
+    }
+  }
+  if (dialogOpen || dialogResult != FluentDialogResult.Primary) { return 62i32 }
+
+  // MUST_FIX-2 regression: closed/idle frame after Primary MUST unconditionally reset result to None
+  {
+    val _ = uiStepFast(
+      dialogRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentContentDialog(
+        "dlg",
+        "Delete item?",
+        dialogOpen,
+        dialogResult,
+        "Delete",
+        "Archive",
+        "Cancel"
+      ) {
+        label("d1.lbl", "This action cannot be undone.")
+      }
+    }
+  }
+  if (dialogResult != FluentDialogResult.None) { return 65i32 }
+
+  // Re-open and press Escape -> closes with FluentDialogResult.Close
+  dialogOpen = true
+  {
+    val _ = uiStepFast(
+      dialogRuntime,
+      escapeEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentContentDialog(
+        "dlg",
+        "Delete item?",
+        dialogOpen,
+        dialogResult,
+        primaryText = "Delete",
+        closeText = "Cancel"
+      ) {
+        label("d4.lbl", "Press Escape to cancel.")
+      }
+    }
+  }
+  if (dialogOpen || dialogResult != FluentDialogResult.Close) { return 63i32 }
+  // Closed/idle frame after Close MUST reset result to None
+  {
+    val _ = uiStepFast(
+      dialogRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      fluentContentDialog(
+        "dlg",
+        "Delete item?",
+        dialogOpen,
+        dialogResult,
+        primaryText = "Delete",
+        closeText = "Cancel"
+      ) {
+        label("d4.lbl", "Press Escape to cancel.")
+      }
+    }
+  }
+  if (dialogResult != FluentDialogResult.None) { return 66i32 }
+  if (fluentDialogResultCode(FluentDialogResult.Close) != 3u32) { return 64i32 }
+
+  1i32
+}
+
+export fun overlaysSmoke(): I32 {
+  val themeParityResult = ovCheckThemeParity()
+  if (themeParityResult != 1i32) { return themeParityResult }
+  val menuFlyoutKeyboardResult = ovCheckMenuFlyoutKeyboard()
+  if (menuFlyoutKeyboardResult != 1i32) { return menuFlyoutKeyboardResult }
+  val flyoutDismissResult = ovCheckFlyoutDismiss()
+  if (flyoutDismissResult != 1i32) { return flyoutDismissResult }
+  val menuBarAndCommandBarResult = ovCheckMenuBarAndCommandBar()
+  if (menuBarAndCommandBarResult != 1i32) { return menuBarAndCommandBarResult }
+  val commandFlyoutAndTeachingTipResult = ovCheckCommandFlyoutAndTeachingTip()
+  if (commandFlyoutAndTeachingTipResult != 1i32) { return commandFlyoutAndTeachingTipResult }
+  val contentDialogResult = ovCheckContentDialog()
+  if (contentDialogResult != 1i32) { return contentDialogResult }
+  val nonFiniteAnchorsResult = ovCheckNonFiniteAnchors()
+  if (nonFiniteAnchorsResult != 1i32) { return nonFiniteAnchorsResult }
+  val reopenResetsActiveItemResult = ovCheckReopenResetsActiveItem()
+  if (reopenResetsActiveItemResult != 1i32) { return reopenResetsActiveItemResult }
+  val nestedPopupAnchoringResult = ovCheckNestedPopupAnchoring()
+  if (nestedPopupAnchoringResult != 1i32) { return nestedPopupAnchoringResult }
+  val rovingAndClipBalanceResult = ovCheckRovingAndClipBalance()
+  if (rovingAndClipBalanceResult != 1i32) { return rovingAndClipBalanceResult }
+  val layoutOverridesResult = ovCheckLayoutOverrides()
+  if (layoutOverridesResult != 1i32) { return layoutOverridesResult }
+  val enterAnimationsResult = ovCheckEnterAnimations()
+  if (enterAnimationsResult != 1i32) { return enterAnimationsResult }
+  val wheelBehindOverlaysResult = ovCheckWheelBehindOverlays()
+  if (wheelBehindOverlaysResult != 1i32) { return wheelBehindOverlaysResult }
+  val menusResult = ovCheckMenus()
+  if (menusResult != 1i32) { return menusResult }
+  val commandKindsResult = ovCheckCommandKinds()
+  if (commandKindsResult != 1i32) { return commandKindsResult }
+  1i32
+}

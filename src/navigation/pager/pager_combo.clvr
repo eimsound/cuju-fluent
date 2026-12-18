@@ -1,0 +1,408 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import cuju.icons.fluent.*
+import self.navigation.shared.*
+
+// PagerControl ComboBox mode: closed field and the dropdown page list (10 rows, paged by buttons / wheel).
+
+private const NAV_EX_PAGER_POPUP_W: F32 = 72.0f32
+private const NAV_EX_PAGER_POPUP_PAD: F32 = 4.0f32
+private const NAV_EX_PAGER_POPUP_ARROW_H: F32 = 22.0f32
+private const NAV_EX_PAGER_POPUP_ROWS: U32 = 10u32
+
+internal data NavPagerCombo(val isOpen: Bool, val anchor: Rect)
+
+/// Opens or closes the list; opening scrolls the selected page into view.
+private fun navPagerToggleCombo(
+  ui: &mut Ui,
+  nodeId: U64,
+  pageCount: U32,
+  selected: U32,
+  isOpen: &mut Bool
+) {
+  isOpen = !isOpen
+  if (isOpen && pageCount > NAV_EX_PAGER_POPUP_ROWS) {
+    val maxScroll = pageCount -% NAV_EX_PAGER_POPUP_ROWS
+    val scroll = if (selected > 5u32) { minU32(selected -% 5u32, maxScroll) } else { 0u32 }
+    ui.saveI32ById(
+      widgetIdMixU64(nodeId, FL_SALT_PAGER_COMBO_SCROLL),
+      scroll.truncI32()
+    )
+  }
+  ui.markChanged()
+}
+
+private fun navPagerComboKeys(
+  ui: &mut Ui,
+  pager: NavPager,
+  selected: &mut U32,
+  isOpen: &mut Bool
+) {
+  val keyCode = ui.input.keyDownCode
+  val target = navPagerKeyTarget(pager, selected, keyCode, KEY_ARROW_UP, KEY_ARROW_DOWN)
+  if (target != null) {
+    selected = target
+  } else if (keyCode == KEY_ESCAPE && isOpen) {
+    isOpen = false
+  } else {
+    return
+  }
+  ui.markKeyConsumed()
+  ui.markChanged()
+}
+
+private fun navPagerPaintComboField(
+  ui: &mut Ui,
+  id: &String,
+  pager: NavPager,
+  bounds: Rect,
+  label: &String,
+  click: HeadlessClickableOut,
+  isOpen: Bool,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val targetBackground = when (click.state) {
+    InteractionState.Disabled -> colors.controlFillDisabled
+    InteractionState.Pressed -> colors.controlFillTertiary
+    InteractionState.Hovered -> colors.controlFillSecondary
+    else -> colors.controlFillDefault
+  }
+  val background =
+    ui.useAnimatedColor(
+      "${id}.combo.bg",
+      targetBackground,
+      FLUENT_DURATION_FASTER_MS,
+      EaseCurve.Linear
+    )
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val _ = ui.paintQuad(
+    bounds,
+    background,
+    colors.controlStrokeDefault,
+    borderWidth,
+    FLUENT_RADIUS_CONTROL
+  )
+  val active = pager.enabled && pager.pageCount > 0u32
+  val foreground = if (active) { colors.textPrimary } else { colors.textDisabled }
+  val textWidth = ui.measureText(label, pager.fontSize).width
+  val rtl = ui.isRtl()
+  val textX = if (rtl) {
+    bounds.x + f32Max(24.0f32, bounds.width - 10.0f32 - textWidth)
+  } else {
+    bounds.x + 10.0f32
+  }
+  val textY = bounds.y + (bounds.height - pager.fontSize) * 0.5f32
+  ui.paintText(textX, textY, label, pager.fontSize, foreground, false)
+  val chevronX = if (rtl) { bounds.x + 8.0f32 } else { bounds.x + bounds.width - 20.0f32 }
+  fluentSystemIconPaintAt(
+    ui,
+    if (isOpen) { fluentIconChevronUp12Regular() } else { fluentIconChevronDown12Regular() },
+    Rect(chevronX, bounds.y + (bounds.height - 12.0f32) * 0.5f32, 12.0f32, 12.0f32),
+    foreground
+  )
+  if (pager.enabled && ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+/// Closed ComboBox showing the current page. The open state is saved by `navPagerComboPopup`.
+internal fun navPagerComboField(
+  ui: &mut Ui,
+  id: &String,
+  nodeId: U64,
+  pager: NavPager,
+  currentX: &mut F32,
+  selected: &mut U32,
+  theme: &FluentTheme
+): NavPagerCombo {
+  val x = navPagerTake(ui, currentX, pager.centerWidth)
+  val bounds =
+    fluentSnapRect(ui, Rect(x, navPagerItemY(pager), pager.centerWidth, pager.buttonSize))
+  var isOpen = ui.rememberBoolById(widgetIdMixU64(nodeId, FL_SALT_PAGER_POPUP), false)
+  val active = pager.enabled && pager.pageCount > 0u32
+  val label = if (pager.pageCount > 0u32) { navExFormatU32(selected +% 1u32) } else { "0" }
+  val click =
+    ui.headlessClickable("${id}.combo", bounds, !active, A11yRole.Button, label.share())
+  if ((click.clicked || fluentA11yToggles(ui, click.nodeId, isOpen)) && active) {
+    navPagerToggleCombo(ui, nodeId, pager.pageCount, selected, isOpen)
+  } else if (click.focused && active && ui.input.keyDown && !ui.keyConsumed()) {
+    navPagerComboKeys(ui, pager, selected, isOpen)
+  }
+  navPagerPaintComboField(ui, id, pager, bounds, label, click, isOpen, theme)
+  var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (!active) { flags = flags | A11Y_FLAG_DISABLED }
+  if (isOpen) { flags = flags | A11Y_FLAG_EXPANDED }
+  ui.pushA11yNode(click.nodeId, A11yRole.Button, flags, bounds, label, "")
+  NavPagerCombo(isOpen, bounds)
+}
+
+/// Dropdown geometry; `maxScroll` is 0 while all pages fit.
+private data NavPagerPopup(
+  val bounds: Rect,
+  val height: F32,
+  val rowHeight: F32,
+  val rows: U32,
+  val hasScroll: Bool,
+  val maxScroll: U32
+)
+
+private fun navPagerPopupLayout(ui: &Ui, pager: NavPager, anchor: Rect): NavPagerPopup {
+  val hasScroll = pager.pageCount > NAV_EX_PAGER_POPUP_ROWS
+  val rows = minU32(pager.pageCount, NAV_EX_PAGER_POPUP_ROWS)
+  val rowHeight = if (pager.compact) { 26.0f32 } else { 28.0f32 }
+  val height =
+    NAV_EX_PAGER_POPUP_PAD * 2.0f32 + rows.toF32() * rowHeight +
+    (if (hasScroll) { NAV_EX_PAGER_POPUP_ARROW_H * 2.0f32 } else { 0.0f32 })
+  val bounds = fluentComputePopupRect(
+    ui,
+    anchor,
+    NAV_EX_PAGER_POPUP_W,
+    height,
+    OverlaySide.Bottom,
+    NAV_EX_PAGER_POPUP_W,
+    height,
+    false
+  )
+  NavPagerPopup(
+    bounds = bounds,
+    height = height,
+    rowHeight = rowHeight,
+    rows = rows,
+    hasScroll = hasScroll,
+    maxScroll = if (hasScroll) { pager.pageCount -% rows } else { 0u32 }
+  )
+}
+
+private fun navPagerPopupInnerWidth(popup: NavPagerPopup): F32 =
+  f32Max(1.0f32, popup.bounds.width - NAV_EX_PAGER_POPUP_PAD * 2.0f32)
+
+private fun navPagerPopupRowsY(popup: NavPagerPopup): F32 =
+  popup.bounds.y + NAV_EX_PAGER_POPUP_PAD +
+  (if (popup.hasScroll) { NAV_EX_PAGER_POPUP_ARROW_H } else { 0.0f32 })
+
+/// Restores the first visible page and moves it by one per wheel event.
+private fun navPagerReadPopupScroll(ui: &mut Ui, slotId: U64, popup: NavPagerPopup): U32 {
+  if (!popup.hasScroll) { return 0u32 }
+  val raw = ui.rememberI32ById(slotId, 0i32)
+  var scroll = if (raw > 0i32) { minU32(raw.truncU32(), popup.maxScroll) } else { 0u32 }
+  if (fluentPopupCaptureWheel(ui, popup.bounds)) {
+    if (f32IsFinite(ui.input.scrollDeltaY)) {
+      if (ui.input.scrollDeltaY > 0.0f32) {
+        scroll = minU32(scroll +% 1u32, popup.maxScroll)
+      } else if (ui.input.scrollDeltaY < 0.0f32 && scroll > 0u32) {
+        scroll = scroll -% 1u32
+      }
+    }
+    ui.markChanged()
+  }
+  scroll
+}
+
+private fun navPagerPaintPopupArrow(
+  ui: &mut Ui,
+  bounds: Rect,
+  icon: &FluentSystemIcon,
+  state: InteractionState,
+  enabled: Bool,
+  colors: &FluentColors
+) {
+  val fill = navSubtleFill(colors, state, false)
+  if (fill != 0u32) {
+    val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, 3.0f32)
+  }
+  val iconBounds = Rect(
+    bounds.x + (bounds.width - 10.0f32) * 0.5f32,
+    bounds.y + (bounds.height - 10.0f32) * 0.5f32,
+    10.0f32,
+    10.0f32
+  )
+  val foreground = if (enabled) { colors.textPrimary } else { colors.textDisabled }
+  fluentSystemIconPaintAt(ui, icon, iconBounds, foreground)
+}
+
+/// Buttons above and below the rows that move the list by up to 5 pages.
+private fun navPagerPopupArrows(
+  ui: &mut Ui,
+  popup: NavPagerPopup,
+  scroll: &mut U32,
+  colors: &FluentColors
+) {
+  val x = popup.bounds.x + NAV_EX_PAGER_POPUP_PAD
+  val innerWidth = navPagerPopupInnerWidth(popup)
+  val arrowHeight = NAV_EX_PAGER_POPUP_ARROW_H - 2.0f32
+  val upBounds = Rect(x, popup.bounds.y + NAV_EX_PAGER_POPUP_PAD, innerWidth, arrowHeight)
+  val canUp = scroll > 0u32
+  val up = ui.headlessClickable("scroll.up", upBounds, !canUp, A11yRole.Button, "Previous pages")
+  if (up.clicked && canUp) {
+    scroll = scroll -% minU32(5u32, scroll)
+    ui.markChanged()
+  }
+  navPagerPaintPopupArrow(
+    ui,
+    upBounds,
+    fluentIconChevronUp12Regular(),
+    up.state,
+    scroll > 0u32,
+    colors
+  )
+
+  val downBounds =
+    Rect(
+      x,
+      navPagerPopupRowsY(popup) + popup.rows.toF32() * popup.rowHeight,
+      innerWidth,
+      arrowHeight
+    )
+  val canDown = scroll < popup.maxScroll
+  val down =
+    ui.headlessClickable("scroll.down", downBounds, !canDown, A11yRole.Button, "More pages")
+  if (down.clicked && canDown) {
+    scroll = scroll +% minU32(5u32, popup.maxScroll -% scroll)
+    ui.markChanged()
+  }
+  navPagerPaintPopupArrow(
+    ui,
+    downBounds,
+    fluentIconChevronDown12Regular(),
+    down.state,
+    scroll < popup.maxScroll,
+    colors
+  )
+}
+
+private fun navPagerPaintPopupRow(
+  ui: &mut Ui,
+  bounds: Rect,
+  label: &String,
+  click: HeadlessClickableOut,
+  isSelected: Bool,
+  fontSize: F32,
+  colors: &FluentColors
+) {
+  val rtl = ui.isRtl()
+  val fill = if (click.pressed) {
+    colors.subtleFillTertiary
+  } else if (click.hovered || isSelected) {
+    colors.subtleFillSecondary
+  } else {
+    colors.subtleFillTransparent
+  }
+  if (fill != 0u32) {
+    val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, 3.0f32)
+  }
+  if (isSelected) {
+    val pillX = if (rtl) { bounds.x + bounds.width - 5.0f32 } else { bounds.x + 2.0f32 }
+    val pillBounds = Rect(pillX, bounds.y + (bounds.height - 14.0f32) * 0.5f32, 3.0f32, 14.0f32)
+    val _ = ui.paintQuad(pillBounds, colors.accentFillDefault, 0u32, 0.0f32, 1.5f32)
+  }
+  val textWidth = ui.measureText(label, fontSize, bold = isSelected).width
+  val textX = if (rtl) {
+    bounds.x + f32Max(8.0f32, bounds.width - 10.0f32 - textWidth)
+  } else {
+    bounds.x + 10.0f32
+  }
+  val textY = bounds.y + (bounds.height - fontSize) * 0.5f32
+  ui.paintText(textX, textY, label, fontSize, colors.textPrimary, isSelected)
+}
+
+/// Visible page rows. A click reports its page in `pickedPage`.
+private fun navPagerPopupRows(
+  ui: &mut Ui,
+  id: &String,
+  popup: NavPagerPopup,
+  scroll: U32,
+  selected: U32,
+  fontSize: F32,
+  pickedPage: &mut I32,
+  colors: &FluentColors
+) {
+  val x = popup.bounds.x + NAV_EX_PAGER_POPUP_PAD
+  val innerWidth = navPagerPopupInnerWidth(popup)
+  val startY = navPagerPopupRowsY(popup)
+  for (rowIndex in 0u32 until popup.rows) {
+    val page = scroll +% rowIndex
+    val label = navExFormatU32(page +% 1u32)
+    val bounds =
+      Rect(x, startY + rowIndex.toF32() * popup.rowHeight, innerWidth, popup.rowHeight - 2.0f32)
+    val key = navIndexedId(id, ".combo.item.", page)
+    val click = ui.headlessClickable(key, bounds, false, A11yRole.ListItem, label.share())
+    val isSelected = page == selected
+    navPagerPaintPopupRow(ui, bounds, label, click, isSelected, fontSize, colors)
+    var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+    if (isSelected) { flags = flags | A11Y_FLAG_SELECTED }
+    ui.pushA11yNode(click.nodeId, A11yRole.ListItem, flags, bounds, label, "")
+    if (click.clicked) {
+      pickedPage = page.truncI32()
+    }
+  }
+}
+
+private fun navPagerPopupBody(
+  ui: &mut Ui,
+  id: &String,
+  scrollSlot: U64,
+  popup: NavPagerPopup,
+  selected: U32,
+  fontSize: F32,
+  pickedPage: &mut I32,
+  theme: &FluentTheme
+) {
+  val _ = fluentPaintOverlayChrome(
+    ui,
+    theme,
+    popup.bounds,
+    FluentElevation.Flyout,
+    FLUENT_RADIUS_OVERLAY
+  )
+  val listId = ui.childId("listbox")
+  ui.pushA11yNode(listId, A11yRole.List, A11Y_FLAG_EXPANDED, popup.bounds, id.share(), "")
+  var scroll = navPagerReadPopupScroll(ui, scrollSlot, popup)
+  if (popup.hasScroll) {
+    navPagerPopupArrows(ui, popup, scroll, theme.colors)
+    ui.saveI32ById(scrollSlot, scroll.truncI32())
+  }
+  navPagerPopupRows(ui, id, popup, scroll, selected, fontSize, pickedPage, theme.colors)
+}
+
+/// Dropdown list in the overlay layer. Runs in every mode so a mode change closes it properly.
+internal fun navPagerComboPopup(
+  ui: &mut Ui,
+  id: &String,
+  nodeId: U64,
+  pager: NavPager,
+  comboBox: NavPagerCombo,
+  selected: &mut U32,
+  theme: &FluentTheme
+) {
+  val popupSlot = widgetIdMixU64(nodeId, FL_SALT_PAGER_POPUP)
+  val scrollSlot = widgetIdMixU64(nodeId, FL_SALT_PAGER_COMBO_SCROLL)
+  val popup = navPagerPopupLayout(ui, pager, comboBox.anchor)
+  val current = selected
+  var pickedPage = -1i32
+  val overlay = fluentWithPopupHost(
+    ui,
+    "${id}.combo.popup",
+    comboBox.isOpen && pager.enabled && pager.pageCount > 0u32,
+    comboBox.anchor,
+    NAV_EX_PAGER_POPUP_W,
+    popup.height,
+    popup.bounds,
+    OverlaySide.Bottom,
+    true
+  ) {
+    navPagerPopupBody(this, id, scrollSlot, popup, current, pager.fontSize, pickedPage, theme)
+  }
+  if (pickedPage >= 0i32) {
+    selected = pickedPage.truncU32()
+    ui.markChanged()
+  }
+  if (pager.mode == FluentPagerControlDisplayMode.ComboBox) {
+    ui.saveBoolById(popupSlot, comboBox.isOpen && !overlay.dismissed && pickedPage < 0i32)
+  } else if (ui.rememberBoolById(popupSlot, false)) {
+    ui.saveBoolById(popupSlot, false)
+  }
+}

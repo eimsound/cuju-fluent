@@ -1,0 +1,221 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Drag and drop page: the nested drop targets card.
+
+internal fun dragDropNestedCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  dragDropPage: &DaDragDropPageState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  dragDrop: &mut DragDropState,
+  next: &mut DaDragDropPageState,
+  needsRepaint: &mut Bool
+) {
+  var droppedTasks = next.droppedTasks.share()
+  var outerStatus = next.outerStatus.share()
+  var innerStatus = next.innerStatus.share()
+  val codeNested =
+    "column(Style(id = \"dd.nested.col\", gap = 8.0f32)) {\n  var dragDrop = dragDropStateNew() // Page state: create once and keep across frames\n  val width = f32Max(200.0f32, availableWidth())\n  val innerWidth = f32Max(100.0f32, width - 28.0f32)\n  val contentWidth = f32Max(80.0f32, innerWidth - 24.0f32)\n  var outerStatus = String.fromUtf8(rememberBytes(\"dd.out.st\", \"Outer target: takes text, links and cards\".utf8)) ?: \"\"\n  var innerStatus = String.fromUtf8(rememberBytes(\"dd.in.st\", \"Inner target: cards only\".utf8)) ?: \"\"\n  var lastCard = String.fromUtf8(rememberBytes(\"dd.in.card\", b\"\")) ?: \"\"\n  val outerStyle = DropTargetStyle(width = width, height = 0.0f32, padding = 14.0f32)\n  val innerStyle = DropTargetStyle(width = innerWidth, height = 0.0f32, padding = 12.0f32)\n  dragDropBeginFrame(dragDrop, this)\n  // The innermost target under the pointer gets the drag\n  val outer = dropTargetScope(\n    \"outer\", dragDrop,\n    DRAG_EFFECT_COPY | DRAG_EFFECT_MOVE,\n    DRAG_KIND_TEXT | DRAG_KIND_URL | DRAG_KIND_CUSTOM, \"\", outerStyle\n  ) { outerUi, outerDragDrop, outerOver ->\n    val outerText = String.fromUtf8(outerUi.rememberBytes(\"dd.out.st\", \"Outer target: takes text, links and cards\".utf8)) ?: \"\"\n    outerUi.column(Style(id = \"outer.col\", gap = 10.0f32, width = innerWidth, minHeight = 148.0f32)) {\n      fluentTextBlock(\"outer.lbl\", if (outerOver) { \"Outer target: let go to drop here\" } else { outerText }, FluentTypeRamp.BodyStrong, width = innerWidth, wrap = true)\n      val inner = dropTargetScope(\n        \"inner\", outerDragDrop,\n        DRAG_EFFECT_COPY | DRAG_EFFECT_MOVE,\n        DRAG_KIND_CUSTOM, \"dev.cuju.gallery.task\", innerStyle\n      ) { innerUi, _, innerOver ->\n        val innerText = String.fromUtf8(innerUi.rememberBytes(\"dd.in.st\", \"Inner target: cards only\".utf8)) ?: \"\"\n        val cardText = String.fromUtf8(innerUi.rememberBytes(\"dd.in.card\", b\"\")) ?: \"\"\n        innerUi.column(Style(id = \"inner.col\", gap = 6.0f32, width = contentWidth, minHeight = 72.0f32)) {\n          fluentTextBlock(\"inner.lbl\", if (innerOver) { \"Inner target: let go to drop here\" } else { innerText }, FluentTypeRamp.BodyStrong, width = contentWidth, wrap = true)\n          if (cardText.len > 0u64) {\n            wrap(Style(id = \"inner.tags\", gap = 6.0f32, rowGap = 4.0f32, width = contentWidth)) {\n              var closed = false\n              fluentTag(\"inner.tag\", cardText, closed, false, false, compact = true)\n            }\n          } else {\n            fluentTextBlock(\"inner.hint\", \"Text and links are refused.\", FluentTypeRamp.Caption, true, width = contentWidth, wrap = true)\n          }\n        }\n      }\n      if (inner.event == DropTargetEventKind.Drop) {\n        val payloadOption = inner.droppedPayload.share()\n        if (payloadOption != null) {\n          val payload = payloadOption\n          when (payload) {\n            is DragDropPayload.Custom -> {\n              val name = String.fromUtf8(payload.bytes.share()) ?: \"Task\"\n              lastCard = name.share()\n              innerStatus = \"Inner target: dropped a card: \${name}\"\n            }\n            else -> { innerStatus = \"Inner target: dropped\" }\n          }\n        }\n      }\n    }\n  }\n  if (outer.event == DropTargetEventKind.Drop) {\n    val payloadOption = outer.droppedPayload.share()\n    if (payloadOption != null) {\n      val payload = payloadOption\n      outerStatus = when (payload) {\n        is DragDropPayload.Text -> \"Outer target: Dropped text: \${payload.text}\"\n        is DragDropPayload.Url -> \"Outer target: Dropped a link: \${payload.url}\"\n        is DragDropPayload.Custom -> { val name = String.fromUtf8(payload.bytes.share()) ?: \"\"; \"Outer target: Dropped a card: \${name}\" }\n        is DragDropPayload.Files -> \"Outer target: Dropped files: \${payload.paths.len}\"\n      }\n    }\n  }\n  dragDropEndFrame(dragDrop, this, true)\n  saveBytes(\"dd.out.st\", outerStatus.utf8)\n  saveBytes(\"dd.in.st\", innerStatus.utf8)\n  saveBytes(\"dd.in.card\", lastCard.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "drag-drop-nested",
+    "Nested drop targets",
+    "The outer target takes text, links and cards, the inner one only cards. The innermost target under the pointer gets the drag.",
+    codeNested,
+    showCodeByDefault
+  ) {
+    val outerStyle = dragDropOuterStyle(innerWidth, colors)
+    val innerBoxWidth = f32Max(100.0f32, innerWidth - 28.0f32)
+    val innerStyle = dragDropInnerStyle(colors, innerBoxWidth)
+
+    var innerDroppedText = ""
+    var innerEventMessage = ""
+    val innerContentWidth = f32Max(80.0f32, innerBoxWidth - 24.0f32)
+
+    val outerResult = dropTargetScope(
+      "dd.outer.target",
+      dragDrop,
+      DRAG_EFFECT_COPY | DRAG_EFFECT_MOVE,
+      DRAG_KIND_TEXT | DRAG_KIND_URL | DRAG_KIND_CUSTOM,
+      "",
+      outerStyle
+    ) { outerUi, outerDragDrop, outerOver ->
+        val outerText = dragDropPage.outerStatus.share()
+      outerUi.column(
+        Style(id = "dd.outer.col", gap = 10.0f32, width = innerBoxWidth, minHeight = 148.0f32)
+      ) {
+        val outerTitle = if (outerOver) {
+          "Outer target: let go to drop here"
+        } else {
+          outerText
+        }
+        fluentTextBlock(
+          "dd.outer.lbl",
+          outerTitle,
+          FluentTypeRamp.BodyStrong,
+          false,
+          width = innerBoxWidth,
+          wrap = true
+        )
+
+        dragDropInnerTarget(
+          this,
+          dragDropPage,
+          needsRepaint,
+          innerStyle,
+          innerDroppedText,
+          innerEventMessage,
+          innerContentWidth,
+          outerDragDrop
+        )
+      }
+    }
+
+    if (outerResult.event != DropTargetEventKind.None) {
+      needsRepaint = true
+    }
+    if (outerResult.event == DropTargetEventKind.Drop) {
+      val outerPayloadOption = outerResult.droppedPayload.share()
+      outerStatus = if (outerPayloadOption != null) {
+        "Outer target: ${daDescribeDrop(outerPayloadOption)}"
+      } else {
+        "Outer target: dropped"
+      }
+    }
+    if (innerDroppedText.len > 0u64) {
+      droppedTasks = daPushBoundedLog(droppedTasks, innerDroppedText, DA_MAX_DROPPED_TASKS)
+      innerStatus = innerEventMessage
+    }
+  }
+  next = next.copy(
+    dragDropState = next.dragDropState.share(),
+    droppedTasks = droppedTasks,
+    outerStatus = outerStatus,
+    innerStatus = innerStatus
+  )
+}
+
+private fun dragDropOuterStyle(innerWidth: F32, colors: &FluentColors): DropTargetStyle {
+  val outerStyle = DropTargetStyle(
+    normalBackground = colors.subtleFillSecondary,
+    normalBorder = colors.controlStrokeDefault,
+    dragOverBackground = withAlphaRgba8(colors.accentFillDefault, 0x1au8),
+    dragOverBorder = colors.accentFillDefault,
+    refusedBorder = colors.systemCritical,
+    borderWidth = 1.5f32,
+    radius = FLUENT_RADIUS_OVERLAY,
+    padding = 14.0f32,
+    width = innerWidth,
+    height = 0.0f32
+  )
+  outerStyle
+}
+
+private fun dragDropInnerStyle(colors: &FluentColors, innerBoxWidth: F32): DropTargetStyle {
+  val innerStyle = DropTargetStyle(
+    normalBackground = colors.cardBackgroundDefault,
+    normalBorder = colors.controlStrongStrokeDefault,
+    dragOverBackground = withAlphaRgba8(colors.accentFillDefault, 0x30u8),
+    dragOverBorder = colors.accentFillDefault,
+    refusedBorder = colors.systemCritical,
+    borderWidth = 1.5f32,
+    radius = FLUENT_RADIUS_CARD,
+    padding = 12.0f32,
+    width = innerBoxWidth,
+    height = 0.0f32
+  )
+  innerStyle
+}
+
+private fun dragDropInnerTarget(
+  ui: &mut Ui,
+  dragDropPage: &DaDragDropPageState,
+  needsRepaint: &mut Bool,
+  innerStyle: DropTargetStyle,
+  innerDroppedText: &mut String,
+  innerEventMessage: &mut String,
+  innerContentWidth: F32,
+  dragDropState: &mut DragDropState
+) {
+  val innerResult = ui.dropTargetScope(
+    "dd.inner.target",
+    dragDropState,
+    DRAG_EFFECT_COPY | DRAG_EFFECT_MOVE,
+    DRAG_KIND_CUSTOM,
+    daCardMime(),
+    innerStyle
+  ) { innerUi, _, innerOver ->
+      val innerText = dragDropPage.innerStatus.share()
+    val innerDropped = daCopyStrBuf(dragDropPage.droppedTasks)
+    innerUi.column(Style(
+      id = "dd.inner.col",
+      gap = 6.0f32,
+      width = innerContentWidth,
+      minHeight = 72.0f32
+    )) {
+      val innerTitle = if (innerOver) {
+        "Inner target: let go to drop here"
+      } else {
+        innerText
+      }
+      fluentTextBlock(
+        "dd.inner.lbl",
+        innerTitle,
+        FluentTypeRamp.BodyStrong,
+        false,
+        width = innerContentWidth,
+        wrap = true
+      )
+      if (innerDropped.len > 0u64) {
+        wrap(
+          Style(
+            id = "dd.inner.chips",
+            gap = 6.0f32,
+            rowGap = 4.0f32,
+            width = innerContentWidth
+          )
+        ) {
+          for (i in 0u64 until innerDropped.len) {
+            val droppedTask = innerDropped.get(i)
+            if (droppedTask != null) {
+              var chipClosed = false
+              fluentTag("dd.inner.chip.${i}", droppedTask, chipClosed, false, false, compact = true)
+            }
+          }
+        }
+      } else {
+        fluentTextBlock(
+          "dd.inner.hint",
+          "Text and links are refused.",
+          FluentTypeRamp.Caption,
+          true,
+          width = innerContentWidth,
+          wrap = true
+        )
+      }
+    }
+  }
+  if (innerResult.event != DropTargetEventKind.None) {
+    needsRepaint = true
+  }
+  if (innerResult.event == DropTargetEventKind.Drop) {
+    val innerPayloadOption = innerResult.droppedPayload.share()
+    if (innerPayloadOption != null) {
+      val cardNameOption = daExtractCustomTaskName(innerPayloadOption)
+      if (cardNameOption != null) {
+        val cardName = cardNameOption
+        innerDroppedText = cardName.share()
+        innerEventMessage =
+          "Inner target: dropped a card: ${cardName}"
+      } else {
+        innerEventMessage = "Inner target: dropped"
+      }
+    }
+  }
+}

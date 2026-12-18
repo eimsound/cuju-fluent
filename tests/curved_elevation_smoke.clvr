@@ -1,0 +1,674 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.*
+
+// Curved split-stroke elevation border of Standard / Accent buttons and ComboBox, with the circular-shape guard.
+
+private fun qf(bits: U32): F32 = bitsToF32(bits)
+
+private fun nearF32(first: F32, second: F32, epsilon: F32 = 0.02f32): Bool =
+  (first - second).abs() <= epsilon
+
+private fun quadMatchesColor(
+  redBits: U32,
+  greenBits: U32,
+  blueBits: U32,
+  alphaBits: U32,
+  rgba8: U32
+): Bool {
+  val color = rgba8ToF32x4(rgba8)
+  nearF32(qf(redBits), color.r, 0.01f32) &&
+    nearF32(qf(greenBits), color.g, 0.01f32) &&
+    nearF32(qf(blueBits), color.b, 0.01f32) &&
+    nearF32(qf(alphaBits), color.a, 0.01f32)
+}
+
+private fun quadHasRadii(
+  quad: &QuadCmd,
+  topLeft: F32,
+  topRight: F32,
+  bottomRight: F32,
+  bottomLeft: F32
+): Bool =
+  nearF32(qf(quad.radiusTopLeft), topLeft) &&
+  nearF32(qf(quad.radiusTopRight), topRight) &&
+  nearF32(qf(quad.radiusBottomRight), bottomRight) &&
+  nearF32(qf(quad.radiusBottomLeft), bottomLeft)
+
+private fun quadHasBw(
+  quad: &QuadCmd,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32
+): Bool =
+  nearF32(qf(quad.borderWidthLeft), left) &&
+  nearF32(qf(quad.borderWidthTop), top) &&
+  nearF32(qf(quad.borderWidthRight), right) &&
+  nearF32(qf(quad.borderWidthBottom), bottom)
+
+private fun quadBgZero(quad: &QuadCmd): Bool = qf(quad.backgroundAlpha) <= 0.001f32
+
+private fun hasFullHeightDividerQuad(scene: &GpuScene, height: F32, fillRgba8: U32): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    if (
+      nearF32(qf(quad.boundsWidth), 1.0f32) &&
+        nearF32(qf(quad.boundsHeight), height) &&
+        quadHasRadii(quad, 0.0f32, 0.0f32, 0.0f32, 0.0f32) &&
+        quadHasBw(quad, 0.0f32, 0.0f32, 0.0f32, 0.0f32) &&
+        quadMatchesColor(
+          quad.backgroundRed,
+          quad.backgroundGreen,
+          quad.backgroundBlue,
+          quad.backgroundAlpha,
+          fillRgba8
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun findBorderQuad(
+  scene: &GpuScene,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32,
+  radiusTopLeft: F32,
+  radiusTopRight: F32,
+  radiusBottomRight: F32,
+  radiusBottomLeft: F32,
+  borderRgba8: U32,
+  requireTransparentBackground: Bool
+): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    val backgroundMatches = if (requireTransparentBackground) { quadBgZero(quad) } else { true }
+    if (
+      backgroundMatches &&
+        quadHasBw(quad, left, top, right, bottom) &&
+        quadHasRadii(quad, radiusTopLeft, radiusTopRight, radiusBottomRight, radiusBottomLeft) &&
+        quadMatchesColor(
+          quad.borderColorRed,
+          quad.borderColorGreen,
+          quad.borderColorBlue,
+          quad.borderColorAlpha,
+          borderRgba8
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun clickPointDown(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(output, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+}
+
+private fun clickPointUp(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+}
+
+/// `findBorderQuad` for the 4px control corner radius.
+private fun hasControlRim(
+  scene: &GpuScene,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32,
+  borderRgba8: U32,
+  requireTransparentBackground: Bool
+): Bool =
+  findBorderQuad(
+    scene,
+    left,
+    top,
+    right,
+    bottom,
+    4.0f32,
+    4.0f32,
+    4.0f32,
+    4.0f32,
+    borderRgba8,
+    requireTransparentBackground
+  )
+
+/// One button page: theme mode, root id, and the 120x32 button on it.
+private data ButtonPage(
+  val mode: FluentThemeMode,
+  val rootId: String,
+  val id: String,
+  val label: String,
+  val kind: FluentButtonKind,
+  val enabled: Bool = true
+)
+
+private fun stepButton(runtime: &mut UiRuntime, events: &Bytes, page: &ButtonPage) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val mode = page.mode
+  val rootId = page.rootId.share()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      withFluentMode(mode) {
+        column(Style(id = rootId, pad = 16.0f32)) {
+          val id = page.id.share()
+          val label = page.label.share()
+          val _ = fluentButton(
+            id,
+            label,
+            kind = page.kind,
+            enabled = page.enabled,
+            width = 120.0f32,
+            height = 32.0f32
+          ) {}
+        }
+      }
+    }
+}
+
+private fun lightStandardPage(): ButtonPage =
+  ButtonPage(FluentThemeMode.Light, "b_l", "std", "Save", FluentButtonKind.Standard)
+
+private fun darkAccentPage(): ButtonPage =
+  ButtonPage(FluentThemeMode.Dark, "b_ad", "acc", "Apply", FluentButtonKind.Accent)
+
+/// Bounds of the last Button node, or the zero rect.
+private fun lastButtonRect(runtime: &UiRuntime): Rect {
+  var found = rectZero()
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val a11yNode = runtime.prevA11y.nodes[i].share()
+    if (a11yNode.role == A11yRole.Button) { found = rectFromBits(a11yNode.boundsBits) }
+  }
+  found
+}
+
+/// Deflated InsideBorder background quad (width 118, height 30, inner radii 3).
+private fun hasDeflatedBg(scene: &GpuScene, fillRgba8: U32): Bool {
+  var saw = false
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    if (
+      nearF32(qf(quad.boundsWidth), 118.0f32) && nearF32(qf(quad.boundsHeight), 30.0f32) &&
+        quadHasRadii(quad, 3.0f32, 3.0f32, 3.0f32, 3.0f32) &&
+        quadHasBw(quad, 0.0f32, 0.0f32, 0.0f32, 0.0f32) &&
+        quadMatchesColor(
+          quad.backgroundRed,
+          quad.backgroundGreen,
+          quad.backgroundBlue,
+          quad.backgroundAlpha,
+          fillRgba8
+        )
+    ) {
+      saw = true
+    }
+  }
+  saw
+}
+
+/// Resting split edges of Standard (Light, Dark) and Accent (Dark). Leaves `lightRuntime` and `accentDarkRuntime` at rest.
+private fun testRestingSplitEdges(
+  lightRuntime: &mut UiRuntime,
+  accentDarkRuntime: &mut UiRuntime,
+  lightColors: &FluentColors,
+  darkColors: &FluentColors
+): I32 {
+  // 2a. Standard Button in Light mode -> Bottom edge (0,0,0,1) controlStrokeSecondary + deflated bg
+  stepButton(lightRuntime, Bytes(), lightStandardPage())
+  val lightScene = lightRuntime.prevScene.share()
+  if (
+    !hasControlRim(
+      lightScene,
+      1.0f32,
+      1.0f32,
+      1.0f32,
+      0.0f32,
+      lightColors.controlStrokeDefault,
+      true
+    ) ||
+      !hasControlRim(
+        lightScene,
+        0.0f32,
+        0.0f32,
+        0.0f32,
+        1.0f32,
+        lightColors.controlStrokeSecondary,
+        true
+      )
+  ) {
+    return 30i32
+  }
+  if (!hasDeflatedBg(lightScene, lightColors.controlFillDefault)) { return 31i32 }
+
+  // 2b. Standard Button in Dark mode -> Top edge (0,1,0,0) controlStrokeSecondary!
+  var darkRuntime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Dark)
+  stepButton(
+    darkRuntime,
+    Bytes(),
+    ButtonPage(FluentThemeMode.Dark, "b_d", "std", "Save", FluentButtonKind.Standard)
+  )
+  val darkScene = darkRuntime.prevScene.share()
+  if (
+    !hasControlRim(
+      darkScene,
+      1.0f32,
+      0.0f32,
+      1.0f32,
+      1.0f32,
+      darkColors.controlStrokeDefault,
+      true
+    ) ||
+      !hasControlRim(
+        darkScene,
+        0.0f32,
+        1.0f32,
+        0.0f32,
+        0.0f32,
+        darkColors.controlStrokeSecondary,
+        true
+      )
+  ) {
+    return 32i32
+  }
+
+  // 2c. Accent Button in Dark mode -> Bottom edge (0,0,0,1) controlStrokeOnAccentSecondary (OuterBorderEdge)
+  stepButton(accentDarkRuntime, Bytes(), darkAccentPage())
+  val accentDarkScene = accentDarkRuntime.prevScene.share()
+  val accentMain = darkColors.controlStrokeOnAccentDefault
+  val accentEdge = darkColors.controlStrokeOnAccentSecondary
+  if (
+    !hasControlRim(accentDarkScene, 1.0f32, 1.0f32, 1.0f32, 0.0f32, accentMain, false) ||
+      !hasControlRim(accentDarkScene, 0.0f32, 0.0f32, 0.0f32, 1.0f32, accentEdge, true)
+  ) {
+    return 33i32
+  }
+  0i32
+}
+
+/// 2d. Circular / pill shape guard (`h = 20, r = 10`): must NOT split into crescent!
+private fun testPillGuard(lightColors: &FluentColors): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  val pillBounds = Rect(20.0f32, 20.0f32, 40.0f32, 20.0f32)
+  val pillRadii = cornerRadiiUniform(10.0f32)
+  if (!fluentIsCircularShape(pillBounds, pillRadii)) { return 34i32 }
+  if (fluentIsCircularShape(Rect(0.0f32, 0.0f32, 120.0f32, 32.0f32), cornerRadiiUniform(4.0f32))) {
+    return 35i32
+  }
+  var pillRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  val _ = uiStepFast(
+    pillRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    val _ = fluentPaintElevationSurface(
+      this,
+      pillBounds,
+      lightColors.controlFillDefault,
+      lightColors.controlStrokeDefault,
+      lightColors.controlStrokeSecondary,
+      FluentStrokeEdge.Bottom,
+      1.0f32,
+      2.0f32,
+      pillRadii,
+      true
+    )
+  }
+  val pillScene = pillRuntime.prevScene.share()
+  if (
+    !findBorderQuad(
+      pillScene,
+      1.0f32,
+      1.0f32,
+      1.0f32,
+      1.0f32,
+      10.0f32,
+      10.0f32,
+      10.0f32,
+      10.0f32,
+      lightColors.controlStrokeDefault,
+      true
+    )
+  ) {
+    return 36i32
+  }
+  if (
+    findBorderQuad(
+      pillScene,
+      0.0f32,
+      0.0f32,
+      0.0f32,
+      2.0f32,
+      10.0f32,
+      10.0f32,
+      10.0f32,
+      10.0f32,
+      lightColors.controlStrokeSecondary,
+      true
+    )
+  ) {
+    return 37i32
+  }
+  0i32
+}
+
+private fun stepDarkCombo(runtime: &mut UiRuntime, events: &Bytes, comboBoxIndex: &mut I32) {
+  var comboBoxItems = Buf<String>()
+  comboBoxItems.push("One")
+  comboBoxItems.push("Two")
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      withFluentMode(FluentThemeMode.Dark) {
+        column(Style(id = "cb_d", pad = 16.0f32)) {
+          val _ = fluentComboBox("cb", comboBoxItems, comboBoxIndex, "Pick", width = 180.0f32)
+        }
+      }
+    }
+}
+
+/// 2e. ComboBox Dark (Top) vs Open (Bottom 2px accent)
+private fun testComboEdges(darkColors: &FluentColors): I32 {
+  var comboBoxRuntime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Dark)
+  var comboBoxIndex = 0i32
+  stepDarkCombo(comboBoxRuntime, Bytes(), comboBoxIndex)
+  val topEdge = darkColors.controlStrokeSecondary
+  if (!hasControlRim(comboBoxRuntime.prevScene, 0.0f32, 1.0f32, 0.0f32, 0.0f32, topEdge, true)) {
+    return 38i32
+  }
+  // Click ComboBox to open -> curved bottom 2px accent edge
+  val comboBoxBounds = lastButtonRect(comboBoxRuntime)
+  var comboBoxDownEvents = Bytes()
+  clickPointDown(comboBoxDownEvents, comboBoxBounds.x + 12.0f32, comboBoxBounds.y + 12.0f32)
+  stepDarkCombo(comboBoxRuntime, comboBoxDownEvents, comboBoxIndex)
+  var comboBoxUpEvents = Bytes()
+  clickPointUp(comboBoxUpEvents, comboBoxBounds.x + 12.0f32, comboBoxBounds.y + 12.0f32)
+  stepDarkCombo(comboBoxRuntime, comboBoxUpEvents, comboBoxIndex)
+  val openEdge = darkColors.accentFillDefault
+  if (!hasControlRim(comboBoxRuntime.prevScene, 0.0f32, 0.0f32, 0.0f32, 2.0f32, openEdge, true)) {
+    return 39i32
+  }
+  0i32
+}
+
+/// Uniform (1,1,1,1) controlStrokeDefault without the split bottom edge.
+private fun standardRimIsUniform(scene: &GpuScene, colors: &FluentColors): Bool =
+  hasControlRim(scene, 1.0f32, 1.0f32, 1.0f32, 1.0f32, colors.controlStrokeDefault, true) &&
+  !hasControlRim(scene, 0.0f32, 0.0f32, 0.0f32, 1.0f32, colors.controlStrokeSecondary, true)
+
+/// No on-accent strokes: only the viewport clear and one fill quad.
+private fun accentIsBorderless(scene: &GpuScene, colors: &FluentColors): Bool =
+  !hasControlRim(
+    scene,
+    0.0f32,
+    0.0f32,
+    0.0f32,
+    1.0f32,
+    colors.controlStrokeOnAccentSecondary,
+    true
+  ) &&
+  !hasControlRim(
+    scene,
+    1.0f32,
+    1.0f32,
+    1.0f32,
+    0.0f32,
+    colors.controlStrokeOnAccentDefault,
+    false
+  ) &&
+  scene.quads.len == 2u64
+
+/// 2f. Pressed & Disabled states of Standard and Accent buttons collapse to uniform / no split edge
+private fun testPressedAndDisabledCollapse(
+  lightRuntime: &mut UiRuntime,
+  accentDarkRuntime: &mut UiRuntime,
+  lightColors: &FluentColors,
+  darkColors: &FluentColors
+): I32 {
+  var standardDisabledRuntime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  stepButton(
+    standardDisabledRuntime,
+    Bytes(),
+    ButtonPage(
+      FluentThemeMode.Light,
+      "b_sd",
+      "std_dis",
+      "Disabled",
+      FluentButtonKind.Standard,
+      enabled = false
+    )
+  )
+  if (!standardRimIsUniform(standardDisabledRuntime.prevScene, lightColors)) { return 40i32 }
+
+  // Standard Pressed (Light): pointer down collapses the split edge
+  val standardBounds = lastButtonRect(lightRuntime)
+  if (standardBounds.width <= 0.0f32) { return 41i32 }
+  var standardPressEvents = Bytes()
+  clickPointDown(standardPressEvents, standardBounds.x + 20.0f32, standardBounds.y + 16.0f32)
+  stepButton(lightRuntime, standardPressEvents, lightStandardPage())
+  if (!standardRimIsUniform(lightRuntime.prevScene, lightColors)) { return 42i32 }
+
+  // Accent Disabled (Light): collapses to borderless / no split edge
+  var accentDisabledRuntime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  stepButton(
+    accentDisabledRuntime,
+    Bytes(),
+    ButtonPage(
+      FluentThemeMode.Light,
+      "b_adis",
+      "acc_dis",
+      "Apply",
+      FluentButtonKind.Accent,
+      enabled = false
+    )
+  )
+  if (!accentIsBorderless(accentDisabledRuntime.prevScene, lightColors)) { return 43i32 }
+
+  // Accent Pressed (Dark): pointer down collapses split edge (no split bottom stroke)
+  val accentBounds = lastButtonRect(accentDarkRuntime)
+  if (accentBounds.width <= 0.0f32) { return 44i32 }
+  var accentPressEvents = Bytes()
+  clickPointDown(accentPressEvents, accentBounds.x + 20.0f32, accentBounds.y + 16.0f32)
+  stepButton(accentDarkRuntime, accentPressEvents, darkAccentPage())
+  if (!accentIsBorderless(accentDarkRuntime.prevScene, darkColors)) { return 45i32 }
+  0i32
+}
+
+private fun testButtonSplitEdgeStates(): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  val darkColors = fluentColorsDark(fluentDefaultAccentPalette())
+  var lightRuntime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var accentDarkRuntime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Dark)
+  val restingResult =
+    testRestingSplitEdges(lightRuntime, accentDarkRuntime, lightColors, darkColors)
+  if (restingResult != 0i32) { return restingResult }
+  val pillResult = testPillGuard(lightColors)
+  if (pillResult != 0i32) { return pillResult }
+  val comboBoxResult = testComboEdges(darkColors)
+  if (comboBoxResult != 0i32) { return comboBoxResult }
+  testPressedAndDisabledCollapse(lightRuntime, accentDarkRuntime, lightColors, darkColors)
+}
+
+// Alpha-zero token handling & Fuju single-quad fast path
+// Resting subtle `fluentButton` (fill == 0xFFFF_FF00u32 alpha-zero) emits ZERO fill quads
+// (only the 1 viewport clear quad at index 0 exists in the scene).
+private fun testAlphaZeroStrokesAndFastPath(): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+
+  var subtleRestRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  {
+    val _ = uiStepFast(
+      subtleRestRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "sub_rest", pad = 16.0f32)) {
+          val _ = fluentButton("sr", "Cancel", kind = FluentButtonKind.Subtle, width = 100.0f32) {}
+        }
+      }
+    }
+  }
+  if (subtleRestRuntime.prevScene.quads.len != 1u64) { return 46i32 }
+
+  // Zero-alpha non-zero-RGB stroke (0xFFFF_FF00u32) passed to `fluentPaintElevationSurface`
+  // must NOT deflate the background fill!
+  val surfaceBounds = Rect(10.0f32, 10.0f32, 100.0f32, 32.0f32)
+  var zeroAlphaRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  {
+    val _ = uiStepFast(
+      zeroAlphaRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      val _ = fluentPaintElevationSurface(
+        this,
+        surfaceBounds,
+        lightColors.controlFillDefault,
+        0xFFFF_FF00u32,
+        0xFFFF_FF00u32,
+        FluentStrokeEdge.Bottom,
+        1.0f32,
+        1.0f32,
+        cornerRadiiUniform(4.0f32),
+        true
+      )
+    }
+  }
+  val zeroAlphaScene = zeroAlphaRuntime.prevScene.share()
+  if (zeroAlphaScene.quads.len != 2u64) { return 47i32 }
+  val zeroAlphaQuad = zeroAlphaScene.quads[1u64]
+  if (
+    !nearF32(qf(zeroAlphaQuad.boundsWidth), 100.0f32) ||
+      !nearF32(qf(zeroAlphaQuad.boundsHeight), 32.0f32) ||
+      !quadHasRadii(zeroAlphaQuad, 4.0f32, 4.0f32, 4.0f32, 4.0f32) ||
+      !quadHasBw(zeroAlphaQuad, 0.0f32, 0.0f32, 0.0f32, 0.0f32) ||
+      !quadMatchesColor(
+        zeroAlphaQuad.backgroundRed,
+        zeroAlphaQuad.backgroundGreen,
+        zeroAlphaQuad.backgroundBlue,
+        zeroAlphaQuad.backgroundAlpha,
+        lightColors.controlFillDefault
+      )
+  ) {
+    return 48i32
+  }
+
+  // Fuju single-quad fast path: insideBorder == true && !shouldSplit && mainStroke == bg
+  // emits 1 full-bounds quad instead of deflated inner fill + separate border
+  var fastQuadRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  {
+    val _ = uiStepFast(
+      fastQuadRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      val _ = fluentPaintElevationSurface(
+        this,
+        surfaceBounds,
+        lightColors.accentFillDefault,
+        lightColors.accentFillDefault,
+        0u32,
+        FluentStrokeEdge.None,
+        1.0f32,
+        0.0f32,
+        cornerRadiiUniform(4.0f32),
+        true
+      )
+    }
+  }
+  val fastQuadScene = fastQuadRuntime.prevScene.share()
+  if (fastQuadScene.quads.len != 2u64) { return 49i32 }
+  val fastQuad = fastQuadScene.quads[1u64]
+  if (
+    !nearF32(qf(fastQuad.boundsWidth), 100.0f32) || !nearF32(qf(fastQuad.boundsHeight), 32.0f32) ||
+      !quadHasRadii(fastQuad, 4.0f32, 4.0f32, 4.0f32, 4.0f32) ||
+      !quadHasBw(fastQuad, 0.0f32, 0.0f32, 0.0f32, 0.0f32) ||
+      !quadMatchesColor(
+        fastQuad.backgroundRed,
+        fastQuad.backgroundGreen,
+        fastQuad.backgroundBlue,
+        fastQuad.backgroundAlpha,
+        lightColors.accentFillDefault
+      )
+  ) {
+    return 70i32
+  }
+
+  // Full-height `fluentSplitButton` divider quad (`bh == 32.0f32`, no 1px top/bottom notch)
+  var splitRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var splitOpen = false
+  {
+    val _ = uiStepFast(
+      splitRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        column(Style(id = "sp_div", pad = 16.0f32)) {
+          val _ = fluentSplitButton("sp", "Paste", splitOpen, minWidth = 120.0f32) {}
+        }
+      }
+    }
+  }
+  if (
+    !hasFullHeightDividerQuad(splitRuntime.prevScene, 32.0f32, lightColors.controlStrokeDefault) ||
+      hasFullHeightDividerQuad(splitRuntime.prevScene, 30.0f32, lightColors.controlStrokeDefault)
+  ) {
+    return 71i32
+  }
+
+  0i32
+}
+
+private fun testButtonElevationAndCircularGuard(): I32 {
+  val splitEdgeResult = testButtonSplitEdgeStates()
+  if (splitEdgeResult != 0i32) { return splitEdgeResult }
+  val alphaZeroResult = testAlphaZeroStrokesAndFastPath()
+  if (alphaZeroResult != 0i32) { return alphaZeroResult }
+  0i32
+}
+
+export fun main(): I32 {
+  val elevationResult = testButtonElevationAndCircularGuard()
+  if (elevationResult != 0i32) { return elevationResult }
+  1i32
+}

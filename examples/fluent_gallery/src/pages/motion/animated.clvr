@@ -1,0 +1,583 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: animated colour, size/corner-radii, and sequence card titles, descriptions, and
+// labels are adapted from `AnimatedPage` in `samples/Gallery/Gallery/Pages/Motion/AnimatedPage.cs`
+// of Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Animated values page.
+
+private fun animatedTargetLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("0%")
+  items.push("50%")
+  items.push("100%")
+  items
+}
+
+private fun animatedTargetFromIdx(index: U32): F32 =
+  if (index == 0u32) { 0.0f32 } else if (index == 1u32) { 0.5f32 } else { 1.0f32 }
+
+private fun animatedNearestIdx(target: F32): U32 =
+  if (target < 0.25f32) { 0u32 } else if (target < 0.75f32) { 1u32 } else { 2u32 }
+
+private fun renderLoopMotionCanvas(
+  ui: &mut Ui,
+  id: String,
+  orbitProgress: F32,
+  pulseProgress: F32,
+  running: Bool,
+  canvasWidth: F32
+) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val canvasHeight = 128.0f32
+  val nodeId = ui.childId(id)
+  val bounds = ui.allocRect(canvasWidth, canvasHeight)
+
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(nodeId, bounds, id.utf8)
+  {
+    val _ = ui.paintQuad(
+      bounds,
+      colors.cardBackgroundSecondary,
+      colors.controlStrokeDefault,
+      borderWidth,
+      FLUENT_RADIUS_OVERLAY
+    )
+  }
+
+  // 1. Orbiting motion ring on the left; scale and reposition on narrow widths to avoid overlap
+  val wideLayout = canvasWidth >= 420.0f32
+  val orbitCenterX =
+    if (wideLayout) { bounds.x + 68.0f32 } else { bounds.x + canvasWidth * 0.27f32 }
+  val orbitCenterY = bounds.y + canvasHeight * 0.5f32
+  val orbitRadius = if (wideLayout) {
+    36.0f32
+  } else {
+    f32Min(34.0f32, f32Max(18.0f32, canvasWidth * 0.14f32))
+  }
+  {
+    val _ = ui.paintQuad(
+      Rect(
+        orbitCenterX - orbitRadius,
+        orbitCenterY - orbitRadius,
+        orbitRadius * 2.0f32,
+        orbitRadius * 2.0f32
+      ),
+      0u32,
+      colors.controlStrokeDefault,
+      borderWidth,
+      orbitRadius
+    )
+  }
+  // Trailing dots + primary orbiting dot
+  val baseAngle = orbitProgress.toF64() * 2.0f64 * MLSM_PI_F64 - MLSM_PI_F64 * 0.5f64
+  motionCanvasTrail(ui, colors, orbitCenterX, orbitCenterY, orbitRadius, baseAngle)
+  val orbitX = orbitCenterX + (orbitRadius.toF64() * baseAngle.cos()).toF32()
+  val orbitY = orbitCenterY + (orbitRadius.toF64() * baseAngle.sin()).toF32()
+  {
+    val _ = ui.paintQuad(
+      Rect(orbitX - 8.0f32, orbitY - 8.0f32, 16.0f32, 16.0f32),
+      colors.accentFillDefault,
+      colors.controlStrokeOnAccentDefault,
+      borderWidth,
+      8.0f32
+    )
+  }
+
+  // 2. Concentric pulsing beacon in the center (or right half on narrow canvases)
+  val pulseCenterX =
+    if (wideLayout) { bounds.x + 196.0f32 } else { bounds.x + canvasWidth * 0.73f32 }
+  val pulseCenterY = bounds.y + canvasHeight * 0.5f32
+  val pulseScale = if (wideLayout) { 1.0f32 } else { f32Min(1.0f32, canvasWidth / 320.0f32) }
+  val coreRadius = 12.0f32 * pulseScale
+  val pulseRadius = coreRadius + pulseProgress * 32.0f32 * pulseScale
+  val pulseAlpha = f32Round((1.0f32 - pulseProgress) * 160.0f32).truncU32().truncU8()
+  {
+    val _ = ui.paintQuad(
+      Rect(
+        pulseCenterX - pulseRadius,
+        pulseCenterY - pulseRadius,
+        pulseRadius * 2.0f32,
+        pulseRadius * 2.0f32
+      ),
+      withAlphaRgba8(colors.accentFillDefault, if (theme.highContrast) { 0u8 } else { pulseAlpha }),
+      withAlphaRgba8(
+        colors.accentFillDefault,
+        if (theme.highContrast) { 255u8 } else { pulseAlpha }
+      ),
+      borderWidth,
+      pulseRadius
+    )
+  }
+  {
+    val _ = ui.paintQuad(
+      Rect(
+        pulseCenterX - coreRadius,
+        pulseCenterY - coreRadius,
+        coreRadius * 2.0f32,
+        coreRadius * 2.0f32
+      ),
+      colors.accentFillDefault,
+      colors.controlStrokeOnAccentDefault,
+      borderWidth,
+      coreRadius
+    )
+  }
+
+  // 3. Phase readout & sweeping loop bar on the right (shown when >= 150 px remains)
+  val informationX = pulseCenterX + 56.0f32
+  val informationWidth =
+    if (wideLayout) { canvasWidth - (informationX - bounds.x) - 16.0f32 } else { 0.0f32 }
+  motionCanvasInfo(
+    ui,
+    orbitProgress,
+    pulseProgress,
+    running,
+    theme,
+    colors,
+    borderWidth,
+    bounds,
+    informationX,
+    informationWidth
+  )
+
+  if (opened) { ui.endPaintNode() }
+  val finalSpan = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  val hash = widgetIdMixU64(f32ToBits(orbitProgress).toU64(), f32ToBits(pulseProgress).toU64())
+  ui.recordMemoEntry(nodeId, nodeId, hash, bounds, finalSpan)
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Box,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    hash,
+    bounds,
+    NODE_NONE
+  )
+  ui.recordChildMeta(arenaIndex, finalSpan)
+}
+
+private fun motionCanvasTrail(
+  ui: &mut Ui,
+  colors: &FluentColors,
+  orbitCenterX: F32,
+  orbitCenterY: F32,
+  orbitRadius: F32,
+  baseAngle: F64
+) {
+  for (i in 0u32 until 3u32) {
+    val lag = (3u32 -% i).toF64() * 0.24f64
+    val angle = baseAngle - lag
+    val trailX = orbitCenterX + (orbitRadius.toF64() * angle.cos()).toF32()
+    val trailY = orbitCenterY + (orbitRadius.toF64() * angle.sin()).toF32()
+    val dotSize = 6.0f32 + i.toF32() * 2.5f32
+    val alpha = (70u32 +% i *% 45u32).truncU8()
+    val _ = ui.paintQuad(
+      Rect(trailX - dotSize * 0.5f32, trailY - dotSize * 0.5f32, dotSize, dotSize),
+      withAlphaRgba8(colors.accentFillDefault, alpha),
+      0u32,
+      0.0f32,
+      dotSize * 0.5f32
+    )
+  }
+}
+
+private fun motionCanvasInfo(
+  ui: &mut Ui,
+  orbitProgress: F32,
+  pulseProgress: F32,
+  running: Bool,
+  theme: &FluentTheme,
+  colors: &FluentColors,
+  borderWidth: F32,
+  bounds: &Rect,
+  informationX: F32,
+  informationWidth: F32
+) {
+  if (informationWidth >= 150.0f32) {
+    val bodyTypography = fluentTypographyStyle(FluentTypeRamp.BodyStrong, theme.compactDensity)
+    val captionTypography = fluentTypographyStyle(FluentTypeRamp.Caption, theme.compactDensity)
+    val stateTitle = if (running) { "Loop running" } else { "Loop stopped" }
+    ui.paintTextClipped(
+      informationX,
+      bounds.y + 28.0f32,
+      informationWidth,
+      bodyTypography.fontSize + 6.0f32,
+      stateTitle,
+      bodyTypography.fontSize,
+      colors.textPrimary,
+      true
+    )
+    ui.paintTextClipped(
+      informationX,
+      bounds.y + 50.0f32,
+      informationWidth,
+      captionTypography.fontSize + 6.0f32,
+      "Orbit ${mlsmRoundI32(orbitProgress * 100.0f32)}% · Pulse ${mlsmRoundI32(pulseProgress * 100.0f32)}%",
+      captionTypography.fontSize,
+      colors.textSecondary,
+      false
+    )
+    val barY = bounds.y + 78.0f32
+    {
+      val _ = ui.paintQuad(
+        Rect(informationX, barY, informationWidth, 10.0f32),
+        colors.subtleFillSecondary,
+        colors.controlStrokeDefault,
+        borderWidth,
+        5.0f32
+      )
+    }
+    val segmentWidth = f32Max(20.0f32, informationWidth * 0.28f32)
+    val segmentX = informationX + (informationWidth - segmentWidth) * orbitProgress
+    {
+      val _ = ui.paintQuad(
+        Rect(segmentX, barY + 1.0f32, segmentWidth, 8.0f32),
+        colors.accentFillDefault,
+        0u32,
+        0.0f32,
+        4.0f32
+      )
+    }
+  }
+}
+
+internal fun renderAnimatedPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(200.0f32, contentWidth - 32.0f32)
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val targetLabels = animatedTargetLabels()
+  val cardWidth = f32Min(innerWidth, 560.0f32)
+
+  galleryPageHeader(ui, page)
+
+  animatedColorCard(ui, state, innerWidth, cardWidth)
+  animatedShapeCard(ui, state, innerWidth, cardWidth)
+  animatedSequenceCard(ui, state, innerWidth)
+  animatedSpringsCard(ui, state, innerWidth, colors, targetLabels)
+  animatedLoopCard(ui, state, innerWidth)
+}
+
+private fun animatedColorTarget(pick: I32): U32 =
+  when (pick) {
+    1i32 -> 0xC42B_1CFFu32
+    2i32 -> 0x107C_10FFu32
+    3i32 -> 0u32
+    else -> 0x0078_D4FFu32
+  }
+
+// Card 1: Colours
+private fun animatedColorCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  cardWidth: F32
+) {
+  val code =
+    "column(Style(id = \"an.col\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val contentWidth = availableWidth()\n  var pick = rememberI32(\"an.pick\", 0i32)\n  wrap(Style(id = \"an.bar\", gap = 8.0f32, rowGap = 8.0f32, width = contentWidth)) {\n    { val _ = fluentButton(\"blue\", \"Blue\") { pick = 0i32 } }\n    { val _ = fluentButton(\"red\", \"Red\") { pick = 1i32 } }\n    { val _ = fluentButton(\"green\", \"Green\") { pick = 2i32 } }\n    { val _ = fluentButton(\"clear\", \"Transparent\") { pick = 3i32 } }\n  }\n  saveI32(\"an.pick\", pick)\n  val target = when (pick) {\n    1i32 -> 0xc42b_1cffu32\n    2i32 -> 0x107c_10ffu32\n    3i32 -> 0u32\n    else -> 0x0078_d4ffu32\n  }\n  val background = useAnimatedColor(\"bg\", target, 400u32, EaseCurve.Linear)\n  box(\"swatch\", Style(width = contentWidth, height = 48.0f32, bg = background,\n    radius = FLUENT_RADIUS_OVERLAY, border = colors.cardStrokeDefault, borderWidth = 1.0f32)) {}\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "animated-color",
+    "Colours",
+    "Colours interpolate in premultiplied sRGB, as the renderer blends, from whatever colour is on screen when the target changes.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val theme = readFluentTheme()
+    var pick = rememberI32("an.col.pick", 0i32)
+    wrap(Style(id = "an.col.bar", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      {
+        val _ = fluentButton("an.col.blue", "Blue") { pick = 0i32 }
+      }
+      {
+        val _ = fluentButton("an.col.red", "Red") { pick = 1i32 }
+      }
+      {
+        val _ = fluentButton("an.col.green", "Green") { pick = 2i32 }
+      }
+      {
+        val _ = fluentButton("an.col.clear", "Transparent") { pick = 3i32 }
+      }
+    }
+    saveI32("an.col.pick", pick)
+    val background =
+      useAnimatedColor("an.col.bg", animatedColorTarget(pick), 400u32, EaseCurve.Linear)
+    box(
+      "an.col.sw",
+      Style(
+        width = cardWidth,
+        height = 48.0f32,
+        bg = background,
+        border = theme.colors.cardStrokeDefault,
+        borderWidth = fluentStrokeWidth(theme.highContrast),
+        radius = FLUENT_RADIUS_OVERLAY
+      )
+    ) {}
+  }
+}
+
+// Card 2: Size and corner radii
+private fun animatedShapeCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  cardWidth: F32
+) {
+  val code =
+    "column(Style(id = \"an.shape\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val contentWidth = availableWidth()\n  var targetWidth = rememberF32(\"an.w\", 80.0f32)\n  var targetHeight = rememberF32(\"an.h\", 80.0f32)\n  var targetRadius = rememberF32(\"an.r\", 4.0f32)\n  wrap(Style(id = \"an.sh.bar\", gap = 8.0f32, rowGap = 8.0f32, width = contentWidth)) {\n    { val _ = fluentButton(\"wide\", \"Wide\") { targetWidth = f32Min(280.0f32, contentWidth); targetHeight = 60.0f32 } }\n    { val _ = fluentButton(\"tall\", \"Tall\") { targetWidth = 60.0f32; targetHeight = 140.0f32 } }\n    { val _ = fluentButton(\"square\", \"Square\") { targetWidth = 80.0f32; targetHeight = 80.0f32 } }\n    { val _ = fluentButton(\"round\", \"Round\") { targetRadius = 40.0f32 } }\n    { val _ = fluentButton(\"sharp\", \"Sharp\") { targetRadius = 4.0f32 } }\n  }\n  saveF32(\"an.w\", targetWidth)\n  saveF32(\"an.h\", targetHeight)\n  saveF32(\"an.r\", targetRadius)\n  val width = useSpringF32(\"w\", f32Min(targetWidth, contentWidth), SPRING_DEFAULT_STIFFNESS, SPRING_DEFAULT_DAMPING)\n  val height = useSpringF32(\"h\", targetHeight, SPRING_DEFAULT_STIFFNESS, SPRING_DEFAULT_DAMPING)\n  val radius = useAnimatedF32(\"r\", targetRadius, 300u32, EaseCurve.FastOutSlowIn)\n  box(\"an.sh.clip\", Style(width = contentWidth, height = 150.0f32, clip = true)) {\n    row(Style(id = \"an.sh.stage\", width = contentWidth, height = 150.0f32,\n      align = Align.Center, justify = Justify.Center)) {\n      box(\"shape\", Style(width = f32Max(1.0f32, width), height = f32Max(1.0f32, height),\n        bg = colors.accentFillDefault, radius = clampF32(radius, 0.0f32, f32Min(width, height) * 0.5f32))) {}\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "animated-shape",
+    "Size and corner radii",
+    "Springs drive the width and the height of a box, which is laid out again each frame, and a tween its corner radii.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var targetWidth = rememberF32("an.sh.w", 80.0f32)
+    var targetHeight = rememberF32("an.sh.h", 80.0f32)
+    var targetRadius = rememberF32("an.sh.r", 4.0f32)
+    wrap(Style(id = "an.sh.bar", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      {
+        val _ = fluentButton("an.sh.wide", "Wide") {
+          targetWidth = f32Min(280.0f32, cardWidth)
+          targetHeight = 60.0f32
+        }
+      }
+      {
+        val _ = fluentButton("an.sh.tall", "Tall") {
+          targetWidth = 60.0f32
+          targetHeight = 140.0f32
+        }
+      }
+      {
+        val _ = fluentButton("an.sh.square", "Square") {
+          targetWidth = 80.0f32
+          targetHeight = 80.0f32
+        }
+      }
+      {
+        val _ = fluentButton("an.sh.round", "Round") { targetRadius = 40.0f32 }
+      }
+      {
+        val _ = fluentButton("an.sh.sharp", "Sharp") { targetRadius = 4.0f32 }
+      }
+    }
+    saveF32("an.sh.w", targetWidth)
+    saveF32("an.sh.h", targetHeight)
+    saveF32("an.sh.r", targetRadius)
+    val width = useSpringF32(
+      "an.sh.w",
+      f32Min(targetWidth, cardWidth),
+      SPRING_DEFAULT_STIFFNESS,
+      SPRING_DEFAULT_DAMPING
+    )
+    val height =
+      useSpringF32("an.sh.h", targetHeight, SPRING_DEFAULT_STIFFNESS, SPRING_DEFAULT_DAMPING)
+    val radius = useAnimatedF32("an.sh.r", targetRadius, 300u32, EaseCurve.FastOutSlowIn)
+    val colors = readFluentColors()
+    box("an.sh.clip", Style(width = cardWidth, height = 150.0f32, clip = true)) {
+      row(
+        Style(
+          id = "an.sh.stage",
+          width = cardWidth,
+          height = 150.0f32,
+          align = Align.Center,
+          justify = Justify.Center
+        )
+      ) {
+        box(
+          "an.sh.shape",
+          Style(
+            width = f32Max(1.0f32, width),
+            height = f32Max(1.0f32, height),
+            bg = colors.accentFillDefault,
+            radius = clampF32(radius, 0.0f32, f32Min(width, height) * 0.5f32)
+          )
+        ) {}
+      }
+    }
+  }
+}
+
+private fun animatedSequenceStatus(step: I32): String =
+  when (step) {
+    1i32 -> "Moving"
+    2i32 -> "Fading"
+    3i32 -> "Returning"
+    4i32 -> "Appearing"
+    5i32 -> "Done"
+    else -> "Ready"
+  }
+
+// Card 3: A sequence
+private fun animatedSequenceCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"an.seq\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val contentWidth = availableWidth()\n  // 1 Moving, 2 Fading, 3 Returning, 4 Appearing, 5 Done\n  var step = rememberI32(\"an.seq.step\", 0i32)\n  val railWidth = f32Min(320.0f32, contentWidth)\n  val maxOffsetX = f32Max(0.0f32, (railWidth - 24.0f32 - 8.0f32) * 0.5f32)\n  val targetFraction = if (step == 1i32 || step == 2i32) { 1.0f32 } else { -1.0f32 }\n  val targetAlpha = if (step == 2i32 || step == 3i32) { 0.2f32 } else { 1.0f32 }\n  val fraction = useAnimatedF32(\"x\", targetFraction, 600u32, EaseCurve.FastOutSlowIn)\n  val alpha = useAnimatedF32(\"alpha\", targetAlpha, 300u32, EaseCurve.Linear)\n  val running = step >= 1i32 && step <= 4i32\n  if (running) {\n    if (fraction == targetFraction && alpha == targetAlpha) { step = step +% 1i32 }\n    requestAnimationFrame()\n  }\n  val status = when (step) {\n    1i32 -> \"Moving\"\n    2i32 -> \"Fading\"\n    3i32 -> \"Returning\"\n    4i32 -> \"Appearing\"\n    5i32 -> \"Done\"\n    else -> \"Ready\"\n  }\n  var play = false\n  wrap(Style(id = \"an.seq.bar\", gap = 12.0f32, rowGap = 8.0f32, width = contentWidth)) {\n    val _ = fluentButton(\"play\", \"Play the sequence\", enabled = !running) { play = true }\n    fluentTextBlock(\"status\", status)\n  }\n  if (play && !running) {\n    step = 1i32\n    requestAnimationFrame()\n  }\n  saveI32(\"an.seq.step\", step)\n  val rail = allocRect(railWidth, 28.0f32)\n  { val _ = paintQuad(rail, colors.subtleFillSecondary, 0u32, 0.0f32, 14.0f32) }\n  val centerX = rail.x + railWidth * 0.5f32 + fraction * maxOffsetX\n  val dotColor = withAlphaRgba8(colors.accentFillDefault, f32Round(alpha * 255.0f32).truncU32().truncU8())\n  { val _ = paintQuad(Rect(centerX - 12.0f32, rail.y + 2.0f32, 24.0f32, 24.0f32), dotColor, 0u32, 0.0f32, 4.0f32) }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "animated-sequence",
+    "A sequence",
+    "Each step starts when the values of the one before have arrived. While it runs the button is disabled.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var step = rememberI32("an.seq.step", 0i32)
+    val sequenceRailWidth = f32Min(320.0f32, innerWidth)
+    val sequenceMaximumOffsetX = f32Max(0.0f32, (sequenceRailWidth - 24.0f32 - 8.0f32) * 0.5f32)
+    val targetFraction = if (step == 1i32 || step == 2i32) { 1.0f32 } else { -1.0f32 }
+    val targetAlpha = if (step == 2i32 || step == 3i32) { 0.2f32 } else { 1.0f32 }
+    val fraction = useAnimatedF32("an.seq.x", targetFraction, 600u32, EaseCurve.FastOutSlowIn)
+    val alpha = useAnimatedF32("an.seq.f", targetAlpha, 300u32, EaseCurve.Linear)
+    val running = step >= 1i32 && step <= 4i32
+    if (running) {
+      if (fraction == targetFraction && alpha == targetAlpha) { step = step + 1i32 }
+      requestAnimationFrame()
+    }
+    var play = false
+    wrap(Style(id = "an.seq.bar", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      val _ =
+        fluentButton("an.seq.play", "Play the sequence", enabled = !running) { play = true }
+      fluentTextBlock("an.seq.status", animatedSequenceStatus(step))
+    }
+    if (play && !running) {
+      step = 1i32
+      requestAnimationFrame()
+    }
+    val x = fraction * sequenceMaximumOffsetX
+    val hash = widgetIdMixU64(f32ToBits(fraction).toU64(), f32ToBits(alpha).toU64())
+    motionPaintDotRail(this, "an.seq.dot", x, 24.0f32, 4.0f32, alpha, hash, sequenceRailWidth)
+    saveI32("an.seq.step", step)
+  }
+}
+
+// Card 4: Analytical springs (`useSpringF32`)
+private fun animatedSpringsCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  targetLabels: &Buf<String>
+) {
+  val codeAnimatedSprings =
+    "column(Style(id = \"an.springs\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val contentWidth = availableWidth()\n  var labels = Buf<String>()\n  labels.push(\"0%\")\n  labels.push(\"50%\")\n  labels.push(\"100%\")\n  var segmentIndex = rememberI32(\"an.tgt.idx\", 0i32).truncU32()\n  fluentSegmented(\"an.tgt\", labels, segmentIndex)\n  saveI32(\"an.tgt.idx\", segmentIndex.truncI32())\n  val target = if (segmentIndex == 0u32) { 0.0f32 } else if (segmentIndex == 1u32) { 0.5f32 } else { 1.0f32 }\n  // A spring keeps the velocity it has when its target changes\n  val criticalValue = useSpringF32(\"crit\", target, SPRING_DEFAULT_STIFFNESS, SPRING_DEFAULT_DAMPING)\n  val bouncyValue = useSpringF32(\"bouncy\", target, SPRING_BOUNCY_STIFFNESS, SPRING_BOUNCY_DAMPING)\n  // A tween starts again from where the value is\n  val tweenValue = useAnimatedF32(\"tween\", target, FLUENT_DURATION_SLOW_MS, EaseCurve.FastOutSlowIn)\n  val barWidth = f32Min(240.0f32, f32Max(80.0f32, contentWidth - 220.0f32))\n  row(Style(id = \"r0\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"l0\", \"Spring · Critical (1.0)\", FluentTypeRamp.Caption, width = 156.0f32)\n    box(\"b0\", Style(width = f32Max(8.0f32, barWidth * clampF32(criticalValue, 0.0f32, 1.0f32)), height = 12.0f32, bg = colors.accentFillDefault, radius = 6.0f32)) {}\n    fluentTextBlock(\"p0\", \"\${f32Round(criticalValue * 100.0f32).truncI32()}%\", FluentTypeRamp.Caption, true)\n  }\n  row(Style(id = \"r1\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"l1\", \"Spring · Bouncy (0.6)\", FluentTypeRamp.Caption, width = 156.0f32)\n    box(\"b1\", Style(width = f32Max(8.0f32, barWidth * clampF32(bouncyValue, 0.0f32, 1.0f32)), height = 12.0f32, bg = colors.systemSuccess, radius = 6.0f32)) {}\n    fluentTextBlock(\"p1\", \"\${f32Round(bouncyValue * 100.0f32).truncI32()}%\", FluentTypeRamp.Caption, true)\n  }\n  row(Style(id = \"r2\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"l2\", \"Tween · 333 ms Ease\", FluentTypeRamp.Caption, width = 156.0f32)\n    box(\"b2\", Style(width = f32Max(8.0f32, barWidth * clampF32(tweenValue, 0.0f32, 1.0f32)), height = 12.0f32, bg = colors.systemCaution, radius = 6.0f32)) {}\n    fluentTextBlock(\"p2\", \"\${f32Round(tweenValue * 100.0f32).truncI32()}%\", FluentTypeRamp.Caption, true)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "animated-springs",
+    "Spring physics and retargeting",
+    "Pick another target mid-flight: each starts from where it is, and the springs keep their velocity. One is critically damped (ζ = 1.0), one bouncy (ζ = 0.6), and one a 333 ms ease.",
+    codeAnimatedSprings,
+    state.showExampleCodeByDefault
+  ) {
+    var effectiveTarget = clampF32(state.springTarget, 0.0f32, 1.0f32)
+    wrap(Style(id = "an.bar", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      val initialIndex = animatedNearestIdx(effectiveTarget)
+      var segmentIndex = initialIndex
+      fluentSegmented("an.tgt", targetLabels, segmentIndex, testId = "spring-target")
+      if (segmentIndex != initialIndex) {
+        state = state.copy(springTarget = animatedTargetFromIdx(segmentIndex))
+      }
+      effectiveTarget = clampF32(state.springTarget, 0.0f32, 1.0f32)
+      galleryStatusPill(this, "Target: ${mlsmRoundI32(effectiveTarget * 100.0f32)}%")
+    }
+
+    val criticalValue = useSpringF32(
+      "an.sp.crit",
+      effectiveTarget,
+      SPRING_DEFAULT_STIFFNESS,
+      SPRING_DEFAULT_DAMPING
+    )
+    val bouncyValue = useSpringF32(
+      "an.sp.bouncy",
+      effectiveTarget,
+      SPRING_BOUNCY_STIFFNESS,
+      SPRING_BOUNCY_DAMPING
+    )
+    val tweenValue = useAnimatedF32(
+      "an.sp.tween",
+      effectiveTarget,
+      FLUENT_DURATION_SLOW_MS,
+      EaseCurve.FastOutSlowIn
+    )
+
+    column(Style(id = "an.tracks", gap = 10.0f32, width = innerWidth)) {
+      mlsmPaintMotionTrack(
+        this,
+        "an.t0",
+        "Spring · Critical (1.0)",
+        criticalValue,
+        innerWidth,
+        colors.accentFillDefault
+      )
+      mlsmPaintMotionTrack(
+        this,
+        "an.t1",
+        "Spring · Bouncy (0.6)",
+        bouncyValue,
+        innerWidth,
+        colors.systemSuccess
+      )
+      mlsmPaintMotionTrack(
+        this,
+        "an.t2",
+        "Tween · 333 ms Ease",
+        tweenValue,
+        innerWidth,
+        colors.systemCaution
+      )
+    }
+  }
+}
+
+// Card 5: Continuous loop motion (`useLoopProgress`)
+private fun animatedLoopCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val codeAnimatedLoop =
+    "column(Style(id = \"an.loop\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  val contentWidth = availableWidth()\n  var running = rememberBool(\"loop.run\", true)\n  { val _ = fluentToggleSwitch(\"loop.sw\", \"Loop motion\", running) }\n  saveBool(\"loop.run\", running)\n  // Runs from 0 to 1 over the period, again and again; 0 while stopped or under reduced motion\n  val orbitProgress = useLoopProgress(\"loop.orbit\", 2400u32, running)\n  val pulseProgress = useLoopProgress(\"loop.pulse\", 1600u32, running)\n  val canvasWidth = f32Min(contentWidth, 440.0f32)\n  val bounds = allocRect(canvasWidth, 128.0f32)\n  { val _ = paintQuad(bounds, colors.cardBackgroundSecondary, colors.controlStrokeDefault, 1.0f32, FLUENT_RADIUS_OVERLAY) }\n  // 1. Orbiting dot on a ring\n  val orbitCenterX = bounds.x + 68.0f32\n  val centerY = bounds.y + 64.0f32\n  val orbitRadius = 36.0f32\n  { val _ = paintQuad(Rect(orbitCenterX - orbitRadius, centerY - orbitRadius, orbitRadius * 2.0f32, orbitRadius * 2.0f32),\n    0u32, colors.controlStrokeDefault, 1.0f32, orbitRadius) }\n  val angle = orbitProgress.toF64() * 6.2831853f64 - 1.5707963f64\n  val orbitX = orbitCenterX + (orbitRadius.toF64() * angle.cos()).toF32()\n  val orbitY = centerY + (orbitRadius.toF64() * angle.sin()).toF32()\n  { val _ = paintQuad(Rect(orbitX - 8.0f32, orbitY - 8.0f32, 16.0f32, 16.0f32), colors.accentFillDefault, 0u32, 0.0f32, 8.0f32) }\n  // 2. Pulsing concentric beacon\n  val pulseCenterX = bounds.x + 196.0f32\n  val pulseRadius = 12.0f32 + pulseProgress * 32.0f32\n  val pulseAlpha = f32Round((1.0f32 - pulseProgress) * 160.0f32).truncU32().truncU8()\n  { val _ = paintQuad(Rect(pulseCenterX - pulseRadius, centerY - pulseRadius, pulseRadius * 2.0f32, pulseRadius * 2.0f32),\n    withAlphaRgba8(colors.accentFillDefault, pulseAlpha), withAlphaRgba8(colors.accentFillDefault, pulseAlpha), 1.0f32, pulseRadius) }\n  { val _ = paintQuad(Rect(pulseCenterX - 12.0f32, centerY - 12.0f32, 24.0f32, 24.0f32), colors.accentFillDefault, 0u32, 0.0f32, 12.0f32) }\n  // 3. Sweeping bar and readout\n  val bar = allocRect(f32Min(contentWidth, 280.0f32), 10.0f32)\n  val segmentWidth = f32Max(20.0f32, bar.width * 0.25f32)\n  { val _ = paintQuad(bar, colors.subtleFillSecondary, colors.controlStrokeDefault, 1.0f32, 5.0f32) }\n  { val _ = paintQuad(Rect(bar.x + (bar.width - segmentWidth) * orbitProgress, bar.y + 1.0f32, segmentWidth, 8.0f32),\n    colors.accentFillDefault, 0u32, 0.0f32, 4.0f32) }\n  fluentTextBlock(\"loop.info\", \"Orbit \${f32Round(orbitProgress * 100.0f32).truncI32()}% · Pulse \${f32Round(pulseProgress * 100.0f32).truncI32()}%\",\n    FluentTypeRamp.Caption, true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "animated-loop",
+    "Continuous animation loop",
+    "useLoopProgress runs from 0 to 1 over its period, again and again: it drives the orbit, the pulse and the bar. Stopped, or with reduced motion, it goes back to the start.",
+    codeAnimatedLoop,
+    state.showExampleCodeByDefault
+  ) {
+    wrap(Style(id = "an.lbar", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      var running = state.loopRunning
+      val _ = fluentToggleSwitch(
+        "an.loop.sw",
+        "Loop motion",
+        running,
+        onText = "Running",
+        offText = "Stopped",
+        testId = "loop-running"
+      )
+      if (running != state.loopRunning) { state = state.copy(loopRunning = running) }
+      galleryStatusPill(this, if (state.loopRunning) { "Running" } else { "Stopped" })
+    }
+
+    val orbitProgress = useLoopProgress("an.loop.orbit", 2400u32, state.loopRunning)
+    val pulseProgress = useLoopProgress("an.loop.pulse", 1600u32, state.loopRunning)
+    renderLoopMotionCanvas(
+      this,
+      "an.loop.canvas",
+      orbitProgress,
+      pulseProgress,
+      state.loopRunning,
+      f32Min(innerWidth, 560.0f32)
+    )
+  }
+}

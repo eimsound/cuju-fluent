@@ -1,0 +1,32 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Title bar page.
+
+internal fun renderTitleBarPage(ui: &mut Ui, state: &GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+  val innerWidth = f32Max(240.0f32, galleryContentWidth(ui) - 32.0f32)
+  val code =
+    "column(Style(id = \"tb.col\", width = availableWidth())) {\n  // App startup: call once when launching the app, not inside view each frame (shown here to keep the snippet self-contained)\n  val _ = cujuAppConfig(title = \"My app\", titleBar = CujuTitleBarStyle.Custom)\n  // In the view\n  fluentTitleBar(\"bar\", \"My app\", subtitle = \"A second line\", width = availableWidth()) {}\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "title-bar-custom",
+    "A title bar drawn by the app",
+    "It works like the one above: drag it to move the gallery's window, double-click it to maximise or restore, and use its buttons. Close closes the gallery.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    fluentTitleBar(
+      "titlebar.example",
+      "My app",
+      subtitle = "A second line",
+      width = innerWidth,
+      compact = state.compact,
+      testId = "title-bar-example"
+    ) {}
+  }
+}

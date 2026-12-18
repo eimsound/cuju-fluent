@@ -1,0 +1,553 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.collections.*
+
+// `fluentGridView`: selection, keyboard, RTL, scrolling and fast == naive parity.
+
+private fun qf(bits: U32): F32 = bitsToF32(bits)
+
+private fun nearF32(first: F32, second: F32, epsilon: F32 = 0.05f32): Bool =
+  (first - second).abs() <= epsilon
+
+private fun quadMatchesColor(
+  redBits: U32,
+  greenBits: U32,
+  blueBits: U32,
+  alphaBits: U32,
+  rgba8: U32
+): Bool {
+  val color = rgba8ToF32x4(rgba8)
+  nearF32(qf(redBits), color.r, 0.01f32) &&
+    nearF32(qf(greenBits), color.g, 0.01f32) &&
+    nearF32(qf(blueBits), color.b, 0.01f32) &&
+    nearF32(qf(alphaBits), color.a, 0.01f32)
+}
+
+private fun quadHasRadii(
+  quad: &QuadCmd,
+  topLeft: F32,
+  topRight: F32,
+  bottomRight: F32,
+  bottomLeft: F32
+): Bool =
+  nearF32(qf(quad.radiusTopLeft), topLeft) &&
+  nearF32(qf(quad.radiusTopRight), topRight) &&
+  nearF32(qf(quad.radiusBottomRight), bottomRight) &&
+  nearF32(qf(quad.radiusBottomLeft), bottomLeft)
+
+private fun quadHasBw(
+  quad: &QuadCmd,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32
+): Bool =
+  nearF32(qf(quad.borderWidthLeft), left) &&
+  nearF32(qf(quad.borderWidthTop), top) &&
+  nearF32(qf(quad.borderWidthRight), right) &&
+  nearF32(qf(quad.borderWidthBottom), bottom)
+
+private fun quadBgZero(quad: &QuadCmd): Bool = qf(quad.backgroundAlpha) <= 0.001f32
+
+private fun findBorderQuad(
+  scene: &GpuScene,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32,
+  radius: F32,
+  borderRgba8: U32,
+  requireTransparentBackground: Bool
+): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    val backgroundMatches = if (requireTransparentBackground) { quadBgZero(quad) } else { true }
+    if (
+      backgroundMatches &&
+        quadHasBw(quad, left, top, right, bottom) &&
+        quadHasRadii(quad, radius, radius, radius, radius) &&
+        quadMatchesColor(
+          quad.borderColorRed,
+          quad.borderColorGreen,
+          quad.borderColorBlue,
+          quad.borderColorAlpha,
+          borderRgba8
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun findFilledQuadOfSize(
+  scene: &GpuScene,
+  width: F32,
+  height: F32,
+  fillRgba8: U32
+): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    if (
+      nearF32(qf(quad.boundsWidth), width, 0.5f32) &&
+        nearF32(qf(quad.boundsHeight), height, 0.5f32) &&
+        quadMatchesColor(
+          quad.backgroundRed,
+          quad.backgroundGreen,
+          quad.backgroundBlue,
+          quad.backgroundAlpha,
+          fillRgba8
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun verifyPaintSinkBalanced(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.BeginNode -> nodeDepth = nodeDepth +% 1i32
+      is PaintOp.EndNode -> {
+        nodeDepth = nodeDepth -% 1i32
+        if (nodeDepth < 0i32) { return false }
+      }
+      is PaintOp.PushClip -> clipDepth = clipDepth +% 1i32
+      is PaintOp.PopClip -> {
+        clipDepth = clipDepth -% 1i32
+        if (clipDepth < 0i32) { return false }
+      }
+      else -> {}
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32
+}
+
+private fun findA11yRectByLabel(tree: &A11yTree, role: A11yRole, label: &Bytes): Rect {
+  for (i in 0u64 until tree.nodes.len) {
+    val a11yNode = tree.nodes[i].share()
+    if (a11yNode.role == role && a11yNode.label.utf8 == label) {
+      return rectFromBits(a11yNode.boundsBits)
+    }
+  }
+  rectZero()
+}
+
+private fun encodeClick(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(output, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  encodeInputEvent(output, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+}
+
+private fun makeTheme(mode: FluentThemeMode, compact: Bool = false): FluentTheme {
+  val environment = systemEnvDefault().copy(accentColorRgba8 = FLUENT_DEFAULT_ACCENT_RGBA8)
+  val configuration = FluentThemeConfig(
+    mode = mode,
+    useCustomAccent = false,
+    customAccentRgba8 = 0u32,
+    material = FluentMaterialKind.Mica,
+    compactDensity = compact
+  )
+  resolveFluentTheme(environment, configuration)
+}
+
+private fun renderGridBody(
+  ui: &mut Ui,
+  themeMode: FluentThemeMode,
+  rtl: Bool,
+  selection: &mut SelectionModel
+): GridViewResult {
+  var result = GridViewResult(
+    0u32,
+    0u32,
+    VisibleRange(0u32, 0u32),
+    VisibleRange(0u32, 0u32),
+    0.0f32,
+    0.0f32,
+    INDEX_NONE,
+    false
+  )
+  ui.withFluentMode(themeMode) {
+    withDirection(rtl) {
+      val theme = readFluentTheme()
+      val style = fluentGridViewStyle(
+        theme,
+        itemWidth = 110.0f32,
+        itemHeight = 80.0f32,
+        bordered = true,
+        scrollbarMode = Some(ScrollBarMode.AlwaysShown)
+      )
+      column(Style(id = "gv_root", pad = 16.0f32)) {
+        result = fluentGridView(
+          "gv",
+          12u32,
+          400.0f32,
+          180.0f32,
+          selection,
+          style = Some(style)
+        ) { itemIndex, itemBounds, isSelected ->
+            text("Tile $itemIndex")
+        }
+      }
+    }
+  }
+  result
+}
+
+private fun stepGrid(
+  runtime: &mut UiRuntime,
+  naive: Bool,
+  events: &Bytes,
+  renderMode: RenderMode,
+  themeMode: FluentThemeMode,
+  rtl: Bool,
+  selection: &mut SelectionModel,
+  outputScene: &mut Buf<U8>,
+  outputPaint: &mut Buf<U8>,
+  outputA11y: &mut Buf<U8>
+): GridViewResult {
+  var commands = Bytes()
+  var result = GridViewResult(
+    0u32,
+    0u32,
+    VisibleRange(0u32, 0u32),
+    VisibleRange(0u32, 0u32),
+    0.0f32,
+    0.0f32,
+    INDEX_NONE,
+    false
+  )
+  if (naive) {
+    val _ = uiStepNaive(
+      runtime,
+      events.toBuf(),
+      renderMode.discriminant,
+      outputScene,
+      outputPaint,
+      commands,
+      outputA11y
+    ) {
+      result = renderGridBody(this, themeMode, rtl, selection)
+    }
+  } else {
+    val _ = uiStepFast(
+      runtime,
+      events.toBuf(),
+      renderMode.discriminant,
+      outputScene,
+      outputPaint,
+      commands,
+      outputA11y
+    ) {
+      result = renderGridBody(this, themeMode, rtl, selection)
+    }
+  }
+  result
+}
+
+private fun emptyGridResult(): GridViewResult = GridViewResult(
+  0u32,
+  0u32,
+  VisibleRange(0u32, 0u32),
+  VisibleRange(0u32, 0u32),
+  0.0f32,
+  0.0f32,
+  INDEX_NONE,
+  false
+)
+
+/// Result of the fast grid, its paint bytes, and which outputs equal the naive ones.
+private data GridTwinFrame(
+  val result: GridViewResult,
+  val paint: Bytes,
+  val sceneEqual: Bool,
+  val paintEqual: Bool,
+  val a11yEqual: Bool
+)
+
+private fun stepGridTwins(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastSelection: &mut SelectionModel,
+  naiveSelection: &mut SelectionModel,
+  events: &Bytes,
+  renderMode: RenderMode,
+  themeMode: FluentThemeMode,
+  rtl: Bool
+): GridTwinFrame {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveA11y = Bytes()
+  val result = stepGrid(
+    fastRuntime,
+    false,
+    events,
+    renderMode,
+    themeMode,
+    rtl,
+    fastSelection,
+    fastScene,
+    fastPaint,
+    fastA11y
+  )
+  val _ = stepGrid(
+    naiveRuntime,
+    true,
+    events,
+    renderMode,
+    themeMode,
+    rtl,
+    naiveSelection,
+    naiveScene,
+    naivePaint,
+    naiveA11y
+  )
+  val sceneEqual = scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  val paintEqual = fastPaint == naivePaint
+  val a11yEqual = fastA11y == naiveA11y
+  GridTwinFrame(result, fastPaint, sceneEqual, paintEqual, a11yEqual)
+}
+
+private fun testGridStyleTokens(): I32 {
+  val lightTheme = makeTheme(FluentThemeMode.Light)
+  val highContrastTheme = makeTheme(FluentThemeMode.HighContrast)
+  val lightGridStyle = fluentGridViewStyle(lightTheme, bordered = true)
+  val scrollbarOption = lightGridStyle.scrollbar
+  if (scrollbarOption == null) { return 40i32 }
+  val scrollbar = scrollbarOption
+  if (
+    lightGridStyle.tileRestBackground != lightTheme.colors.subtleFillTransparent ||
+      lightGridStyle.tileHoverBackground != lightTheme.colors.subtleFillSecondary ||
+      lightGridStyle.tilePressedBackground != lightTheme.colors.subtleFillTertiary ||
+      lightGridStyle.tileSelectedBackground != lightTheme.colors.subtleFillSecondary ||
+      lightGridStyle.selectionBorderColor != lightTheme.colors.accentFillDefault ||
+      lightGridStyle.selectionBadgeBackground != lightTheme.colors.accentFillDefault ||
+      lightGridStyle.selectionBadgeForeground != lightTheme.colors.textOnAccentPrimary ||
+      lightGridStyle.containerBackground != lightTheme.colors.layerFillDefault ||
+      lightGridStyle.containerBorder != lightTheme.colors.cardStrokeDefault ||
+      scrollbar.color != lightTheme.colors.controlStrongStrokeDefault
+  ) {
+    return 41i32
+  }
+
+  val highContrastGridStyle =
+    fluentGridViewStyle(highContrastTheme, disabled = true, compact = true)
+  if (
+    highContrastGridStyle.tileRestBackground != highContrastTheme.colors.solidBackgroundBase ||
+      highContrastGridStyle.selectionBorderColor != highContrastTheme.colors.textDisabled ||
+      highContrastGridStyle.selectionBadgeDisabledForeground !=
+      highContrastTheme.colors.textDisabled ||
+      !nearF32(highContrastGridStyle.spacing, 4.0f32)
+  ) {
+    return 42i32
+  }
+  0i32
+}
+
+private fun testGridLayoutAndClick(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastSelection: &mut SelectionModel,
+  naiveSelection: &mut SelectionModel
+): I32 {
+  val lightTheme = makeTheme(FluentThemeMode.Light)
+  // Frame 1: Initial layout (400x180 viewport, 110x80 tiles, 8px spacing -> 3 cols, 4 rows)
+  val firstFrame = stepGridTwins(
+    fastRuntime,
+    naiveRuntime,
+    fastSelection,
+    naiveSelection,
+    Bytes(),
+    RenderMode.GpuScene,
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    firstFrame.result.columnCount != 3u32 || firstFrame.result.rowCount != 4u32 ||
+      !(firstFrame.result.contentHeight > 180.0f32) ||
+      !firstFrame.sceneEqual || !firstFrame.a11yEqual
+  ) {
+    return 43i32
+  }
+
+  // Frame 2: Click tile 0 -> selected, 2px accent border + 18x18 accent badge rendered
+  val tile0Bounds = findA11yRectByLabel(fastRuntime.prevA11y, A11yRole.ListItem, b"Item 0")
+  if (tile0Bounds.width <= 0.0f32) { return 44i32 }
+  var tile0ClickEvents = Bytes()
+  encodeClick(tile0ClickEvents, tile0Bounds.x + 20.0f32, tile0Bounds.y + 20.0f32)
+  val secondFrame = stepGridTwins(
+    fastRuntime,
+    naiveRuntime,
+    fastSelection,
+    naiveSelection,
+    tile0ClickEvents,
+    RenderMode.GpuScene,
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    !secondFrame.result.selectionChanged || !selectionModelIsSelected(fastSelection, 0u32) ||
+      !findBorderQuad(
+        fastRuntime.prevScene,
+        2.0f32,
+        2.0f32,
+        2.0f32,
+        2.0f32,
+        4.0f32,
+        lightTheme.colors.accentFillDefault,
+        false
+      ) ||
+      !findFilledQuadOfSize(
+        fastRuntime.prevScene,
+        18.0f32,
+        18.0f32,
+        lightTheme.colors.accentFillDefault
+      ) ||
+      !secondFrame.sceneEqual
+  ) {
+    return 45i32
+  }
+  0i32
+}
+
+private fun testGridKeyboard(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastSelection: &mut SelectionModel,
+  naiveSelection: &mut SelectionModel
+): I32 {
+  // Frame 3: Keyboard ArrowRight -> tile 1
+  var rightKeyEvents = Bytes()
+  encodeInputEvent(rightKeyEvents, InputEvent.KeyDown(KEY_ARROW_RIGHT, 0u32, 0u32))
+  val thirdFrame = stepGridTwins(
+    fastRuntime,
+    naiveRuntime,
+    fastSelection,
+    naiveSelection,
+    rightKeyEvents,
+    RenderMode.GpuScene,
+    FluentThemeMode.Light,
+    false
+  )
+  if (!selectionModelIsSelected(fastSelection, 1u32) || !thirdFrame.sceneEqual) { return 46i32 }
+
+  // Frame 4: Keyboard ArrowDown -> tile 4
+  var downKeyEvents = Bytes()
+  encodeInputEvent(downKeyEvents, InputEvent.KeyDown(KEY_ARROW_DOWN, 0u32, 0u32))
+  val fourthFrame = stepGridTwins(
+    fastRuntime,
+    naiveRuntime,
+    fastSelection,
+    naiveSelection,
+    downKeyEvents,
+    RenderMode.GpuScene,
+    FluentThemeMode.Light,
+    false
+  )
+  if (!selectionModelIsSelected(fastSelection, 4u32) || !fourthFrame.sceneEqual) { return 47i32 }
+  0i32
+}
+
+private fun testGridRtlScroll(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastSelection: &mut SelectionModel,
+  naiveSelection: &mut SelectionModel
+): I32 {
+  // Frame 5: RTL keyboard mirroring (ArrowRight moves 4 -> 3) + wheel scroll + PaintSink balance
+  var rtlRightEvents = Bytes()
+  encodeInputEvent(rtlRightEvents, InputEvent.KeyDown(KEY_ARROW_RIGHT, 0u32, 0u32))
+  encodeInputEvent(rtlRightEvents, InputEvent.Scroll(100.0f32, 80.0f32, 0.0f32, 100.0f32, 0u32))
+  val fifthFrame = stepGridTwins(
+    fastRuntime,
+    naiveRuntime,
+    fastSelection,
+    naiveSelection,
+    rtlRightEvents,
+    RenderMode.PaintSink,
+    FluentThemeMode.Dark,
+    true
+  )
+  if (
+    !selectionModelIsSelected(fastSelection, 3u32) || !(fifthFrame.result.scrollY > 0.0f32) ||
+      !verifyPaintSinkBalanced(fifthFrame.paint) || !fifthFrame.paintEqual
+  ) {
+    return 48i32
+  }
+  0i32
+}
+
+private fun testGridDefaultStyle(
+  fastRuntime: &mut UiRuntime,
+  fastSelection: &mut SelectionModel
+): I32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // Frame 6: Default no-style trailing lambda call
+  var defaultStyleResult = emptyGridResult()
+  val _ = uiStepFast(
+    fastRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      column(Style(id = "gv_def", pad = 8.0f32)) {
+        defaultStyleResult = fluentGridView(
+          "gv_def_id",
+          6u32,
+          360.0f32,
+          160.0f32,
+          fastSelection
+        ) { itemIndex, itemBounds, isSelected ->
+            text("Def $itemIndex")
+        }
+      }
+    }
+  }
+  if (defaultStyleResult.columnCount != 2u32 || defaultStyleResult.rowCount != 3u32) { return 49i32 }
+  0i32
+}
+
+private fun testFluentGridView(): I32 {
+  val tokensResult = testGridStyleTokens()
+  if (tokensResult != 0i32) { return tokensResult }
+
+  var fastRuntime = uiRuntimeNew(640u32, 420u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(640u32, 420u32, 1.0f32, ThemeMode.Light)
+  var fastSelection = selectionModelNew(SelectionMode.Single, 12u32)
+  var naiveSelection = selectionModelNew(SelectionMode.Single, 12u32)
+  val clickResult =
+    testGridLayoutAndClick(fastRuntime, naiveRuntime, fastSelection, naiveSelection)
+  if (clickResult != 0i32) { return clickResult }
+  val keyboardResult = testGridKeyboard(fastRuntime, naiveRuntime, fastSelection, naiveSelection)
+  if (keyboardResult != 0i32) { return keyboardResult }
+  val scrollResult = testGridRtlScroll(fastRuntime, naiveRuntime, fastSelection, naiveSelection)
+  if (scrollResult != 0i32) { return scrollResult }
+  testGridDefaultStyle(fastRuntime, fastSelection)
+}
+
+export fun gridViewSmoke(): I32 {
+  val gridViewResult = testFluentGridView()
+  if (gridViewResult != 0i32) { return gridViewResult }
+  1i32
+}

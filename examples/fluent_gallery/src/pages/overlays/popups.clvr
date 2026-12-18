@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: placement, light-dismissal, and anchor-rectangle/pointer-offset popup card titles,
+// descriptions, and labels are adapted from `PopupsPage` in
+// `samples/Gallery/Gallery/Pages/Overlays/PopupsPage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Popups page.
+
+/// The width of the popups on this page.
+private const POP_CARD_W: F32 = 280.0f32
+
+private fun popDirectionLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Below")
+  items.push("Above")
+  items.push("Start")
+  items.push("End")
+  items
+}
+
+private fun popAlignmentLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Start")
+  items.push("Center")
+  items.push("End")
+  items
+}
+
+private fun popDirectionName(directionIndex: I32): String =
+  if (directionIndex == 1i32) {
+    "above"
+  } else if (directionIndex == 2i32) {
+    "on the start side of"
+  } else if (directionIndex == 3i32) {
+    "on the end side of"
+  } else {
+    "below"
+  }
+
+private fun popAlignmentName(alignmentIndex: I32): String =
+  if (alignmentIndex == 1i32) { "centre" } else if (alignmentIndex == 2i32) { "end" } else { "start" }
+
+/// Direction index (Below / Above / Start / End) to a physical side; start and end swap in RTL.
+private fun popSide(directionIndex: I32, rtl: Bool): OverlaySide =
+  if (directionIndex == 1i32) {
+    OverlaySide.Top
+  } else if (directionIndex == 2i32) {
+    if (rtl) { OverlaySide.Right } else { OverlaySide.Left }
+  } else if (directionIndex == 3i32) {
+    if (rtl) { OverlaySide.Left } else { OverlaySide.Right }
+  } else {
+    OverlaySide.Bottom
+  }
+
+/// Folds the popup's alignment and gap into the anchor rectangle handed to the overlay placer,
+/// which puts a Below/Above popup at the anchor's left edge and a Start/End popup at its top edge.
+private fun popPlacementAnchor(
+  anchor: Rect,
+  side: OverlaySide,
+  alignmentIndex: I32,
+  gap: F32,
+  popupWidth: F32,
+  popupHeight: F32,
+  rtl: Bool
+): Rect {
+  val vertical = side == OverlaySide.Bottom || side == OverlaySide.Top
+  val slack = if (vertical) { anchor.width - popupWidth } else { anchor.height - popupHeight }
+  // Logical alignment: horizontal start/end follow the layout direction.
+  val logical = if (vertical && rtl) {
+    if (alignmentIndex == 0i32) { 2i32 } else if (alignmentIndex == 2i32) { 0i32 } else { 1i32 }
+  } else {
+    alignmentIndex
+  }
+  val shift =
+    if (logical == 1i32) { slack * 0.5f32 } else if (logical == 2i32) { slack } else { 0.0f32 }
+  when (side) {
+    OverlaySide.Bottom -> Rect(anchor.x + shift, anchor.y, anchor.width, anchor.height + gap)
+    OverlaySide.Top -> Rect(anchor.x + shift, anchor.y - gap, anchor.width, anchor.height + gap)
+    OverlaySide.Left -> Rect(anchor.x - gap, anchor.y + shift, anchor.width + gap, anchor.height)
+    OverlaySide.Right -> Rect(anchor.x, anchor.y + shift, anchor.width + gap, anchor.height)
+  }
+}
+
+internal fun renderPopupsPage(ui: &mut Ui, state: &mut GalleryState) {
+  popupsPlacementCard(ui, state)
+  popupsDismissalCard(ui, state)
+  popupsAnchorCard(ui, state)
+}
+
+// 1. Direction, alignment and gap
+private fun popupsPlacementCard(ui: &mut Ui, state: &mut GalleryState) {
+  val directionLabels = popDirectionLabels()
+  val alignmentLabels = popAlignmentLabels()
+  val code =
+    "column(Style(id = \"pop.pl.col\", gap = 12.0f32)) {\n  var popupOpen = rememberBool(\"pop.pl.open.st\", false)\n  var directionIndex = rememberI32(\"pop.pl.dir\", 0i32)\n  var alignmentIndex = rememberI32(\"pop.pl.align\", 0i32)\n  var gap = rememberF32(\"pop.pl.gap.st\", 4.0f32)\n  wrap(Style(id = \"pop.pl.opts\", gap = 24.0f32, rowGap = 12.0f32, width = availableWidth())) {\n    column(Style(id = \"pop.pl.dir\", gap = 4.0f32)) {\n      fluentRadioButton(\"pop.pl.dir.0\", \"Below\", directionIndex == 0i32) { directionIndex = 0i32 }\n      fluentRadioButton(\"pop.pl.dir.1\", \"Above\", directionIndex == 1i32) { directionIndex = 1i32 }\n      fluentRadioButton(\"pop.pl.dir.2\", \"Start\", directionIndex == 2i32) { directionIndex = 2i32 }\n      fluentRadioButton(\"pop.pl.dir.3\", \"End\", directionIndex == 3i32) { directionIndex = 3i32 }\n    }\n    column(Style(id = \"pop.pl.align\", gap = 4.0f32)) {\n      fluentRadioButton(\"pop.pl.al.0\", \"Start\", alignmentIndex == 0i32) { alignmentIndex = 0i32 }\n      fluentRadioButton(\"pop.pl.al.1\", \"Center\", alignmentIndex == 1i32) { alignmentIndex = 1i32 }\n      fluentRadioButton(\"pop.pl.al.2\", \"End\", alignmentIndex == 2i32) { alignmentIndex = 2i32 }\n    }\n    column(Style(id = \"pop.pl.gapcol\", gap = 4.0f32)) {\n      fluentTextBlock(\"pop.pl.gap.t\", \"Gap \${f32Round(gap).truncI32()} px\")\n      fluentSlider(\"pop.pl.gap.s\", gap, 0.0f32, 32.0f32, 1.0f32, width = 160.0f32)\n    }\n  }\n  fluentButton(\"pop.pl.open\", \"Open the popup\") { popupOpen = !popupOpen }\n  val rtl = this.st.isRtl\n  val side = if (directionIndex == 1i32) { OverlaySide.Top }\n    else if (directionIndex == 2i32) { if (rtl) { OverlaySide.Right } else { OverlaySide.Left } }\n    else if (directionIndex == 3i32) { if (rtl) { OverlaySide.Left } else { OverlaySide.Right } }\n    else { OverlaySide.Bottom }\n  val anchor = Rect(0.0f32, 0.0f32, 120.0f32, 32.0f32)\n  val alignmentFraction = if (alignmentIndex == 1i32) { 0.5f32 } else if (alignmentIndex == 2i32) { 1.0f32 } else { 0.0f32 }\n  val slack = anchor.width - 280.0f32\n  val placementAnchor = Rect(anchor.x + slack * alignmentFraction, anchor.y, anchor.width, anchor.height + gap)\n  fluentFlyout(\"pop.pl.surface\", placementAnchor, popupOpen, placement = Some(side),\n    width = 280.0f32, height = 72.0f32) {\n    fluentTextBlock(\"pop.pl.text\", \"A popup placed relative to its anchor.\", wrap = true)\n  }\n  saveBool(\"pop.pl.open.st\", popupOpen)\n  saveI32(\"pop.pl.dir\", directionIndex)\n  saveI32(\"pop.pl.align\", alignmentIndex)\n  saveF32(\"pop.pl.gap.st\", gap)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "popups-placement",
+    "Direction, alignment and gap",
+    "Choose where the popup opens. Near an edge of the window, it flips to the other side or slides along the button to stay inside.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var popupOpen = state.popupOpen
+    val directionSlot = "pop.pl.dir"
+    val alignmentSlot = "pop.pl.align"
+    val gapSlot = "pop.pl.gap"
+    var directionIndex = rememberI32(directionSlot, 0i32)
+    var alignmentIndex = rememberI32(alignmentSlot, 0i32)
+    var gap = rememberF32(gapSlot, 4.0f32)
+    val rtl = isRtl()
+    var triggerNodeId = 0u64
+
+    column(Style(id = "pop.pl.col", gap = 12.0f32)) {
+      wrap(Style(id = "pop.pl.opts", gap = 24.0f32, rowGap = 12.0f32, width = soInnerWidth(this))) {
+        column(Style(id = "pop.pl.dir", gap = 4.0f32)) {
+          for (i in 0u64 until directionLabels.len) {
+            val optionIndex = i.truncI32()
+            val _ = fluentRadioButton(
+              "pop.pl.dir.${i}",
+              directionLabels[i].share(),
+              directionIndex == optionIndex
+            ) {
+              directionIndex = optionIndex
+            }
+          }
+        }
+        column(Style(id = "pop.pl.align", gap = 4.0f32)) {
+          for (i in 0u64 until alignmentLabels.len) {
+            val optionIndex = i.truncI32()
+            val _ = fluentRadioButton(
+              "pop.pl.al.${i}",
+              alignmentLabels[i].share(),
+              alignmentIndex == optionIndex
+            ) {
+              alignmentIndex = optionIndex
+            }
+          }
+        }
+        column(Style(id = "pop.pl.gapcol", gap = 4.0f32)) {
+          fluentTextBlock("pop.pl.gap.t", "Gap ${f32Round(gap).truncI32()} px")
+          val _ = fluentSlider("pop.pl.gap.s", gap, 0.0f32, 32.0f32, 1.0f32, width = 160.0f32)
+        }
+      }
+      box("pop.pl.stage", Style(pad = 48.0f32, align = Align.Center)) {
+        triggerNodeId = childId("pop.pl.open")
+        val _ = fluentButton("pop.pl.open", "Open the popup", testId = "popups-placement-open") {
+          popupOpen = !popupOpen
+        }
+      }
+    }
+
+    // UNCONDITIONAL overlay call with post-layout anchor rect
+    val anchor = galleryNodeRect(this, triggerNodeId) ?: Rect(0.0f32, 0.0f32, 120.0f32, 32.0f32)
+    val side = popSide(directionIndex, rtl)
+    val popupHeight = 72.0f32
+    val placementAnchor =
+      popPlacementAnchor(anchor, side, alignmentIndex, gap, POP_CARD_W, popupHeight, rtl)
+    fluentFlyout(
+      "pop.pl.surface",
+      placementAnchor,
+      popupOpen,
+      placement = Some(side),
+      width = POP_CARD_W,
+      height = popupHeight,
+      testId = "popups-placement-surface"
+    ) {
+      val direction = popDirectionName(directionIndex)
+      val alignment = popAlignmentName(alignmentIndex)
+      fluentTextBlock(
+        "pop.pl.text",
+        "A popup, placed ${direction} its anchor, aligned at the ${alignment}.",
+        wrap = true
+      )
+    }
+
+    saveI32(directionSlot, directionIndex)
+    saveI32(alignmentSlot, alignmentIndex)
+    saveF32(gapSlot, gap)
+    if (popupOpen != state.popupOpen) {
+      state = state.copy(popupOpen = popupOpen)
+    }
+  }
+}
+
+private fun popupsDismissalFlyout(
+  ui: &mut Ui,
+  id: String,
+  text: String,
+  anchorId: U64,
+  isOpen: &mut Bool,
+  lightDismiss: Bool,
+  testId: String
+) {
+  val anchor = galleryNodeRect(ui, anchorId) ?: Rect(0.0f32, 0.0f32, 120.0f32, 32.0f32)
+  val textWidth = ui.measureText(text, 14.0f32).width
+  ui.fluentFlyout(
+    id.share(),
+    Rect(anchor.x, anchor.y, anchor.width, anchor.height + 4.0f32),
+    isOpen,
+    placement = Some(OverlaySide.Bottom),
+    width = f32Min(POP_CARD_W, textWidth + 32.0f32),
+    height = 48.0f32,
+    testId = testId,
+    lightDismiss = lightDismiss
+  ) {
+    fluentTextBlock("${id}.t", text, wrap = true)
+  }
+}
+
+// 2. Light dismissal or not
+private fun popupsDismissalCard(ui: &mut Ui, state: &mut GalleryState) {
+  val code =
+    "column(Style(id = \"pop.dis.col\", gap = 8.0f32)) {\n  var light = rememberBool(\"pop.light.st\", false)\n  var sticky = rememberBool(\"pop.sticky.st\", false)\n  wrap(Style(id = \"pop.dis.row\", gap = 12.0f32, rowGap = 8.0f32, width = availableWidth())) {\n    fluentButton(\"pop.light\", \"Light-dismissed\") { light = true }\n    fluentButton(\"pop.sticky\", \"Stays open\") { sticky = !sticky }\n  }\n  val lightAnchor = Rect(0.0f32, 0.0f32, 120.0f32, 32.0f32)\n  fluentFlyout(\"pop.light.f\", lightAnchor, light, width = 200.0f32, height = 48.0f32) {\n    fluentTextBlock(\"pop.light.t\", \"Press outside, or Escape.\", wrap = true)\n  }\n  val stickyAnchor = Rect(132.0f32, 0.0f32, 120.0f32, 32.0f32)\n  fluentFlyout(\"pop.sticky.f\", stickyAnchor, sticky, width = 200.0f32, height = 48.0f32,\n    lightDismiss = false) {\n    fluentTextBlock(\"pop.sticky.t\", \"The button, or Escape.\", wrap = true)\n  }\n  saveBool(\"pop.light.st\", light)\n  saveBool(\"pop.sticky.st\", sticky)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "popups-dismissal",
+    "Light dismissal or not",
+    "A light-dismissed popup closes on a press outside or Escape; the other stays open until its button is pressed again, or Escape.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val lightSlot = "pop.light.state"
+    val stickySlot = "pop.sticky.state"
+    var light = rememberBool(lightSlot, false)
+    var sticky = rememberBool(stickySlot, false)
+    var lightId = 0u64
+    var stickyId = 0u64
+
+    wrap(Style(id = "pop.dis.row", gap = 12.0f32, rowGap = 8.0f32, width = soInnerWidth(this))) {
+      lightId = childId("pop.light.btn")
+      {
+        val _ = fluentButton("pop.light.btn", "Light-dismissed", testId = "popups-light-open") {
+          light = true
+        }
+      }
+      stickyId = childId("pop.sticky.btn")
+      {
+        val _ = fluentButton("pop.sticky.btn", "Stays open", testId = "popups-sticky-toggle") {
+          sticky = !sticky
+        }
+      }
+    }
+
+    popupsDismissalFlyout(
+      this,
+      "pop.light.f",
+      "Press outside, or Escape.",
+      lightId,
+      light,
+      true,
+      "popups-light-surface"
+    )
+    popupsDismissalFlyout(
+      this,
+      "pop.sticky.f",
+      "The button, or Escape.",
+      stickyId,
+      sticky,
+      false,
+      "popups-sticky-surface"
+    )
+    saveBool(lightSlot, light)
+    saveBool(stickySlot, sticky)
+  }
+}
+
+// 3. An anchor rectangle, an offset, the anchor's width, a size limit
+private fun popupsAnchorCard(ui: &mut Ui, state: &mut GalleryState) {
+  val innerWidth = soInnerWidth(ui)
+  val code =
+    "column(Style(id = \"pop.anc.col\", gap = 12.0f32)) {\n  var atPointer = rememberBool(\"pop.ptr.open\", false)\n  var pointerX = rememberF32(\"pop.ptr.x\", 0.0f32)\n  var pointerY = rememberF32(\"pop.ptr.y\", 0.0f32)\n  var wide = rememberBool(\"pop.wide.open\", false)\n  val area = Rect(0.0f32, 0.0f32, availableWidth(), 96.0f32)\n  box(\"pop.ptr.area\", Style(width = area.width, height = area.height, pad = 12.0f32)) {\n    fluentTextBlock(\"pop.ptr.hint\", \"Right-click here\", muted = true)\n  }\n  fluentButton(\"pop.wide.btn\", \"A wide anchor for a list as wide as it\") { wide = true }\n  // A secondary click on the area opens the popup at the pointer, shifted 8 px\n  if (this.input.pointerUp && this.input.pointerButton == PointerButton.Secondary &&\n      rectContains(area, this.input.pointerX, this.input.pointerY)) {\n    pointerX = this.input.pointerX\n    pointerY = this.input.pointerY\n    atPointer = true\n  }\n  fluentFlyout(\n    \"pop.ptr.f\", Rect(pointerX + 8.0f32, pointerY + 8.0f32, 0.0f32, 0.0f32), atPointer,\n    placement = Some(OverlaySide.Bottom), width = 280.0f32, height = 72.0f32\n  ) {\n    fluentTextBlock(\"pop.ptr.t\", \"Opened at the pointer, shifted 8 px right and down.\", wrap = true)\n  }\n  // As wide as the anchor, between 160 px and 600 px; the rows scroll\n  val wideAnchor = Rect(0.0f32, 108.0f32, 280.0f32, 32.0f32)\n  val wideWidth = f32Min(600.0f32, f32Max(wideAnchor.width, 160.0f32))\n  fluentFlyout(\n    \"pop.wide.f\", Rect(wideAnchor.x, wideAnchor.y, wideAnchor.width, wideAnchor.height + 4.0f32),\n    wide, placement = Some(OverlaySide.Bottom), width = wideWidth, height = 200.0f32\n  ) {\n    scrollView(\"pop.wide.list\", wideWidth - 24.0f32, 176.0f32) {\n      for (i in 1u32 until 41u32) {\n        box(\"pop.wide.r.\${i}\", Style(pad = 6.0f32)) {\n          fluentTextBlock(\"pop.wide.t.\${i}\", \"Row \${i}\")\n        }\n      }\n    }\n  }\n  saveBool(\"pop.ptr.open\", atPointer)\n  saveF32(\"pop.ptr.x\", pointerX)\n  saveF32(\"pop.ptr.y\", pointerY)\n  saveBool(\"pop.wide.open\", wide)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "popups-anchor",
+    "An anchor rectangle, an offset, the anchor's width, a size limit",
+    "One popup opens where you right-click, shifted by an offset; another is as wide as its anchor and scrolls its rows.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val pointerSlot = "pop.ptr.open"
+    val xSlot = "pop.ptr.x"
+    val ySlot = "pop.ptr.y"
+    val wideSlot = "pop.wide.open"
+    var atPointer = rememberBool(pointerSlot, false)
+    var pointerX = rememberF32(xSlot, 0.0f32)
+    var pointerY = rememberF32(ySlot, 0.0f32)
+    var wide = rememberBool(wideSlot, false)
+    val colors = readFluentColors()
+
+    var areaId = 0u64
+    var wideId = 0u64
+    column(Style(id = "pop.anc.col", gap = 12.0f32)) {
+      areaId = childId("pop.ptr.area")
+      box(
+        "pop.ptr.area",
+        Style(
+          width = innerWidth,
+          height = 96.0f32,
+          bg = colors.subtleFillSecondary,
+          radius = FLUENT_RADIUS_CONTROL,
+          pad = 12.0f32
+        )
+      ) {
+        fluentTextBlock(
+          "pop.ptr.t",
+          "Right-click here",
+          FluentTypeRamp.Body,
+          true,
+          testId = "popups-pointer-area"
+        )
+      }
+      wideId = childId("pop.wide.btn")
+      val _ = fluentButton(
+        "pop.wide.btn",
+        "A wide anchor for a list as wide as it",
+        testId = "popups-wide-open"
+      ) {
+        wide = true
+      }
+    }
+
+    val area = galleryNodeRect(this, areaId) ?: rectZero()
+    if (
+      this.input.pointerUp && this.input.pointerButton == PointerButton.Secondary &&
+        rectContains(area, this.input.pointerX, this.input.pointerY)
+    ) {
+      pointerX = this.input.pointerX
+      pointerY = this.input.pointerY
+      atPointer = true
+    }
+    fluentFlyout(
+      "pop.ptr.f",
+      Rect(pointerX + 8.0f32, pointerY + 8.0f32, 0.0f32, 0.0f32),
+      atPointer,
+      placement = Some(OverlaySide.Bottom),
+      width = POP_CARD_W,
+      height = 72.0f32,
+      testId = "popups-pointer-surface"
+    ) {
+      fluentTextBlock(
+        "pop.ptr.l",
+        "Opened at the pointer, shifted 8 px right and down.",
+        wrap = true
+      )
+    }
+
+    val wideAnchor = galleryNodeRect(this, wideId) ?: Rect(0.0f32, 0.0f32, 280.0f32, 32.0f32)
+    val wideWidth = f32Min(600.0f32, f32Max(wideAnchor.width, 160.0f32))
+    fluentFlyout(
+      "pop.wide.f",
+      Rect(wideAnchor.x, wideAnchor.y, wideAnchor.width, wideAnchor.height + 4.0f32),
+      wide,
+      placement = Some(OverlaySide.Bottom),
+      width = wideWidth,
+      height = 200.0f32,
+      testId = "popups-wide-surface"
+    ) {
+      val _ = scrollView("pop.wide.list", wideWidth - 24.0f32, 176.0f32) {
+        for (i in 1u32 until 41u32) {
+          box("pop.wide.r.${i}", Style(pad = 6.0f32)) {
+            fluentTextBlock("pop.wide.t.${i}", "Row ${i}", FluentTypeRamp.Body)
+          }
+        }
+      }
+    }
+
+    saveBool(pointerSlot, atPointer)
+    saveF32(xSlot, pointerX)
+    saveF32(ySlot, pointerY)
+    saveBool(wideSlot, wide)
+  }
+}

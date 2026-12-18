@@ -1,0 +1,191 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// WinUI 3 `CalendarView`: interactive Month / Year / Decade calendar.
+
+internal data PkCalendarViewOpts(
+  val today: FluentDate? = null,
+  val minDate: FluentDate? = null,
+  val maxDate: FluentDate? = null,
+  val inFlyout: Bool = false,
+  val enabled: Bool = true,
+  val width: F32 = 0.0f32,
+  val compact: Bool = false,
+  val testId: String = ""
+)
+internal data PkCalOut(
+  val date: FluentDate,
+  val dayPicked: Bool
+)
+
+/// Inputs shared by the header, keyboard navigation and cells of one calendar.
+internal data PkCalView(
+  val id: String,
+  val selected: FluentDate,
+  val today: FluentDate,
+  val minDate: FluentDate?,
+  val maxDate: FluentDate?,
+  val enabled: Bool,
+  val inFlyout: Bool,
+  val metrics: PkCalMetrics,
+  val bodyFontSize: F32,
+  val captionFontSize: F32,
+  val frame: Rect
+)
+
+private fun pkCalResolveView(
+  id: String,
+  selected: FluentDate,
+  options: &PkCalendarViewOpts,
+  frame: Rect,
+  compact: Bool
+): PkCalView {
+  val today = options.today
+  PkCalView(
+    id = id,
+    selected = fluentDateNormalize(selected),
+    today = if (today != null) { fluentDateNormalize(today) } else { PK_NO_DATE },
+    minDate = options.minDate,
+    maxDate = options.maxDate,
+    enabled = options.enabled,
+    inFlyout = options.inFlyout,
+    metrics = pkCalMetrics(options.width, compact),
+    bodyFontSize = fluentTypographyStyle(FluentTypeRamp.Body, compact).fontSize,
+    captionFontSize = fluentTypographyStyle(FluentTypeRamp.Caption, compact).fontSize,
+    frame = frame
+  )
+}
+
+/// Restores the displayed period, jumping to `selected` when the caller changed it.
+private fun pkReadCalState(ui: &mut Ui, slotId: U64, selected: FluentDate): PkCalState {
+  val state = pkDecodeCalState(ui.rememberBytesById(slotId, Bytes()), selected)
+  if (
+    state.lastSelectedYear == selected.year && state.lastSelectedMonth == selected.month &&
+      state.lastSelectedDay == selected.day
+  ) {
+    return state
+  }
+  state.copy(
+    displayYear = selected.year,
+    displayMonth = selected.month,
+    lastSelectedYear = selected.year,
+    lastSelectedMonth = selected.month,
+    lastSelectedDay = selected.day
+  )
+}
+
+private fun pkOpenCalCard(
+  ui: &mut Ui,
+  nodeId: U64,
+  view: &PkCalView,
+  state: PkCalState,
+  testIdBytes: &Bytes,
+  theme: &FluentTheme
+): FluentNodeScope {
+  val opened = ui.beginPaintNode(nodeId, view.frame, testIdBytes)
+  // A flyout host paints its own chrome.
+  if (!view.inFlyout) {
+    val _ = ui.paintQuad(
+      view.frame,
+      theme.colors.cardBackgroundDefault,
+      theme.colors.controlStrokeDefault,
+      fluentStrokeWidth(theme.highContrast),
+      FLUENT_RADIUS_OVERLAY
+    )
+  }
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Container,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    state.mode.discriminant.toU64(),
+    view.frame,
+    NODE_NONE
+  )
+  ui.pushA11yNode(
+    nodeId,
+    A11yRole.Group,
+    0u32,
+    view.frame,
+    pkCalFormatHeader(state.displayYear, state.displayMonth, state.mode),
+    fluentDateFormat(view.selected, true)
+  )
+  fluentEnterNodeScope(ui, nodeId, arenaIndex, view.frame, opened)
+}
+
+internal fun pkCalendarViewAt(
+  ui: &mut Ui,
+  id: String,
+  selected: FluentDate,
+  options: &PkCalendarViewOpts,
+  bounds: Rect,
+  allocateLayout: Bool
+): PkCalOut {
+  val theme = ui.readFluentTheme()
+  val nodeId = ui.childId(id)
+  val testIdBytes = fluentTestIdBytes(id, options.testId)
+  val view =
+    pkCalResolveView(id, selected, options, bounds, theme.compactDensity || options.compact)
+  val slotId = widgetIdMixU64(nodeId, FL_SALT_PK_CAL_STATE)
+  val state = pkReadCalState(ui, slotId, view.selected)
+
+  val spanStart = ui.beginSpan()
+  val scope = pkOpenCalCard(ui, nodeId, view, state, testIdBytes, theme)
+  val header = pkCalendarHeader(ui, view, state, theme)
+  // The body still shows `state`; navigation takes effect on the next frame.
+  var next = pkCalNavigate(ui, view, state, header)
+  var output = PkCalOut(view.selected, false)
+  when (state.mode) {
+    FluentCalendarMode.Month -> pkCalMonthBody(ui, view, state, next, output, theme)
+    FluentCalendarMode.Year -> pkCalYearBody(ui, view, state, next, theme)
+    FluentCalendarMode.Decade -> pkCalDecadeBody(ui, view, state, next, theme)
+  }
+  ui.saveBytesById(slotId, pkEncodeCalState(next))
+
+  fluentLeaveNodeScope(ui, scope)
+  val span = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  if (allocateLayout) {
+    ui.recordChildMeta(scope.arenaIndex, span)
+  }
+  output
+}
+
+impl Ui {
+  /// WinUI 3 `CalendarView`: interactive Month / Year / Decade calendar card
+  /// (~294px wide, clickable Month/Year drill-out header, Prev/Next navigation,
+  /// accent ring around `today` when it is given, selected accent circle, out-of-month
+  /// dimming, RTL & HC).
+  fun fluentCalendarView(
+    &mut this,
+    id: String,
+    selected: FluentDate,
+    today: FluentDate? = null,
+    minDate: FluentDate? = null,
+    maxDate: FluentDate? = null,
+    inFlyout: Bool = false,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): FluentDate {
+    val options = PkCalendarViewOpts(
+      today = today,
+      minDate = minDate,
+      maxDate = maxDate,
+      inFlyout = inFlyout,
+      enabled = enabled,
+      width = width,
+      compact = compact,
+      testId = testId
+    )
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || options.compact
+    val metrics = pkCalMetrics(options.width, effectiveCompact)
+    val bounds = allocRect(metrics.cardWidth, metrics.cardHeight)
+    val output = pkCalendarViewAt(this, id, selected, options, bounds, true)
+    output.date
+  }
+}

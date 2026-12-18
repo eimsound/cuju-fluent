@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: radio-group card titles, descriptions, option sets, and test IDs are adapted from
+// `RadioPage` in `samples/Gallery/Gallery/Pages/BasicInput/RadioPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Radio buttons page.
+
+private fun biSizeLabel(index: U32): String =
+  if (index == 0u32) {
+    "Small"
+  } else if (index == 1u32) {
+    "Medium"
+  } else {
+    "Large"
+  }
+
+private fun biColourLabel(index: U32): String =
+  if (index == 0u32) {
+    "Red"
+  } else if (index == 1u32) {
+    "Green"
+  } else {
+    "Blue"
+  }
+
+internal fun renderRadioPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+
+  radioGroupCard(ui, state)
+  radioHorizontalCard(ui, state)
+  radioDisabledCard(ui, state)
+  radioSingleCard(ui, state)
+}
+
+// Card 1: A group under a header (Size)
+private fun radioGroupCard(ui: &mut Ui, state: &mut GalleryState) {
+  val code =
+    "column(Style(id = \"rad.size.col\", gap = 8.0f32)) {\n  var options = Buf<FluentRadioOption>()\n  options.push(FluentRadioOption(\"Small\"))\n  options.push(FluentRadioOption(\"Medium\"))\n  options.push(FluentRadioOption(\"Large\"))\n  var size = rememberI32(\"rad.size.val\", 0i32).truncU32()\n  fluentRadioGroup(\"size\", \"Size\", options, size)\n  val label = if (size == 0u32) { \"Small\" } else if (size == 1u32) { \"Medium\" } else { \"Large\" }\n  fluentTextBlock(\"size.state\", \"Selected: \${label}\")\n  saveI32(\"rad.size.val\", size.truncI32())\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "radio-group",
+    "A radio group",
+    "The group is one Tab stop; the arrow keys, Home and End move the selection.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var options = Buf<FluentRadioOption>()
+    for (i in 0u32 until 3u32) {
+      options.push(FluentRadioOption(biSizeLabel(i)))
+    }
+    var size = state.radioSize
+    val changed = fluentRadioGroup("rad.size", "Size", options, size, testId = "radio-size")
+    if (changed) { state = state.copy(radioSize = size) }
+    fluentTextBlock(
+      "rad.size.state",
+      "Selected: ${biSizeLabel(size)}",
+      testId = "radio-size-state"
+    )
+  }
+}
+
+// Card 2: A group in a row (Colour)
+private fun radioHorizontalCard(ui: &mut Ui, state: &mut GalleryState) {
+  val code =
+    "column(Style(id = \"rad.colour.col\", gap = 8.0f32)) {\n  var options = Buf<FluentRadioOption>()\n  options.push(FluentRadioOption(\"Red\"))\n  options.push(FluentRadioOption(\"Green\"))\n  options.push(FluentRadioOption(\"Blue\"))\n  var colour = rememberI32(\"rad.colour.val\", 0i32).truncU32()\n  fluentRadioGroup(\"colour\", \"Colour\", options, colour, horizontal = true)\n  val label = if (colour == 0u32) { \"Red\" } else if (colour == 1u32) { \"Green\" } else { \"Blue\" }\n  fluentTextBlock(\"colour.state\", \"Selected: \${label}\")\n  saveI32(\"rad.colour.val\", colour.truncI32())\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "radio-horizontal",
+    "A group in a row",
+    "The options wrap when they do not fit; the left and right arrows follow the reading direction.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var options = Buf<FluentRadioOption>()
+    for (i in 0u32 until 3u32) {
+      options.push(FluentRadioOption(biColourLabel(i)))
+    }
+    var colour = state.radioColour
+    val changed = fluentRadioGroup(
+      "rad.colour",
+      "Colour",
+      options,
+      colour,
+      horizontal = true,
+      testId = "radio-colour"
+    )
+    if (changed) { state = state.copy(radioColour = colour) }
+    fluentTextBlock(
+      "rad.colour.state",
+      "Selected: ${biColourLabel(colour)}",
+      testId = "radio-colour-state"
+    )
+  }
+}
+
+// Card 3: Disabled options, and a disabled group
+private fun radioDisabledCard(ui: &mut Ui, state: &GalleryState) {
+  val code =
+    "column(Style(id = \"rad.dis.col\", gap = 12.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var plan = rememberI32(\"rad.plan\", 0i32).truncU32()\n  var premium = rememberBool(\"rad.premium\", false)\n  var options = Buf<FluentRadioOption>()\n  options.push(FluentRadioOption(\"Monthly\"))\n  options.push(FluentRadioOption(\"Yearly\"))\n  options.push(FluentRadioOption(\"Lifetime\", enabled = premium))\n  wrap(Style(id = \"rad.dis.row\", gap = 48.0f32, rowGap = 16.0f32, width = innerWidth)) {\n    fluentRadioGroup(\"plan\", \"Plan\", options, plan, width = 160.0f32)\n    var locked = 1u32\n    fluentRadioGroup(\"locked\", \"Locked\", options, locked, enabled = false, width = 160.0f32)\n  }\n  fluentToggleSwitch(\"premium\", \"Premium\", premium)\n  saveI32(\"rad.plan\", plan.truncI32())\n  saveBool(\"rad.premium\", premium)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "radio-disabled",
+    "Disabled options",
+    "The arrow keys pass over Lifetime until Premium is on. A whole group can be disabled too.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    var plan = rememberI32("rad.plan.value", 0i32).truncU32()
+    var premium = rememberBool("rad.premium.value", false)
+    var options = Buf<FluentRadioOption>()
+    options.push(FluentRadioOption("Monthly"))
+    options.push(FluentRadioOption("Yearly"))
+    options.push(FluentRadioOption("Lifetime", enabled = premium))
+    wrap(Style(id = "rad.dis.row", gap = 48.0f32, rowGap = 16.0f32, width = innerWidth)) {
+      {
+        val _ =
+          fluentRadioGroup(
+            "rad.plan",
+            "Plan",
+            options,
+            plan,
+            width = 160.0f32,
+            testId = "radio-plan"
+          )
+      }
+      var locked = 1u32
+      {
+        val _ = fluentRadioGroup(
+          "rad.locked",
+          "Locked",
+          options,
+          locked,
+          enabled = false,
+          width = 160.0f32
+        )
+      }
+    }
+    val _ = fluentToggleSwitch("rad.premium", "Premium", premium, testId = "radio-premium")
+    saveI32("rad.plan.value", plan.truncI32())
+    saveBool("rad.premium.value", premium)
+  }
+}
+
+/// A radio button above its own line of explanation.
+private fun radioSingleChoice(
+  ui: &mut Ui,
+  id: String,
+  label: String,
+  detail: String,
+  selected: Bool,
+  innerWidth: F32
+): Bool {
+  var chosen = false
+  ui.column(Style(id = "${id}.choice", gap = 0.0f32, width = innerWidth)) {
+    chosen = fluentRadioButton(id.share(), label, selected, testId = id.share()) {}
+    fluentTextBlock(
+      "${id}.detail",
+      detail,
+      FluentTypeRamp.Caption,
+      true,
+      width = innerWidth,
+      wrap = true
+    )
+  }
+  chosen
+}
+
+// Card 4: Radio buttons that are not in a group
+private fun radioSingleCard(ui: &mut Ui, state: &GalleryState) {
+  val code =
+    "column(Style(id = \"rad.single.col\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var automatic = rememberBool(\"automatic\", true)\n  fluentRadioButton(\"auto\", \"Automatic\", automatic) { automatic = true }\n  fluentTextBlock(\"auto.detail\", \"Installs updates at night.\",\n    FluentTypeRamp.Caption, muted = true, width = innerWidth, wrap = true)\n  fluentRadioButton(\"manual\", \"Manual\", !automatic) { automatic = false }\n  fluentTextBlock(\"manual.detail\", \"Asks before every update.\",\n    FluentTypeRamp.Caption, muted = true, width = innerWidth, wrap = true)\n  saveBool(\"automatic\", automatic)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "radio-single",
+    "Single radio buttons",
+    "For a layout that a group cannot make. Each button is its own Tab stop.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    var automatic = rememberBool("rad.automatic", true)
+    val autoChosen = radioSingleChoice(
+      this,
+      "radio-single-auto",
+      "Automatic",
+      "Installs updates at night.",
+      automatic,
+      innerWidth
+    )
+    val manualChosen = radioSingleChoice(
+      this,
+      "radio-single-manual",
+      "Manual",
+      "Asks before every update.",
+      !automatic,
+      innerWidth
+    )
+    if (autoChosen || manualChosen) { automatic = autoChosen }
+    saveBool("rad.automatic", automatic)
+  }
+}

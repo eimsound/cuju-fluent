@@ -1,0 +1,766 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: settings section headings, option labels, and descriptions (`Appearance`,
+// `Behaviour`, theme/accent/direction/motion/scrollbar options, reset and quit actions) are adapted
+// from `SettingsPage` in `samples/Gallery/Gallery/Pages/Settings/SettingsPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Settings page.
+
+private fun settingsGlobalScaleOptions(): Buf<String> {
+  var items = Buf<String>()
+  items.push("75%")
+  items.push("90%")
+  items.push("100%")
+  items.push("110%")
+  items.push("125%")
+  items.push("150%")
+  items.push("175%")
+  items.push("200%")
+  items
+}
+
+private fun settingsFontScaleOptions(): Buf<String> {
+  var items = Buf<String>()
+  items.push("85%")
+  items.push("90%")
+  items.push("100% (Default)")
+  items.push("110%")
+  items.push("125%")
+  items.push("150%")
+  items
+}
+
+private fun settingsFontFamilyPresets(): Buf<String> {
+  var items = Buf<String>()
+  items.push("System")
+  items.push("Sans")
+  items.push("Serif")
+  items.push("Noto Sans")
+  items.push("DejaVu Sans")
+  items
+}
+
+private fun settingsFontFamilyPresetValue(index: I32): String =
+  if (index == 1i32) {
+    "sans-serif"
+  } else if (index == 2i32) {
+    "serif"
+  } else if (index == 3i32) {
+    "Noto Sans"
+  } else if (index == 4i32) {
+    "DejaVu Sans"
+  } else {
+    ""
+  }
+
+private fun settingsFontFamilyPresetIndex(family: &String): I32 =
+  if (family.len == 0u64) {
+    0i32
+  } else if (galleryStrEq(family, "sans-serif") || galleryStrEq(family, "Sans")) {
+    1i32
+  } else if (galleryStrEq(family, "serif") || galleryStrEq(family, "Serif")) {
+    2i32
+  } else if (galleryStrEq(family, "Noto Sans")) {
+    3i32
+  } else if (galleryStrEq(family, "DejaVu Sans")) {
+    4i32
+  } else {
+    -1i32
+  }
+
+private fun settingsMonoFontPresets(): Buf<String> {
+  var items = Buf<String>()
+  items.push("System")
+  items.push("JetBrains Mono")
+  items.push("Fira Code")
+  items.push("DejaVu Sans Mono")
+  items.push("Noto Sans Mono")
+  items
+}
+
+private fun settingsMonoFontPresetValue(index: I32): String =
+  if (index == 1i32) {
+    "JetBrains Mono"
+  } else if (index == 2i32) {
+    "Fira Code"
+  } else if (index == 3i32) {
+    "DejaVu Sans Mono"
+  } else if (index == 4i32) {
+    "Noto Sans Mono"
+  } else {
+    ""
+  }
+
+private fun settingsMonoFontPresetIndex(family: &String): I32 =
+  if (family.len == 0u64) {
+    0i32
+  } else if (galleryStrEq(family, "JetBrains Mono")) {
+    1i32
+  } else if (galleryStrEq(family, "Fira Code")) {
+    2i32
+  } else if (galleryStrEq(family, "DejaVu Sans Mono")) {
+    3i32
+  } else if (galleryStrEq(family, "Noto Sans Mono")) {
+    4i32
+  } else {
+    -1i32
+  }
+
+fun renderSettingsPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val globalScaleOptions = settingsGlobalScaleOptions()
+  val fontScaleOptions = settingsFontScaleOptions()
+  val fontFamilyPresets = settingsFontFamilyPresets()
+  val monospaceFontPresets = settingsMonoFontPresets()
+
+  galleryPageHeader(ui, page)
+
+  gallerySectionHeading(ui, "set.sec.app", "Appearance")
+  settingsThemeCard(ui, state, contentWidth)
+  settingsAccentCard(ui, state, contentWidth)
+  settingsDirectionCard(ui, state, contentWidth)
+
+  gallerySectionHeading(ui, "set.sec.behaviour", "Behaviour")
+  settingsMotionCard(ui, state, contentWidth)
+  settingsScrollBarsCard(ui, state, contentWidth)
+  settingsSourceCard(ui, state, contentWidth)
+  settingsDensityCard(ui, state, contentWidth)
+  settingsPaneCard(ui, state, contentWidth)
+
+  gallerySectionHeading(ui, "set.sec.typo", "Typography & Display")
+  settingsGlobalScaleCard(ui, state, contentWidth, globalScaleOptions)
+  settingsFontFamilyCard(ui, state, contentWidth, fontFamilyPresets)
+  settingsMonoFontCard(ui, state, contentWidth, monospaceFontPresets)
+  settingsFontScaleCard(ui, state, contentWidth, fontScaleOptions)
+
+  gallerySectionHeading(ui, "set.sec.reset", "Reset")
+  settingsResetRow(ui, state, contentWidth)
+
+  settingsAboutSection(ui, contentWidth)
+}
+
+/// The title of a card of controls.
+private fun settingsCardTitle(ui: &mut Ui, id: String, title: String) {
+  ui.fluentTextBlock("${id}.title", title, FluentTypeRamp.BodyStrong)
+}
+
+// Theme: Use the system setting / Light / Dark / High contrast
+private fun settingsThemeCard(ui: &mut Ui, state: &mut GalleryState, contentWidth: F32) {
+  ui.fluentCard(
+    "set.theme",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 8.0f32,
+    width = contentWidth,
+    testId = "settings-theme"
+  ) {
+    settingsCardTitle(this, "set.theme", "Theme")
+    val current = state.themeMode
+    {
+      val _ = fluentRadioButton(
+        "set.theme.sys",
+        "Use the system setting",
+        current == FluentThemeMode.System
+      ) {
+        state = state.copy(themeMode = FluentThemeMode.System)
+      }
+    }
+    {
+      val _ = fluentRadioButton("set.theme.light", "Light", current == FluentThemeMode.Light) {
+        state = state.copy(themeMode = FluentThemeMode.Light)
+      }
+    }
+    {
+      val _ = fluentRadioButton("set.theme.dark", "Dark", current == FluentThemeMode.Dark) {
+        state = state.copy(themeMode = FluentThemeMode.Dark)
+      }
+    }
+    {
+      val _ = fluentRadioButton(
+        "set.theme.hc",
+        "High contrast",
+        current == FluentThemeMode.HighContrast
+      ) {
+        state = state.copy(themeMode = FluentThemeMode.HighContrast)
+      }
+    }
+  }
+}
+
+// Accent colour: System / one of the gallery's accents
+private fun settingsAccentCard(ui: &mut Ui, state: &mut GalleryState, contentWidth: F32) {
+  ui.fluentCard(
+    "set.accent",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 8.0f32,
+    width = contentWidth,
+    testId = "settings-accent"
+  ) {
+    settingsCardTitle(this, "set.accent", "Accent colour")
+    val picked = galleryAccentPicker(
+      this,
+      "set.accent.pick",
+      "settings-accent",
+      state.accent,
+      f32Max(200.0f32, contentWidth - 32.0f32),
+      showPreview = false
+    )
+    if (picked != null) {
+      state = state.copy(accent = picked)
+    }
+  }
+}
+
+// Layout direction: Left to right / Right to left
+private fun settingsDirectionCard(ui: &mut Ui, state: &mut GalleryState, contentWidth: F32) {
+  ui.fluentCard(
+    "set.dir",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 8.0f32,
+    width = contentWidth,
+    testId = "settings-direction"
+  ) {
+    settingsCardTitle(this, "set.dir", "Layout direction")
+    {
+      val _ = fluentRadioButton("set.dir.ltr", "Left to right", !state.rtl) {
+        state = state.copy(rtl = false)
+      }
+    }
+    {
+      val _ = fluentRadioButton("set.dir.rtl", "Right to left", state.rtl) {
+        state = state.copy(rtl = true)
+      }
+    }
+  }
+}
+
+// Animations: Use the system setting / Always animate / Reduce motion
+private fun settingsMotionCard(ui: &mut Ui, state: &mut GalleryState, contentWidth: F32) {
+  ui.fluentCard(
+    "set.motion",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 8.0f32,
+    width = contentWidth,
+    testId = "settings-motion"
+  ) {
+    settingsCardTitle(this, "set.motion", "Animations")
+    val current = state.motion
+    {
+      val _ = fluentRadioButton(
+        "set.motion.sys",
+        "Use the system setting",
+        current == GalleryMotion.System
+      ) {
+        state = state.copy(motion = GalleryMotion.System)
+      }
+    }
+    {
+      val _ = fluentRadioButton(
+        "set.motion.anim",
+        "Always animate",
+        current == GalleryMotion.Always
+      ) {
+        state = state.copy(motion = GalleryMotion.Always)
+      }
+    }
+    {
+      val _ = fluentRadioButton(
+        "set.motion.reduce",
+        "Reduce motion",
+        current == GalleryMotion.Reduced
+      ) {
+        state = state.copy(motion = GalleryMotion.Reduced)
+      }
+    }
+  }
+}
+
+// Scroll bars: Hide when not scrolling / Always shown, over the content
+private fun settingsScrollBarsCard(ui: &mut Ui, state: &mut GalleryState, contentWidth: F32) {
+  ui.fluentCard(
+    "set.scrollbars",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 8.0f32,
+    width = contentWidth,
+    testId = "settings-scroll-bars"
+  ) {
+    settingsCardTitle(this, "set.scrollbars", "Scroll bars")
+    {
+      val _ = fluentRadioButton(
+        "set.scrollbars.auto",
+        "Hide when not scrolling",
+        !state.alwaysShowScrollBars
+      ) {
+        state = state.copy(alwaysShowScrollBars = false)
+      }
+    }
+    {
+      val _ = fluentRadioButton(
+        "set.scrollbars.always",
+        "Always shown, over the content",
+        state.alwaysShowScrollBars
+      ) {
+        state = state.copy(alwaysShowScrollBars = true)
+      }
+    }
+  }
+}
+
+// Code: show the code under each example (the gallery calls it "Code", not "Source code")
+private fun settingsSourceCard(ui: &mut Ui, state: &mut GalleryState, contentWidth: F32) {
+  ui.fluentCard(
+    "set.source",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 8.0f32,
+    width = contentWidth,
+    testId = "settings-source-code"
+  ) {
+    settingsCardTitle(this, "set.source", "Code")
+    var showCode = state.showExampleCodeByDefault
+    val _ = fluentToggleSwitch(
+      "set.source.sw",
+      "Show code by default",
+      showCode,
+      testId = "settings-source-code-sw"
+    )
+    if (showCode != state.showExampleCodeByDefault) {
+      state = state.copy(showExampleCodeByDefault = showCode)
+    }
+  }
+}
+
+// Density (Standard / Compact)
+private fun settingsDensityCard(ui: &mut Ui, state: &mut GalleryState, contentWidth: F32) {
+  ui.fluentSettingsCard(
+    "set.density",
+    "Density",
+    description = "Switch between Standard and Compact control heights and spacing",
+    icon = fluentIconResizeSmall20Regular(),
+    width = contentWidth,
+    testId = "settings-density",
+    trailingWidth = 152.0f32
+  ) {
+    var compact = state.compact
+    val _ = fluentToggleSwitch(
+      "set.density.sw",
+      "",
+      compact,
+      onText = "Compact",
+      offText = "Standard",
+      width = f32Min(148.0f32, availableWidth()),
+      testId = "settings-density-sw"
+    )
+    if (compact != state.compact) {
+      state = state.copy(compact = compact)
+    }
+  }
+}
+
+// Navigation pane open toggle
+private fun settingsPaneCard(ui: &mut Ui, state: &mut GalleryState, contentWidth: F32) {
+  ui.fluentSettingsCard(
+    "set.pane",
+    "Navigation pane",
+    description = "Keep the navigation pane expanded beside the page or collapsed to icons",
+    icon = fluentIconPanelLeft20Regular(),
+    width = contentWidth,
+    testId = "settings-pane",
+    trailingWidth = 152.0f32
+  ) {
+    var open = state.paneOpen
+    val _ = fluentToggleSwitch(
+      "set.pane.sw",
+      "",
+      open,
+      onText = "Open",
+      offText = "Compact",
+      width = f32Min(148.0f32, availableWidth()),
+      testId = "settings-pane-sw"
+    )
+    if (open != state.paneOpen) {
+      state = state.copy(paneOpen = open)
+    }
+  }
+}
+
+// Global UI scale factor (Ctrl+= / Ctrl+- / Ctrl+0)
+private fun settingsGlobalScaleCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  contentWidth: F32,
+  scaleOptions: &Buf<String>
+) {
+  ui.fluentSettingsCard(
+    "set.gscale",
+    "Global scale",
+    description = "Scale the entire UI smoothly (Ctrl+=, Ctrl+-, Ctrl+0)",
+    icon = fluentIconZoomFit20Regular(),
+    width = contentWidth,
+    testId = "settings-global-scale",
+    trailingWidth = 232.0f32
+  ) {
+    val comboBoxWidth = f32Max(84.0f32, f32Min(140.0f32, availableWidth() - 76.0f32))
+    row(Style(id = "set.gscale.row", gap = 6.0f32, align = Align.Center)) {
+      val currentScale = gallerySanitizeGlobalScale(state.globalScale)
+      {
+        val _ = fluentButton(
+          "set.gscale.dec",
+          "-",
+          enabled = currentScale > 0.76f32,
+          width = 32.0f32,
+          testId = "settings-global-scale-dec"
+        ) {
+          state = state.copy(globalScale = galleryStepGlobalScaleDown(currentScale))
+        }
+      }
+      var index = galleryGlobalScaleIndex(currentScale)
+      if (
+        fluentComboBox(
+          "set.gscale.cb",
+          scaleOptions,
+          index,
+          "Scale",
+          width = comboBoxWidth,
+          testId = "settings-global-scale-cb"
+        )
+      ) {
+        state = state.copy(globalScale = galleryGlobalScaleFromIndex(index))
+      }
+      {
+        val _ = fluentButton(
+          "set.gscale.inc",
+          "+",
+          enabled = currentScale < 1.99f32,
+          width = 32.0f32,
+          testId = "settings-global-scale-inc"
+        ) {
+          state = state.copy(globalScale = galleryStepGlobalScaleUp(currentScale))
+        }
+      }
+    }
+  }
+}
+
+private const SETTINGS_FONT_DRAFT_SALT: U64 = 0x5346_4452u64
+private const SETTINGS_FONT_SYNC_SALT: U64 = 0x5346_5359u64
+private const SETTINGS_FONT_FOCUS_SALT: U64 = 0x5346_4643u64
+
+private fun settingsReadSlotString(ui: &mut Ui, slot: U64): String? {
+  val raw = ui.rememberBytesById(slot, Bytes())
+  if (raw.len < 1u64 || (readU8(raw, 0u64) ?: 0u8) != 1u8) { return null }
+  if (raw.len == 1u64) { return Some("") }
+  val payload = sliceBytes(raw, ByteSpan(1u64, raw.len -% 1u64))
+  String.fromUtf8(payload)
+}
+
+private fun settingsWriteSlotString(ui: &mut Ui, slot: U64, text: &String) {
+  val utf8 = text.utf8
+  var raw = Bytes.withCapacity(utf8.len +% 1u64)
+  raw.push(1u8)
+  raw.append(utf8)
+  ui.saveBytesById(slot, raw)
+}
+
+/// Shared custom font input + preset picker: keeps a draft buffer while typing so `SetFontConfig`
+/// fires on Enter, blur, inline clear, or preset selection rather than every intermediate keystroke.
+private fun settingsFontFamilyRow(
+  ui: &mut Ui,
+  rowId: String,
+  textBoxId: String,
+  comboBoxId: String,
+  textBoxTestId: String,
+  comboBoxTestId: String,
+  placeholder: String,
+  presets: &Buf<String>,
+  isMonospace: Bool,
+  committed: &mut String
+) {
+  val rowAvailableWidth = ui.availableWidth()
+  val gap = 8.0f32
+  val usable = f32Max(0.0f32, rowAvailableWidth - gap)
+  val textBoxWidth = f32Min(176.0f32, f32Max(48.0f32, f32Floor(usable * 0.56f32)))
+  val comboBoxWidth = f32Min(136.0f32, f32Max(48.0f32, usable - textBoxWidth))
+  ui.row(Style(id = rowId, gap = gap, align = Align.Center)) {
+    val textBoxNodeId = childId(textBoxId)
+    val draftSlot = widgetIdMixU64(textBoxNodeId, SETTINGS_FONT_DRAFT_SALT)
+    val synchronizationSlot = widgetIdMixU64(textBoxNodeId, SETTINGS_FONT_SYNC_SALT)
+    val focusSlot = widgetIdMixU64(textBoxNodeId, SETTINGS_FONT_FOCUS_SALT)
+
+    val previousFocused = rememberBoolById(focusSlot, false)
+    val previousCommittedOption = settingsReadSlotString(this, synchronizationSlot)
+    val externalChanged =
+      previousCommittedOption == null || !galleryStrEq(previousCommittedOption, committed)
+    var draft = if (externalChanged) {
+      committed.share()
+    } else {
+      settingsReadSlotString(this, draftSlot) ?: committed.share()
+    }
+    val wasNonEmpty = draft.len > 0u64
+    val pointerDownBefore =
+      this.input.pointerDown && !pointerConsumed() &&
+      this.input.pointerButton == PointerButton.Primary
+
+    val textBoxChanged = fluentTextBox(
+      textBoxId,
+      draft,
+      placeholder = placeholder,
+      width = textBoxWidth,
+      testId = textBoxTestId
+    )
+    val focused = isFocused(textBoxNodeId)
+    val clearClicked = textBoxChanged && wasNonEmpty && draft.len == 0u64 && pointerDownBefore
+    val noModifiers = (this.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META)) == 0u32
+    val enterPressed =
+      focused && this.input.keyDown && !keyConsumed() && noModifiers &&
+      this.input.keyDownCode == KEY_ENTER
+    if (enterPressed) {
+      markKeyConsumed()
+    }
+    val escapePressed =
+      focused && this.input.keyDown && !keyConsumed() && noModifiers &&
+      this.input.keyDownCode == KEY_ESCAPE
+    if (escapePressed) {
+      markKeyConsumed()
+    }
+    val blurred = previousFocused && !focused && !externalChanged
+
+    var presetIndex = if (isMonospace) {
+      settingsMonoFontPresetIndex(draft)
+    } else {
+      settingsFontFamilyPresetIndex(draft)
+    }
+    val comboBoxChanged = fluentComboBox(
+      comboBoxId,
+      presets,
+      presetIndex,
+      placeholder = "Custom",
+      width = comboBoxWidth,
+      testId = comboBoxTestId
+    )
+
+    if (comboBoxChanged && presetIndex >= 0i32) {
+      val nextPreset = if (isMonospace) {
+        settingsMonoFontPresetValue(presetIndex)
+      } else {
+        settingsFontFamilyPresetValue(presetIndex)
+      }
+      if (!galleryStrEq(nextPreset, committed)) {
+        committed = nextPreset.share()
+      }
+      draft = nextPreset
+      markChanged()
+    } else if (escapePressed) {
+      draft = committed.share()
+      markChanged()
+    } else if (clearClicked || enterPressed || blurred) {
+      if (!galleryStrEq(draft, committed)) {
+        committed = draft.share()
+      }
+    }
+
+    settingsWriteSlotString(this, draftSlot, draft)
+    settingsWriteSlotString(this, synchronizationSlot, committed)
+    saveBoolById(focusSlot, focused)
+  }
+}
+
+// Default UI font family (custom text input + quick presets)
+private fun settingsFontFamilyCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  contentWidth: F32,
+  presets: &Buf<String>
+) {
+  ui.fluentSettingsCard(
+    "set.font",
+    "Font family",
+    description = "Type a custom UI font family or choose a preset (empty = system default)",
+    icon = fluentIconTextFont20Regular(),
+    width = contentWidth,
+    testId = "settings-font-family",
+    trailingWidth = 324.0f32
+  ) {
+    var family = state.fontFamily.share()
+    settingsFontFamilyRow(
+      this,
+      "set.font.row",
+      "set.font.tb",
+      "set.font.cb",
+      "settings-font-family-input",
+      "settings-font-family-cb",
+      "System default",
+      presets,
+      false,
+      family
+    )
+    if (!galleryStrEq(family, state.fontFamily)) {
+      state = state.copy(fontFamily = family)
+    }
+  }
+}
+
+// Monospace font family (custom text input + quick presets)
+private fun settingsMonoFontCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  contentWidth: F32,
+  presets: &Buf<String>
+) {
+  ui.fluentSettingsCard(
+    "set.mono",
+    "Monospace font",
+    description = "Font used for code blocks and monospace text (empty = system monospace)",
+    icon = fluentIconCode20Regular(),
+    width = contentWidth,
+    testId = "settings-mono-font",
+    trailingWidth = 324.0f32
+  ) {
+    var monospaceFamily = state.monospaceFontFamily.share()
+    settingsFontFamilyRow(
+      this,
+      "set.mono.row",
+      "set.mono.tb",
+      "set.mono.cb",
+      "settings-mono-font-input",
+      "settings-mono-font-cb",
+      "System monospace",
+      presets,
+      true,
+      monospaceFamily
+    )
+    if (!galleryStrEq(monospaceFamily, state.monospaceFontFamily)) {
+      state = state.copy(monospaceFontFamily = monospaceFamily)
+    }
+  }
+}
+
+// Font size scale multiplier
+private fun settingsFontScaleCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  contentWidth: F32,
+  fontScaleOptions: &Buf<String>
+) {
+  ui.fluentSettingsCard(
+    "set.fscale",
+    "Font size",
+    description = "Scale typography across labels, controls, and code blocks",
+    icon = fluentIconResizeLarge20Regular(),
+    width = contentWidth,
+    testId = "settings-font-scale",
+    trailingWidth = 160.0f32
+  ) {
+    var fontScaleIndex = galleryFontScaleIndex(state.fontScale)
+    if (
+      fluentComboBox(
+        "set.fscale.cb",
+        fontScaleOptions,
+        fontScaleIndex,
+        "Font size",
+        width = f32Min(156.0f32, availableWidth()),
+        testId = "settings-font-scale-cb"
+      )
+    ) {
+      state = state.copy(fontScale = galleryFontScaleFromIndex(fontScaleIndex))
+    }
+  }
+}
+
+// Reset: Restore the defaults / Quit the gallery
+private fun settingsResetRow(ui: &mut Ui, state: &mut GalleryState, contentWidth: F32) {
+  ui.wrap(
+    Style(
+      id = "set.reset.row",
+      gap = 8.0f32,
+      rowGap = 8.0f32,
+      align = Align.Center,
+      width = contentWidth
+    )
+  ) {
+    {
+      val _ = fluentButton(
+        "set.reset.btn",
+        "Restore the defaults",
+        testId = "settings-reset-btn"
+      ) {
+        state = state.copy(
+          themeMode = FluentThemeMode.System,
+          accent = GalleryAccent.System,
+          compact = false,
+          rtl = false,
+          motion = GalleryMotion.System,
+          alwaysShowScrollBars = false,
+          paneOpen = true,
+          showExampleCodeByDefault = true,
+          fontFamily = "",
+          monospaceFontFamily = "",
+          fontScale = 1.0f32,
+          globalScale = 1.0f32
+        )
+        galleryShowToast(
+          state,
+          "Defaults restored",
+          "Appearance, typography, and display settings reset to defaults.",
+          FluentSeverity.Success
+        )
+      }
+    }
+    var quit = false
+    {
+      val _ = fluentButton(
+        "set.quit.btn",
+        "Quit the gallery",
+        testId = "settings-quit"
+      ) {
+        quit = true
+      }
+    }
+    if (quit) {
+      emitPlatformCmd(PlatformCmd.WindowAction(WindowActionKind.Close.discriminant, 0u8))
+    }
+  }
+}
+
+private fun settingsAboutSection(ui: &mut Ui, contentWidth: F32) {
+  gallerySectionHeading(ui, "set.sec.about", "About")
+
+  val _ = ui.fluentSettingsExpanderWithHeader(
+    "set.about",
+    "Cuju Gallery",
+    description = "The Fluent 2 controls of Cuju, written in Clever",
+    icon = fluentIconInfo20Regular(),
+    initialExpanded = true,
+    width = contentWidth,
+    testId = "settings-about",
+    headerRight = {
+    galleryStatusPill(this, "Fluent 2")
+  }
+  ) {
+    val pageCount = galleryPages().len
+    val categoryCount = galleryContentGroupCount()
+    fluentSettingsExpanderItem(
+      "set.about.pages",
+      "Pages",
+      "${categoryCount} groups of pages, and Settings",
+      true
+    ) {
+      galleryStatusPill(this, "${pageCount} pages")
+    }
+  }
+}

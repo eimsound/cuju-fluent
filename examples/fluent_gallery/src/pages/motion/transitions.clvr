@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: duration tokens, easings/springs, and opacity/scale/colour card titles,
+// descriptions, and curve labels are adapted from `TransitionsPage` in
+// `samples/Gallery/Gallery/Pages/Motion/TransitionsPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Transitions page.
+
+internal fun renderTransitionsPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(200.0f32, contentWidth - 32.0f32)
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+
+  galleryPageHeader(ui, page)
+
+  transitionsTokensCard(ui, state, innerWidth)
+  transitionsEasingsCard(ui, state, innerWidth)
+  transitionsFadeScaleCard(ui, state, innerWidth)
+  transitionsColorsCard(ui, state, innerWidth, colors, borderWidth)
+}
+
+// Card 1: Fluent's motion tokens
+private fun transitionsTokensCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"tr.tokens\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val railWidth = f32Min(260.0f32, f32Max(80.0f32, availableWidth() - 152.0f32))\n  var atEnd = rememberBool(\"tr.atEnd\", false)\n  val _ = fluentButton(\"tr.toggle\", \"Move\") { atEnd = !atEnd }\n  saveBool(\"tr.atEnd\", atEnd)\n  val target = if (atEnd) { 1.0f32 } else { 0.0f32 }\n  // The fastest is linear; the others use FastOutSlowIn\n  val fasterValue = useAnimatedF32(\"tr.faster\", target, FLUENT_DURATION_FASTER_MS, EaseCurve.Linear)\n  val fastValue = useAnimatedF32(\"tr.fast\", target, FLUENT_DURATION_FAST_MS, EaseCurve.FastOutSlowIn)\n  val normalValue = useAnimatedF32(\"tr.normal\", target, FLUENT_DURATION_NORMAL_MS, EaseCurve.FastOutSlowIn)\n  val slowValue = useAnimatedF32(\"tr.slow\", target, FLUENT_DURATION_SLOW_MS, EaseCurve.FastOutSlowIn)\n  row(Style(id = \"tr.r0\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"tr.l0\", \"Faster, 83 ms\", width = 140.0f32)\n    box(\"tr.t0\", Style(width = railWidth, height = 24.0f32, bg = colors.subtleFillSecondary, radius = 12.0f32)) {\n      box(\"tr.f0\", Style(width = f32Max(24.0f32, railWidth * fasterValue), height = 24.0f32, bg = colors.accentFillDefault, radius = 12.0f32)) {}\n    }\n  }\n  row(Style(id = \"tr.r1\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"tr.l1\", \"Fast, 167 ms\", width = 140.0f32)\n    box(\"tr.t1\", Style(width = railWidth, height = 24.0f32, bg = colors.subtleFillSecondary, radius = 12.0f32)) {\n      box(\"tr.f1\", Style(width = f32Max(24.0f32, railWidth * fastValue), height = 24.0f32, bg = colors.accentFillDefault, radius = 12.0f32)) {}\n    }\n  }\n  row(Style(id = \"tr.r2\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"tr.l2\", \"Normal, 250 ms\", width = 140.0f32)\n    box(\"tr.t2\", Style(width = railWidth, height = 24.0f32, bg = colors.subtleFillSecondary, radius = 12.0f32)) {\n      box(\"tr.f2\", Style(width = f32Max(24.0f32, railWidth * normalValue), height = 24.0f32, bg = colors.accentFillDefault, radius = 12.0f32)) {}\n    }\n  }\n  row(Style(id = \"tr.r3\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"tr.l3\", \"Slow, 333 ms\", width = 140.0f32)\n    box(\"tr.t3\", Style(width = railWidth, height = 24.0f32, bg = colors.subtleFillSecondary, radius = 12.0f32)) {\n      box(\"tr.f3\", Style(width = f32Max(24.0f32, railWidth * slowValue), height = 24.0f32, bg = colors.accentFillDefault, radius = 12.0f32)) {}\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "transitions-tokens",
+    "Fluent's durations",
+    "The same move over Fluent's four durations: 83, 167, 250 and 333 ms.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val _ = fluentButton("tr.toggle", "Move", testId = "transitions-toggle") {
+      state = state.copy(transitionTarget = !state.transitionTarget)
+    }
+    val effectiveTarget = if (state.transitionTarget) { 1.0f32 } else { 0.0f32 }
+    val fasterValue =
+      useAnimatedF32("tr.faster", effectiveTarget, FLUENT_DURATION_FASTER_MS, EaseCurve.Linear)
+    val fastValue =
+      useAnimatedF32("tr.fast", effectiveTarget, FLUENT_DURATION_FAST_MS, EaseCurve.FastOutSlowIn)
+    val normalValue =
+      useAnimatedF32(
+        "tr.normal",
+        effectiveTarget,
+        FLUENT_DURATION_NORMAL_MS,
+        EaseCurve.FastOutSlowIn
+      )
+    val slowValue =
+      useAnimatedF32("tr.slow", effectiveTarget, FLUENT_DURATION_SLOW_MS, EaseCurve.FastOutSlowIn)
+
+    column(Style(id = "tr.durs", gap = 8.0f32, width = innerWidth)) {
+      motionLabelledTrack(this, "tr.t0", "Faster, 83 ms", fasterValue, innerWidth)
+      motionLabelledTrack(this, "tr.t1", "Fast, 167 ms", fastValue, innerWidth)
+      motionLabelledTrack(this, "tr.t2", "Normal, 250 ms", normalValue, innerWidth)
+      motionLabelledTrack(this, "tr.t3", "Slow, 333 ms", slowValue, innerWidth)
+    }
+  }
+}
+
+// Card 2: Easings and springs
+private fun transitionsEasingsCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"tr.easings\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val barWidth = f32Min(240.0f32, f32Max(80.0f32, availableWidth() - 152.0f32))\n  var atEnd = rememberBool(\"tr.e.end\", false)\n  val _ = fluentButton(\"tr.e.move\", \"Move\") { atEnd = !atEnd }\n  saveBool(\"tr.e.end\", atEnd)\n  val target = if (atEnd) { 1.0f32 } else { 0.0f32 }\n  val linearValue = useAnimatedF32(\"tr.e.lin\", target, 600u32, EaseCurve.Linear)\n  val fastOutSlowInValue = useAnimatedF32(\"tr.e.fosi\", target, 600u32, EaseCurve.FastOutSlowIn)\n  val slowOutFastInValue = useAnimatedF32(\"tr.e.sofi\", target, 600u32, EaseCurve.SlowOutFastIn)\n  val pointToPointValue = useAnimatedF32(\"tr.e.p2p\", target, 600u32, EaseCurve.PointToPoint)\n  // A cubic Bezier applied to a linear 600 ms progress\n  val bezierValue = cubicBezier(0.7f32, 0.0f32, 0.3f32, 1.0f32,\n    useAnimatedF32(\"tr.e.bez\", target, 600u32, EaseCurve.Linear))\n  // Springs keep their velocity when retargeted mid-flight\n  val springValue = useSpringF32(\"tr.e.spring\", target, SPRING_DEFAULT_STIFFNESS, SPRING_DEFAULT_DAMPING)\n  val bouncyValue = useSpringF32(\"tr.e.bouncy\", target, SPRING_BOUNCY_STIFFNESS, SPRING_BOUNCY_DAMPING)\n  row(Style(id = \"r.lin\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"l.lin\", \"Linear\", width = 140.0f32)\n    box(\"b.lin\", Style(width = f32Max(8.0f32, barWidth * linearValue), height = 8.0f32, bg = colors.accentFillDefault, radius = 4.0f32)) {}\n  }\n  row(Style(id = \"r.fosi\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"l.fosi\", \"FastOutSlowIn\", width = 140.0f32)\n    box(\"b.fosi\", Style(width = f32Max(8.0f32, barWidth * fastOutSlowInValue), height = 8.0f32, bg = colors.accentFillDefault, radius = 4.0f32)) {}\n  }\n  row(Style(id = \"r.sofi\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"l.sofi\", \"SlowOutFastIn\", width = 140.0f32)\n    box(\"b.sofi\", Style(width = f32Max(8.0f32, barWidth * slowOutFastInValue), height = 8.0f32, bg = colors.accentFillDefault, radius = 4.0f32)) {}\n  }\n  row(Style(id = \"r.p2p\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"l.p2p\", \"PointToPoint\", width = 140.0f32)\n    box(\"b.p2p\", Style(width = f32Max(8.0f32, barWidth * pointToPointValue), height = 8.0f32, bg = colors.accentFillDefault, radius = 4.0f32)) {}\n  }\n  row(Style(id = \"r.bez\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"l.bez\", \"Bézier .7 0 .3 1\", width = 140.0f32)\n    box(\"b.bez\", Style(width = f32Max(8.0f32, barWidth * bezierValue), height = 8.0f32, bg = colors.accentFillDefault, radius = 4.0f32)) {}\n  }\n  row(Style(id = \"r.sp\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"l.sp\", \"Spring\", width = 140.0f32)\n    box(\"b.sp\", Style(width = f32Max(8.0f32, barWidth * clampF32(springValue, 0.0f32, 1.0f32)), height = 8.0f32, bg = colors.systemSuccess, radius = 4.0f32)) {}\n  }\n  row(Style(id = \"r.bn\", gap = 12.0f32, align = Align.Center)) {\n    fluentTextBlock(\"l.bn\", \"Bouncy spring\", width = 140.0f32)\n    box(\"b.bn\", Style(width = f32Max(8.0f32, barWidth * clampF32(bouncyValue, 0.0f32, 1.0f32)), height = 8.0f32, bg = colors.systemCaution, radius = 4.0f32)) {}\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "transitions-easings",
+    "Easings and springs",
+    "Linear, Fluent's curves, a cubic Bézier and two springs; a spring keeps its velocity when you toggle mid-flight.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val slot = childId("tr.e.atEnd")
+    var atEnd = rememberBoolById(slot, false)
+    val _ = fluentButton("tr.e.move", "Move", testId = "transitions-easings-move") {
+      atEnd = !atEnd
+    }
+    saveBoolById(slot, atEnd)
+    val effectiveTarget = if (atEnd) { 1.0f32 } else { 0.0f32 }
+    val linearValue = useAnimatedF32("tr.e.lin", effectiveTarget, 600u32, EaseCurve.Linear)
+    val fastOutSlowInValue =
+      useAnimatedF32("tr.e.fosi", effectiveTarget, 600u32, EaseCurve.FastOutSlowIn)
+    val slowOutFastInValue =
+      useAnimatedF32("tr.e.sofi", effectiveTarget, 600u32, EaseCurve.SlowOutFastIn)
+    val pointToPointValue =
+      useAnimatedF32("tr.e.p2p", effectiveTarget, 600u32, EaseCurve.PointToPoint)
+    val bezierValue = cubicBezier(
+      0.7f32,
+      0.0f32,
+      0.3f32,
+      1.0f32,
+      useAnimatedF32("tr.e.bez", effectiveTarget, 600u32, EaseCurve.Linear)
+    )
+    val springValue = useSpringF32(
+      "tr.e.spring",
+      effectiveTarget,
+      SPRING_DEFAULT_STIFFNESS,
+      SPRING_DEFAULT_DAMPING
+    )
+    val bouncyValue = useSpringF32(
+      "tr.e.bouncy",
+      effectiveTarget,
+      SPRING_BOUNCY_STIFFNESS,
+      SPRING_BOUNCY_DAMPING
+    )
+
+    column(Style(id = "tr.eases", gap = 8.0f32, width = innerWidth)) {
+      motionLabelledTrack(this, "tr.e0", "Linear", linearValue, innerWidth)
+      motionLabelledTrack(this, "tr.e1", "FastOutSlowIn", fastOutSlowInValue, innerWidth)
+      motionLabelledTrack(this, "tr.e2", "SlowOutFastIn", slowOutFastInValue, innerWidth)
+      motionLabelledTrack(this, "tr.e3", "PointToPoint", pointToPointValue, innerWidth)
+      motionLabelledTrack(this, "tr.e4", "Bézier .7 0 .3 1", bezierValue, innerWidth)
+      motionLabelledTrack(this, "tr.e5", "Spring", springValue, innerWidth)
+      motionLabelledTrack(this, "tr.e6", "Bouncy spring", bouncyValue, innerWidth)
+    }
+  }
+}
+
+/// One 120 × 72 tile of the state-layer example: scaled about its centre, filled with `background`,
+/// its label in `foreground`, the whole tile at `opacity`.
+private fun transitionsPaintTile(
+  ui: &mut Ui,
+  clickable: &HeadlessClickableOut,
+  arenaIndex: U32,
+  bounds: Rect,
+  id: &String,
+  label: &String,
+  scale: F32,
+  background: U32,
+  foreground: U32,
+  opacity: F32
+) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val width = bounds.width * scale
+  val height = bounds.height * scale
+  val scaledBounds = Rect(
+    bounds.x + (bounds.width - width) * 0.5f32,
+    bounds.y + (bounds.height - height) * 0.5f32,
+    width,
+    height
+  )
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)
+  val textSize = ui.measureText(label, typography.fontSize)
+  val hash = widgetIdMixU64(
+    widgetIdMixU64(f32ToBits(scale).toU64(), f32ToBits(opacity).toU64()),
+    (background.toU64() << 32u64) | foreground.toU64()
+  )
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(clickable.nodeId, bounds, id.utf8)
+  val _ = ui.paintQuad(
+    scaledBounds,
+    motionScaleAlpha(background, opacity),
+    motionScaleAlpha(colors.cardStrokeDefault, opacity),
+    borderWidth,
+    FLUENT_RADIUS_OVERLAY
+  )
+  ui.paintText(
+    scaledBounds.x + (scaledBounds.width - textSize.width) * 0.5f32,
+    scaledBounds.y + (scaledBounds.height - typography.fontSize) * 0.5f32,
+    label,
+    typography.fontSize,
+    motionScaleAlpha(foreground, opacity),
+    false
+  )
+  if (opened) { ui.endPaintNode() }
+  val finalSpan = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  ui.recordMemoEntry(clickable.nodeId, clickable.nodeId, hash, bounds, finalSpan)
+  ui.recordChildMeta(arenaIndex, finalSpan)
+}
+
+// Card 3: Opacity, scale and colour
+private fun transitionsFadeScaleCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"tr.fs\", gap = 12.0f32)) {\n  val colors = readFluentColors()\n  var faded = rememberBool(\"tr.fs.faded\", false)\n  wrap(Style(id = \"tr.fs.row\", gap = 16.0f32, rowGap = 12.0f32, width = availableWidth())) {\n    // Grow: hover 1.06, press 0.96, on the default spring\n    val growBounds = allocRect(120.0f32, 72.0f32)\n    val grow = headlessClickable(\"tr.fs.grow\", growBounds, false, A11yRole.Group, \"Grow\")\n    val growTarget = if (grow.pressed) { 0.96f32 } else if (grow.hovered) { 1.06f32 } else { 1.0f32 }\n    val scale = useSpringF32(\"tr.fs.grow.s\", growTarget, SPRING_DEFAULT_STIFFNESS, SPRING_DEFAULT_DAMPING)\n    val growWidth = growBounds.width * scale\n    val growHeight = growBounds.height * scale\n    val growScaledBounds = Rect(growBounds.x + (growBounds.width - growWidth) * 0.5f32, growBounds.y + (growBounds.height - growHeight) * 0.5f32, growWidth, growHeight)\n    { val _ = paintQuad(growScaledBounds, colors.cardBackgroundDefault, colors.cardStrokeDefault, 1.0f32, FLUENT_RADIUS_OVERLAY) }\n    paintText(growScaledBounds.x + 42.0f32, growScaledBounds.y + (growHeight - 14.0f32) * 0.5f32, \"Grow\", 14.0f32, colors.textPrimary, false)\n    // Tint: accent fill and on-accent text under the pointer, over 250 ms\n    val tintBounds = allocRect(120.0f32, 72.0f32)\n    val tint = headlessClickable(\"tr.fs.tint\", tintBounds, false, A11yRole.Group, \"Tint\")\n    val tintBackground = useAnimatedColor(\"tr.fs.tint.bg\",\n      if (tint.hovered) { colors.accentFillDefault } else { colors.cardBackgroundDefault },\n      FLUENT_DURATION_NORMAL_MS, EaseCurve.FastOutSlowIn)\n    val tintForeground = useAnimatedColor(\"tr.fs.tint.fg\",\n      if (tint.hovered) { colors.textOnAccentPrimary } else { colors.textPrimary },\n      FLUENT_DURATION_NORMAL_MS, EaseCurve.FastOutSlowIn)\n    { val _ = paintQuad(tintBounds, tintBackground, colors.cardStrokeDefault, 1.0f32, FLUENT_RADIUS_OVERLAY) }\n    paintText(tintBounds.x + 46.0f32, tintBounds.y + 29.0f32, \"Tint\", 14.0f32, tintForeground, false)\n    // Fade: opacity 0.2 while the switch is on, over 333 ms\n    val fadeBounds = allocRect(120.0f32, 72.0f32)\n    val opacity = useAnimatedF32(\"tr.fs.fade\",\n      if (faded) { 0.2f32 } else { 1.0f32 }, FLUENT_DURATION_SLOW_MS, EaseCurve.FastOutSlowIn)\n    val fadeAlpha = f32Round(opacity * 255.0f32).truncU32().truncU8()\n    { val _ = paintQuad(fadeBounds, withAlphaRgba8(colors.cardBackgroundDefault, fadeAlpha),\n      withAlphaRgba8(colors.cardStrokeDefault, fadeAlpha), 1.0f32, FLUENT_RADIUS_OVERLAY) }\n    paintText(fadeBounds.x + 44.0f32, fadeBounds.y + 29.0f32, \"Fade\", 14.0f32, withAlphaRgba8(colors.textPrimary, fadeAlpha), false)\n  }\n  val _ = fluentToggleSwitch(\"tr.fs.sw\", \"Fade the third tile\", faded)\n  saveBool(\"tr.fs.faded\", faded)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "transitions-fade-scale",
+    "Opacity, scale and colour",
+    "Point at the first two tiles, press the first, and fade the third with the switch.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val fadeSlot = childId("tr.fs.faded")
+    var faded = rememberBoolById(fadeSlot, false)
+
+    wrap(Style(id = "tr.fs.row", gap = 16.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      // Grow
+      val growBounds = allocRect(120.0f32, 72.0f32)
+      val grow = headlessClickable("tr.fs.grow", growBounds, false, A11yRole.Group, "Grow")
+      val growIndex = motionLastArenaIdx(this)
+      val growTarget =
+        if (grow.pressed) { 0.96f32 } else if (grow.hovered) { 1.06f32 } else { 1.0f32 }
+      val scale =
+        useSpringF32("tr.fs.grow.s", growTarget, SPRING_DEFAULT_STIFFNESS, SPRING_DEFAULT_DAMPING)
+      transitionsPaintTile(
+        this,
+        grow,
+        growIndex,
+        growBounds,
+        "tr.fs.grow",
+        "Grow",
+        scale,
+        colors.cardBackgroundDefault,
+        colors.textPrimary,
+        1.0f32
+      )
+      // Tint
+      val tintBounds = allocRect(120.0f32, 72.0f32)
+      val tint = headlessClickable("tr.fs.tint", tintBounds, false, A11yRole.Group, "Tint")
+      val tintIndex = motionLastArenaIdx(this)
+      val tintBackground = useAnimatedColor(
+        "tr.fs.tint.bg",
+        if (tint.hovered) { colors.accentFillDefault } else { colors.cardBackgroundDefault },
+        FLUENT_DURATION_NORMAL_MS,
+        EaseCurve.FastOutSlowIn
+      )
+      val tintForeground = useAnimatedColor(
+        "tr.fs.tint.fg",
+        if (tint.hovered) { colors.textOnAccentPrimary } else { colors.textPrimary },
+        FLUENT_DURATION_NORMAL_MS,
+        EaseCurve.FastOutSlowIn
+      )
+      transitionsPaintTile(
+        this,
+        tint,
+        tintIndex,
+        tintBounds,
+        "tr.fs.tint",
+        "Tint",
+        1.0f32,
+        tintBackground,
+        tintForeground,
+        1.0f32
+      )
+      // Fade
+      val fadeBounds = allocRect(120.0f32, 72.0f32)
+      val fade = headlessClickable("tr.fs.fade", fadeBounds, false, A11yRole.Group, "Fade")
+      val fadeIndex = motionLastArenaIdx(this)
+      val opacity = useAnimatedF32(
+        "tr.fs.fade.o",
+        if (faded) { 0.2f32 } else { 1.0f32 },
+        FLUENT_DURATION_SLOW_MS,
+        EaseCurve.FastOutSlowIn
+      )
+      transitionsPaintTile(
+        this,
+        fade,
+        fadeIndex,
+        fadeBounds,
+        "tr.fs.fade",
+        "Fade",
+        1.0f32,
+        colors.cardBackgroundDefault,
+        colors.textPrimary,
+        opacity
+      )
+    }
+    val _ = fluentToggleSwitch("tr.fs.sw", "Fade the third tile", faded)
+    saveBoolById(fadeSlot, faded)
+  }
+}
+
+// Card 4: Premultiplied sRGB colour transitions (`useAnimatedColor`)
+private fun transitionsColorsCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32
+) {
+  val codeTransitionColors =
+    "column(Style(id = \"tr.colors\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  var moved = rememberBool(\"tr.col.moved\", false)\n  val _ = fluentButton(\"tr.col.move\", \"Toggle colours\") { moved = !moved }\n  saveBool(\"tr.col.moved\", moved)\n  val fast = useAnimatedColor(\"fast\",\n    if (moved) { colors.systemSuccess } else { colors.accentFillDefault },\n    FLUENT_DURATION_FASTER_MS, EaseCurve.Linear)\n  val normal = useAnimatedColor(\"normal\",\n    if (moved) { colors.systemCaution } else { colors.accentFillDefault },\n    FLUENT_DURATION_NORMAL_MS, EaseCurve.FastOutSlowIn)\n  val slow = useAnimatedColor(\"slow\",\n    if (moved) { colors.systemCritical } else { colors.accentFillDefault },\n    FLUENT_DURATION_SLOW_MS, EaseCurve.FastOutSlowIn)\n  wrap(Style(id = \"tr.col.row\", gap = 14.0f32, rowGap = 10.0f32, width = availableWidth())) {\n    column(Style(id = \"c0\", gap = 6.0f32, align = Align.Center)) {\n      box(\"fast\", Style(width = 132.0f32, height = 48.0f32, bg = fast, radius = FLUENT_RADIUS_OVERLAY)) {}\n      fluentTextBlock(\"l0\", \"83 ms · Success\", FluentTypeRamp.Caption, true)\n    }\n    column(Style(id = \"c1\", gap = 6.0f32, align = Align.Center)) {\n      box(\"normal\", Style(width = 132.0f32, height = 48.0f32, bg = normal, radius = FLUENT_RADIUS_OVERLAY)) {}\n      fluentTextBlock(\"l1\", \"250 ms · Caution\", FluentTypeRamp.Caption, true)\n    }\n    column(Style(id = \"c2\", gap = 6.0f32, align = Align.Center)) {\n      box(\"slow\", Style(width = 132.0f32, height = 48.0f32, bg = slow, radius = FLUENT_RADIUS_OVERLAY)) {}\n      fluentTextBlock(\"l2\", \"333 ms · Critical\", FluentTypeRamp.Caption, true)\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "transitions-colors",
+    "Colour transitions",
+    "useAnimatedColor interpolates in premultiplied sRGB, here over 83, 250 and 333 ms; press Move in the first example.",
+    codeTransitionColors,
+    state.showExampleCodeByDefault
+  ) {
+    val fastColor = useAnimatedColor(
+      "tr.col.fast",
+      if (state.transitionTarget) { colors.systemSuccess } else { colors.accentFillDefault },
+      FLUENT_DURATION_FASTER_MS,
+      EaseCurve.Linear
+    )
+    val normalColor = useAnimatedColor(
+      "tr.col.norm",
+      if (state.transitionTarget) { colors.systemCaution } else { colors.accentFillDefault },
+      FLUENT_DURATION_NORMAL_MS,
+      EaseCurve.FastOutSlowIn
+    )
+    val slowColor = useAnimatedColor(
+      "tr.col.slow",
+      if (state.transitionTarget) { colors.systemCritical } else { colors.accentFillDefault },
+      FLUENT_DURATION_SLOW_MS,
+      EaseCurve.FastOutSlowIn
+    )
+    wrap(Style(id = "tr.col.w", gap = 14.0f32, rowGap = 10.0f32, width = innerWidth)) {
+      column(Style(id = "tr.cc0", gap = 6.0f32, align = Align.Center)) {
+        box(
+          "tr.sw0",
+          Style(
+            width = 132.0f32,
+            height = 48.0f32,
+            bg = fastColor,
+            border = colors.controlStrokeDefault,
+            borderWidth = borderWidth,
+            radius = FLUENT_RADIUS_OVERLAY
+          )
+        ) {}
+        fluentTextBlock("tr.cl0", "83 ms · Success", FluentTypeRamp.Caption, true)
+      }
+      column(Style(id = "tr.cc1", gap = 6.0f32, align = Align.Center)) {
+        box(
+          "tr.sw1",
+          Style(
+            width = 132.0f32,
+            height = 48.0f32,
+            bg = normalColor,
+            border = colors.controlStrokeDefault,
+            borderWidth = borderWidth,
+            radius = FLUENT_RADIUS_OVERLAY
+          )
+        ) {}
+        fluentTextBlock("tr.cl1", "250 ms · Caution", FluentTypeRamp.Caption, true)
+      }
+      column(Style(id = "tr.cc2", gap = 6.0f32, align = Align.Center)) {
+        box(
+          "tr.sw2",
+          Style(
+            width = 132.0f32,
+            height = 48.0f32,
+            bg = slowColor,
+            border = colors.controlStrokeDefault,
+            borderWidth = borderWidth,
+            radius = FLUENT_RADIUS_OVERLAY
+          )
+        ) {}
+        fluentTextBlock("tr.cl2", "333 ms · Critical", FluentTypeRamp.Caption, true)
+      }
+    }
+  }
+}

@@ -1,0 +1,211 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Accessibility smoke: entry point and render harness.
+// Run: `clever run examples/fluent_gallery/src/pages/accessibility/smoke.clvr accessibilityPagesSmoke`
+
+internal fun a11ySmokePageMeta(id: String, title: String, description: String): GalleryPageMeta =
+  GalleryPageMeta(
+    id = id,
+    title = title,
+    groupId = GalleryGroup.Overview,
+    groupTitle = "Accessibility",
+    description = description,
+    keywords = "accessibility semantic tree keyboard pointer",
+    icon = fluentIconAccessibility20Regular()
+  )
+
+internal fun a11ySmokeRenderHost(
+  ui: &mut Ui,
+  rtl: Bool,
+  themeMode: FluentThemeMode,
+  compact: Bool,
+  showCode: Bool,
+  a11y: &mut GalleryA11yState,
+  page: &GalleryPageMeta
+) {
+  ui.setFluentTheme(
+    FluentThemeConfig(
+      mode = themeMode,
+      useCustomAccent = false,
+      customAccentRgba8 = 0u32,
+      material = FluentMaterialKind.Solid,
+      compactDensity = compact
+    )
+  )
+  val viewportWidth = f32Max(640.0f32, ui.availableWidth())
+  val viewportHeight = f32Max(480.0f32, ui.availableHeight())
+  ui.withDirection(rtl) {
+    column(
+      Style(
+        id = "a11y.smoke.root",
+        pad = 16.0f32,
+        gap = 16.0f32,
+        width = viewportWidth,
+        height = viewportHeight
+      )
+    ) {
+      renderAccessibilityPage(this, compact, showCode, a11y, page)
+    }
+  }
+}
+
+/// Renders one light, comfortable-density paint-sink frame of an accessibility page.
+internal fun a11ySmokeFrame(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  rtl: Bool,
+  a11y: &mut GalleryA11yState,
+  page: &GalleryPageMeta,
+  sceneOutput: &mut Buf<U8>,
+  paintOutput: &mut Buf<U8>,
+  commandOutput: &mut Buf<U8>,
+  a11yOutput: &mut Buf<U8>
+) {
+  val _ = uiStepFast(
+    runtime,
+    events,
+    RenderMode.PaintSink.discriminant,
+    sceneOutput,
+    paintOutput,
+    commandOutput,
+    a11yOutput
+  ) {
+    a11ySmokeRenderHost(this, rtl, FluentThemeMode.Light, false, false, a11y, page)
+  }
+}
+
+private fun a11ySmokePaintTag(operation: &PaintOp): I32 = when (operation) {
+  is PaintOp.BeginNode -> 1i32
+  is PaintOp.EndNode -> -1i32
+  is PaintOp.PushClip -> 2i32
+  is PaintOp.PopClip -> -2i32
+  is PaintOp.PushLayer -> 3i32
+  is PaintOp.PopLayer -> -3i32
+  is PaintOp.PushTransform -> 4i32
+  is PaintOp.PopTransform -> -4i32
+  else -> 0i32
+}
+
+internal fun a11ySmokePaintSinkBalanced(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var layerDepth = 0i32
+  var transformDepth = 0i32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val tag = a11ySmokePaintTag(decoded.operation)
+    if (tag == 1i32) {
+      nodeDepth = nodeDepth +% 1i32
+    } else if (tag == -1i32) {
+      nodeDepth = nodeDepth -% 1i32
+      if (nodeDepth < 0i32) { return false }
+    } else if (tag == 2i32) {
+      clipDepth = clipDepth +% 1i32
+    } else if (tag == -2i32) {
+      clipDepth = clipDepth -% 1i32
+      if (clipDepth < 0i32) { return false }
+    } else if (tag == 3i32) {
+      layerDepth = layerDepth +% 1i32
+    } else if (tag == -3i32) {
+      layerDepth = layerDepth -% 1i32
+      if (layerDepth < 0i32) { return false }
+    } else if (tag == 4i32) {
+      transformDepth = transformDepth +% 1i32
+    } else if (tag == -4i32) {
+      transformDepth = transformDepth -% 1i32
+      if (transformDepth < 0i32) { return false }
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32 && layerDepth == 0i32 && transformDepth == 0i32
+}
+
+private fun a11yBeginNodeRectIfMatch(operation: &PaintOp, targetTestId: &Bytes): Rect? =
+  when (operation) {
+    is PaintOp.BeginNode -> if (operation.testId == targetTestId) {
+      Some(Rect(operation.x, operation.y, operation.width, operation.height))
+    } else {
+      null
+    }
+    else -> null
+  }
+
+internal fun a11ySmokeFindPaintRect(bytes: &Bytes, targetTestId: &Bytes): Rect? {
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return null
+    val boundsOption = a11yBeginNodeRectIfMatch(decoded.operation, targetTestId)
+    if (boundsOption != null) { return boundsOption }
+    if (decoded.nextOffset <= offset) { return null }
+    offset = decoded.nextOffset
+  }
+  null
+}
+
+private fun a11yBeginNodeIdIfMatch(operation: &PaintOp, targetTestId: &Bytes): U64? =
+  when (operation) {
+    is PaintOp.BeginNode -> if (operation.testId == targetTestId) {
+      Some(operation.nodeId)
+    } else {
+      null
+    }
+    else -> null
+  }
+
+internal fun a11ySmokeFindPaintNodeId(bytes: &Bytes, targetTestId: &Bytes): U64? {
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return null
+    val nodeIdOption = a11yBeginNodeIdIfMatch(decoded.operation, targetTestId)
+    if (nodeIdOption != null) { return nodeIdOption }
+    if (decoded.nextOffset <= offset) { return null }
+    offset = decoded.nextOffset
+  }
+  null
+}
+
+private fun a11yPlatformCmdMatchesCursor(command: &PlatformCmd, expected: CursorShape): Bool =
+  when (command) {
+    is PlatformCmd.SetCursor -> command.shape == expected
+    else -> false
+  }
+
+internal fun a11ySmokeHasCursorCmd(commandBytes: &Bytes, expected: CursorShape): Bool {
+  var offset = 0u64
+  while (offset < commandBytes.len) decreases (commandBytes.len -% offset) {
+    val decoded = decodePlatformCmd(commandBytes, offset) ?: return false
+    if (a11yPlatformCmdMatchesCursor(decoded.command, expected)) { return true }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  false
+}
+
+internal fun a11ySmokeTick(timestampMilliseconds: U64): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.Tick(timestampMilliseconds))
+  bytes
+}
+
+export fun accessibilityPagesSmoke(): U32 {
+  val codecResult = a11ySmokeCodecCheck()
+  if (codecResult != 0u32) { return codecResult }
+  val basicsResult = a11ySmokeBasicsCheck()
+  if (basicsResult != 0u32) { return basicsResult }
+  val semanticTreeResult = a11ySmokeSemanticTreeCheck()
+  if (semanticTreeResult != 0u32) { return semanticTreeResult }
+  val keyboardResult = a11ySmokeKeyboardCheck()
+  if (keyboardResult != 0u32) { return keyboardResult }
+  val pointerResult = a11ySmokePointerCheck()
+  if (pointerResult != 0u32) { return pointerResult }
+  val parityResult = a11ySmokeParityAndRtlCheck()
+  if (parityResult != 0u32) { return parityResult }
+  1u32
+}

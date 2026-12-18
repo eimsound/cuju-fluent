@@ -1,0 +1,170 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+import self.pages.collections.*
+import self.pages.desktop.*
+import self.pages.layout.*
+import self.pages.media.*
+import self.pages.motion.*
+import self.pages.overlays.*
+import self.pages.status.*
+import self.pages.styling.*
+import self.pages.text.*
+
+// Routers for page families that span several group directories.
+
+fun renderTextCollectionsPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  if (galleryStrEq(page.id, "text")) {
+    renderTextPage(ui, state, page)
+  } else if (galleryStrEq(page.id, "text-field")) {
+    renderTextFieldPage(ui, state, page)
+  } else if (galleryStrEq(page.id, "list-view")) {
+    renderListViewPage(ui, state, page)
+  } else if (galleryStrEq(page.id, "table-view")) {
+    renderTableViewPage(ui, state, page)
+  } else if (galleryStrEq(page.id, "tree-view")) {
+    renderTreeViewPage(ui, state, page)
+  } else if (galleryStrEq(page.id, "annotated-scroll-bar")) {
+    renderAnnotatedScrollBarPage(ui, state, page)
+  } else {
+    renderSemanticZoomPage(ui, state, page)
+  }
+}
+
+fun renderStatusOverlaysPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+  if (galleryStrEq(page.id, "progress")) {
+    renderProgressPage(ui, state)
+  } else if (galleryStrEq(page.id, "info-bar")) {
+    renderInfoBarPage(ui, state)
+  } else if (galleryStrEq(page.id, "toast")) {
+    renderToastPage(ui, state)
+  } else if (galleryStrEq(page.id, "tooltip")) {
+    renderToolTipPage(ui, state)
+  } else if (galleryStrEq(page.id, "combo-box")) {
+    renderComboBoxPage(ui, state)
+  } else if (galleryStrEq(page.id, "flyout")) {
+    renderFlyoutPage(ui, state)
+  } else if (galleryStrEq(page.id, "dialog")) {
+    renderDialogPage(ui, state)
+  } else if (galleryStrEq(page.id, "popups")) {
+    renderPopupsPage(ui, state)
+  } else {
+    renderCommandBarFlyoutPage(ui, state)
+  }
+}
+
+fun renderMediaListPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  mediaListState: &mut GalleryMediaListState,
+  page: &GalleryPageMeta
+) {
+  if (galleryStrEq(page.id, "list")) {
+    renderListPage(ui, compact, showCodeByDefault, mediaListState, page)
+  } else {
+    renderImagesPage(ui, compact, showCodeByDefault, mediaListState, page)
+  }
+}
+
+fun renderMediaLayoutStylingMotionPage(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  page: &GalleryPageMeta
+) {
+  val pageId = page.id.share()
+  if (galleryStrEq(pageId, "icons")) {
+    renderIconsPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "paths")) {
+    renderPathsPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "stacks")) {
+    renderStacksPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "grid")) {
+    renderGridPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "wrap")) {
+    renderWrapPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "scroll-view")) {
+    renderScrollViewPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "sizing")) {
+    renderSizingPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "direction")) {
+    renderDirectionPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "absolute")) {
+    renderAbsolutePage(ui, state, page)
+  } else if (galleryStrEq(pageId, "relative-panel")) {
+    renderRelativePanelPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "viewbox")) {
+    renderViewboxPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "tokens")) {
+    renderTokensPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "state-styles")) {
+    renderStateStylesPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "themes")) {
+    renderThemesPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "control-family")) {
+    renderControlFamilyPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "transitions")) {
+    renderTransitionsPage(ui, state, page)
+  } else if (galleryStrEq(pageId, "enter-exit")) {
+    renderEnterExitPage(ui, state, page)
+  } else {
+    renderAnimatedPage(ui, state, page)
+  }
+}
+
+fun renderDesktopAsyncPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  desktopAsynchronousState: &mut GalleryDesktopAsyncState,
+  effectQueue: &mut EffectQueue,
+  page: &GalleryPageMeta
+) {
+  if (galleryStrEq(page.id, "file-pickers")) {
+    var filePickersState = desktopAsynchronousState.filePickers.share()
+    renderFilePickersPage(
+      ui,
+      compact,
+      showCodeByDefault,
+      filePickersState,
+      effectQueue,
+      page
+    )
+    desktopAsynchronousState = GalleryDesktopAsyncState(
+      filePickersState,
+      desktopAsynchronousState.dragDrop.share(),
+      desktopAsynchronousState.notifications.share()
+    )
+  } else if (galleryStrEq(page.id, "drag-drop")) {
+    var dragDropState = desktopAsynchronousState.dragDrop.share()
+    renderDragDropPage(ui, compact, showCodeByDefault, dragDropState, page)
+    desktopAsynchronousState = GalleryDesktopAsyncState(
+      desktopAsynchronousState.filePickers.share(),
+      dragDropState,
+      desktopAsynchronousState.notifications.share()
+    )
+  } else if (galleryStrEq(page.id, "notifications")) {
+    var notificationsState = desktopAsynchronousState.notifications.share()
+    renderNotificationsPage(
+      ui,
+      compact,
+      showCodeByDefault,
+      notificationsState,
+      effectQueue,
+      page
+    )
+    desktopAsynchronousState = GalleryDesktopAsyncState(
+      desktopAsynchronousState.filePickers.share(),
+      desktopAsynchronousState.dragDrop.share(),
+      notificationsState
+    )
+  } else {
+    galleryPageHeader(ui, page)
+    galleryMutedNote(ui, "Unknown desktop page: ${page.id}")
+  }
+}

@@ -1,0 +1,244 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// System notifications page: each card queues one; `notificationsPageOnEffect` applies its events.
+
+internal fun renderNotificationsPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  notifications: &mut DaNotificationsPageState,
+  effects: &mut EffectQueue,
+  page: &GalleryPageMeta
+) {
+  galleryPageHeader(ui, page)
+  val innerWidth = daInnerWidth(ui)
+
+  notificationsSimpleCard(ui, compact, showCodeByDefault, innerWidth, notifications, effects)
+  notificationsButtonsCard(ui, compact, showCodeByDefault, innerWidth, notifications, effects)
+  notificationsReplaceCard(ui, compact, showCodeByDefault, innerWidth, notifications, effects)
+}
+
+private fun notificationsUrgencyLabels(): Buf<String> {
+  var labels = Buf<String>()
+  labels.push("Low")
+  labels.push("Normal")
+  labels.push("Critical")
+  labels
+}
+
+private fun notificationsSimpleCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  innerWidth: F32,
+  notifications: &mut DaNotificationsPageState,
+  effects: &mut EffectQueue
+) {
+  val code =
+    "column(Style(id = \"notif.simple.col\", gap = 8.0f32)) {\n  var effects = effectQueueNew() // Host parameter: use the &mut EffectQueue passed by the host to view\n  var notificationId = TASK_ID_INVALID // App state: keep across frames for Withdraw and onEffect matching\n  val width = f32Max(200.0f32, availableWidth())\n  val fieldWidth = f32Min(width, 320.0f32)\n  var onScreen = rememberBool(\"notif.onscreen\", false)\n  var title = String.fromUtf8(rememberBytes(\"notif.t\", \"Hello from Cuju\".utf8)) ?: \"\"\n  var body = String.fromUtf8(rememberBytes(\"notif.b\", \"A desktop notification.\".utf8)) ?: \"\"\n  var urgencyInteger = rememberI32(\"notif.urg\", 1i32)\n  var status = String.fromUtf8(rememberBytes(\"notif.st\", \"Not sent yet\".utf8)) ?: \"\"\n  { val _ = fluentTextBox(\"notif.title\", title, \"Title\", width = fieldWidth) }\n  { val _ = fluentTextBox(\"notif.body\", body, \"Body\", width = fieldWidth) }\n  var urgencyLabels = Buf<String>()\n  urgencyLabels.push(\"Low\")\n  urgencyLabels.push(\"Normal\")\n  urgencyLabels.push(\"Critical\")\n  var urgencyIndex = urgencyInteger.truncU32()\n  fluentSegmented(\"notif.urgency\", urgencyLabels, urgencyIndex, width = fieldWidth)\n  urgencyInteger = urgencyIndex.truncI32()\n  val urgency = NotificationUrgency.fromDiscriminant(urgencyIndex.truncU8()) ?: NotificationUrgency.Normal\n  var send = false\n  wrap(Style(id = \"notif.simple.row\", gap = 8.0f32, rowGap = 8.0f32, width = width)) {\n    { val _ = fluentButton(\"show\", \"Show\", enabled = title.len > 0u64) { send = true } }\n    { val _ = fluentButton(\"withdraw\", \"Withdraw\", enabled = onScreen) {\n      val _ = queueWithdrawNotification(effects, notificationId)\n      onScreen = false\n      status = \"Withdrawing…\"\n    } }\n  }\n  if (send) {\n    notificationId = queueNotification(effects, SystemNotificationSpec(\n      title = title.share(),\n      body = body.share(),\n      urgency = Some(urgency)\n    ))\n    onScreen = true\n    status = \"Asked the desktop to show it\"\n  }\n  // In onEffect, inspect systemNotificationEvent(event) where event.taskId == notificationId\n  fluentTextBlock(\"notif.simple.status\", status.share(), muted = true, width = width, wrap = true)\n  saveBool(\"notif.onscreen\", onScreen)\n  saveI32(\"notif.urg\", urgencyInteger)\n  saveBytes(\"notif.t\", title.utf8)\n  saveBytes(\"notif.b\", body.utf8)\n  saveBytes(\"notif.st\", status.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "notifications-simple",
+    "A notification",
+    "The desktop shows it, outside the gallery's window. The line below follows it: shown, clicked, closed, or why it could not be shown.",
+    code,
+    showCodeByDefault
+  ) {
+    var title = notifications.title.share()
+    var body = notifications.body.share()
+    val fieldWidth = f32Min(innerWidth, 320.0f32)
+    val titleChanged = fluentTextBox(
+      "notif.title",
+      title,
+      "Title",
+      width = fieldWidth,
+      compact = compact,
+      testId = "notification-title"
+    )
+    val bodyChanged = fluentTextBox(
+      "notif.body",
+      body,
+      "Body",
+      width = fieldWidth,
+      compact = compact,
+      testId = "notification-body"
+    )
+    var urgencyIndex = notifications.urgency.discriminant.toU32()
+    fluentSegmented(
+      "notif.urgency",
+      notificationsUrgencyLabels(),
+      urgencyIndex,
+      width = fieldWidth,
+      compact = compact,
+      testId = "notification-urgency"
+    )
+    val urgency =
+      NotificationUrgency.fromDiscriminant(urgencyIndex.truncU8()) ?: NotificationUrgency.Normal
+    if (titleChanged || bodyChanged || urgency != notifications.urgency) {
+      notifications = notifications.copy(
+        title = title,
+        body = body,
+        urgency = urgency,
+        simple = notifications.simple.share(),
+        buttons = notifications.buttons.share(),
+        counter = notifications.counter.share()
+      )
+    }
+    wrap(Style(id = "notif.simple.row", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      {
+        val _ = fluentButton(
+          "notif.simple.show",
+          "Show",
+          enabled = notifications.title.len > 0u64,
+          compact = compact,
+          testId = "notification-show"
+        ) {
+          val id = queueNotification(
+            effects,
+            SystemNotificationSpec(
+              title = notifications.title.share(),
+              body = notifications.body.share(),
+              urgency = Some(notifications.urgency)
+            )
+          )
+          notifications = notifications.copy(
+            simple = daNotificationAsked(id),
+            buttons = notifications.buttons.share(),
+            counter = notifications.counter.share()
+          )
+        }
+      }
+      {
+        val _ = fluentButton(
+          "notif.simple.withdraw",
+          "Withdraw",
+          enabled = notifications.simple.onScreen &&
+            notifications.simple.withdrawTask == TASK_ID_INVALID,
+          compact = compact,
+          testId = "notification-withdraw"
+        ) {
+          val task = queueWithdrawNotification(effects, notifications.simple.id)
+          val simple = notifications.simple.share().copy(withdrawTask = task)
+          notifications = notifications.copy(
+            simple = simple,
+            buttons = notifications.buttons.share(),
+            counter = notifications.counter.share()
+          )
+        }
+      }
+    }
+    daEffectStatus(
+      this,
+      "notif.simple.status",
+      notifications.simple.status,
+      notifications.simple.failed,
+      innerWidth
+    )
+  }
+}
+
+private fun notificationsButtonsCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  innerWidth: F32,
+  notifications: &mut DaNotificationsPageState,
+  effects: &mut EffectQueue
+) {
+  val code =
+    "column(Style(id = \"notif.btns.col\", gap = 8.0f32)) {\n  var effects = effectQueueNew() // Host parameter: use the &mut EffectQueue passed by the host to view\n  var notificationId = TASK_ID_INVALID // App state: keep across frames so onEffect can match event.taskId == notificationId\n  val width = f32Max(200.0f32, availableWidth())\n  var status = String.fromUtf8(rememberBytes(\"notif.btns.st\", \"Not sent yet\".utf8)) ?: \"\"\n  val _ = fluentButton(\"show\", \"Show with buttons\") {\n    var actions = Buf<SystemNotificationAction>()\n    actions.push(SystemNotificationAction(\"reply\", \"Reply\"))\n    actions.push(SystemNotificationAction(\"mute\", \"Mute\"))\n    notificationId = queueNotification(effects, SystemNotificationSpec(\n      title = \"A new message\",\n      body = \"Shall we meet at noon?\",\n      actions = Some(actions)\n    ))\n    status = \"Asked the desktop to show it\"\n  }\n  // In onEffect, match systemNotificationEvent(event) for NotificationEventKind.ActionClicked\n  fluentTextBlock(\"notif.btns.status\", status.share(), muted = true, width = width, wrap = true)\n  saveBytes(\"notif.btns.st\", status.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "notifications-buttons",
+    "Buttons",
+    "A choice made on the notification comes back to the app. Some systems show no buttons; the line below then says so.",
+    code,
+    showCodeByDefault
+  ) {
+    val _ = fluentButton(
+      "notif.buttons.show",
+      "Show with buttons",
+      compact = compact,
+      testId = "notification-buttons-show"
+    ) {
+      var actions = Buf<SystemNotificationAction>()
+      actions.push(SystemNotificationAction("reply", daNotificationActionLabel("reply")))
+      actions.push(SystemNotificationAction("mute", daNotificationActionLabel("mute")))
+      val id = queueNotification(
+        effects,
+        SystemNotificationSpec(
+          title = "A new message",
+          body = "Shall we meet at noon?",
+          actions = Some(actions)
+        )
+      )
+      notifications = notifications.copy(
+        simple = notifications.simple.share(),
+        buttons = daNotificationAsked(id),
+        counter = notifications.counter.share()
+      )
+    }
+    daEffectStatus(
+      this,
+      "notif.buttons.status",
+      notifications.buttons.status,
+      notifications.buttons.failed,
+      innerWidth
+    )
+  }
+}
+
+private fun notificationsReplaceCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  innerWidth: F32,
+  notifications: &mut DaNotificationsPageState,
+  effects: &mut EffectQueue
+) {
+  val code =
+    "column(Style(id = \"notif.rep.col\", gap = 8.0f32)) {\n  var effects = effectQueueNew() // Host parameter: use the &mut EffectQueue passed by the host to view\n  val width = f32Max(200.0f32, availableWidth())\n  var count = rememberI32(\"notif.count\", 0i32)\n  var status = String.fromUtf8(rememberBytes(\"notif.rep.st\", \"Not sent yet\".utf8)) ?: \"\"\n  val _ = fluentButton(\"count\", \"Count up\") {\n    count = count +% 1i32\n    val _ = queueNotification(effects, SystemNotificationSpec(\n      title = \"Counter\",\n      body = \"Counted to \${count}\",\n      tag = \"gallery.counter\"\n    ))\n    status = \"Asked the desktop to show count \${count}\"\n  }\n  // In onEffect, match systemNotificationEvent(event) for Shown, Clicked, or Dismissed\n  fluentTextBlock(\"notif.rep.status\", status.share(), muted = true, width = width, wrap = true)\n  saveI32(\"notif.count\", count)\n  saveBytes(\"notif.rep.st\", status.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "notifications-replace",
+    "Replacing one",
+    "Notifications with the same tag replace each other, so counting up leaves one on the screen.",
+    code,
+    showCodeByDefault
+  ) {
+    val _ = fluentButton(
+      "notif.counter.show",
+      "Count up",
+      compact = compact,
+      testId = "notification-counter-show"
+    ) {
+      val count = notifications.count +% 1u32
+      val id = queueNotification(
+        effects,
+        SystemNotificationSpec(
+          title = "Counter",
+          body = "Counted to ${count}",
+          tag = "gallery.counter"
+        )
+      )
+      notifications = notifications.copy(
+        simple = notifications.simple.share(),
+        buttons = notifications.buttons.share(),
+        counter = daNotificationAsked(id),
+        count = count
+      )
+    }
+    daEffectStatus(
+      this,
+      "notif.counter.status",
+      notifications.counter.status,
+      notifications.counter.failed,
+      innerWidth
+    )
+  }
+}

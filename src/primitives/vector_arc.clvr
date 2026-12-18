@@ -1,0 +1,155 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Shared vector arc/circle SVG builder, vector stroke emitter, and basic geometric glyphs
+// deduplicating button spinners, progress rings, chevrons, and checkmarks.
+
+internal const FLUENT_PI_F64: F64 = 3.14159265358979323846f64
+internal const FL_PATH_ID_CHEVRON_DOWN: U32 = 0x464c_0001u32
+internal const FL_PATH_ID_CHECKMARK: U32 = 0x464c_0003u32
+
+internal fun fluentBuildCircleSvg(centerX: F32, centerY: F32, radius: F32): String {
+  val formattedCenterX = flFormatCoord(centerX)
+  val formattedTopY = flFormatCoord(centerY - radius)
+  val formattedBottomY = flFormatCoord(centerY + radius)
+  val formattedRadius = flFormatCoord(radius)
+  "M$formattedCenterX $formattedTopY A$formattedRadius $formattedRadius 0 1 1 $formattedCenterX $formattedBottomY A$formattedRadius $formattedRadius 0 1 1 $formattedCenterX $formattedTopY"
+}
+
+internal fun fluentBuildArcSvg(
+  centerX: F32,
+  centerY: F32,
+  radius: F32,
+  startDegrees: F32,
+  sweepDegrees: F32
+): String {
+  if (sweepDegrees <= 0.5f32) { return "" }
+  if (sweepDegrees >= 359.5f32) { return fluentBuildCircleSvg(centerX, centerY, radius) }
+  val startRadians = (startDegrees.toF64() - 90.0f64) * (FLUENT_PI_F64 / 180.0f64)
+  val endRadians =
+    (startDegrees.toF64() + sweepDegrees.toF64() - 90.0f64) * (FLUENT_PI_F64 / 180.0f64)
+  val x0 = centerX + (radius.toF64() * startRadians.cos()).toF32()
+  val y0 = centerY + (radius.toF64() * startRadians.sin()).toF32()
+  val x1 = centerX + (radius.toF64() * endRadians.cos()).toF32()
+  val y1 = centerY + (radius.toF64() * endRadians.sin()).toF32()
+  val largeArc = if (sweepDegrees > 180.0f32) { "1" } else { "0" }
+  val formattedStartX = flFormatCoord(x0)
+  val formattedStartY = flFormatCoord(y0)
+  val formattedEndX = flFormatCoord(x1)
+  val formattedEndY = flFormatCoord(y1)
+  val formattedRadius = flFormatCoord(radius)
+  "M$formattedStartX $formattedStartY A$formattedRadius $formattedRadius 0 $largeArc 1 $formattedEndX $formattedEndY"
+}
+
+/// Emits a rounded-cap stroked SVG path in both GPU (flattened triangles) and PaintSink modes.
+internal fun fluentEmitVectorStroke(
+  ui: &mut Ui,
+  pathId: U32,
+  svg: &String,
+  bounds: Rect,
+  strokeWidth: F32,
+  colorRgba8: U32
+) {
+  ui.paintSvgStroke(pathId, svg, bounds, strokeWidth, colorRgba8)
+}
+
+internal fun fluentPushStrokeQuad(
+  vertices: &mut Buf<PathVertexCmd>,
+  x0: F32,
+  y0: F32,
+  x1: F32,
+  y1: F32,
+  halfThickness: F32
+) {
+  val dx = x1 - x0
+  val dy = y1 - y0
+  val lengthSquared = dx * dx + dy * dy
+  if (!(lengthSquared > 1.0e-6f32)) { return }
+  val inverseLength = 1.0f32 / lengthSquared.sqrt()
+  val normalX = -dy * inverseLength * halfThickness
+  val normalY = dx * inverseLength * halfThickness
+  val startTopX = x0 + normalX
+  val startTopY = y0 + normalY
+  val startBottomX = x0 - normalX
+  val startBottomY = y0 - normalY
+  val endTopX = x1 + normalX
+  val endTopY = y1 + normalY
+  val endBottomX = x1 - normalX
+  val endBottomY = y1 - normalY
+  vertices.push(PathVertexCmd(f32ToBits(startTopX), f32ToBits(startTopY), 0u32, 0u32))
+  vertices.push(PathVertexCmd(f32ToBits(startBottomX), f32ToBits(startBottomY), 0u32, 0u32))
+  vertices.push(PathVertexCmd(f32ToBits(endTopX), f32ToBits(endTopY), 0u32, 0u32))
+  vertices.push(PathVertexCmd(f32ToBits(startBottomX), f32ToBits(startBottomY), 0u32, 0u32))
+  vertices.push(PathVertexCmd(f32ToBits(endBottomX), f32ToBits(endBottomY), 0u32, 0u32))
+  vertices.push(PathVertexCmd(f32ToBits(endTopX), f32ToBits(endTopY), 0u32, 0u32))
+}
+
+internal fun fluentPaintChevronDown(ui: &mut Ui, bounds: Rect, colorRgba8: U32) {
+  val width = bounds.width
+  val height = bounds.height
+  val strokeHalf = f32Max(0.6f32, f32Min(width, height) * 0.075f32)
+  var vertices = Buf<PathVertexCmd>()
+  fluentPushStrokeQuad(
+    vertices,
+    width * 0.18f32,
+    height * 0.34f32,
+    width * 0.50f32,
+    height * 0.68f32,
+    strokeHalf
+  )
+  fluentPushStrokeQuad(
+    vertices,
+    width * 0.50f32,
+    height * 0.68f32,
+    width * 0.82f32,
+    height * 0.34f32,
+    strokeHalf
+  )
+  val svg = "M2 4 L6 8 L10 4"
+  ui.paintVectorPath(
+    FL_PATH_ID_CHEVRON_DOWN,
+    Rect(0.0f32, 0.0f32, 12.0f32, 12.0f32),
+    svg.utf8,
+    bounds,
+    true,
+    1.25f32,
+    colorRgba8,
+    vertices
+  )
+}
+
+internal fun fluentPaintCheckmark(ui: &mut Ui, bounds: Rect, colorRgba8: U32) {
+  val width = bounds.width
+  val height = bounds.height
+  val strokeHalf = f32Max(0.75f32, f32Min(width, height) * 0.075f32)
+  var vertices = Buf<PathVertexCmd>()
+  fluentPushStrokeQuad(
+    vertices,
+    width * 0.18f32,
+    height * 0.52f32,
+    width * 0.42f32,
+    height * 0.76f32,
+    strokeHalf
+  )
+  fluentPushStrokeQuad(
+    vertices,
+    width * 0.40f32,
+    height * 0.76f32,
+    width * 0.84f32,
+    height * 0.26f32,
+    strokeHalf
+  )
+  val svg = "M2.5 6.5 L5.2 9.2 L10.2 3.2"
+  ui.paintVectorPath(
+    FL_PATH_ID_CHECKMARK,
+    Rect(0.0f32, 0.0f32, 12.0f32, 12.0f32),
+    svg.utf8,
+    bounds,
+    true,
+    1.5f32,
+    colorRgba8,
+    vertices
+  )
+}

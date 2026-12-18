@@ -1,0 +1,205 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.shared.*
+
+// Sizing, per-frame field state, trailing button and editor-buffer synchronization shared by the text controls.
+
+// External text sync helper: detects external mutations to `text` and resets the
+// headless editor's slot so programmatic changes propagate cleanly.
+internal fun flTxtSyncBeforeEdit(ui: &mut Ui, nodeId: U64, text: &String) {
+  val synchronizationSlot = widgetIdMixU64(nodeId, FL_SALT_TEXT_SYNC)
+  val previousSynchronization = ui.rememberBytesById(synchronizationSlot, Bytes())
+  if (previousSynchronization.len >= 1u64 && previousSynchronization[0u64] == 1u8) {
+    val expected = text.utf8
+    var same = previousSynchronization.len == expected.len +% 1u64
+    if (same) {
+      for (i in 0u64 until expected.len) {
+        val synchronizationIndex = i +% 1u64
+        if (
+          synchronizationIndex >= previousSynchronization.len ||
+            previousSynchronization[synchronizationIndex] != expected[i]
+        ) {
+          same = false
+          break
+        }
+      }
+    }
+    if (!same) {
+      ui.headlessTextEditorReset(nodeId)
+      flTxtResetScrollX(ui, nodeId)
+    }
+  }
+}
+
+internal fun flTxtSyncAfterEdit(ui: &mut Ui, nodeId: U64, text: &String) {
+  val synchronizationSlot = widgetIdMixU64(nodeId, FL_SALT_TEXT_SYNC)
+  val utf8 = text.utf8
+  var buffer = Bytes.withCapacity(utf8.len +% 1u64)
+  buffer.push(1u8)
+  buffer.append(utf8)
+  ui.saveBytesById(synchronizationSlot, buffer)
+}
+
+internal fun flTxtResetEditor(ui: &mut Ui, nodeId: U64, nextText: &String) {
+  ui.headlessTextEditorReset(nodeId)
+  val _ = ui.syncImePreedit(nodeId, false)
+  flTxtResetScrollX(ui, nodeId)
+  flTxtSyncAfterEdit(ui, nodeId, nextText)
+}
+
+internal fun flTxtReadScrollX(ui: &mut Ui, nodeId: U64): F32 {
+  val raw = ui.rememberF32ById(widgetIdMixU64(nodeId, FL_SALT_TXT_SCROLL_X), 0.0f32)
+  if (f32IsFinite(raw) && raw > 0.0f32) { raw } else { 0.0f32 }
+}
+
+internal fun flTxtResetScrollX(ui: &mut Ui, nodeId: U64) {
+  ui.saveF32ById(widgetIdMixU64(nodeId, FL_SALT_TXT_SCROLL_X), 0.0f32)
+}
+
+private fun flTxtClampScrollX(scrollX: F32, totalWidth: F32, viewportWidth: F32): F32 {
+  if (!(totalWidth > viewportWidth) || !f32IsFinite(scrollX)) { return 0.0f32 }
+  clampF32(scrollX, 0.0f32, f32Max(0.0f32, totalWidth - viewportWidth))
+}
+
+private fun flTxtPreeditExtraWidth(
+  ui: &Ui,
+  preeditText: &String,
+  fontSize: F32
+): F32 {
+  if (preeditText.len == 0u64) { return 0.0f32 }
+  2.0f32 + ui.measureText(preeditText, fontSize).width
+}
+
+/// Keeps the caret and any active IME preedit inside the horizontal text viewport, persists
+/// `scrollX` per field, and resets to `0.0` whenever the text fits.
+internal fun flTxtUpdateScrollX(
+  ui: &mut Ui,
+  field: FlTxtField,
+  rawBytes: &Bytes,
+  trailingAction: FlTxtTrailingAction,
+  previousScrollX: F32,
+  changed: Bool
+): F32 {
+  val trailingWidth = flTxtTrailingWidth(trailingAction)
+  val viewportWidth = flTxtViewportRect(ui, field.bounds, trailingWidth).width
+  val totalWidth =
+    flTxtOffsetAtBytes(ui, rawBytes, rawBytes.len, field.fontSize, field.isPassword)
+  val preeditText =
+    ui.syncImePreedit(field.nodeId, field.focused && !field.readOnly && !field.isPassword)
+  val preeditExtra = flTxtPreeditExtraWidth(ui, preeditText, field.fontSize)
+  val caretReserve = if (field.focused && !field.readOnly) { 2.0f32 } else { 0.0f32 }
+  val scrollContentWidth = totalWidth + preeditExtra + caretReserve
+  var nextScrollX = previousScrollX
+  if (!(scrollContentWidth > viewportWidth) || rawBytes.len == 0u64) {
+    nextScrollX = 0.0f32
+  } else {
+    if (field.focused || changed) {
+      val caretOffset =
+        flTxtOffsetAtBytes(ui, rawBytes, field.cursor, field.fontSize, field.isPassword)
+      val visibleCaretSpan = f32Max(0.0f32, viewportWidth - 2.0f32)
+      val targetRight = caretOffset + preeditExtra
+      if (caretOffset < nextScrollX) {
+        nextScrollX = caretOffset
+      } else if (targetRight > nextScrollX + visibleCaretSpan) {
+        nextScrollX = f32Min(caretOffset, targetRight - visibleCaretSpan)
+      }
+    }
+    nextScrollX = flTxtClampScrollX(nextScrollX, scrollContentWidth, viewportWidth)
+  }
+  if (f32ToBits(nextScrollX) != f32ToBits(previousScrollX)) {
+    ui.markChanged()
+  }
+  ui.saveF32ById(widgetIdMixU64(field.nodeId, FL_SALT_TXT_SCROLL_X), nextScrollX)
+  nextScrollX
+}
+
+internal fun flTxtDefaultFieldWidth(ui: &Ui, minWidth: F32, maxWidth: F32): F32 {
+  val available = ui.availableWidth()
+  if (available > 1.0f32) {
+    clampF32(available, minWidth, maxWidth)
+  } else {
+    220.0f32
+  }
+}
+
+/// Allocated bounds, type size and effective density of one text field.
+internal data FlTxtMetrics(
+  val bounds: Rect,
+  val width: F32,
+  val fontSize: F32,
+  val compact: Bool
+)
+
+/// Fills the available width within `[autoMinimumWidth, autoMaximumWidth]` unless `size` overrides it.
+internal fun flTxtAllocField(
+  ui: &mut Ui,
+  theme: &FluentTheme,
+  size: &FlInpLayout,
+  autoMinimumWidth: F32,
+  autoMaximumWidth: F32
+): FlTxtMetrics {
+  val effectiveCompact = theme.compactDensity || size.compact
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact)
+  val autoWidth = flTxtDefaultFieldWidth(ui, autoMinimumWidth, autoMaximumWidth)
+  val width = fluentResolveWidth(size.width, size.minWidth, autoWidth)
+  val baseHeight = fluentResolveHeight(size.height, 32.0f32, 28.0f32, effectiveCompact, 24.0f32)
+  val height = if (size.height > 0.0f32 || ui.fontScale() == 1.0f32) {
+    baseHeight
+  } else {
+    f32Max(baseHeight, ui.scaledFontSize(typography.fontSize) + 12.0f32)
+  }
+  FlTxtMetrics(ui.allocRect(width, height), width, typography.fontSize, effectiveCompact)
+}
+
+/// Per-frame state of one field, as painted by `flTxtPaintFieldSurface`.
+internal data FlTxtField(
+  val nodeId: U64,
+  val arenaIndex: U32,
+  val bounds: Rect,
+  val fontSize: F32,
+  val enabled: Bool,
+  val focused: Bool,
+  val hovered: Bool,
+  val isEmpty: Bool,
+  val cursor: U64,
+  val anchor: U64,
+  val readOnly: Bool = false,
+  val isPassword: Bool = false,
+  val trailingHovered: Bool = false,
+  val invalid: Bool = false,
+  val scrollX: F32 = 0.0f32
+)
+
+internal fun flTxtEditorField(
+  ui: &Ui,
+  editor: &HeadlessTextEditorOut,
+  arenaIndex: U32,
+  bounds: Rect,
+  fontSize: F32,
+  enabled: Bool,
+  isEmpty: Bool
+): FlTxtField = FlTxtField(
+  nodeId = editor.nodeId,
+  arenaIndex = arenaIndex,
+  bounds = bounds,
+  fontSize = fontSize,
+  enabled = enabled,
+  focused = enabled && ui.isFocused(editor.nodeId),
+  hovered = enabled &&
+    (ui.isHovered(editor.nodeId) || rectContains(bounds, ui.pointerX(), ui.pointerY())),
+  isEmpty = isEmpty,
+  cursor = editor.cursor,
+  anchor = editor.anchor
+)
+
+/// Hit bounds of the inline clear / reveal button at the trailing edge.
+internal fun flTxtTrailingButtonRect(ui: &Ui, bounds: Rect): Rect {
+  val buttonX = if (ui.isRtl()) { bounds.x + 2.0f32 } else { bounds.x + bounds.width - 30.0f32 }
+  Rect(buttonX, bounds.y + 3.0f32, 28.0f32, f32Max(4.0f32, bounds.height - 6.0f32))
+}
+
+internal fun flTxtPrimaryPressed(ui: &Ui): Bool =
+  ui.input.pointerDown && !ui.pointerConsumed() &&
+  ui.input.pointerButton == PointerButton.Primary

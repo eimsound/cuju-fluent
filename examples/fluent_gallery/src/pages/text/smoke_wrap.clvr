@@ -1,0 +1,292 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Streaming text wrapping smoke: verifies gallery headers, section headings, muted notes,
+// example card descriptions, and streaming selection preview wrap within contentWidth bounds
+// across standard, narrow, font-scaled, and RTL viewports.
+
+private data TaWrapNodeStats(
+  val found: Bool,
+  val bounds: Rect,
+  val lineCount: U32,
+  val minLineLeft: F32,
+  val maxLineRight: F32,
+  val minLineRight: F32
+)
+
+private fun taWrapSpanWidth(advances: &Buf<F32>): F32 {
+  var width = 0.0f32
+  for (i in 0u64 until advances.len) {
+    width = width + advances[i]
+  }
+  width
+}
+
+private fun taWrapBeginMatch(operation: &PaintOp, target: &String, prefixMatch: Bool): Rect? =
+  when (operation) {
+    is PaintOp.BeginNode -> {
+      val targetBytes = target.utf8
+      val matched = if (prefixMatch) {
+        taBytesHasPrefix(operation.testId, targetBytes)
+      } else {
+        operation.testId == targetBytes
+      }
+      if (matched) {
+        Some(Rect(operation.x, operation.y, operation.width, operation.height))
+      } else {
+        null
+      }
+    }
+    else -> null
+  }
+
+private data TaWrapSpanBounds(val left: F32, val right: F32)
+
+private fun taWrapGlyphBounds(operation: &PaintOp): TaWrapSpanBounds? = when (operation) {
+  is PaintOp.DrawGlyphSpan -> {
+    val width = taWrapSpanWidth(operation.advances)
+    Some(TaWrapSpanBounds(operation.x, operation.x + width))
+  }
+  else -> null
+}
+
+private fun taWrapInspectNode(
+  bytes: &Bytes,
+  target: &String,
+  prefixMatch: Bool = false
+): TaWrapNodeStats {
+  var found = false
+  var inTarget = false
+  var depth = 0i32
+  var bounds = rectZero()
+  var lineCount = 0u32
+  var minLeft = 1.0e9f32
+  var maxRight = -1.0e9f32
+  var minRight = 1.0e9f32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: break
+    val operation = decoded.operation.share()
+    if (!inTarget) {
+      if (!found) {
+        val matchedBounds = taWrapBeginMatch(operation, target, prefixMatch)
+        if (matchedBounds != null) {
+          found = true
+          inTarget = true
+          depth = 1i32
+          bounds = matchedBounds
+        }
+      }
+    } else {
+      when (operation) {
+        is PaintOp.BeginNode -> depth = depth +% 1i32
+        is PaintOp.EndNode -> {
+          depth = depth -% 1i32
+          if (depth <= 0i32) { inTarget = false }
+        }
+        is PaintOp.DrawGlyphSpan -> {
+          val spanBounds = taWrapGlyphBounds(operation)
+          if (spanBounds != null) {
+            lineCount = lineCount +% 1u32
+            minLeft = f32Min(minLeft, spanBounds.left)
+            maxRight = f32Max(maxRight, spanBounds.right)
+            minRight = f32Min(minRight, spanBounds.right)
+          }
+        }
+        else -> {}
+      }
+    }
+    if (decoded.nextOffset <= offset) { break }
+    offset = decoded.nextOffset
+  }
+  TaWrapNodeStats(found, bounds, lineCount, minLeft, maxRight, minRight)
+}
+
+private fun taWrapStatsOk(
+  statistics: &TaWrapNodeStats,
+  minLines: U32,
+  minHeight: F32,
+  maxWidth: F32,
+  contentRight: F32,
+  rtl: Bool
+): Bool {
+  if (!statistics.found || statistics.lineCount < minLines) { return false }
+  if (statistics.bounds.height < minHeight) { return false }
+  if (statistics.bounds.width > maxWidth + 0.5f32) { return false }
+  if (statistics.bounds.x + statistics.bounds.width > contentRight + 0.5f32) { return false }
+  if (statistics.minLineLeft < statistics.bounds.x - 0.5f32) { return false }
+  if (statistics.maxLineRight > statistics.bounds.x + statistics.bounds.width + 0.5f32) { return false }
+  if (
+    rtl &&
+      (statistics.minLineRight - (statistics.bounds.x + statistics.bounds.width)).abs() > 1.0f32
+  ) {
+    return false
+  }
+  true
+}
+
+private fun taWrapStepStreaming(
+  runtime: &mut UiRuntime,
+  viewportWidth: F32,
+  viewportHeight: F32,
+  rtl: Bool,
+  fontScale: F32,
+  textState: &mut GalleryTextAdvState,
+  page: &GalleryPageMeta,
+  includeSectionHeading: Bool
+): Bytes? {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var tickEvent = Bytes()
+  encodeInputEvent(tickEvent, InputEvent.Tick(100u64))
+  val contentWidth = f32Min(GALLERY_CONTENT_MAX_WIDTH, f32Max(240.0f32, viewportWidth - 48.0f32))
+  val configuration = FluentThemeConfig(
+    mode = FluentThemeMode.Light,
+    useCustomAccent = true,
+    customAccentRgba8 = ACCENT_RGBA_BLUE,
+    material = FluentMaterialKind.Mica,
+    compactDensity = false
+  )
+  val _ = uiStepFast(
+    runtime,
+    tickEvent,
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    setFontConfig("", "", fontScale)
+    withDirection(rtl) {
+      withFluentTheme(configuration) {
+        val scrollbar = galleryScrollbar(this)
+        val _ = scrollView(
+          "pg.scroll.streaming-text",
+          viewportWidth,
+          viewportHeight,
+          16.0f32,
+          24.0f32,
+          true,
+          Style(),
+          scrollbar
+        ) {
+          column(Style(id = "pg.host.streaming-text", gap = 16.0f32, width = contentWidth)) {
+            renderStreamingTextPage(this, false, false, textState, page)
+            if (includeSectionHeading) {
+              gallerySectionHeading(
+                this,
+                "wrap.sec",
+                "A long section heading that should wrap cleanly inside a narrow gallery column"
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+  if (taCheckPaintSinkBalanced(paintSink)) { Some(paintSink) } else { null }
+}
+
+internal fun taSmokeStreamingWrap(): U32 {
+  val page = galleryFindPage("streaming-text") ?: return 130u32
+
+  // 1. Standard viewport (viewportWidth = 768, pad = 24 => contentWidth = 720): long descriptions wrap.
+  var standardRuntime = uiRuntimeNew(768u32, 900u32, 1.0f32, ThemeMode.Light)
+  var standardState = galleryTextAdvStateDefault()
+  val standardPaintSink =
+    taWrapStepStreaming(
+      standardRuntime,
+      768.0f32,
+      900.0f32,
+      false,
+      1.0f32,
+      standardState,
+      page,
+      false
+    )
+    ?: return 131u32
+  val standardRight = 24.0f32 + 720.0f32
+  val standardHeaderDescription = taWrapInspectNode(standardPaintSink, "hdr.streaming-text.desc")
+  if (!taWrapStatsOk(standardHeaderDescription, 2u32, 39.0f32, 720.0f32, standardRight, false)) {
+    return 132u32
+  }
+  val standardNote = taWrapInspectNode(standardPaintSink, "note.", true)
+  if (!taWrapStatsOk(standardNote, 2u32, 39.0f32, 720.0f32, standardRight, false)) { return 133u32 }
+  val standardCardDescription = taWrapInspectNode(standardPaintSink, "streaming-answer.desc")
+  if (!taWrapStatsOk(standardCardDescription, 2u32, 31.0f32, 720.0f32, standardRight, false)) {
+    return 134u32
+  }
+
+  // 2. Narrow viewport (viewportWidth = 300, pad = 24 => contentWidth = 252, left of scrollbar at x=286):
+  //    verifies galleryContentWidth respects 252px (no 280px overflow), section heading &
+  //    preserved selection preview wrap inside bounds.
+  var narrowRuntime = uiRuntimeNew(300u32, 900u32, 1.0f32, ThemeMode.Light)
+  var selectedDocument = taStreamInitDoc()
+  streamingTextSetSelection(selectedDocument, 0u64, 38u64)
+  var narrowState =
+    taWithStreaming(galleryTextAdvStateDefault(), selectedDocument, 0u32, false, 0u64, 0u32, 1u32)
+  val narrowPaintSink =
+    taWrapStepStreaming(narrowRuntime, 300.0f32, 900.0f32, false, 1.0f32, narrowState, page, true)
+    ?: return 135u32
+  val narrowRight = 24.0f32 + 252.0f32
+  val narrowTitle = taWrapInspectNode(narrowPaintSink, "page-title")
+  if (!taWrapStatsOk(narrowTitle, 1u32, 35.0f32, 252.0f32, narrowRight, false)) { return 136u32 }
+  val narrowHeaderDescription = taWrapInspectNode(narrowPaintSink, "hdr.streaming-text.desc")
+  if (!taWrapStatsOk(narrowHeaderDescription, 4u32, 79.0f32, 252.0f32, narrowRight, false)) {
+    return 137u32
+  }
+  val narrowNote = taWrapInspectNode(narrowPaintSink, "note.", true)
+  if (!taWrapStatsOk(narrowNote, 5u32, 99.0f32, 252.0f32, narrowRight, false)) { return 138u32 }
+  val narrowCardTitle = taWrapInspectNode(narrowPaintSink, "streaming-answer.title")
+  if (!taWrapStatsOk(narrowCardTitle, 1u32, 19.0f32, 252.0f32, narrowRight, false)) {
+    return 139u32
+  }
+  val narrowCardDescription = taWrapInspectNode(narrowPaintSink, "streaming-answer.desc")
+  if (!taWrapStatsOk(narrowCardDescription, 4u32, 63.0f32, 252.0f32, narrowRight, false)) {
+    return 140u32
+  }
+  val narrowSelectionPreview = taWrapInspectNode(narrowPaintSink, "st.sel.preview")
+  if (!taWrapStatsOk(narrowSelectionPreview, 2u32, 31.0f32, 220.0f32, narrowRight, false)) {
+    return 141u32
+  }
+  val narrowSectionHeading = taWrapInspectNode(narrowPaintSink, "wrap.sec.txt")
+  if (!taWrapStatsOk(narrowSectionHeading, 2u32, 55.0f32, 252.0f32, narrowRight, false)) {
+    return 142u32
+  }
+
+  // 3. Scaled font (1.5x) + LTR -> RTL direction switch on the same runtime:
+  //    verifies fontScale wrapping and header memo invalidation on RTL change.
+  var rtlRuntime = uiRuntimeNew(560u32, 900u32, 1.0f32, ThemeMode.Light)
+  var rtlState = galleryTextAdvStateDefault()
+  val _ =
+    taWrapStepStreaming(rtlRuntime, 560.0f32, 900.0f32, false, 1.5f32, rtlState, page, false)
+    ?: return 143u32
+  val rtlPaintSink =
+    taWrapStepStreaming(rtlRuntime, 560.0f32, 900.0f32, true, 1.5f32, rtlState, page, false)
+    ?: return 144u32
+  val rtlRight = 24.0f32 + 512.0f32
+  val rtlTitle = taWrapInspectNode(rtlPaintSink, "page-title")
+  if (!taWrapStatsOk(rtlTitle, 1u32, 53.0f32, 512.0f32, rtlRight, true)) { return 145u32 }
+  val rtlHeaderDescription = taWrapInspectNode(rtlPaintSink, "hdr.streaming-text.desc")
+  if (!taWrapStatsOk(rtlHeaderDescription, 3u32, 89.0f32, 512.0f32, rtlRight, true)) {
+    return 146u32
+  }
+  val rtlNote = taWrapInspectNode(rtlPaintSink, "note.", true)
+  if (!taWrapStatsOk(rtlNote, 4u32, 119.0f32, 512.0f32, rtlRight, true)) { return 147u32 }
+  val rtlCardDescription = taWrapInspectNode(rtlPaintSink, "streaming-answer.desc")
+  if (!taWrapStatsOk(rtlCardDescription, 3u32, 71.0f32, 512.0f32, rtlRight, true)) { return 148u32 }
+
+  0u32
+}
+
+export fun streamingTextWrapSmoke(): U32 {
+  val result = taSmokeStreamingWrap()
+  if (result != 0u32) { return result }
+  1u32
+}

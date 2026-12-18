@@ -1,0 +1,71 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+/// A focusable, labelled area to open a context menu on. Returns its node id.
+internal fun galleryContextArea(
+  ui: &mut Ui,
+  id: String,
+  label: String,
+  width: F32,
+  height: F32,
+  testId: String
+): U64 {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val nodeId = ui.childId(id)
+  val rawBounds = ui.allocRect(width, height)
+  val bounds = fluentSnapRect(ui, rawBounds)
+  val opened = ui.beginPaintNode(nodeId, bounds, testId.utf8)
+  ui.registerFocusable(nodeId, false)
+  {
+    val _ = ui.pushArenaNode(
+      nodeId,
+      NodeKind.Button,
+      NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE | NODE_FLAG_FOCUSABLE,
+      nodeId,
+      if (ui.isFocused(nodeId)) { 1u64 } else { 0u64 },
+      bounds,
+      NODE_NONE
+    )
+  }
+  {
+    val _ = ui.paintQuad(
+      bounds,
+      colors.subtleFillSecondary,
+      colors.cardStrokeDefault,
+      fluentStrokeWidth(theme.highContrast),
+      FLUENT_RADIUS_CONTROL
+    )
+  }
+  val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity).fontSize
+  val maxTextWidth = f32Max(1.0f32, bounds.width - 16.0f32)
+  val shown = ui.truncateText(label, fontSize, maxTextWidth)
+  if (shown.len > 0u64) {
+    val size = ui.measureText(shown, fontSize)
+    val paddingLeft = (bounds.width - maxTextWidth) * 0.5f32
+    val offset = f32Max(0.0f32, (maxTextWidth - size.width) * 0.5f32)
+    val drawX = bounds.x + paddingLeft + offset
+    val drawWidth = f32Max(1.0f32, maxTextWidth - offset)
+    val scaledSize = ui.scaledFontSize(fontSize)
+    val drawY = bounds.y + f32Max(0.0f32, (bounds.height - scaledSize) * 0.5f32)
+    val maxHeight = f32Max(1.0f32, bounds.y + bounds.height - drawY)
+    ui.paintTextClipped(
+      drawX,
+      drawY,
+      drawWidth,
+      maxHeight,
+      shown,
+      fontSize,
+      colors.textSecondary,
+      false
+    )
+  }
+  ui.pushA11yNode(nodeId, A11yRole.Group, A11Y_FLAG_FOCUSABLE, bounds, label, "")
+  if (ui.isFocusVisible(nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+  if (opened) { ui.endPaintNode() }
+  nodeId
+}

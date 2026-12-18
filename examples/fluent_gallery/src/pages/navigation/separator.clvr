@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: horizontal and vertical separator card titles, sample account/diagnostics copy,
+// and labels are adapted from `SeparatorPage` in
+// `samples/Gallery/Gallery/Pages/Navigation/SeparatorPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Separator page.
+// Mirrors Fuju `SeparatorPage.cs`.
+
+internal fun renderSeparatorPage(ui: &mut Ui, state: &GalleryState) {
+  val innerWidth = navInnerWidth(ui)
+
+  val codeSeparatorHorizontal =
+    "column(Style(id = \"sep.h.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  fluentTextBlock(\"sep.h.t1\", \"Account\", FluentTypeRamp.BodyStrong)\n  fluentTextBlock(\"sep.h.d1\", \"Signed in as ada@example.com\", FluentTypeRamp.Body, true, width = width, wrap = true)\n  fluentSeparator(\"sep.h.rule\", false, width = width)\n  fluentTextBlock(\"sep.h.t2\", \"Privacy\", FluentTypeRamp.BodyStrong)\n  fluentTextBlock(\"sep.h.d2\", \"Diagnostics are off.\", FluentTypeRamp.Body, true, width = width, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "separator-horizontal",
+    "Between groups of content",
+    "",
+    codeSeparatorHorizontal,
+    state.showExampleCodeByDefault
+  ) {
+    column(Style(id = "sep.h.col", gap = 8.0f32, width = innerWidth)) {
+      fluentTextBlock("sep.h.t1", "Account", FluentTypeRamp.BodyStrong)
+      fluentTextBlock(
+        "sep.h.d1",
+        "Signed in as ada@example.com",
+        FluentTypeRamp.Body,
+        true,
+        width = innerWidth,
+        wrap = true
+      )
+      fluentSeparator("sep.h.rule1", false, width = innerWidth, testId = "separator-horizontal-1")
+      fluentTextBlock("sep.h.t2", "Privacy", FluentTypeRamp.BodyStrong)
+      fluentTextBlock(
+        "sep.h.d2",
+        "Diagnostics are off.",
+        FluentTypeRamp.Body,
+        true,
+        width = innerWidth,
+        wrap = true
+      )
+    }
+  }
+
+  val codeSeparatorVertical =
+    "wrap(Style(id = \"sep.v.row\", gap = 4.0f32, rowGap = 6.0f32, width = availableWidth(), align = Align.Center)) {\n  { val _ = fluentButton(\"sep.v.bold\", \"Bold\", kind = Some(FluentButtonKind.Subtle)) {} }\n  { val _ = fluentButton(\"sep.v.italic\", \"Italic\", kind = Some(FluentButtonKind.Subtle)) {} }\n  fluentSeparator(\"sep.v.rule1\", true, height = 24.0f32)\n  { val _ = fluentButton(\"sep.v.left\", \"Left\", kind = Some(FluentButtonKind.Subtle)) {} }\n  { val _ = fluentButton(\"sep.v.centre\", \"Centre\", kind = Some(FluentButtonKind.Subtle)) {} }\n  fluentSeparator(\"sep.v.rule2\", true, height = 24.0f32)\n  { val _ = fluentButton(\"sep.v.link\", \"Link\", kind = Some(FluentButtonKind.Subtle)) {} }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "separator-vertical",
+    "Between commands in a row",
+    "",
+    codeSeparatorVertical,
+    state.showExampleCodeByDefault
+  ) {
+    wrap(Style(
+      id = "sep.v.row",
+      gap = 4.0f32,
+      rowGap = 6.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )) {
+      { val _ = fluentButton("sep.v.bold", "Bold", kind = Some(FluentButtonKind.Subtle)) {} }
+      { val _ = fluentButton("sep.v.italic", "Italic", kind = Some(FluentButtonKind.Subtle)) {} }
+      fluentSeparator("sep.v.rule1", true, height = 24.0f32, testId = "separator-vertical-1")
+      { val _ = fluentButton("sep.v.left", "Left", kind = Some(FluentButtonKind.Subtle)) {} }
+      { val _ = fluentButton("sep.v.centre", "Centre", kind = Some(FluentButtonKind.Subtle)) {} }
+      fluentSeparator("sep.v.rule2", true, height = 24.0f32, testId = "separator-vertical-2")
+      { val _ = fluentButton("sep.v.link", "Link", kind = Some(FluentButtonKind.Subtle)) {} }
+    }
+  }
+}

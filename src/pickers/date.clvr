@@ -1,0 +1,286 @@
+package cuju.fluent
+
+import cuju.*
+
+// Calendar date value type: leap years, weekdays, clamping, day serials, names and formatting.
+
+@derive(Eq)
+data FluentDate(
+  val year: I32,
+  val month: I32,
+  val day: I32
+)
+
+/// Returns `true` when `year` is a Gregorian leap year.
+@noabort
+fun fluentIsLeapYear(year: I32): Bool =
+  (year % 4i32 == 0i32 && year % 100i32 != 0i32) || (year % 400i32 == 0i32)
+
+/// Returns the number of days in the given Gregorian `(year, month)` (`month` clamped to `1..12`).
+@noabort
+fun fluentDaysInMonth(year: I32, month: I32): I32 {
+  val clampedMonth = clampI32(month, 1i32, 12i32)
+  if (clampedMonth == 2i32) {
+    if (fluentIsLeapYear(year)) { 29i32 } else { 28i32 }
+  } else if (
+    clampedMonth == 4i32 || clampedMonth == 6i32 || clampedMonth == 9i32 || clampedMonth == 11i32
+  ) {
+    30i32
+  } else {
+    31i32
+  }
+}
+
+/// Returns the day of week for `(year, month, day)` using Sakamoto's algorithm:
+/// `0 = Sunday, 1 = Monday, ..., 6 = Saturday`.
+@noabort
+fun fluentDateDayOfWeek(year: I32, month: I32, day: I32): I32 {
+  val clampedYear = clampI32(year, 1i32, 9999i32)
+  val clampedMonth = clampI32(month, 1i32, 12i32)
+  val clampedDay = clampI32(day, 1i32, fluentDaysInMonth(clampedYear, clampedMonth))
+  val monthOffset = if (clampedMonth == 1i32) {
+    0i32
+  } else if (clampedMonth == 2i32) {
+    3i32
+  } else if (clampedMonth == 3i32) {
+    2i32
+  } else if (clampedMonth == 4i32) {
+    5i32
+  } else if (clampedMonth == 5i32) {
+    0i32
+  } else if (clampedMonth == 6i32) {
+    3i32
+  } else if (clampedMonth == 7i32) {
+    5i32
+  } else if (clampedMonth == 8i32) {
+    1i32
+  } else if (clampedMonth == 9i32) {
+    4i32
+  } else if (clampedMonth == 10i32) {
+    6i32
+  } else if (clampedMonth == 11i32) {
+    2i32
+  } else {
+    4i32
+  }
+  val adjustedYear = if (clampedMonth < 3i32) { clampedYear -% 1i32 } else { clampedYear }
+  val sum =
+    adjustedYear +% (adjustedYear / 4i32) -% (adjustedYear / 100i32) +% (adjustedYear / 400i32) +%
+    monthOffset +% clampedDay
+  val remainder = sum % 7i32
+  if (remainder < 0i32) { remainder +% 7i32 } else { remainder }
+}
+
+/// Full English month name (`"January"`..`"December"`), clamped to `1..12`.
+fun fluentMonthName(month: I32): String {
+  val clampedMonth = clampI32(month, 1i32, 12i32)
+  if (clampedMonth == 1i32) {
+    "January"
+  } else if (clampedMonth == 2i32) {
+    "February"
+  } else if (clampedMonth == 3i32) {
+    "March"
+  } else if (clampedMonth == 4i32) {
+    "April"
+  } else if (clampedMonth == 5i32) {
+    "May"
+  } else if (clampedMonth == 6i32) {
+    "June"
+  } else if (clampedMonth == 7i32) {
+    "July"
+  } else if (clampedMonth == 8i32) {
+    "August"
+  } else if (clampedMonth == 9i32) {
+    "September"
+  } else if (clampedMonth == 10i32) {
+    "October"
+  } else if (clampedMonth == 11i32) {
+    "November"
+  } else {
+    "December"
+  }
+}
+
+/// Three-letter English month abbreviation (`"Jan"`..`"Dec"`), clamped to `1..12`.
+fun fluentMonthAbbr(month: I32): String {
+  val clampedMonth = clampI32(month, 1i32, 12i32)
+  if (clampedMonth == 1i32) {
+    "Jan"
+  } else if (clampedMonth == 2i32) {
+    "Feb"
+  } else if (clampedMonth == 3i32) {
+    "Mar"
+  } else if (clampedMonth == 4i32) {
+    "Apr"
+  } else if (clampedMonth == 5i32) {
+    "May"
+  } else if (clampedMonth == 6i32) {
+    "Jun"
+  } else if (clampedMonth == 7i32) {
+    "Jul"
+  } else if (clampedMonth == 8i32) {
+    "Aug"
+  } else if (clampedMonth == 9i32) {
+    "Sep"
+  } else if (clampedMonth == 10i32) {
+    "Oct"
+  } else if (clampedMonth == 11i32) {
+    "Nov"
+  } else {
+    "Dec"
+  }
+}
+
+/// Two-letter day-of-week header (`"Su"`..`"Sa"`).
+fun fluentDayOfWeekAbbr(dayOfWeek: I32): String {
+  val clampedDayOfWeek = clampI32(dayOfWeek, 0i32, 6i32)
+  if (clampedDayOfWeek == 0i32) {
+    "Su"
+  } else if (clampedDayOfWeek == 1i32) {
+    "Mo"
+  } else if (clampedDayOfWeek == 2i32) {
+    "Tu"
+  } else if (clampedDayOfWeek == 3i32) {
+    "We"
+  } else if (clampedDayOfWeek == 4i32) {
+    "Th"
+  } else if (clampedDayOfWeek == 5i32) {
+    "Fr"
+  } else {
+    "Sa"
+  }
+}
+
+/// Normalizes a `FluentDate` into valid Gregorian bounds (`year 1..9999`, `month 1..12`, `day 1..daysInMonth`).
+@noabort
+fun fluentDateNormalize(date: FluentDate): FluentDate {
+  val year = clampI32(date.year, 1i32, 9999i32)
+  val month = clampI32(date.month, 1i32, 12i32)
+  val maxDay = fluentDaysInMonth(year, month)
+  val day = clampI32(date.day, 1i32, maxDay)
+  FluentDate(year, month, day)
+}
+
+/// Compares two normalized `FluentDate` values, returning `-1`, `0`, or `1`.
+@noabort
+fun fluentDateCompare(first: FluentDate, second: FluentDate): I32 {
+  if (first.year != second.year) {
+    return if (first.year < second.year) { -1i32 } else { 1i32 }
+  }
+  if (first.month != second.month) {
+    return if (first.month < second.month) { -1i32 } else { 1i32 }
+  }
+  if (first.day != second.day) {
+    return if (first.day < second.day) { -1i32 } else { 1i32 }
+  }
+  0i32
+}
+
+/// Clamps `date` into the inclusive Gregorian date range `[minDate, maxDate]`.
+@noabort
+fun fluentDateClamp(date: FluentDate, minDate: FluentDate, maxDate: FluentDate): FluentDate {
+  val normalizedDate = fluentDateNormalize(date)
+  val normalizedMinimumDate = fluentDateNormalize(minDate)
+  val normalizedMaximumDate = fluentDateNormalize(maxDate)
+  val lowerBound = if (fluentDateCompare(normalizedMinimumDate, normalizedMaximumDate) <= 0i32) {
+    normalizedMinimumDate
+  } else {
+    normalizedMaximumDate
+  }
+  val upperBound = if (fluentDateCompare(normalizedMinimumDate, normalizedMaximumDate) <= 0i32) {
+    normalizedMaximumDate
+  } else {
+    normalizedMinimumDate
+  }
+  if (fluentDateCompare(normalizedDate, lowerBound) < 0i32) {
+    lowerBound
+  } else if (fluentDateCompare(normalizedDate, upperBound) > 0i32) {
+    upperBound
+  } else {
+    normalizedDate
+  }
+}
+
+/// Converts a Gregorian civil date to days since 1970-01-01 (Howard Hinnant's algorithm).
+@noabort
+fun fluentDateToSerial(date: FluentDate): I32 {
+  val normalized = fluentDateNormalize(date)
+  val adjustedYear = normalized.year -% (if (normalized.month <= 2i32) { 1i32 } else { 0i32 })
+  val era = (if (adjustedYear >= 0i32) { adjustedYear } else { adjustedYear -% 399i32 }) / 400i32
+  val yearOfEra = adjustedYear -% era *% 400i32
+  val shiftedMonth =
+    if (normalized.month > 2i32) { normalized.month -% 3i32 } else { normalized.month +% 9i32 }
+  val dayOfYear = (153i32 *% shiftedMonth +% 2i32) / 5i32 +% normalized.day -% 1i32
+  val dayOfEra = yearOfEra *% 365i32 +% yearOfEra / 4i32 -% yearOfEra / 100i32 +% dayOfYear
+  era *% 146097i32 +% dayOfEra -% 719468i32
+}
+
+/// Converts days since 1970-01-01 back to a Gregorian `FluentDate` (clamped to `0001-01-01..9999-12-31`).
+@noabort
+fun fluentDateFromSerial(serialDays: I32): FluentDate {
+  // 0001-01-01 = -719162, 9999-12-31 = 2932896
+  val clampedSerial = clampI32(serialDays, -719162i32, 2932896i32)
+  val shiftedSerial = clampedSerial +% 719468i32
+  val era =
+    (if (shiftedSerial >= 0i32) { shiftedSerial } else { shiftedSerial -% 146096i32 }) / 146097i32
+  val dayOfEra = shiftedSerial -% era *% 146097i32
+  val yearOfEra =
+    (dayOfEra -% dayOfEra / 1460i32 +% dayOfEra / 36524i32 -% dayOfEra / 146096i32) / 365i32
+  val baseYear = yearOfEra +% era *% 400i32
+  val dayOfYear = dayOfEra -% (365i32 *% yearOfEra +% yearOfEra / 4i32 -% yearOfEra / 100i32)
+  val shiftedMonth = (5i32 *% dayOfYear +% 2i32) / 153i32
+  val day = dayOfYear -% (153i32 *% shiftedMonth +% 2i32) / 5i32 +% 1i32
+  val month = if (shiftedMonth < 10i32) { shiftedMonth +% 3i32 } else { shiftedMonth -% 9i32 }
+  val year = baseYear +% (if (month <= 2i32) { 1i32 } else { 0i32 })
+  FluentDate(year, month, day)
+}
+
+/// Adds `deltaDays` (positive or negative) to a `FluentDate`.
+@noabort
+fun fluentDateAddDays(date: FluentDate, deltaDays: I32): FluentDate =
+  fluentDateFromSerial(fluentDateToSerial(date) +% deltaDays)
+
+internal fun pkAppendPadded2(output: &mut Buf<U8>, value: I32) {
+  val clamped = clampI32(value, 0i32, 99i32)
+  output.push((48i32 +% (clamped / 10i32)).truncU8())
+  output.push((48i32 +% (clamped % 10i32)).truncU8())
+}
+
+private fun pkAppendPadded4(output: &mut Buf<U8>, value: I32) {
+  val clamped = clampI32(value, 0i32, 9999i32)
+  output.push((48i32 +% (clamped / 1000i32)).truncU8())
+  output.push((48i32 +% ((clamped / 100i32) % 10i32)).truncU8())
+  output.push((48i32 +% ((clamped / 10i32) % 10i32)).truncU8())
+  output.push((48i32 +% (clamped % 10i32)).truncU8())
+}
+
+internal fun pkI32ToString(value: I32): String {
+  var buffer = Bytes()
+  appendI32(buffer, value)
+  String.fromUtf8(buffer) ?: "0"
+}
+
+/// Formats a `FluentDate` as `"Dec 8, 2026"` (default) or ISO-8601 `"2026-12-08"` when `isoFormat = true`.
+fun fluentDateFormat(date: FluentDate, isoFormat: Bool = false): String {
+  val normalized = fluentDateNormalize(date)
+  var output = Bytes()
+  if (isoFormat) {
+    pkAppendPadded4(output, normalized.year)
+    output.push(45u8) // '-'
+    pkAppendPadded2(output, normalized.month)
+    output.push(45u8)
+    pkAppendPadded2(output, normalized.day)
+  } else {
+    val abbreviation = fluentMonthAbbr(normalized.month)
+    output.append(abbreviation.utf8)
+    output.push(32u8) // ' '
+    appendI32(output, normalized.day)
+    output.push(44u8) // ','
+    output.push(32u8)
+    appendI32(output, normalized.year)
+  }
+  String.fromUtf8(output) ?: ""
+}
+
+/// Convenience ISO-8601 date formatter (`"YYYY-MM-DD"`).
+fun fluentDateFormatIso(date: FluentDate): String = fluentDateFormat(date, true)

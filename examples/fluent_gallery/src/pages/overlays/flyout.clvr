@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: cart-confirmation flyout, placements, and form flyout card titles, descriptions,
+// and labels are adapted from `FlyoutPage` in
+// `samples/Gallery/Gallery/Pages/Overlays/FlyoutPage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Flyout page.
+
+internal fun renderFlyoutPage(ui: &mut Ui, state: &mut GalleryState) {
+  flyoutBasicCard(ui, state)
+  flyoutPlacementsCard(ui, state)
+  flyoutFormCard(ui, state)
+  flyoutTeachingTipCard(ui, state)
+}
+
+/// Remembered `String` slot (UTF-8 bytes) for gallery-local example state.
+private fun flRememberString(ui: &mut Ui, key: &String, initial: &String): String {
+  val raw = ui.rememberBytes(key, initial.utf8)
+  String.fromUtf8(raw) ?: initial.share()
+}
+
+private fun flSaveString(ui: &mut Ui, key: &String, value: &String) {
+  ui.saveBytes(key, value.utf8)
+}
+
+/// Logical Start / End sides resolved against the layout direction.
+private fun flStartSide(rtl: Bool): OverlaySide =
+  if (rtl) { OverlaySide.Right } else { OverlaySide.Left }
+
+private fun flEndSide(rtl: Bool): OverlaySide =
+  if (rtl) { OverlaySide.Left } else { OverlaySide.Right }
+
+// 1. A flyout on a button (UNCONDITIONAL overlay call with post-row anchor rect)
+private fun flyoutBasicCard(ui: &mut Ui, state: &mut GalleryState) {
+  val code =
+    "column(Style(id = \"fl.basic.col\", gap = 8.0f32)) {\n  var flyoutOpen = rememberBool(\"fl.open.st\", false)\n  fluentButton(\"fl.open\", \"Empty cart\") { flyoutOpen = !flyoutOpen }\n  val anchor = Rect(0.0f32, 0.0f32, 110.0f32, 32.0f32)\n  var confirmed = false\n  // Call every frame, so that a press outside and Escape can close it\n  fluentFlyout(\"fl.popup\", anchor, flyoutOpen, placement = Some(OverlaySide.Top),\n    width = 264.0f32, height = 112.0f32) {\n    column(Style(id = \"fl.p.col\", gap = 12.0f32)) {\n      fluentTextBlock(\"fl.p.body\", \"All items will be removed. Do you want to continue?\", wrap = true)\n      fluentButton(\"fl.p.ok\", \"Yes, empty my cart\", kind = Some(FluentButtonKind.Accent)) {\n        confirmed = true\n      }\n    }\n  }\n  if (confirmed) { flyoutOpen = false }\n  saveBool(\"fl.open.st\", flyoutOpen)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "flyout-basic",
+    "A flyout on a button",
+    "Click the button; click outside or press Escape to close it.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var flyoutOpen = state.flyoutOpen
+    var triggerNodeId = 0u64
+
+    row(Style(id = "fl.btn.row", gap = 12.0f32, align = Align.Center)) {
+      triggerNodeId = childId("fl.open.btn")
+      val _ = fluentButton("fl.open.btn", "Empty cart", testId = "flyout-open") {
+        flyoutOpen = !flyoutOpen
+      }
+    }
+
+    val anchor = galleryNodeRect(this, triggerNodeId) ?: Rect(0.0f32, 0.0f32, 110.0f32, 32.0f32)
+    var confirmed = false
+    fluentFlyout(
+      "fl.popup",
+      anchor,
+      flyoutOpen,
+      placement = Some(OverlaySide.Top),
+      width = 264.0f32,
+      height = 112.0f32,
+      testId = "flyout-surface"
+    ) {
+      column(Style(id = "fl.p.col", gap = 12.0f32)) {
+        fluentTextBlock(
+          "fl.p.body",
+          "All items will be removed. Do you want to continue?",
+          wrap = true
+        )
+        val _ = fluentButton(
+          "fl.p.ok",
+          "Yes, empty my cart",
+          kind = Some(FluentButtonKind.Accent),
+          testId = "flyout-confirm"
+        ) {
+          confirmed = true
+        }
+      }
+    }
+    if (confirmed) { flyoutOpen = false }
+
+    if (flyoutOpen != state.flyoutOpen) {
+      state = state.copy(flyoutOpen = flyoutOpen)
+    }
+  }
+}
+
+// One placement button, whose node id it returns; `openIndex` holds which of the buttons is open.
+private fun flPlacementButton(ui: &mut Ui, index: I32, label: String, openIndex: &mut I32): U64 {
+  val _ = ui.fluentButton("fl.pl.btn.${index}", label, testId = "flyout-placement-${index}") {
+    openIndex = if (openIndex == index) { -1i32 } else { index }
+  }
+  ui.childId("fl.pl.btn.${index}")
+}
+
+// The flyout of placement button `index`, anchored after the wrap has been laid out.
+private fun flPlacementFlyout(
+  ui: &mut Ui,
+  index: I32,
+  anchorId: U64,
+  text: String,
+  side: OverlaySide,
+  openIndex: &mut I32
+) {
+  val anchor = galleryNodeRect(ui, anchorId) ?: Rect(0.0f32, 0.0f32, 80.0f32, 32.0f32)
+  var isOpen = openIndex == index
+  val textWidth = ui.measureText(text, 14.0f32).width
+  ui.fluentFlyout(
+    "fl.pl.popup.${index}",
+    anchor,
+    isOpen,
+    placement = Some(side),
+    width = textWidth + 32.0f32,
+    height = 48.0f32,
+    testId = "flyout-placement-surface-${index}"
+  ) {
+    fluentTextBlock("fl.pl.t.${index}", text, FluentTypeRamp.Body)
+  }
+  if (!isOpen && openIndex == index) {
+    openIndex = -1i32
+  }
+}
+
+// 2. Placements
+private fun flyoutPlacementsCard(ui: &mut Ui, state: &mut GalleryState) {
+  val innerWidth = soInnerWidth(ui)
+  val code =
+    "column(Style(id = \"fl.pl.col\", gap = 8.0f32)) {\n  var openIndex = rememberI32(\"fl.pl.open\", -1i32)\n  // Start and End swap in right to left\n  val start = if (this.st.isRtl) { OverlaySide.Right } else { OverlaySide.Left }\n  val end = if (this.st.isRtl) { OverlaySide.Left } else { OverlaySide.Right }\n  wrap(Style(id = \"fl.pl.wrap\", gap = 8.0f32, rowGap = 8.0f32, width = availableWidth())) {\n    fluentButton(\"top\", \"Top\") { openIndex = if (openIndex == 0i32) { -1i32 } else { 0i32 } }\n    fluentButton(\"bottom\", \"Bottom\") { openIndex = if (openIndex == 1i32) { -1i32 } else { 1i32 } }\n    fluentButton(\"start\", \"Start\") { openIndex = if (openIndex == 2i32) { -1i32 } else { 2i32 } }\n    fluentButton(\"end\", \"End\") { openIndex = if (openIndex == 3i32) { -1i32 } else { 3i32 } }\n  }\n  var topOpen = openIndex == 0i32\n  fluentFlyout(\"top.f\", Rect(0.0f32, 0.0f32, 80.0f32, 32.0f32), topOpen, placement = Some(OverlaySide.Top)) {\n    fluentTextBlock(\"top.t\", \"Above the target\")\n  }\n  if (!topOpen && openIndex == 0i32) { openIndex = -1i32 }\n  var bottomOpen = openIndex == 1i32\n  fluentFlyout(\"bottom.f\", Rect(88.0f32, 0.0f32, 80.0f32, 32.0f32), bottomOpen, placement = Some(OverlaySide.Bottom)) {\n    fluentTextBlock(\"bottom.t\", \"Below the target\")\n  }\n  if (!bottomOpen && openIndex == 1i32) { openIndex = -1i32 }\n  var startOpen = openIndex == 2i32\n  fluentFlyout(\"start.f\", Rect(176.0f32, 0.0f32, 80.0f32, 32.0f32), startOpen, placement = Some(start)) {\n    fluentTextBlock(\"start.t\", \"On the start side\")\n  }\n  if (!startOpen && openIndex == 2i32) { openIndex = -1i32 }\n  var endOpen = openIndex == 3i32\n  fluentFlyout(\"end.f\", Rect(264.0f32, 0.0f32, 80.0f32, 32.0f32), endOpen, placement = Some(end)) {\n    fluentTextBlock(\"end.t\", \"On the end side\")\n  }\n  if (!endOpen && openIndex == 3i32) { openIndex = -1i32 }\n  saveI32(\"fl.pl.open\", openIndex)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "flyout-placements",
+    "Placements",
+    "Above, below, and on the start and end sides. A flyout flips to the other side when there is no room; in right to left, start and end swap.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val slot = "fl.pl.open"
+    var openIndex = rememberI32(slot, -1i32)
+    val rtl = isRtl()
+    var topId = 0u64
+    var bottomId = 0u64
+    var startId = 0u64
+    var endId = 0u64
+    wrap(Style(id = "fl.pl.wrap", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      topId = flPlacementButton(this, 0i32, "Top", openIndex)
+      bottomId = flPlacementButton(this, 1i32, "Bottom", openIndex)
+      startId = flPlacementButton(this, 2i32, "Start", openIndex)
+      endId = flPlacementButton(this, 3i32, "End", openIndex)
+    }
+    // UNCONDITIONAL overlay calls with post-wrap anchor rects
+    flPlacementFlyout(this, 0i32, topId, "Above the target", OverlaySide.Top, openIndex)
+    flPlacementFlyout(this, 1i32, bottomId, "Below the target", OverlaySide.Bottom, openIndex)
+    flPlacementFlyout(this, 2i32, startId, "On the start side", flStartSide(rtl), openIndex)
+    flPlacementFlyout(this, 3i32, endId, "On the end side", flEndSide(rtl), openIndex)
+    saveI32(slot, openIndex)
+  }
+}
+
+// 3. A form, closed from inside
+private fun flyoutFormCard(ui: &mut Ui, state: &mut GalleryState) {
+  val code =
+    "column(Style(id = \"fl.share.col\", gap = 8.0f32)) {\n  var shareOpen = rememberBool(\"fl.share.open\", false)\n  val wasOpen = rememberBool(\"fl.share.was\", false)\n  var name = String.fromUtf8(rememberBytes(\"fl.share.name.v\", \"\".utf8)) ?: \"\"\n  var sent = String.fromUtf8(rememberBytes(\"fl.share.sent.v\", \"Nothing sent yet\".utf8)) ?: \"\"\n  val innerWidth = availableWidth()\n  val sentLabel = sent.share()\n  val sentWidth = f32Min(measureText(sentLabel, 14.0f32).width + 4.0f32, innerWidth)\n  wrap(Style(id = \"fl.share.row\", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    fluentButton(\"fl.share\", \"Share…\") { shareOpen = !shareOpen }\n    fluentTextBlock(\"fl.share.sent\", sentLabel, muted = true, width = sentWidth, wrap = true)\n  }\n  val anchor = Rect(0.0f32, 0.0f32, 90.0f32, 32.0f32)\n  val justOpened = shareOpen && !wasOpen\n  var sendRequested = false\n  var closeRequested = false\n  fluentFlyout(\"fl.share.f\", anchor, shareOpen, placement = Some(OverlaySide.Bottom),\n    width = 260.0f32, height = 156.0f32) {\n    column(Style(id = \"fl.share.fcol\", gap = 12.0f32)) {\n      fluentTextBlock(\"fl.share.h\", \"Share with\", FluentTypeRamp.BodyStrong)\n      if (justOpened) { requestFocus(childId(\"fl.share.name\")) }\n      fluentTextBox(\"fl.share.name\", name, \"Name or email\", width = 220.0f32)\n      row(Style(id = \"fl.share.btns\", gap = 8.0f32)) {\n        fluentButton(\"send\", \"Send\", kind = Some(FluentButtonKind.Accent)) { sendRequested = true }\n        fluentButton(\"cancel\", \"Cancel\") { closeRequested = true }\n      }\n    }\n  }\n  if (sendRequested) {\n    sent = if (name.len > 0u64) { \"Sent to \${name}\" } else { \"Sent to nobody\" }\n    shareOpen = false\n  } else if (closeRequested) {\n    shareOpen = false\n  }\n  saveBool(\"fl.share.open\", shareOpen)\n  saveBool(\"fl.share.was\", shareOpen)\n  saveBytes(\"fl.share.name.v\", name.utf8)\n  saveBytes(\"fl.share.sent.v\", sent.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "flyout-form",
+    "A form, closed from inside",
+    "Focus moves to the first field when the flyout opens, and Tab cycles inside it. Either button closes it; nothing is really sent.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val openSlot = "fl.share.open.state"
+    val wasSlot = "fl.share.was.state"
+    val nameSlot = "fl.share.name.state"
+    val sentSlot = "fl.share.sent.state"
+    var shareOpen = rememberBool(openSlot, false)
+    val wasOpen = rememberBool(wasSlot, false)
+    var name = flRememberString(this, nameSlot, "")
+    var sent = flRememberString(this, sentSlot, "Nothing sent yet")
+    var triggerNodeId = 0u64
+    val sentLabel = sent.share()
+    val innerWidth = soInnerWidth(this)
+    val sentWidth = f32Min(measureText(sentLabel, 14.0f32).width + 4.0f32, innerWidth)
+
+    wrap(
+      Style(
+        id = "fl.share.row",
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      triggerNodeId = childId("fl.share.btn")
+      val _ = fluentButton("fl.share.btn", "Share…", testId = "flyout-form-open") {
+        shareOpen = !shareOpen
+      }
+      fluentTextBlock(
+        "fl.share.sent",
+        sentLabel,
+        FluentTypeRamp.Body,
+        true,
+        width = sentWidth,
+        testId = "flyout-form-sent",
+        wrap = true
+      )
+    }
+
+    val anchor = galleryNodeRect(this, triggerNodeId) ?: Rect(0.0f32, 0.0f32, 90.0f32, 32.0f32)
+    val justOpened = shareOpen && !wasOpen
+    var closeRequested = false
+    var sendRequested = false
+    fluentFlyout(
+      "fl.share.f",
+      anchor,
+      shareOpen,
+      placement = Some(OverlaySide.Bottom),
+      width = 260.0f32,
+      height = 156.0f32,
+      testId = "flyout-form-surface"
+    ) {
+      column(Style(id = "fl.share.fcol", gap = 12.0f32)) {
+        fluentTextBlock("fl.share.h", "Share with", FluentTypeRamp.BodyStrong)
+        if (justOpened) {
+          requestFocus(childId("fl.share.name"))
+        }
+        val _ = fluentTextBox(
+          "fl.share.name",
+          name,
+          "Name or email",
+          width = 220.0f32,
+          testId = "flyout-form-name"
+        )
+        row(Style(id = "fl.share.btns", gap = 8.0f32)) {
+          {
+            val _ = fluentButton(
+              "fl.share.send",
+              "Send",
+              kind = Some(FluentButtonKind.Accent),
+              testId = "flyout-form-send"
+            ) {
+              sendRequested = true
+            }
+          }
+          {
+            val _ = fluentButton("fl.share.cancel", "Cancel", testId = "flyout-form-cancel") {
+              closeRequested = true
+            }
+          }
+        }
+      }
+    }
+
+    if (sendRequested) {
+      sent = if (name.len > 0u64) { "Sent to ${name}" } else { "Sent to nobody" }
+      shareOpen = false
+    } else if (closeRequested) {
+      shareOpen = false
+    }
+    saveBool(openSlot, shareOpen)
+    saveBool(wasSlot, shareOpen)
+    flSaveString(this, nameSlot, name)
+    flSaveString(this, sentSlot, sent)
+  }
+}
+
+// 4. TeachingTip (cuju-only example; UNCONDITIONAL overlay call with post-row anchor rect)
+private fun flyoutTeachingTipCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeTeachingTip =
+    "column(Style(id = \"fl.tip.col\", gap = 8.0f32)) {\n  var teachingTipOpen = rememberBool(\"fl.tip.open\", false)\n  var openSettings = false\n  wrap(Style(id = \"fl.tip.row\", gap = 12.0f32, rowGap = 8.0f32, width = availableWidth(), align = Align.Center)) {\n    fluentButton(\"fl.tip.btn\", \"Show TeachingTip\", kind = Some(FluentButtonKind.Accent)) {\n      teachingTipOpen = !teachingTipOpen\n    }\n    val status = if (teachingTipOpen) { \"TeachingTip: Open\" } else { \"TeachingTip: Closed\" }\n    fluentTextBlock(\"fl.tip.status\", status, FluentTypeRamp.Caption, muted = true)\n  }\n  val teachingTipAnchor = Rect(0.0f32, 0.0f32, 148.0f32, 32.0f32)\n  var teachingTipAction = false\n  fluentTeachingTip(\n    \"fl.tip.card\", \"Light or dark\", teachingTipAnchor, teachingTipOpen, teachingTipAction,\n    subtitle = \"The Settings page changes the theme.\",\n    actionLabel = \"Open Settings\", closeLabel = \"Got it\",\n    lightDismiss = true, width = 340.0f32\n  )\n  if (teachingTipAction) {\n    teachingTipOpen = false\n    openSettings = true\n  }\n  saveBool(\"fl.tip.open\", teachingTipOpen)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "flyout-teaching-tip",
+    "TeachingTip",
+    "A callout with a title, a text, an action and a Close button. Its action opens the Settings page.",
+    codeTeachingTip,
+    state.showExampleCodeByDefault
+  ) {
+    var teachingTipOpen = state.teachingTipOpen
+    var teachingTipNodeId = 0u64
+
+    wrap(
+      Style(
+        id = "fl.tip.row",
+        gap = 12.0f32,
+        rowGap = 8.0f32,
+        width = soInnerWidth(this),
+        align = Align.Center
+      )
+    ) {
+      teachingTipNodeId = childId("fl.tip.btn")
+      val _ = fluentButton(
+        "fl.tip.btn",
+        "Show TeachingTip",
+        kind = Some(FluentButtonKind.Accent),
+        testId = "teaching-tip-open"
+      ) {
+        teachingTipOpen = !teachingTipOpen
+      }
+      galleryStatusPill(
+        this,
+        if (state.teachingTipOpen) { "TeachingTip: Open" } else { "TeachingTip: Closed" }
+      )
+    }
+
+    val teachingTipAnchor =
+      galleryNodeRect(this, teachingTipNodeId) ?: Rect(0.0f32, 0.0f32, 148.0f32, 32.0f32)
+    var teachingTipAction = false
+    fluentTeachingTip(
+      "fl.tip.card",
+      "Light or dark",
+      teachingTipAnchor,
+      teachingTipOpen,
+      teachingTipAction,
+      subtitle = "The Settings page changes the theme.",
+      actionLabel = "Open Settings",
+      closeLabel = "Got it",
+      lightDismiss = true,
+      width = 340.0f32,
+      testId = "teaching-tip-surface"
+    )
+    if (teachingTipAction) {
+      teachingTipOpen = false
+    }
+    if (teachingTipOpen != state.teachingTipOpen) {
+      state = state.copy(teachingTipOpen = teachingTipOpen)
+    }
+    if (teachingTipAction) { galleryNavigate(state, "settings") }
+  }
+}

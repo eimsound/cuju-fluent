@@ -1,0 +1,261 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// Slider appearance: track, accent fill, tick marks and thumb along either axis.
+
+private const FL_SLIDER_THUMB_PX: F32 = 20.0f32
+private const FL_SLIDER_TICK_PX: F32 = 1.0f32
+private const FL_SLIDER_OUTER_TICK_PX: F32 = 4.0f32
+/// Distance of the outer ticks' centre from the centre of the track.
+private const FL_SLIDER_OUTER_TICK_OFFSET_PX: F32 = 8.0f32
+private const FL_SLIDER_MIN_TICK_GAP_PX: F32 = 3.0f32
+
+/// Where a slider draws its tick marks. `Before` is above the track, or at the leading side of a
+/// vertical one; `After` is the opposite side and `Outside` both.
+@derive(Eq, Show)
+enum FluentTickPlacement: U8 {
+  Inline = 0,
+  Before = 1,
+  After = 2,
+  Outside = 3,
+}
+
+/// Tick marks every `spacing` of the range (0..1); none when it is `0`.
+internal data FlSliderTicks(val spacing: F32, val placement: FluentTickPlacement)
+
+/// Which way the track runs: from the left or the top, unless the minimum is at the far end.
+internal data FlSliderTrack(val bounds: Rect, val vertical: Bool, val minAtFarEnd: Bool)
+
+internal fun flSliderTrack(ui: &Ui, bounds: Rect, vertical: Bool, reversed: Bool): FlSliderTrack =
+  FlSliderTrack(bounds, vertical, (vertical || ui.isRtl()) != reversed)
+
+private fun flSliderLength(track: FlSliderTrack): F32 =
+  f32Max(1.0f32, if (track.vertical) { track.bounds.height } else { track.bounds.width })
+
+private fun flSliderTravel(track: FlSliderTrack): F32 =
+  f32Max(0.0f32, flSliderLength(track) - FL_SLIDER_THUMB_PX)
+
+/// Distance from the start of the track to the thumb's centre at `normalized` (0..1).
+private fun flSliderThumbAt(track: FlSliderTrack, normalized: F32): F32 {
+  val inset = f32Min(FL_SLIDER_THUMB_PX, flSliderLength(track)) * 0.5f32
+  val along = if (track.minAtFarEnd) { 1.0f32 - normalized } else { normalized }
+  inset + flSliderTravel(track) * along
+}
+
+/// The part of the track from `low` to `high`, `thickness` across and `offset` px off its centre line.
+private fun flSliderBand(
+  track: FlSliderTrack,
+  low: F32,
+  high: F32,
+  thickness: F32,
+  offset: F32 = 0.0f32
+): Rect {
+  val bounds = track.bounds
+  val across = offset - thickness * 0.5f32
+  if (track.vertical) {
+    Rect(bounds.x + bounds.width * 0.5f32 + across, bounds.y + low, thickness, high - low)
+  } else {
+    Rect(bounds.x + low, bounds.y + bounds.height * 0.5f32 + across, high - low, thickness)
+  }
+}
+
+/// Resolved colors and animated thumb dot of one slider.
+internal data FlSliderFace(
+  val enabled: Bool,
+  val accentColor: U32,
+  val trackColor: U32,
+  val thumbBackground: U32,
+  val thumbBorder: U32,
+  val dotSize: F32,
+  val focusVisible: Bool
+)
+
+internal fun flSliderFace(
+  ui: &mut Ui,
+  adjustable: &HeadlessAdjustableOut,
+  id: &String,
+  enabled: Bool,
+  theme: &FluentTheme
+): FlSliderFace {
+  val colors = theme.colors
+  val accentColor = when (adjustable.state) {
+    InteractionState.Disabled ->
+      if (theme.highContrast) { colors.textDisabled } else { colors.accentFillDisabled }
+    InteractionState.Pressed -> colors.accentFillTertiary
+    InteractionState.Hovered -> colors.accentFillSecondary
+    InteractionState.Focused -> colors.accentFillDefault
+    InteractionState.Idle -> colors.accentFillDefault
+  }
+  val targetDot = when (adjustable.state) {
+    InteractionState.Pressed -> 8.0f32
+    InteractionState.Hovered -> 12.0f32
+    InteractionState.Disabled -> 10.0f32
+    InteractionState.Focused -> 10.0f32
+    InteractionState.Idle -> 10.0f32
+  }
+  val trackColor = if (!enabled) {
+    colors.textDisabled
+  } else {
+    colors.controlStrongStrokeDefault
+  }
+  val thumbBackground = if (theme.highContrast) {
+    colors.solidBackgroundBase
+  } else {
+    colors.solidBackgroundQuarternary
+  }
+  val thumbBorder = if (!enabled) {
+    colors.controlStrokeDefault
+  } else {
+    colors.controlStrokeSecondary
+  }
+  FlSliderFace(
+    enabled = enabled,
+    accentColor = accentColor,
+    trackColor = trackColor,
+    thumbBackground = thumbBackground,
+    thumbBorder = thumbBorder,
+    dotSize = ui.useAnimatedF32("${id}.dot", targetDot, 167u32, EaseCurve.FastOutSlowIn),
+    focusVisible = enabled && ui.isFocusVisible(adjustable.nodeId)
+  )
+}
+
+internal fun flSliderLeaf(
+  ui: &Ui,
+  adjustable: &HeadlessAdjustableOut,
+  face: FlSliderFace,
+  track: FlSliderTrack,
+  ticks: FlSliderTicks,
+  range: FlSliderRange,
+  tick: I32,
+  normalized: F32,
+  idBytes: &Bytes
+): FluentLeaf {
+  val flags = tick.truncU32().toU64() | (if (face.focusVisible) { 1u64 << 32u64 } else { 0u64 }) |
+    (if (ui.isRtl()) { 2u64 << 32u64 } else { 0u64 }) |
+    (if (track.vertical) { 8u64 << 32u64 } else { 0u64 }) |
+    (if (track.minAtFarEnd) { 1u64 << 40u64 } else { 0u64 }) |
+    (ticks.placement.discriminant.toU64() << 41u64) |
+    (if (face.enabled) { 4u64 << 32u64 } else { 0u64 }) |
+    (interactionStateCode(adjustable.state).toU64() << 36u64)
+  var propertiesHash = flInpHash2(adjustable.nodeId, flags)
+  propertiesHash = flInpHash2(propertiesHash, f32ToBits(normalized).toU64())
+  propertiesHash = flInpHash2(
+    propertiesHash,
+    f32ToBits(range.minimum).toU64() | (f32ToBits(range.maximum).toU64() << 32u64)
+  )
+  propertiesHash = flInpHash2(
+    propertiesHash,
+    f32ToBits(face.dotSize).toU64() | (f32ToBits(ticks.spacing).toU64() << 32u64)
+  )
+  propertiesHash = widgetIdMixBytes(propertiesHash, idBytes)
+  val appearanceHash = flInpHashU32x4(
+    FNV1A_OFFSET_64,
+    face.trackColor,
+    face.accentColor,
+    face.thumbBackground,
+    face.thumbBorder
+  )
+  FluentLeaf(adjustable.nodeId, propertiesHash, appearanceHash, track.bounds)
+}
+
+private fun flSliderPaintTick(
+  ui: &mut Ui,
+  track: FlSliderTrack,
+  at: F32,
+  length: F32,
+  offset: F32,
+  color: U32
+) {
+  val half = FL_SLIDER_TICK_PX * 0.5f32
+  val bounds = fluentSnapRect(ui, flSliderBand(track, at - half, at + half, length, offset))
+  val _ = ui.paintQuad(bounds, color, 0u32, 0.0f32, 0.0f32)
+}
+
+private fun flSliderPaintTicks(
+  ui: &mut Ui,
+  track: FlSliderTrack,
+  ticks: FlSliderTicks,
+  trackThickness: F32,
+  face: &FlSliderFace,
+  theme: &FluentTheme
+) {
+  if (flSliderTravel(track) * ticks.spacing < FL_SLIDER_MIN_TICK_GAP_PX) { return }
+  val mirrored = track.vertical && ui.isRtl()
+  val beforeOffset =
+    if (mirrored) { FL_SLIDER_OUTER_TICK_OFFSET_PX } else { -FL_SLIDER_OUTER_TICK_OFFSET_PX }
+  val before =
+    ticks.placement == FluentTickPlacement.Before ||
+    ticks.placement == FluentTickPlacement.Outside
+  val after =
+    ticks.placement == FluentTickPlacement.After ||
+    ticks.placement == FluentTickPlacement.Outside
+  val outerColor = if (face.enabled) {
+    theme.colors.controlStrongStrokeDefault
+  } else {
+    theme.colors.textDisabled
+  }
+  // A hair over, so that rounding does not lose the mark at the maximum.
+  val last = f32Max(0.0f32, 1.0f32 / ticks.spacing + 0.001f32).truncU32()
+  for (k in 0u32 until last +% 1u32) {
+    val at = flSliderThumbAt(track, f32Min(1.0f32, k.toF32() * ticks.spacing))
+    if (ticks.placement == FluentTickPlacement.Inline) {
+      flSliderPaintTick(ui, track, at, trackThickness, 0.0f32, theme.colors.controlFillInputActive)
+    }
+    if (before) {
+      flSliderPaintTick(ui, track, at, FL_SLIDER_OUTER_TICK_PX, beforeOffset, outerColor)
+    }
+    if (after) {
+      flSliderPaintTick(ui, track, at, FL_SLIDER_OUTER_TICK_PX, -beforeOffset, outerColor)
+    }
+  }
+}
+
+/// Track, accent fill up to `normalized` (0..1), tick marks, then the thumb with its accent dot.
+internal fun flSliderPaint(
+  ui: &mut Ui,
+  track: FlSliderTrack,
+  ticks: FlSliderTicks,
+  normalized: F32,
+  face: FlSliderFace,
+  theme: &FluentTheme
+) {
+  val trackThickness = if (theme.highContrast) { 2.0f32 } else { 4.0f32 }
+  val length = flSliderLength(track)
+  val clampedNormalized = clampF32(normalized, 0.0f32, 1.0f32)
+  val thumbAt = flSliderThumbAt(track, clampedNormalized)
+
+  val trackBounds = flSliderBand(track, 0.0f32, length, trackThickness)
+  { val _ = ui.paintQuad(trackBounds, face.trackColor, 0u32, 0.0f32, trackThickness * 0.5f32) }
+  if (clampedNormalized > 0.0f32) {
+    val fillBounds = if (track.minAtFarEnd) {
+      flSliderBand(track, thumbAt, length, trackThickness)
+    } else {
+      flSliderBand(track, 0.0f32, thumbAt, trackThickness)
+    }
+    val _ = ui.paintQuad(fillBounds, face.accentColor, 0u32, 0.0f32, trackThickness * 0.5f32)
+  }
+  flSliderPaintTicks(ui, track, ticks, trackThickness, face, theme)
+
+  val thumbRadius = FL_SLIDER_THUMB_PX * 0.5f32
+  val thumbBounds =
+    flSliderBand(track, thumbAt - thumbRadius, thumbAt + thumbRadius, FL_SLIDER_THUMB_PX)
+  {
+    val _ = ui.paintQuad(
+      thumbBounds,
+      face.thumbBackground,
+      face.thumbBorder,
+      fluentStrokeWidth(theme.highContrast),
+      thumbRadius
+    )
+  }
+  val dotRadius = face.dotSize * 0.5f32
+  val dotBounds = flSliderBand(track, thumbAt - dotRadius, thumbAt + dotRadius, face.dotSize)
+  val _ = ui.paintQuad(dotBounds, face.accentColor, 0u32, 0.0f32, dotRadius)
+  if (face.focusVisible) {
+    fluentPaintFocusRing(ui, theme.colors, track.bounds, FLUENT_RADIUS_CONTROL)
+  }
+}

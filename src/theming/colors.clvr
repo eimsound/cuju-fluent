@@ -1,0 +1,239 @@
+package cuju.fluent
+
+import cuju.core.*
+import cuju.headless.*
+
+// `FluentColors` semantic token record and its lossless binary codec.
+
+const FLUENT_COLORS_MAGIC: U32 = 0x464c_4331u32
+const FLUENT_COLORS_VERSION: U32 = 2u32
+const FLUENT_COLORS_WIRE_LEN: U64 = 260u64
+
+@derive(Eq)
+data FluentColors(
+  // Text tokens
+  val textPrimary: U32,
+  val textSecondary: U32,
+  val textTertiary: U32,
+  val textDisabled: U32,
+  val textOnAccentPrimary: U32,
+  val textOnAccentSecondary: U32,
+  val textOnAccentDisabled: U32,
+  val textOnBrandPrimary: U32,
+  val textOnBrandSecondary: U32,
+  val textOnBrandDisabled: U32,
+  val accentTextPrimary: U32,
+  val accentTextSecondary: U32,
+  val accentTextTertiary: U32,
+  // Fill tokens
+  val controlFillDefault: U32,
+  val controlFillSecondary: U32,
+  val controlFillTertiary: U32,
+  val controlFillDisabled: U32,
+  val controlFillInputActive: U32,
+  val controlAlternativeFillTransparent: U32,
+  val controlAlternativeFillSecondary: U32,
+  val controlAlternativeFillTertiary: U32,
+  val controlAlternativeFillQuarternary: U32,
+  val subtleFillTransparent: U32,
+  val subtleFillSecondary: U32,
+  val subtleFillTertiary: U32,
+  val subtleFillDisabled: U32,
+  val accentFillDefault: U32,
+  val accentFillSecondary: U32,
+  val accentFillTertiary: U32,
+  val accentFillDisabled: U32,
+  val accentFillSelectedTextBackground: U32,
+  val brandFillDefault: U32,
+  val brandFillSecondary: U32,
+  val brandFillTertiary: U32,
+  val cardBackgroundDefault: U32,
+  val cardBackgroundSecondary: U32,
+  val layerFillDefault: U32,
+  val layerFillAlternative: U32,
+  val solidBackgroundBase: U32,
+  val solidBackgroundSecondary: U32,
+  val solidBackgroundTertiary: U32,
+  val solidBackgroundQuarternary: U32,
+  val smokeFillDefault: U32,
+  val flyoutBackground: U32,
+  // Stroke tokens
+  val controlStrokeDefault: U32,
+  val controlStrokeSecondary: U32,
+  val controlStrokeOnAccentDefault: U32,
+  val controlStrokeOnAccentSecondary: U32,
+  val controlStrongStrokeDefault: U32,
+  val cardStrokeDefault: U32,
+  val surfaceStrokeDefault: U32,
+  val surfaceStrokeFlyout: U32,
+  val dividerStrokeDefault: U32,
+  val focusStrokeOuter: U32,
+  val focusStrokeInner: U32,
+  // System status tokens (InfoBar, InfoBadge, ProgressBar, validation)
+  val systemAttention: U32,
+  val systemAttentionBackground: U32,
+  val systemSuccess: U32,
+  val systemSuccessBackground: U32,
+  val systemCaution: U32,
+  val systemCautionBackground: U32,
+  val systemCritical: U32,
+  val systemCriticalBackground: U32
+)
+
+private fun fluentTakeU32Le(bytes: &Bytes, cursor: &mut U64): U32? {
+  if (cursor > bytes.len || 4u64 > bytes.len -% cursor) { return null }
+  val value = readU32Le(bytes, cursor) ?: return null
+  cursor = cursor +% 4u64
+  value
+}
+
+/// Encodes all 63 semantic `FluentColors` RGBA8 tokens into a deterministic 260-byte payload.
+fun encodeFluentColors(output: &mut Buf<U8>, colors: &FluentColors) {
+  writeU32Le(output, FLUENT_COLORS_MAGIC)
+  writeU32Le(output, FLUENT_COLORS_VERSION)
+  // Text tokens (13)
+  writeU32Le(output, colors.textPrimary)
+  writeU32Le(output, colors.textSecondary)
+  writeU32Le(output, colors.textTertiary)
+  writeU32Le(output, colors.textDisabled)
+  writeU32Le(output, colors.textOnAccentPrimary)
+  writeU32Le(output, colors.textOnAccentSecondary)
+  writeU32Le(output, colors.textOnAccentDisabled)
+  writeU32Le(output, colors.textOnBrandPrimary)
+  writeU32Le(output, colors.textOnBrandSecondary)
+  writeU32Le(output, colors.textOnBrandDisabled)
+  writeU32Le(output, colors.accentTextPrimary)
+  writeU32Le(output, colors.accentTextSecondary)
+  writeU32Le(output, colors.accentTextTertiary)
+  // Fill tokens (31)
+  writeU32Le(output, colors.controlFillDefault)
+  writeU32Le(output, colors.controlFillSecondary)
+  writeU32Le(output, colors.controlFillTertiary)
+  writeU32Le(output, colors.controlFillDisabled)
+  writeU32Le(output, colors.controlFillInputActive)
+  writeU32Le(output, colors.controlAlternativeFillTransparent)
+  writeU32Le(output, colors.controlAlternativeFillSecondary)
+  writeU32Le(output, colors.controlAlternativeFillTertiary)
+  writeU32Le(output, colors.controlAlternativeFillQuarternary)
+  writeU32Le(output, colors.subtleFillTransparent)
+  writeU32Le(output, colors.subtleFillSecondary)
+  writeU32Le(output, colors.subtleFillTertiary)
+  writeU32Le(output, colors.subtleFillDisabled)
+  writeU32Le(output, colors.accentFillDefault)
+  writeU32Le(output, colors.accentFillSecondary)
+  writeU32Le(output, colors.accentFillTertiary)
+  writeU32Le(output, colors.accentFillDisabled)
+  writeU32Le(output, colors.accentFillSelectedTextBackground)
+  writeU32Le(output, colors.brandFillDefault)
+  writeU32Le(output, colors.brandFillSecondary)
+  writeU32Le(output, colors.brandFillTertiary)
+  writeU32Le(output, colors.cardBackgroundDefault)
+  writeU32Le(output, colors.cardBackgroundSecondary)
+  writeU32Le(output, colors.layerFillDefault)
+  writeU32Le(output, colors.layerFillAlternative)
+  writeU32Le(output, colors.solidBackgroundBase)
+  writeU32Le(output, colors.solidBackgroundSecondary)
+  writeU32Le(output, colors.solidBackgroundTertiary)
+  writeU32Le(output, colors.solidBackgroundQuarternary)
+  writeU32Le(output, colors.smokeFillDefault)
+  writeU32Le(output, colors.flyoutBackground)
+  // Stroke tokens (11)
+  writeU32Le(output, colors.controlStrokeDefault)
+  writeU32Le(output, colors.controlStrokeSecondary)
+  writeU32Le(output, colors.controlStrokeOnAccentDefault)
+  writeU32Le(output, colors.controlStrokeOnAccentSecondary)
+  writeU32Le(output, colors.controlStrongStrokeDefault)
+  writeU32Le(output, colors.cardStrokeDefault)
+  writeU32Le(output, colors.surfaceStrokeDefault)
+  writeU32Le(output, colors.surfaceStrokeFlyout)
+  writeU32Le(output, colors.dividerStrokeDefault)
+  writeU32Le(output, colors.focusStrokeOuter)
+  writeU32Le(output, colors.focusStrokeInner)
+  // System status tokens (8)
+  writeU32Le(output, colors.systemAttention)
+  writeU32Le(output, colors.systemAttentionBackground)
+  writeU32Le(output, colors.systemSuccess)
+  writeU32Le(output, colors.systemSuccessBackground)
+  writeU32Le(output, colors.systemCaution)
+  writeU32Le(output, colors.systemCautionBackground)
+  writeU32Le(output, colors.systemCritical)
+  writeU32Le(output, colors.systemCriticalBackground)
+}
+
+/// Decodes a 260-byte `FluentColors` payload, returning `null` on bad magic, version, or length.
+fun decodeFluentColors(bytes: &Bytes, offset: U64 = 0u64): FluentColors? {
+  if (offset > bytes.len || bytes.len -% offset != FLUENT_COLORS_WIRE_LEN) { return null }
+  var cursor = offset
+  val magic = fluentTakeU32Le(bytes, cursor) ?: return null
+  if (magic != FLUENT_COLORS_MAGIC) { return null }
+  val version = fluentTakeU32Le(bytes, cursor) ?: return null
+  if (version != FLUENT_COLORS_VERSION) { return null }
+  // Wire order is declaration order.
+  Some(
+    FluentColors(
+      textPrimary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      textSecondary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      textTertiary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      textDisabled = fluentTakeU32Le(bytes, cursor) ?: return null,
+      textOnAccentPrimary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      textOnAccentSecondary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      textOnAccentDisabled = fluentTakeU32Le(bytes, cursor) ?: return null,
+      textOnBrandPrimary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      textOnBrandSecondary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      textOnBrandDisabled = fluentTakeU32Le(bytes, cursor) ?: return null,
+      accentTextPrimary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      accentTextSecondary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      accentTextTertiary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlFillDefault = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlFillSecondary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlFillTertiary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlFillDisabled = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlFillInputActive = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlAlternativeFillTransparent = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlAlternativeFillSecondary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlAlternativeFillTertiary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlAlternativeFillQuarternary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      subtleFillTransparent = fluentTakeU32Le(bytes, cursor) ?: return null,
+      subtleFillSecondary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      subtleFillTertiary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      subtleFillDisabled = fluentTakeU32Le(bytes, cursor) ?: return null,
+      accentFillDefault = fluentTakeU32Le(bytes, cursor) ?: return null,
+      accentFillSecondary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      accentFillTertiary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      accentFillDisabled = fluentTakeU32Le(bytes, cursor) ?: return null,
+      accentFillSelectedTextBackground = fluentTakeU32Le(bytes, cursor) ?: return null,
+      brandFillDefault = fluentTakeU32Le(bytes, cursor) ?: return null,
+      brandFillSecondary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      brandFillTertiary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      cardBackgroundDefault = fluentTakeU32Le(bytes, cursor) ?: return null,
+      cardBackgroundSecondary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      layerFillDefault = fluentTakeU32Le(bytes, cursor) ?: return null,
+      layerFillAlternative = fluentTakeU32Le(bytes, cursor) ?: return null,
+      solidBackgroundBase = fluentTakeU32Le(bytes, cursor) ?: return null,
+      solidBackgroundSecondary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      solidBackgroundTertiary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      solidBackgroundQuarternary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      smokeFillDefault = fluentTakeU32Le(bytes, cursor) ?: return null,
+      flyoutBackground = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlStrokeDefault = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlStrokeSecondary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlStrokeOnAccentDefault = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlStrokeOnAccentSecondary = fluentTakeU32Le(bytes, cursor) ?: return null,
+      controlStrongStrokeDefault = fluentTakeU32Le(bytes, cursor) ?: return null,
+      cardStrokeDefault = fluentTakeU32Le(bytes, cursor) ?: return null,
+      surfaceStrokeDefault = fluentTakeU32Le(bytes, cursor) ?: return null,
+      surfaceStrokeFlyout = fluentTakeU32Le(bytes, cursor) ?: return null,
+      dividerStrokeDefault = fluentTakeU32Le(bytes, cursor) ?: return null,
+      focusStrokeOuter = fluentTakeU32Le(bytes, cursor) ?: return null,
+      focusStrokeInner = fluentTakeU32Le(bytes, cursor) ?: return null,
+      systemAttention = fluentTakeU32Le(bytes, cursor) ?: return null,
+      systemAttentionBackground = fluentTakeU32Le(bytes, cursor) ?: return null,
+      systemSuccess = fluentTakeU32Le(bytes, cursor) ?: return null,
+      systemSuccessBackground = fluentTakeU32Le(bytes, cursor) ?: return null,
+      systemCaution = fluentTakeU32Le(bytes, cursor) ?: return null,
+      systemCautionBackground = fluentTakeU32Le(bytes, cursor) ?: return null,
+      systemCritical = fluentTakeU32Le(bytes, cursor) ?: return null,
+      systemCriticalBackground = fluentTakeU32Le(bytes, cursor) ?: return null
+    )
+  )
+}

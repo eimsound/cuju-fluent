@@ -1,0 +1,30 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Page registry: one metadata row per gallery page, in navigation order. The rows of each
+// navigation group are appended by the functions in the `registry_*` files.
+
+fun galleryPages(): Buf<GalleryPageMeta> {
+  var pages = Buf<GalleryPageMeta>.withCapacity(71u64)
+  galleryAddOverviewPages(pages)
+  galleryAddBasicInputPages(pages)
+  galleryAddTextEntryPages(pages)
+  galleryAddRichTextPages(pages)
+  galleryAddCollectionPages(pages)
+  galleryAddNavigationPages(pages)
+  galleryAddStatusPages(pages)
+  galleryAddDialogPages(pages)
+  galleryAddMediaPages(pages)
+  galleryAddFlowLayoutPages(pages)
+  galleryAddPositionedLayoutPages(pages)
+  galleryAddStylingPages(pages)
+  galleryAddMotionPages(pages)
+  galleryAddWindowPages(pages)
+  galleryAddDesktopPages(pages)
+  galleryAddAccessibilityPages(pages)
+  galleryAddSettingsPage(pages)
+  pages
+}

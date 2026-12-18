@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: button-menu and check/radio-items-under-headers card titles, descriptions, menu
+// items, and status labels are adapted from `MenusPage` (`ButtonMenu`, `ViewMenu`) in
+// `samples/Gallery/Gallery/Pages/Navigation/MenusPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Menus page: menus on buttons.
+
+internal fun renderMenusPage(ui: &mut Ui, state: &mut GalleryState) {
+  val innerWidth = navInnerWidth(ui)
+  menusButtonCard(ui, state, innerWidth)
+  menusTogglesCard(ui, state, innerWidth)
+  contextMenuAreaCard(ui, state, innerWidth)
+  contextMenuFilesCard(ui, state, innerWidth)
+  menusMenuBarCard(ui, state, innerWidth)
+  menusCommandBarCard(ui, state, innerWidth)
+  menusBreadcrumbCard(ui, state, innerWidth)
+}
+
+private fun editMenuItems(hasSelection: Bool): Buf<FluentMenuItem> {
+  var symbols = Buf<FluentMenuItem>()
+  symbols.push(fluentMenuItem("copyright", "Copyright ©"))
+  symbols.push(fluentMenuItem("trademark", "Trademark ™"))
+  var inserts = Buf<FluentMenuItem>()
+  inserts.push(fluentMenuItem("date", "Date", "", fluentIconCalendar16Regular()))
+  inserts.push(fluentMenuItem("time", "Time", "", fluentIconClock16Regular()))
+  fluentMenuAddSubmenu(inserts, "symbol", "Symbol", symbols)
+
+  var items = Buf<FluentMenuItem>()
+  items.push(fluentMenuItem("cut", "Cut", "Ctrl+X", fluentIconCut16Regular(), hasSelection))
+  items.push(fluentMenuItem("copy", "Copy", "Ctrl+C", fluentIconCopy16Regular(), hasSelection))
+  items.push(fluentMenuItem("paste", "Paste", "Ctrl+V", fluentIconClipboardPaste16Regular()))
+  items.push(fluentMenuSeparator("sep1"))
+  fluentMenuAddSubmenu(items, "insert", "Insert", inserts, fluentIconAdd16Regular())
+  items.push(fluentMenuSeparator("sep2"))
+  items.push(fluentMenuItem("all", "Select all", "Ctrl+A"))
+  items
+}
+
+private fun menusButtonCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"mn.btn.demo\", gap = 8.0f32)) {\n  val width = availableWidth()\n  var isOpen = rememberBool(\"mn.btn.open\", false)\n  var hasSelection = rememberBool(\"mn.btn.sel.v\", false)\n  var last = String.fromUtf8(rememberBytes(\"mn.btn.last.v\", \"Nothing chosen yet.\".utf8)) ?: \"Nothing chosen yet.\"\n  var symbols = Buf<FluentMenuItem>()\n  symbols.push(fluentMenuItem(\"copyright\", \"Copyright ©\"))\n  symbols.push(fluentMenuItem(\"trademark\", \"Trademark ™\"))\n  var inserts = Buf<FluentMenuItem>()\n  inserts.push(fluentMenuItem(\"date\", \"Date\", \"\", fluentIconCalendar16Regular()))\n  inserts.push(fluentMenuItem(\"time\", \"Time\", \"\", fluentIconClock16Regular()))\n  fluentMenuAddSubmenu(inserts, \"symbol\", \"Symbol\", symbols)\n  var items = Buf<FluentMenuItem>()\n  items.push(fluentMenuItem(\"cut\", \"Cut\", \"Ctrl+X\", fluentIconCut16Regular(), hasSelection))\n  items.push(fluentMenuItem(\"copy\", \"Copy\", \"Ctrl+C\", fluentIconCopy16Regular(), hasSelection))\n  items.push(fluentMenuItem(\"paste\", \"Paste\", \"Ctrl+V\", fluentIconClipboardPaste16Regular()))\n  items.push(fluentMenuSeparator(\"sep1\"))\n  fluentMenuAddSubmenu(items, \"insert\", \"Insert\", inserts, fluentIconAdd16Regular())\n  items.push(fluentMenuSeparator(\"sep2\"))\n  items.push(fluentMenuItem(\"all\", \"Select all\", \"Ctrl+A\"))\n  val position = peekNextOrigin()\n  val anchor = Rect(position.x, position.y, 72.0f32, 32.0f32)\n  wrap(Style(id = \"mn.btn.row\", gap = 12.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    { val _ = fluentButton(\"mn.btn.edit\", \"Edit\") { isOpen = !isOpen } }\n    { val _ = fluentCheckBox(\"mn.btn.sel\", \"Something is selected\", hasSelection) }\n  }\n  var clicked = -1i32\n  fluentMenuFlyout(\"mn.btn.menu\", anchor, items, isOpen, clicked)\n  val chosen = items.get(clicked.truncU32().toU64())\n  if (clicked >= 0i32 && chosen != null) { last = \"Chosen: \${chosen.label}\" }\n  if (fluentMenuClickedId(items, clicked) == \"all\") { hasSelection = true }\n  fluentTextBlock(\"mn.btn.last\", last.share(), FluentTypeRamp.Body, width = width, wrap = true)\n  saveBool(\"mn.btn.open\", isOpen)\n  saveBool(\"mn.btn.sel.v\", hasSelection)\n  saveBytes(\"mn.btn.last.v\", last.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "menus-button",
+    "A menu on a button",
+    "Up and Down move, the arrow towards the end opens a submenu, typing jumps to an item. Resting the pointer on Insert opens it too.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val selectionSlot = navSlot(this, "mn.btn.sel")
+    val lastSlot = navSlot(this, "mn.btn.last")
+    var hasSelection = rememberBoolById(selectionSlot, false)
+    var last = navRememberString(this, lastSlot, "Nothing chosen yet.")
+    var isOpen = state.menuFlyoutOpen
+    var editId = 0u64
+
+    wrap(Style(
+      id = "mn.btn.row",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )) {
+      editId = childId("mn.btn.edit")
+      { val _ = fluentButton("mn.btn.edit", "Edit", testId = "menus-edit") { isOpen = !isOpen } }
+      { val _ = fluentCheckBox("mn.btn.sel", "Something is selected", hasSelection) }
+    }
+
+    val items = editMenuItems(hasSelection)
+    val anchor = galleryNodeRect(this, editId) ?: Rect(0.0f32, 0.0f32, 64.0f32, 32.0f32)
+    var clicked = -1i32
+    fluentMenuFlyout("mn.btn.menu", anchor, items, isOpen, clicked, testId = "menus-edit-menu")
+    val chosen = items.get(clicked.truncU32().toU64())
+    if (clicked >= 0i32 && chosen != null) { last = "Chosen: ${chosen.label}" }
+    if (fluentMenuClickedId(items, clicked) == "all") { hasSelection = true }
+    fluentTextBlock(
+      "mn.btn.last",
+      last.share(),
+      FluentTypeRamp.Body,
+      width = innerWidth,
+      testId = "menus-last",
+      wrap = true
+    )
+
+    saveBoolById(selectionSlot, hasSelection)
+    navSaveString(this, lastSlot, last)
+    if (isOpen != state.menuFlyoutOpen) {
+      state = state.copy(menuFlyoutOpen = isOpen)
+    }
+  }
+}
+
+private fun viewMenuItems(ruler: Bool, wrapLines: Bool, zoom: &String): Buf<FluentMenuItem> {
+  var items = Buf<FluentMenuItem>()
+  items.push(fluentMenuHeader("show", "Show"))
+  items.push(fluentMenuCheckItem("ruler", "Ruler", ruler))
+  items.push(fluentMenuCheckItem("wrap", "Wrap lines", wrapLines))
+  items.push(fluentMenuSeparator("sep"))
+  items.push(fluentMenuHeader("zoom", "Zoom"))
+  items.push(fluentMenuRadioItem("75 %", "75 %", zoom == "75 %"))
+  items.push(fluentMenuRadioItem("100 %", "100 %", zoom == "100 %"))
+  items.push(fluentMenuRadioItem("150 %", "150 %", zoom == "150 %"))
+  items
+}
+
+private fun menusOnOff(on: Bool): String = if (on) { "on" } else { "off" }
+
+private fun menusTogglesCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"mn.view.demo\", gap = 8.0f32)) {\n  val width = availableWidth()\n  var isOpen = rememberBool(\"mn.v.open\", false)\n  var ruler = rememberBool(\"mn.v.ruler\", false)\n  var wrapLines = rememberBool(\"mn.v.wrap\", false)\n  var zoomIndex = rememberI32(\"mn.v.zoom\", 1i32)\n  val position = peekNextOrigin()\n  val anchor = Rect(position.x, position.y, 72.0f32, 32.0f32)\n  val _ = fluentButton(\"mn.v.btn\", \"View\") { isOpen = !isOpen }\n  var items = Buf<FluentMenuItem>()\n  items.push(fluentMenuHeader(\"show\", \"Show\"))\n  items.push(fluentMenuCheckItem(\"ruler\", \"Ruler\", ruler))\n  items.push(fluentMenuCheckItem(\"wrap\", \"Wrap lines\", wrapLines))\n  items.push(fluentMenuSeparator(\"sep\"))\n  items.push(fluentMenuHeader(\"zoom\", \"Zoom\"))\n  items.push(fluentMenuRadioItem(\"75\", \"75 %\", zoomIndex == 0i32))\n  items.push(fluentMenuRadioItem(\"100\", \"100 %\", zoomIndex == 1i32))\n  items.push(fluentMenuRadioItem(\"150\", \"150 %\", zoomIndex == 2i32))\n  var clicked = -1i32\n  fluentMenuFlyout(\"mn.v.menu\", anchor, items, isOpen, clicked)\n  val choice = fluentMenuClickedId(items, clicked)\n  if (choice == \"ruler\") {\n    ruler = !ruler\n  } else if (choice == \"wrap\") {\n    wrapLines = !wrapLines\n  } else if (choice == \"75\") {\n    zoomIndex = 0i32\n  } else if (choice == \"100\") {\n    zoomIndex = 1i32\n  } else if (choice == \"150\") {\n    zoomIndex = 2i32\n  }\n  val rulerText = if (ruler) { \"on\" } else { \"off\" }\n  val wrapText = if (wrapLines) { \"on\" } else { \"off\" }\n  val zoomLabel = if (zoomIndex == 0i32) { \"75 %\" } else if (zoomIndex == 2i32) { \"150 %\" } else { \"100 %\" }\n  fluentTextBlock(\"mn.v.state\", \"Ruler \${rulerText}, wrapping \${wrapText}, zoom \${zoomLabel}\", FluentTypeRamp.Body, width = width, wrap = true)\n  saveBool(\"mn.v.open\", isOpen)\n  saveBool(\"mn.v.ruler\", ruler)\n  saveBool(\"mn.v.wrap\", wrapLines)\n  saveI32(\"mn.v.zoom\", zoomIndex)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "menus-toggles",
+    "Check and radio items under headers",
+    "Check items toggle, radio items choose one of a group. A header names the items after it; the arrows pass over it.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val openSlot = navSlot(this, "mn.view.open")
+    val rulerSlot = navSlot(this, "mn.view.ruler")
+    val wrapSlot = navSlot(this, "mn.view.wrap")
+    val zoomSlot = navSlot(this, "mn.view.zoom")
+    var isOpen = rememberBoolById(openSlot, false)
+    var ruler = rememberBoolById(rulerSlot, false)
+    var wrapLines = rememberBoolById(wrapSlot, false)
+    var zoom = navRememberString(this, zoomSlot, "100 %")
+
+    val buttonId = childId("mn.view.btn")
+    val _ = fluentButton("mn.view.btn", "View", testId = "menus-view") { isOpen = !isOpen }
+    val items = viewMenuItems(ruler, wrapLines, zoom)
+    val anchor = galleryNodeRect(this, buttonId) ?: Rect(0.0f32, 0.0f32, 64.0f32, 32.0f32)
+    var clicked = -1i32
+    fluentMenuFlyout("mn.view.menu", anchor, items, isOpen, clicked, testId = "menus-view-menu")
+    val choice = fluentMenuClickedId(items, clicked)
+    if (choice == "ruler") {
+      ruler = !ruler
+    } else if (choice == "wrap") {
+      wrapLines = !wrapLines
+    } else if (choice.len > 0u64) {
+      zoom = choice
+    }
+    fluentTextBlock(
+      "mn.view.state",
+      "Ruler ${menusOnOff(ruler)}, wrapping ${menusOnOff(wrapLines)}, zoom ${zoom}",
+      FluentTypeRamp.Body,
+      width = innerWidth,
+      testId = "menus-view-state",
+      wrap = true
+    )
+
+    saveBoolById(openSlot, isOpen)
+    saveBoolById(rulerSlot, ruler)
+    saveBoolById(wrapSlot, wrapLines)
+    navSaveString(this, zoomSlot, zoom)
+  }
+}

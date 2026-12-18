@@ -1,0 +1,8 @@
+package cuju.fluent
+
+// Facade of the navigation submodules; NavigationView, breadcrumb, segmented controls and title bar live beside it.
+
+public import self.navigation.shared.*
+public import self.navigation.tabs.*
+public import self.navigation.pager.*
+public import self.navigation.containers.*

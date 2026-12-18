@@ -1,0 +1,52 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+// Windows group state encoder/decoder.
+
+private const WINDOWS_STATE_VERSION: U32 = 0x5749_4e02u32 // "WIN", 2
+
+/// O(1) read of the active `FluentMaterialKind` stored as byte 0 of encoded `windowsState`.
+fun galleryWindowsMaterial(raw: &Bytes): FluentMaterialKind {
+  val materialCode = readU8(raw, 0u64) ?: 1u8
+  fluentMaterialKindFromCode(materialCode) ?: FluentMaterialKind.Mica
+}
+
+fun galleryWindowsStateToBytes(state: &GalleryWindowsState): Bytes {
+  var output = Bytes()
+  writeU8(output, fluentMaterialKindCode(state.backdropMaterial))
+  writeU32Le(output, WINDOWS_STATE_VERSION)
+  writeBytesPrefixed(output, state.windowTitle.utf8)
+  output
+}
+
+fun galleryWindowsStateBytesInit(): Bytes {
+  val initial = galleryWindowsStateInit()
+  galleryWindowsStateToBytes(initial)
+}
+
+fun galleryWindowsStateFromBytes(raw: &Bytes): GalleryWindowsState? {
+  val materialCode = readU8(raw, 0u64) ?: return null
+  val material = fluentMaterialKindFromCode(materialCode) ?: return null
+  val version = readU32Le(raw, 1u64) ?: return null
+  if (version != WINDOWS_STATE_VERSION) { return null }
+  var cursor = 5u64
+  val titleBytes = gTakeBytesPrefixed(raw, cursor) ?: return null
+  if (cursor != raw.len) { return null }
+  val title = String.fromUtf8(titleBytes) ?: return null
+  Some(GalleryWindowsState(material, title))
+}
+
+fun galleryWindowsStateOrDefault(raw: &Bytes): GalleryWindowsState =
+  galleryWindowsStateFromBytes(raw) ?: galleryWindowsStateInit()
+
+fun galleryEncodeWindowsStateBytes(raw: &Bytes, output: &mut Buf<U8>) {
+  writeBytesPrefixed(output, raw)
+}
+
+fun galleryDecodeWindowsStateBytes(bytes: &Bytes, cursor: &mut U64): Bytes? {
+  val raw = gTakeBytesPrefixed(bytes, cursor) ?: return null
+  if (galleryWindowsStateFromBytes(raw) == null) { return null }
+  Some(raw)
+}

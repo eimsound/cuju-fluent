@@ -1,0 +1,125 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.shared.*
+
+// WinUI 3 `RadioButtons`.
+
+/// One choice of a `fluentRadioGroup`.
+data FluentRadioOption(val label: String, val enabled: Bool = true)
+
+private fun flRadioOptionId(index: U32): String = "option.${index}"
+
+/// Which options can be chosen.
+private fun flRadioChoosable(options: &Buf<FluentRadioOption>, groupEnabled: Bool): Buf<Bool> {
+  var output = Buf<Bool>.withCapacity(options.len)
+  for (i in 0u64 until options.len) {
+    output.push(groupEnabled && options[i].enabled)
+  }
+  output
+}
+
+private fun flRadioFocusedOption(ui: &Ui, count: U32): U32 {
+  for (i in 0u32 until count) {
+    if (ui.isFocused(ui.childId(flRadioOptionId(i)))) { return i }
+  }
+  INDEX_NONE
+}
+
+/// Arrows, Home and End select and focus another option. Returns the option that has the focus.
+private fun flRadioNavigate(ui: &mut Ui, choosable: &Buf<Bool>, selectedIndex: &mut U32): U32 {
+  val focused = flRadioFocusedOption(ui, choosable.len.truncU32())
+  val plainKey = (ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META)) == 0u32
+  if (focused == INDEX_NONE || !ui.input.keyDown || ui.keyConsumed() || !plainKey) {
+    return focused
+  }
+  val target =
+    radioGroupKeyTarget(choosable, focused, ui.input.keyDownCode, ui.isRtl()) ?: return focused
+  selectedIndex = target
+  ui.requestFocus(ui.childId(flRadioOptionId(target)))
+  ui.markKeyConsumed()
+  target
+}
+
+/// The option Tab stops at: the focused one, else the selected one, else the first that can be chosen.
+private fun flRadioTabStop(choosable: &Buf<Bool>, focused: U32, selected: U32): U32 {
+  if (choosable.get(focused.toU64()) ?: false) { return focused }
+  if (choosable.get(selected.toU64()) ?: false) { return selected }
+  radioGroupKeyTarget(choosable, INDEX_NONE, KEY_HOME) ?: INDEX_NONE
+}
+
+private fun flRadioOptions(
+  ui: &mut Ui,
+  options: &Buf<FluentRadioOption>,
+  selectedIndex: &mut U32,
+  choosable: &Buf<Bool>,
+  compact: Bool,
+  testId: &String
+) {
+  val focused = flRadioNavigate(ui, choosable, selectedIndex)
+  val tabStop = flRadioTabStop(choosable, focused, selectedIndex)
+  for (i in 0u32 until options.len.truncU32()) {
+    val option = options[i.toU64()].share()
+    val clicked = flSelRadio(
+      ui,
+      flRadioOptionId(i),
+      option.label.share(),
+      selectedIndex == i,
+      choosable[i.toU64()],
+      FlInpLayout(compact = compact, testId = "${testId}.${i}"),
+      i == tabStop
+    )
+    if (clicked) { selectedIndex = i }
+  }
+}
+
+/// Names the group for assistive technology, once its container has closed.
+private fun flRadioNameGroup(ui: &mut Ui, nodeId: U64, name: String, enabled: Bool) {
+  val bounds = ui.nodeBounds(nodeId) ?: return
+  val flags = if (enabled) { 0u32 } else { A11Y_FLAG_DISABLED }
+  ui.pushA11yNode(nodeId, A11yRole.Group, flags, bounds, name, "")
+}
+
+impl Ui {
+  /// Radio buttons of which one is selected, under a `label` (header) when there is one. The group is
+  /// one Tab stop; arrows, Home and End move the selection, passing over disabled options. Start with
+  /// `selectedIndex = INDEX_NONE` for no selection. Returns whether the selection changed.
+  fun fluentRadioGroup(
+    &mut this,
+    id: String,
+    label: String,
+    options: &Buf<FluentRadioOption>,
+    selectedIndex: &mut U32,
+    horizontal: Bool = false,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): Bool {
+    val theme = readFluentTheme()
+    val before = selectedIndex
+    val choosable = flRadioChoosable(options, enabled)
+    val groupName = if (label.len > 0u64) { label.share() } else { id.share() }
+    val optionTestId = if (testId.len > 0u64) { testId } else { id.share() }
+    val groupWidth = if (width > 0.0f32) { width } else { availableWidth() }
+    column(Style(id = id.share(), gap = 8.0f32, width = width)) {
+      if (label.len > 0u64) {
+        val typography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity || compact)
+        val color = if (enabled) { theme.colors.textPrimary } else { theme.colors.textDisabled }
+        text(label.share(), typography.fontSize, color, id = "label")
+      }
+      if (horizontal) {
+        wrap(Style(id = "options", gap = 16.0f32, rowGap = 4.0f32, width = groupWidth)) {
+          flRadioOptions(this, options, selectedIndex, choosable, compact, optionTestId)
+        }
+      } else {
+        column(Style(id = "options", gap = 4.0f32)) {
+          flRadioOptions(this, options, selectedIndex, choosable, compact, optionTestId)
+        }
+      }
+    }
+    flRadioNameGroup(this, childId(id), groupName, enabled)
+    selectedIndex != before
+  }
+}

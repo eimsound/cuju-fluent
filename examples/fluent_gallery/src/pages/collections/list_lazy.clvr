@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: 100,000-item variable-height list card title, description, and item copy are
+// adapted from `ListPage` (`HundredThousand`) in
+// `samples/Gallery/Gallery/Pages/Collections/ListPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+
+// List page: "A hundred thousand items of different heights" card (Fuju `ListPage.HundredThousand`).
+
+internal fun mlFormatCommaU32(value: U32): String {
+  if (value < 1000u32) { return "${value}" }
+  val high = value / 1000u32
+  val low = value % 1000u32
+  val lowText = if (low < 10u32) {
+    "00${low}"
+  } else if (low < 100u32) {
+    "0${low}"
+  } else {
+    "${low}"
+  }
+  if (high < 1000u32) { return "${high},${lowText}" }
+  val millions = high / 1000u32
+  val middle = high % 1000u32
+  val middleText = if (middle < 10u32) {
+    "00${middle}"
+  } else if (middle < 100u32) {
+    "0${middle}"
+  } else {
+    "${middle}"
+  }
+  "${millions},${middleText},${lowText}"
+}
+
+private fun mlScrollAlignLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Start")
+  items.push("Center")
+  items.push("End")
+  items.push("Nearest")
+  items
+}
+
+/// Computes the deterministic signed logical item ID for `index` so inserting or removing
+/// items at index 0 keeps the visible anchored row's logical identity rock-steady.
+internal fun mlLazyLogicalId(index: U32, insertedAbove: U32, removedAbove: U32): I64 =
+  index.toI64() -% insertedAbove.toI64() +% removedAbove.toI64()
+
+private fun mlLorem(): String = "Lorem ipsum dolor sit amet. "
+
+/// Emulates `Text(...).Wrap()`: how many lorem sentences fit on one line of `available` px.
+private fun mlLoremPerLine(ui: &Ui, available: F32, fontSize: F32): U32 {
+  val sentenceWidth = f32Max(1.0f32, ui.measureText(mlLorem(), fontSize).width)
+  val count = f32Floor(f32Max(1.0f32, available) / sentenceWidth)
+  if (!(count >= 1.0f32)) { 1u32 } else { minU32(count.truncU32(), 4u32) }
+}
+
+private fun mlLoremLineCount(sentences: U32, perLine: U32): U32 =
+  if (sentences == 0u32) { 0u32 } else { (sentences +% perLine -% 1u32) / maxU32(1u32, perLine) }
+
+private fun mlLoremRepeat(count: U32): String {
+  var output = Bytes()
+  val lorem = mlLorem()
+  for (_ in 0u32 until count) { output.append(lorem.utf8) }
+  String.fromUtf8(output) ?: ""
+}
+
+internal fun renderListLazyCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  innerWidth: F32,
+  lazyList: &mut LazyListState,
+  count: &mut U32,
+  insertedCount: &mut U32,
+  removedCount: &mut U32,
+  currentAlignment: &mut ScrollAlignment
+) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val bodyTypography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity || compact)
+  val alignmentLabels = mlScrollAlignLabels()
+  val codeLazy =
+    "column(Style(id = \"ll.demo\", gap = 12.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var count = rememberI32(\"ll.count\", 100_000i32).truncU32()\n  var alignmentIndex = rememberI32(\"ll.align\", 0i32).truncU32()\n  var alignmentLabels = Buf<String>()\n  alignmentLabels.push(\"Start\")\n  alignmentLabels.push(\"Center\")\n  alignmentLabels.push(\"End\")\n  alignmentLabels.push(\"Nearest\")\n  var lazyList = lazyListStateNew(60.0f32).copy(\n    anchorIndex = rememberI32(\"ll.anchor\", 0i32).truncU32(),\n    anchorOffset = rememberF32(\"ll.aoff\", 0.0f32),\n    scrollY = rememberF32(\"ll.scroll\", 0.0f32)\n  )\n  val currentAlignment = ScrollAlignment.fromDiscriminant(alignmentIndex.truncU8()) ?: ScrollAlignment.Start\n  wrap(Style(id = \"ll.bar\", gap = 8.0f32, rowGap = 6.0f32, width = width, align = Align.Center)) {\n    { val _ = fluentButton(\"ll.first\", \"First\") { lazyListScrollToIndex(lazyList, 0u32, Some(currentAlignment)) } }\n    {\n      val _ = fluentButton(\"ll.mid\", \"Middle\") {\n        lazyListScrollToIndex(lazyList, minU32(50_000u32, count -% 1u32), Some(currentAlignment))\n      }\n    }\n    {\n      val _ = fluentButton(\"ll.last\", \"Last\") {\n        lazyListScrollToIndex(lazyList, count -% 1u32, Some(ScrollAlignment.End))\n      }\n    }\n  }\n  wrap(Style(id = \"ll.align.bar\", gap = 10.0f32, rowGap = 8.0f32, width = width)) {\n    fluentSegmented(\"ll.align.seg\", alignmentLabels, alignmentIndex, compact = true)\n    {\n      val _ = fluentButton(\"ll.ins\", \"+ Insert above viewport\", compact = true) {\n        lazyListSplice(lazyList, 0u32, 0u32, 1u32)\n        count = count +% 1u32\n      }\n    }\n    {\n      val _ = fluentButton(\"ll.rem\", \"- Remove above viewport\", enabled = count > 1u32, compact = true) {\n        lazyListSplice(lazyList, 0u32, 1u32, 0u32)\n        count = count -% 1u32\n      }\n    }\n  }\n  val result = fluentLazyList(\"ll.many\", count, width, 320.0f32, lazyList, overscanPixels = 120.0f32) { i ->\n    val rowHeight = 36.0f32 + (i % 4u32).toF32() * 18.0f32\n    box(\"ll.r.\${i}\", Style(width = width, height = rowHeight, clip = true)) {\n      val rectangle = allocRect(width, rowHeight)\n      paintTextClipped(rectangle.x + 12.0f32, rectangle.y + 8.0f32, f32Max(40.0f32, width - 24.0f32), 20.0f32, \"Item \${i}\", 14.0f32, colors.textPrimary, true)\n    }\n  }\n  saveI32(\"ll.count\", count.truncI32())\n  saveI32(\"ll.align\", alignmentIndex.truncI32())\n  saveI32(\"ll.anchor\", lazyList.anchorIndex.truncI32())\n  saveF32(\"ll.aoff\", lazyList.anchorOffset)\n  saveF32(\"ll.scroll\", lazyList.scrollY)\n  fluentTextBlock(\"ll.range\", \"Showing \${result.firstVisibleIndex} to \${result.lastVisibleIndex}\", FluentTypeRamp.Body)\n}"
+
+  galleryExampleCardWithCode(
+    ui,
+    "list-many",
+    "A hundred thousand items of different heights",
+    "Only the items in view (and 120 px either side) exist; jump anywhere with the buttons.",
+    codeLazy,
+    showCodeByDefault
+  ) {
+    column(Style(id = "ll.card.col", gap = 12.0f32, width = innerWidth)) {
+      var jumpTarget = INDEX_NONE
+      var jumpAlignment = currentAlignment
+      var shouldInsert = false
+      var shouldRemove = false
+      val currentCount = count
+      // The visible range reported by the previous frame's list drives the "Showing" text.
+      val previousFirst = rememberI32("ll.first", 0i32)
+      val previousLast = rememberI32("ll.last", 0i32)
+      val rangeText =
+        "Showing ${mlFormatCommaU32(previousFirst.toI64().truncU32())} to ${mlFormatCommaU32(previousLast.toI64().truncU32())}"
+
+      wrap(Style(
+        id = "ll.jump.bar",
+        gap = 8.0f32,
+        rowGap = 6.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )) {
+        {
+          val _ =
+            fluentButton("ll.jump.first", "First", compact = compact, testId = "list-first") {
+              jumpTarget = 0u32
+            }
+        }
+        {
+          val _ =
+            fluentButton("ll.jump.mid", "Middle", compact = compact, testId = "list-middle") {
+              jumpTarget =
+                minU32(50_000u32, if (currentCount > 0u32) { currentCount -% 1u32 } else { 0u32 })
+            }
+        }
+        {
+          val _ = fluentButton("ll.jump.last", "Last", compact = compact, testId = "list-last") {
+            jumpTarget = if (currentCount > 0u32) { currentCount -% 1u32 } else { 0u32 }
+            jumpAlignment = ScrollAlignment.End
+          }
+        }
+        fluentTextBlock("ll.range", rangeText, FluentTypeRamp.Body, false, testId = "list-range")
+      }
+
+      // Cuju-only extra: alignment used by First / Middle, and splices above the viewport.
+      var nextAlignment = currentAlignment
+      listLazyAlignBar(
+        this,
+        innerWidth,
+        alignmentLabels,
+        shouldInsert,
+        shouldRemove,
+        currentCount,
+        nextAlignment
+      )
+      if (nextAlignment != currentAlignment) {
+        currentAlignment = nextAlignment
+        jumpAlignment = nextAlignment
+      }
+
+      if (jumpTarget != INDEX_NONE) {
+        lazyListScrollToIndex(lazyList, jumpTarget, Some(jumpAlignment))
+      }
+      if (shouldInsert) {
+        lazyListSplice(lazyList, 0u32, 0u32, 1u32)
+        count = count +% 1u32
+        insertedCount = insertedCount +% 1u32
+      } else if (shouldRemove && count > 1u32) {
+        lazyListSplice(lazyList, 0u32, 1u32, 0u32)
+        count = count -% 1u32
+        removedCount = removedCount +% 1u32
+      }
+
+      val listWidth = innerWidth
+      val snapshotInserted = insertedCount
+      val snapshotRemoved = removedCount
+      val perLine = mlLoremPerLine(this, listWidth - 24.0f32 - 16.0f32, bodyTypography.fontSize)
+      var firstVisible = 0u32
+      var lastVisible = 0u32
+      box("list-many-list", Style(width = listWidth)) {
+        val lazyListResult = fluentLazyList(
+          "ll.100k",
+          count,
+          listWidth,
+          320.0f32,
+          lazyList,
+          gap = 0.0f32,
+          bordered = true,
+          overscanPixels = 120.0f32
+        ) { index ->
+            listLazyItem(
+              this,
+              index,
+              colors,
+              bodyTypography,
+              listWidth,
+              perLine,
+              snapshotInserted,
+              snapshotRemoved
+            )
+        }
+        firstVisible = lazyListResult.firstVisibleIndex
+        lastVisible = if (lazyListResult.lastVisibleIndex == INDEX_NONE) {
+          0u32
+        } else {
+          lazyListResult.lastVisibleIndex
+        }
+      }
+      val firstIndex = firstVisible.truncI32()
+      val lastIndex = lastVisible.truncI32()
+      saveI32("ll.first", firstIndex)
+      saveI32("ll.last", lastIndex)
+      if (firstIndex != previousFirst || lastIndex != previousLast) { requestNextFrame(0u64) }
+    }
+  }
+}
+
+private fun listLazyItem(
+  ui: &mut Ui,
+  index: U32,
+  colors: &FluentColors,
+  bodyTypography: &FluentTypographyStyle,
+  listWidth: F32,
+  perLine: U32,
+  snapshotInserted: U32,
+  snapshotRemoved: U32
+) {
+  val logicalId = mlLazyLogicalId(index, snapshotInserted, snapshotRemoved)
+  val titleText = if (logicalId < 0i64) {
+    "New item ${0i64 -% logicalId}"
+  } else {
+    "Item ${mlFormatCommaU32(logicalId.truncU32())}"
+  }
+  val sentences = if (logicalId < 0i64) { 0u32 } else { (logicalId % 4i64).truncU32() }
+  val lines = mlLoremLineCount(sentences, perLine)
+  val lineHeight = bodyTypography.lineHeight
+  val bodyHeight = if (lines == 0u32) { 0.0f32 } else { 2.0f32 + lines.toF32() * lineHeight }
+  val rowHeight = 8.0f32 + lineHeight + bodyHeight + 8.0f32 + 1.0f32
+  ui.box("ll.r.${index}", Style(width = listWidth, height = rowHeight, clip = true)) {
+    val rectangle = allocRect(listWidth, rowHeight)
+    val textWidth = f32Max(40.0f32, listWidth - 24.0f32)
+    paintTextClipped(
+      rectangle.x + 12.0f32,
+      rectangle.y + 8.0f32,
+      textWidth,
+      lineHeight,
+      titleText,
+      bodyTypography.fontSize,
+      colors.textPrimary,
+      true
+    )
+    var remaining = sentences
+    var y = rectangle.y + 8.0f32 + lineHeight + 2.0f32
+    for (_ in 0u32 until lines) {
+      val sentenceCount = minU32(remaining, perLine)
+      paintTextClipped(
+        rectangle.x + 12.0f32,
+        y,
+        textWidth,
+        lineHeight,
+        mlLoremRepeat(sentenceCount),
+        bodyTypography.fontSize,
+        colors.textSecondary,
+        false
+      )
+      remaining = remaining -% sentenceCount
+      y = y + lineHeight
+    }
+    val _ = paintQuad(
+      Rect(rectangle.x, rectangle.y + rowHeight - 1.0f32, listWidth, 1.0f32),
+      colors.dividerStrokeDefault,
+      0u32,
+      0.0f32,
+      0.0f32
+    )
+    markFullRebuild()
+  }
+}
+
+private fun listLazyAlignBar(
+  ui: &mut Ui,
+  innerWidth: F32,
+  alignmentLabels: &Buf<String>,
+  shouldInsert: &mut Bool,
+  shouldRemove: &mut Bool,
+  currentCount: U32,
+  nextAlignment: &mut ScrollAlignment
+) {
+  ui.wrap(Style(id = "ll.align.bar", gap = 10.0f32, rowGap = 8.0f32, width = innerWidth)) {
+    var alignmentIndex = nextAlignment.discriminant.toU32()
+    fluentSegmented(
+      "ll.align.seg",
+      alignmentLabels,
+      alignmentIndex,
+      compact = true,
+      testId = "lazy-scroll-align"
+    )
+    nextAlignment =
+      ScrollAlignment.fromDiscriminant(alignmentIndex.truncU8()) ?: ScrollAlignment.Start
+
+    {
+      val _ = fluentButton(
+        "ll.ins.above",
+        "+ Insert above viewport",
+        compact = true,
+        testId = "lazy-insert-above"
+      ) {
+        shouldInsert = true
+      }
+    }
+    {
+      val _ = fluentButton(
+        "ll.rem.above",
+        "- Remove above viewport",
+        enabled = currentCount > 1u32,
+        compact = true,
+        testId = "lazy-remove-above"
+      ) {
+        shouldRemove = true
+      }
+    }
+  }
+}

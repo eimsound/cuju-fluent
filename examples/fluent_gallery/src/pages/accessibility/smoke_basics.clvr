@@ -1,0 +1,247 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Accessibility smoke: basics page.
+
+internal fun a11ySmokeBasicsCheck(): U32 {
+  val page = a11ySmokePageMeta(
+    "accessibility",
+    "Names and roles",
+    "Names, headings, hidden decoration, status and alerts"
+  )
+  var runtime = uiRuntimeNew(1100u32, 2000u32, 1.0f32, ThemeMode.Light)
+  var state = galleryA11yStateDefault()
+  var sceneOutput = Bytes()
+  var paintSinkOutput = Bytes()
+  var commandOutput = Bytes()
+  var a11yOutput = Bytes()
+
+  // Frame 1: Render page & check semantic nodes in runtime.prevA11y
+  a11ySmokeFrame(
+    runtime,
+    a11ySmokeTick(1000u64),
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (!a11ySmokePaintSinkBalanced(paintSinkOutput)) { return 14u32 }
+  val deleteBounds = a11ySmokeFindPaintRect(paintSinkOutput, b"accessibility-delete")
+    ?: return 15u32
+  val moreBounds = a11ySmokeFindPaintRect(paintSinkOutput, b"accessibility-live-more")
+    ?: return 16u32
+
+  var sawDeleteName = false
+  var sawHiddenStars = false
+  var sawHeading = false
+  var sawStatus = false
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val nodeOption = runtime.prevA11y.nodes.get(i)
+    if (nodeOption != null) {
+      if (nodeOption.role == A11yRole.Button && nodeOption.label.utf8 == b"Delete") {
+        sawDeleteName = true
+      }
+      if (
+        nodeOption.role == A11yRole.Image && (nodeOption.flags & A11Y_FLAG_HIDDEN) != 0u32 &&
+          nodeOption.label.len == 0u64
+      ) {
+        sawHiddenStars = true
+      }
+      if (nodeOption.role == A11yRole.Heading && nodeOption.label.utf8 == b"Order summary") {
+        sawHeading = true
+      }
+      if (nodeOption.role == A11yRole.Status) {
+        sawStatus = true
+      }
+    }
+  }
+  if (!sawDeleteName || !sawHiddenStars || !sawHeading || !sawStatus) { return 17u32 }
+
+  // Frame 2: Click icon-only Delete button -> deleteCount == 1
+  var deleteEvents = Bytes()
+  encodeInputEvent(deleteEvents, InputEvent.Tick(1016u64))
+  val deleteCenterX = deleteBounds.x + deleteBounds.width * 0.5f32
+  val deleteCenterY = deleteBounds.y + deleteBounds.height * 0.5f32
+  encodeInputEvent(deleteEvents, InputEvent.PointerMove(deleteCenterX, deleteCenterY, 0u32))
+  encodeInputEvent(
+    deleteEvents,
+    InputEvent.PointerDown(deleteCenterX, deleteCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    deleteEvents,
+    InputEvent.PointerUp(deleteCenterX, deleteCenterY, PointerButton.Primary, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    deleteEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.deleteCount != 1u32) { return 18u32 }
+
+  // Frame 3: Click "Find more" -> the status changes
+  var moreEvents = Bytes()
+  encodeInputEvent(moreEvents, InputEvent.Tick(1032u64))
+  val moreCenterX = moreBounds.x + moreBounds.width * 0.5f32
+  val moreCenterY = moreBounds.y + moreBounds.height * 0.5f32
+  encodeInputEvent(moreEvents, InputEvent.PointerMove(moreCenterX, moreCenterY, 0u32))
+  encodeInputEvent(
+    moreEvents,
+    InputEvent.PointerDown(moreCenterX, moreCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    moreEvents,
+    InputEvent.PointerUp(moreCenterX, moreCenterY, PointerButton.Primary, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    moreEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.liveResults != 3u32) { return 19u32 }
+
+  // Frame 4-8: Custom 5-star headlessAdjustable rating in RTL (pointer click + keyboard arrows)
+  uiRuntimeSetRtl(runtime, true)
+  a11ySmokeFrame(
+    runtime,
+    a11ySmokeTick(1080u64),
+    true,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  val ratingBounds = a11ySmokeFindPaintRect(paintSinkOutput, b"accessibility-rating")
+    ?: return 100u32
+  val ratingCenterY = ratingBounds.y + ratingBounds.height * 0.5f32
+  // In RTL, rightmost star is 1 and leftmost star is 5
+  val rtlFirstStarX = ratingBounds.x + ratingBounds.width - 8.0f32 - 12.0f32
+  var firstStarDownEvents = Bytes()
+  encodeInputEvent(firstStarDownEvents, InputEvent.Tick(1096u64))
+  encodeInputEvent(firstStarDownEvents, InputEvent.PointerMove(rtlFirstStarX, ratingCenterY, 0u32))
+  encodeInputEvent(
+    firstStarDownEvents,
+    InputEvent.PointerDown(rtlFirstStarX, ratingCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    firstStarDownEvents,
+    true,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  var firstStarUpEvents = Bytes()
+  encodeInputEvent(firstStarUpEvents, InputEvent.Tick(1112u64))
+  encodeInputEvent(
+    firstStarUpEvents,
+    InputEvent.PointerUp(rtlFirstStarX, ratingCenterY, PointerButton.Primary, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    firstStarUpEvents,
+    true,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.rating != 1i32) { return 101u32 }
+
+  // Click leftmost star in RTL -> rating == 5, and keep focus on rating control
+  val rtlFifthStarX = ratingBounds.x + 8.0f32 + 12.0f32
+  var fifthStarDownEvents = Bytes()
+  encodeInputEvent(fifthStarDownEvents, InputEvent.Tick(1128u64))
+  encodeInputEvent(fifthStarDownEvents, InputEvent.PointerMove(rtlFifthStarX, ratingCenterY, 0u32))
+  encodeInputEvent(
+    fifthStarDownEvents,
+    InputEvent.PointerDown(rtlFifthStarX, ratingCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    fifthStarDownEvents,
+    true,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  var fifthStarUpEvents = Bytes()
+  encodeInputEvent(fifthStarUpEvents, InputEvent.Tick(1144u64))
+  encodeInputEvent(
+    fifthStarUpEvents,
+    InputEvent.PointerUp(rtlFifthStarX, ratingCenterY, PointerButton.Primary, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    fifthStarUpEvents,
+    true,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.rating != 5i32) { return 102u32 }
+
+  // In RTL, ArrowRight decrements (5 -> 4) and ArrowLeft increments (4 -> 5)
+  var rightArrowEvents = Bytes()
+  encodeInputEvent(rightArrowEvents, InputEvent.Tick(1160u64))
+  encodeInputEvent(rightArrowEvents, InputEvent.KeyDown(KEY_ARROW_RIGHT, 0u32, 0u32))
+  a11ySmokeFrame(
+    runtime,
+    rightArrowEvents,
+    true,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.rating != 4i32) { return 103u32 }
+
+  var leftArrowEvents = Bytes()
+  encodeInputEvent(leftArrowEvents, InputEvent.Tick(1176u64))
+  encodeInputEvent(leftArrowEvents, InputEvent.KeyDown(KEY_ARROW_LEFT, 0u32, 0u32))
+  a11ySmokeFrame(
+    runtime,
+    leftArrowEvents,
+    true,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.rating != 5i32) { return 104u32 }
+  0u32
+}

@@ -1,0 +1,217 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Tips that open by themselves: the pointer rests on their anchor, or Tab reaches it.
+
+private const TH_CLOSE_DELAY_MS: U32 = 100u32
+
+/// A tip opens at once this soon after another one was shown.
+private const TH_WARM_MS: U64 = 400u64
+
+/// `yielded`: another tip opened while this one was still wanted. `scrolled`: the last frame scrolled
+/// the anchor under the pointer. `anchorPosition` is where the anchor was drawn (`null` when not drawn yet).
+private data TipState(
+  val tooltip: ToolTipState,
+  val dismissed: Bool,
+  val yielded: Bool,
+  val pointed: Bool,
+  val focused: Bool,
+  val scrolled: Bool,
+  val lastMilliseconds: U64,
+  val anchorPosition: U64?
+)
+
+private fun tipWarmSlotId(): U64 {
+  val id = widgetIdMixTag(widgetIdMixTag(0u64, "cuju.fluent.runtime"), "tooltip.warm")
+  if (id == 0u64) { 1u64 } else { id }
+}
+
+private fun tipLoad(ui: &Ui, slotId: U64): TipState {
+  val none = TipState(toolTipStateEmpty(), false, false, false, false, false, 0u64, null)
+  val payload = ui.peekSlotBytes(slotId) ?: return none
+  val bits = readU32Le(payload, 0u64) ?: return none
+  val elapsed = readU32Le(payload, 4u64) ?: return none
+  val lastMilliseconds = readU64Le(payload, 8u64) ?: return none
+  val rawAnchorPosition = readU64Le(payload, 16u64) ?: return none
+  val anchorPosition: U64? = if ((bits & 64u32) != 0u32) { Some(rawAnchorPosition) } else { null }
+  TipState(
+    tooltip = ToolTipState((bits & 1u32) != 0u32, (bits & 2u32) != 0u32, elapsed),
+    dismissed = (bits & 4u32) != 0u32,
+    yielded = (bits & 8u32) != 0u32,
+    pointed = (bits & 16u32) != 0u32,
+    focused = (bits & 32u32) != 0u32,
+    scrolled = (bits & 128u32) != 0u32,
+    lastMilliseconds = lastMilliseconds,
+    anchorPosition = anchorPosition
+  )
+}
+
+private fun tipFlag(on: Bool, bit: U32): U32 = if (on) { bit } else { 0u32 }
+
+private fun tipSave(ui: &mut Ui, slotId: U64, state: TipState) {
+  var output = Bytes.withCapacity(24u64)
+  val bits =
+    tipFlag(state.tooltip.visible, 1u32) | tipFlag(state.tooltip.hovered, 2u32) |
+    tipFlag(state.dismissed, 4u32) | tipFlag(state.yielded, 8u32) |
+    tipFlag(state.pointed, 16u32) | tipFlag(state.focused, 32u32) |
+    tipFlag(state.anchorPosition != null, 64u32) | tipFlag(state.scrolled, 128u32)
+  writeU32Le(output, bits)
+  writeU32Le(output, state.tooltip.elapsedMilliseconds)
+  writeU64Le(output, state.lastMilliseconds)
+  writeU64Le(output, state.anchorPosition ?: 0u64)
+  ui.saveBytesById(slotId, output)
+}
+
+/// The last tip shown, and when.
+private data TipLatest(val tooltipId: U64, val shownMilliseconds: U64)
+
+private fun tipLatest(ui: &Ui): TipLatest {
+  val payload = ui.peekSlotBytes(tipWarmSlotId()) ?: return TipLatest(0u64, 0u64)
+  TipLatest(readU64Le(payload, 0u64) ?: 0u64, readU64Le(payload, 8u64) ?: 0u64)
+}
+
+private fun tipSaveLatest(ui: &mut Ui, tooltipId: U64) {
+  var output = Bytes.withCapacity(16u64)
+  writeU64Le(output, tooltipId)
+  writeU64Le(output, ui.timestampMs())
+  ui.saveBytesById(tipWarmSlotId(), output)
+}
+
+/// Whether a tip other than `tooltipId` is open.
+private fun tipOtherOpen(ui: &Ui, latest: TipLatest, tooltipId: U64): Bool =
+  latest.tooltipId != 0u64 && latest.tooltipId != tooltipId &&
+  tipLoad(ui, latest.tooltipId).tooltip.visible
+
+/// Where this frame has drawn the anchor so far (`null` if not drawn yet).
+private fun tipAnchorAt(ui: &Ui, anchorId: U64): U64? {
+  val bounds = ui.nodeBounds(anchorId) ?: return null
+  Some((f32ToBits(bounds.x).toU64() << 32u64) | f32ToBits(bounds.y).toU64())
+}
+
+/// Whether this frame's scroll has brought the anchor under the pointer. Only the next frame knows
+/// what lies above it there.
+private fun tipIsScrolledIn(ui: &Ui, anchorId: U64): Bool {
+  if (!ui.input.hasScroll) { return false }
+  val bounds = ui.nodeBounds(anchorId) ?: return false
+  rectContains(bounds, ui.pointerX(), ui.pointerY())
+}
+
+/// Whether the pointer is on the anchor. It arrives only by moving or scrolling.
+private fun tipIsPointed(
+  ui: &Ui,
+  anchorId: U64,
+  anchorPreviousBounds: Rect,
+  tooltipId: U64,
+  previous: TipState
+): Bool {
+  if (ui.input.pointerLeave || ui.input.pointerCancel) { return false }
+  val arrives = ui.input.pointerMoved || ui.input.hasScroll || previous.scrolled
+  if (!previous.pointed && !arrives) { return false }
+  val near =
+    previous.tooltip.visible || rectContains(anchorPreviousBounds, ui.pointerX(), ui.pointerY())
+  near && ui.isSubtreeUnderPointer(anchorId, tooltipId)
+}
+
+/// Pure predicate: whether an unconsumed Escape key was pressed this frame.
+private fun tipHasEscapeKey(ui: &Ui): Bool =
+  ui.input.keyDown && !ui.keyConsumed() && ui.input.keyDownCode == KEY_ESCAPE
+
+/// Pure predicate: whether a press or Escape puts the tip away.
+private fun tipIsDismissed(ui: &Ui): Bool = tipHasEscapeKey(ui) || ui.input.pointerDown
+
+/// Id of the tip that `fluentToolTipFor` gives the control `anchorId`.
+internal fun fbToolTipId(anchorId: U64): U64 = widgetIdMixU64(anchorId, FL_SALT_TOOLTIP_HOVER)
+
+impl Ui {
+  /// Gives the control whose id is `anchorId` a tip. It opens once the pointer has stayed on the
+  /// control for `openDelayMilliseconds`, or Tab has brought the focus there; it closes when both
+  /// are gone, on a press, on Escape, when another one opens and when the control is scrolled out
+  /// of sight. Call it after the control, which may be disabled or plain text.
+  fun fluentToolTipFor(
+    &mut this,
+    anchorId: U64,
+    text: String,
+    side: OverlaySide? = null,
+    openDelayMilliseconds: U32 = 500u32,
+    compact: Bool = false
+  ) {
+    val tooltipId = fbToolTipId(anchorId)
+    val latest = tipLatest(this)
+    val now = timestampMs()
+    val warm =
+      latest.shownMilliseconds > 0u64 && animElapsedMs(now, latest.shownMilliseconds) < TH_WARM_MS
+    if (warm) { val _ = touchSlotIfPresent(tipWarmSlotId()) }
+    val previous = tipLoad(this, tooltipId)
+    val idle =
+      !previous.tooltip.hovered && !previous.tooltip.visible && !previous.dismissed &&
+      !previous.yielded && !previous.scrolled
+    val hasFocus = isFocusVisible(anchorId)
+    if (idle && !hasFocus && !this.input.pointerMoved && !this.input.hasScroll) { return }
+    val anchorPreviousBounds = prevNodeBounds(anchorId)
+    val anchorBounds =
+      if (anchorPreviousBounds != null) { clippedPrevNodeBounds(anchorId) } else { null }
+    val seen = anchorBounds != null
+    val pointed = if (seen && anchorPreviousBounds != null) {
+      tipIsPointed(this, anchorId, anchorPreviousBounds, tooltipId, previous)
+    } else {
+      false
+    }
+    val focused = seen && hasFocus
+    val wanted = pointed || focused
+    val scrolled = !wanted && tipIsScrolledIn(this, anchorId)
+    if (scrolled) { requestAnimationFrame() }
+    if (idle && !wanted && !scrolled) { return }
+
+    val arrived = (pointed && !previous.pointed) || (focused && !previous.focused)
+    val replaced = previous.tooltip.visible && latest.tooltipId != tooltipId && !arrived
+    val yielded = wanted && !arrived && (previous.yielded || replaced)
+    val escapeDismiss = wanted && !previous.dismissed && tipHasEscapeKey(this)
+    val dismissed = wanted && (previous.dismissed || tipIsDismissed(this))
+    if (escapeDismiss && previous.tooltip.visible) { markKeyConsumed() }
+    val changed = previous.tooltip.hovered != wanted
+    val passed = if (changed || previous.lastMilliseconds == 0u64) {
+      0u64
+    } else {
+      animElapsedMs(now, previous.lastMilliseconds)
+    }
+    val delay = if (warm) { 0u32 } else { openDelayMilliseconds }
+    val elapsed = if (passed > 60000u64) { 60000u32 } else { passed.truncU32() }
+    val off = dismissed || replaced || yielded || !seen
+    val tooltip = toolTipStep(previous.tooltip, wanted, elapsed, delay, TH_CLOSE_DELAY_MS, off)
+    val anchorPosition = tipAnchorAt(this, anchorId)
+    tipSave(
+      this,
+      tooltipId,
+      TipState(tooltip, dismissed, yielded, pointed, focused, scrolled, now, anchorPosition)
+    )
+    if (tooltip.visible != previous.tooltip.visible) { markChanged() }
+    if (!tooltip.visible || anchorBounds == null) {
+      if (tooltip.hovered) { requestNextFrame((delay -% tooltip.elapsedMilliseconds).toU64()) }
+      return
+    }
+    if (!tooltip.hovered) {
+      requestNextFrame((TH_CLOSE_DELAY_MS -% tooltip.elapsedMilliseconds).toU64())
+    }
+    // The tip is placed where the anchor was in the last frame.
+    if (anchorPosition != previous.anchorPosition) { requestAnimationFrame() }
+    val takesOver = !previous.tooltip.visible && tipOtherOpen(this, latest, tooltipId)
+    tipSaveLatest(this, tooltipId)
+    if (takesOver) {
+      // Shown in the next frame, once the other one has closed.
+      requestAnimationFrame()
+      return
+    }
+    holdPopup()
+    fbShowToolTip(
+      this,
+      tooltipId,
+      text,
+      anchorBounds,
+      side ?: OverlaySide.Top,
+      FluentLayoutProps(compact = compact),
+      Bytes()
+    )
+  }
+}

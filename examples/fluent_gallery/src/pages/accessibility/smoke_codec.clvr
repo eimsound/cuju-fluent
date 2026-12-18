@@ -1,0 +1,223 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Accessibility smoke: state codec, parity and RTL.
+
+internal fun a11ySmokeCodecCheck(): U32 {
+  var snapshotNodes = Buf<GalleryA11ySnapNode>()
+  snapshotNodes.push(
+    GalleryA11ySnapNode(
+      11u64,
+      1u64,
+      A11yRole.Button,
+      A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE,
+      12.0f32,
+      24.0f32,
+      120.0f32,
+      36.0f32,
+      "Delete",
+      "",
+      0u32
+    )
+  )
+  var keyLogEntries = Buf<String>()
+  keyLogEntries.push("#1 KeyDown Ctrl+K [code=75, mods=2]")
+  val sampleState = galleryA11yStateDefault().copy(
+    deleteCount = 4u32,
+    email = "ada@cuju.dev",
+    liveResults = 9u32,
+    liveOffline = true,
+    rating = 4i32,
+    treeCaptured = true,
+    treeSnapshotNodes = snapshotNodes,
+    treeFilter = "button",
+    treeSelectedId = 11u64,
+    treeScrollY = 48.0f32,
+    keyboardFocusChecked = true,
+    keyboardFocusVolume = 75.0f32,
+    keyboardFocusCustomClicks = 2u32,
+    keyboardOrderClicks = 3u32,
+    keyboardScopeOpen = true,
+    keyboardScopeTrap = true,
+    keyboardScopeName = "Renamed",
+    keyboardScopeWraps = 2u32,
+    shortcutBold = 5u32,
+    shortcutRefresh = 2u32,
+    shortcutAlt1 = 1u32,
+    shortcutLast = "Cmd+K",
+    keyLastKind = "KeyDown",
+    keyLastCode = KEY_K,
+    keyLastModifiers = MOD_CONTROL,
+    keyRepeatCount = 3u32,
+    keyEventCount = 7u32,
+    keyLog = keyLogEntries,
+    pointerHoveredCursor = "Grab",
+    dragActive = false,
+    dragX = 140.0f32,
+    dragY = 64.0f32,
+    dragDeltaX = 116.0f32,
+    dragDeltaY = 40.0f32,
+    dragDrops = 2u32,
+    dragStatus = "Dropped (dx 116, dy 40)",
+    pointerLastX = 152.0f32,
+    pointerLastY = 78.0f32,
+    pointerLastButton = PointerButton.Secondary,
+    pointerLastEvent = "Pressed Secondary",
+    scrollEventCount = 4u32,
+    scrollLastDeltaX = 12.0f32,
+    scrollLastDeltaY = -36.0f32,
+    scrollTotalDeltaX = 24.0f32,
+    scrollTotalDeltaY = -120.0f32,
+    pointerClickCount = 6u32,
+    pointerDoubleClicks = 2u32,
+    pointerLastClickCount = 2u32,
+    pointerContextCount = 1u32,
+    pointerContextLast = "Right-click at (40, 22)"
+  )
+  var encoded = Bytes()
+  galleryEncodeA11yState(encoded, sampleState)
+  var cursor = 0u64
+  val decoded = galleryDecodeA11yState(encoded, cursor) ?: return 10u32
+  if (cursor != encoded.len) { return 11u32 }
+  var reEncoded = Bytes()
+  galleryEncodeA11yState(reEncoded, decoded)
+  if (reEncoded != encoded) { return 12u32 }
+  // A save from version 1 is discarded
+  var oldVersion = encoded.share()
+  oldVersion.storeLe32(4u64, 1u32)
+  var oldCursor = 0u64
+  if (galleryDecodeA11yState(oldVersion, oldCursor) != null) { return 96u32 }
+  // Truncated buffer must fail cleanly
+  var badCursor = 0u64
+  if (encoded.len > 4u64) {
+    var truncated = Bytes.withCapacity(encoded.len -% 1u64)
+    truncated.append(encoded.sub(0u64, encoded.len -% 1u64))
+    if (galleryDecodeA11yState(truncated, badCursor) != null) { return 13u32 }
+  }
+  // Forged snapshotCount exceeding remaining bytes must fail before pre-allocating
+  var forged = Bytes()
+  writeU32Le(forged, A11Y_STATE_MAGIC)
+  writeU32Le(forged, A11Y_STATE_VERSION)
+  writeU32Le(forged, 0u32) // deleteCount
+  writeU32Le(forged, 0u32) // email ""
+  writeU32Le(forged, 0u32) // liveResults
+  writeU8(forged, 0u8) // liveOffline
+  writeI32Le(forged, 3i32) // rating
+  writeU8(forged, 1u8) // treeCaptured
+  writeU32Le(forged, 1000u32) // forged snapshotCount with 0 bytes remaining
+  var forgedCursor = 0u64
+  if (galleryDecodeA11yState(forged, forgedCursor) != null) { return 95u32 }
+  0u32
+}
+
+internal fun a11ySmokeParityAndRtlCheck(): U32 {
+  var pages = Buf<GalleryPageMeta>()
+  pages.push(a11ySmokePageMeta("accessibility", "Names and roles", "A11y basics"))
+  pages.push(a11ySmokePageMeta("semantic-tree", "Semantic tree", "Inspector"))
+  pages.push(a11ySmokePageMeta("keyboard", "Keyboard and focus", "Keyboard"))
+  pages.push(a11ySmokePageMeta("pointer", "Pointer and cursors", "Pointer"))
+
+  var fastRuntime = uiRuntimeNew(1100u32, 1200u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(1100u32, 1200u32, 1.0f32, ThemeMode.Light)
+  var fastState = galleryA11yStateDefault().copy(liveOffline = true, keyboardScopeOpen = true)
+  var naiveState = galleryA11yStateDefault().copy(liveOffline = true, keyboardScopeOpen = true)
+  var tickMilliseconds = 2000u64
+
+  for (i in 0u64 until pages.len) {
+    val page = pages.get(i) ?: return 60u32
+    val rtl = (i == 1u64 || i == 3u64)
+    val themeMode = if (i == 1u64) {
+      FluentThemeMode.Dark
+    } else if (i == 2u64) {
+      FluentThemeMode.HighContrast
+    } else {
+      FluentThemeMode.Light
+    }
+    val compact = (i == 2u64)
+    val showCode = (i == 0u64)
+
+    // GpuScene parity: uiStepFast == uiStepNaive
+    tickMilliseconds = tickMilliseconds +% 16u64
+    val gpuEvents = a11ySmokeTick(tickMilliseconds)
+    var fastSceneOutput = Bytes()
+    var fastPaintSinkOutput = Bytes()
+    var fastCommandOutput = Bytes()
+    var fastA11yOutput = Bytes()
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        gpuEvents,
+        RenderMode.GpuScene.discriminant,
+        fastSceneOutput,
+        fastPaintSinkOutput,
+        fastCommandOutput,
+        fastA11yOutput
+      ) {
+        a11ySmokeRenderHost(this, rtl, themeMode, compact, showCode, fastState, page)
+      }
+    }
+    var naiveSceneOutput = Bytes()
+    var naivePaintSinkOutput = Bytes()
+    var naiveCommandOutput = Bytes()
+    var naiveA11yOutput = Bytes()
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        gpuEvents,
+        RenderMode.GpuScene.discriminant,
+        naiveSceneOutput,
+        naivePaintSinkOutput,
+        naiveCommandOutput,
+        naiveA11yOutput
+      ) {
+        a11ySmokeRenderHost(this, rtl, themeMode, compact, showCode, naiveState, page)
+      }
+    }
+    if (fastSceneOutput != naiveSceneOutput) { return 61u32 +% i.truncU32() }
+    if (fastCommandOutput != naiveCommandOutput) { return 65u32 +% i.truncU32() }
+    if (fastA11yOutput != naiveA11yOutput) { return 70u32 +% i.truncU32() }
+
+    // PaintSink balance check in RTL & LTR across all 4 pages
+    tickMilliseconds = tickMilliseconds +% 16u64
+    val paintSinkEvents = a11ySmokeTick(tickMilliseconds)
+    var paintSceneOutput = Bytes()
+    var paintSinkOutput = Bytes()
+    var paintCommandOutput = Bytes()
+    var paintA11yOutput = Bytes()
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        paintSinkEvents,
+        RenderMode.PaintSink.discriminant,
+        paintSceneOutput,
+        paintSinkOutput,
+        paintCommandOutput,
+        paintA11yOutput
+      ) {
+        a11ySmokeRenderHost(this, !rtl, themeMode, compact, showCode, fastState, page)
+      }
+    }
+    if (!a11ySmokePaintSinkBalanced(paintSinkOutput)) { return 75u32 +% i.truncU32() }
+
+    // Keep naiveRuntime synchronized on same frame step
+    var naivePaintOutput = Bytes()
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        paintSinkEvents,
+        RenderMode.PaintSink.discriminant,
+        naiveSceneOutput,
+        naivePaintOutput,
+        naiveCommandOutput,
+        naiveA11yOutput
+      ) {
+        a11ySmokeRenderHost(this, !rtl, themeMode, compact, showCode, naiveState, page)
+      }
+    }
+    if (paintSinkOutput != naivePaintOutput) { return 80u32 +% i.truncU32() }
+  }
+  0u32
+}

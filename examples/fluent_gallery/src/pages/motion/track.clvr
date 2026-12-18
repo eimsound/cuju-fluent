@@ -1,0 +1,234 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+
+// Motion track painting shared by the motion pages.
+
+/// Paints the rail, progress fill and gliding dot of a spring/tween comparison track.
+private fun mlsmPaintMotionRail(
+  ui: &mut Ui,
+  id: &String,
+  value: F32,
+  railWidth: F32,
+  dotColor: U32
+) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val trackHeight = 26.0f32
+  val nodeId = ui.childId("${id}.rail")
+  val bounds = ui.allocRect(railWidth, trackHeight)
+  val dotSize = 20.0f32
+  val travel = f32Max(1.0f32, railWidth - dotSize - 6.0f32)
+  val clamped = clampF32(value, 0.0f32, 1.0f32)
+  val dotX = bounds.x + 3.0f32 + travel * clamped
+  val dotY = bounds.y + (trackHeight - dotSize) * 0.5f32
+  val fillWidth = f32Max(dotSize, (dotX - bounds.x) + dotSize)
+
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(nodeId, bounds, id.utf8)
+  {
+    val _ = ui.paintQuad(
+      bounds,
+      colors.subtleFillSecondary,
+      colors.controlStrokeDefault,
+      borderWidth,
+      trackHeight * 0.5f32
+    )
+  }
+  {
+    val _ = ui.paintQuad(
+      Rect(
+        bounds.x + 2.0f32,
+        bounds.y + 2.0f32,
+        f32Min(bounds.width - 4.0f32, fillWidth - 2.0f32),
+        trackHeight - 4.0f32
+      ),
+      withAlphaRgba8(dotColor, if (theme.highContrast) { 255u8 } else { 52u8 }),
+      0u32,
+      0.0f32,
+      (trackHeight - 4.0f32) * 0.5f32
+    )
+  }
+  {
+    val _ = ui.paintQuad(
+      Rect(dotX, dotY, dotSize, dotSize),
+      dotColor,
+      colors.controlStrokeOnAccentDefault,
+      borderWidth,
+      dotSize * 0.5f32
+    )
+  }
+  if (opened) { ui.endPaintNode() }
+  val finalSpan = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  ui.recordMemoEntry(nodeId, nodeId, f32ToBits(value).toU64(), bounds, finalSpan)
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Box,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    f32ToBits(value).toU64(),
+    bounds,
+    NODE_NONE
+  )
+  ui.recordChildMeta(arenaIndex, finalSpan)
+}
+
+/// Paints an animated motion track (rail + progress fill + gliding dot) driven by `value` in `[0, 1]`
+/// (clamps dot travel inside the rail while preserving overshoot in the percentage readout).
+/// Stacks the label above the rail when `containerWidth < 360`.
+internal fun mlsmPaintMotionTrack(
+  ui: &mut Ui,
+  id: String,
+  label: String,
+  value: F32,
+  containerWidth: F32,
+  dotColor: U32
+) {
+  val percent = mlsmRoundI32(value * 100.0f32)
+  if (containerWidth < 360.0f32) {
+    val effectiveRailWidth = f32Min(340.0f32, f32Max(60.0f32, containerWidth - 52.0f32))
+    ui.column(Style(id = "${id}.col", gap = 4.0f32, width = containerWidth)) {
+      fluentTextBlock(
+        "${id}.lbl",
+        label,
+        FluentTypeRamp.Caption,
+        false,
+        width = containerWidth,
+        wrap = true
+      )
+      row(Style(id = "${id}.row", gap = 8.0f32, align = Align.Center)) {
+        mlsmPaintMotionRail(this, id, value, effectiveRailWidth, dotColor)
+        fluentTextBlock("${id}.pct", "${percent}%", FluentTypeRamp.Caption, true, width = 44.0f32)
+      }
+    }
+  } else {
+    val effectiveRailWidth = f32Min(340.0f32, f32Max(60.0f32, containerWidth - 236.0f32))
+    ui.row(Style(id = "${id}.row", gap = 12.0f32, align = Align.Center)) {
+      fluentTextBlock("${id}.lbl", label, FluentTypeRamp.Caption, false, width = 168.0f32)
+      mlsmPaintMotionRail(this, id, value, effectiveRailWidth, dotColor)
+      fluentTextBlock("${id}.pct", "${percent}%", FluentTypeRamp.Caption, true, width = 44.0f32)
+    }
+  }
+}
+
+/// A responsive rail (up to 320 × 28) with a dot translated `dx` from its centre;
+/// `hash` keys the memo entry so the paint node changes whenever the motion does.
+internal fun motionPaintDotRail(
+  ui: &mut Ui,
+  id: String,
+  dx: F32,
+  dotSize: F32,
+  dotRadius: F32,
+  opacity: F32,
+  hash: U64,
+  containerWidth: F32 = 320.0f32
+) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val railWidth = f32Min(320.0f32, f32Max(dotSize + 8.0f32, containerWidth))
+  val railHeight = 28.0f32
+  val maxOffsetX = f32Max(0.0f32, (railWidth - dotSize - 8.0f32) * 0.5f32)
+  val nodeId = ui.childId(id)
+  val bounds = ui.allocRect(railWidth, railHeight)
+  val centerX = bounds.x + railWidth * 0.5f32 + clampF32(dx, -maxOffsetX, maxOffsetX)
+  val centerY = bounds.y + railHeight * 0.5f32
+  val clampedAlpha = clampF32(opacity, 0.0f32, 1.0f32)
+  val dotColor = withAlphaRgba8(
+    colors.accentFillDefault,
+    f32Round(rgbaA(colors.accentFillDefault).toF32() * clampedAlpha).truncU32().truncU8()
+  )
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(nodeId, bounds, id.utf8)
+  {
+    val _ = ui.paintQuad(
+      bounds,
+      colors.subtleFillSecondary,
+      if (theme.highContrast) { colors.controlStrokeDefault } else { 0u32 },
+      if (theme.highContrast) { borderWidth } else { 0.0f32 },
+      railHeight * 0.5f32
+    )
+  }
+  {
+    val _ = ui.paintQuad(
+      Rect(centerX - dotSize * 0.5f32, centerY - dotSize * 0.5f32, dotSize, dotSize),
+      dotColor,
+      0u32,
+      0.0f32,
+      dotRadius
+    )
+  }
+  if (opened) { ui.endPaintNode() }
+  val finalSpan = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  ui.recordMemoEntry(nodeId, nodeId, hash, bounds, finalSpan)
+  val arenaIndex =
+    ui.pushArenaNode(nodeId, NodeKind.Box, NODE_FLAG_VISIBLE, nodeId, hash, bounds, NODE_NONE)
+  ui.recordChildMeta(arenaIndex, finalSpan)
+}
+
+/// A labelled track whose dot glides across the rail for `value` in `[0, 1]`;
+/// stacks the label above the rail when `containerWidth < 360`. The memo hash is the bits of `value`.
+internal fun motionLabelledTrack(
+  ui: &mut Ui,
+  id: String,
+  label: String,
+  value: F32,
+  containerWidth: F32 = 472.0f32
+) {
+  if (containerWidth < 360.0f32) {
+    val railWidth = f32Min(320.0f32, f32Max(60.0f32, containerWidth))
+    val maxOffsetX = f32Max(0.0f32, (railWidth - 24.0f32 - 8.0f32) * 0.5f32)
+    ui.column(Style(id = "${id}.col", gap = 4.0f32, width = containerWidth)) {
+      fluentTextBlock(
+        "${id}.lbl",
+        label,
+        FluentTypeRamp.Body,
+        false,
+        width = containerWidth,
+        wrap = true
+      )
+      motionPaintDotRail(
+        this,
+        id.share(),
+        (-1.0f32 + 2.0f32 * value) * maxOffsetX,
+        24.0f32,
+        12.0f32,
+        1.0f32,
+        f32ToBits(value).toU64(),
+        railWidth
+      )
+    }
+  } else {
+    val railWidth = f32Min(320.0f32, f32Max(60.0f32, containerWidth - 152.0f32))
+    val maxOffsetX = f32Max(0.0f32, (railWidth - 24.0f32 - 8.0f32) * 0.5f32)
+    ui.row(Style(id = "${id}.row", gap = 12.0f32, align = Align.Center)) {
+      fluentTextBlock("${id}.lbl", label, FluentTypeRamp.Body, false, width = 140.0f32)
+      motionPaintDotRail(
+        this,
+        id.share(),
+        (-1.0f32 + 2.0f32 * value) * maxOffsetX,
+        24.0f32,
+        12.0f32,
+        1.0f32,
+        f32ToBits(value).toU64(),
+        railWidth
+      )
+    }
+  }
+}
+
+/// Scales a colour's alpha by `factor` in `[0, 1]` (a node's opacity, painted by hand).
+internal fun motionScaleAlpha(rgba: U32, factor: F32): U32 {
+  val alpha = rgbaA(rgba).toF32()
+  val nextAlpha = clampF32(alpha * clampF32(factor, 0.0f32, 1.0f32), 0.0f32, 255.0f32)
+  withAlphaRgba8(rgba, f32Round(nextAlpha).truncU32().truncU8())
+}
+
+/// Arena index of the node just pushed (e.g. by `headlessClickable`).
+internal fun motionLastArenaIdx(ui: &Ui): U32 = ui.lastArenaIndex()

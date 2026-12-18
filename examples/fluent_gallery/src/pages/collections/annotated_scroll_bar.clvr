@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: alphabetical contacts and milestone sections card titles, descriptions, section
+// labels, and contact sample data are adapted from `AnnotatedScrollBarPage` in
+// `samples/Gallery/Gallery/Pages/Collections/AnnotatedScrollBarPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// AnnotatedScrollBar page.
+// Mirrors Fuju `AnnotatedScrollBarPage.cs`: an alphabetical contact list with
+// section labels, and a timeline that paints its own detail callout.
+
+private const ASB_CONTACT_LETTERS: U32 = 14u32
+private const ASB_CONTACTS_PER_LETTER: U32 = 6u32
+private const ASB_CONTACT_ROW_H: F32 = 40.0f32
+
+private fun tcAsbLetter(index: U32): String =
+  if (index == 0u32) {
+    "A"
+  } else if (index == 1u32) {
+    "B"
+  } else if (index == 2u32) {
+    "C"
+  } else if (index == 3u32) {
+    "D"
+  } else if (index == 4u32) {
+    "F"
+  } else if (index == 5u32) {
+    "H"
+  } else if (index == 6u32) {
+    "L"
+  } else if (index == 7u32) {
+    "M"
+  } else if (index == 8u32) {
+    "P"
+  } else if (index == 9u32) {
+    "R"
+  } else if (index == 10u32) {
+    "S"
+  } else if (index == 11u32) {
+    "T"
+  } else if (index == 12u32) {
+    "W"
+  } else {
+    "Z"
+  }
+
+/// One label per letter, at the offset of that letter's first contact row.
+private fun tcAsbBuildLabels(maxOffset: F32): Buf<FluentAnnotatedScrollBarLabel> {
+  var labels = Buf<FluentAnnotatedScrollBarLabel>.withCapacity(ASB_CONTACT_LETTERS.toU64())
+  for (sectionIndex in 0u32 until ASB_CONTACT_LETTERS) {
+    val rawOffset = (sectionIndex *% ASB_CONTACTS_PER_LETTER).toF32() * ASB_CONTACT_ROW_H
+    labels.push(
+      FluentAnnotatedScrollBarLabel(
+        text = tcAsbLetter(sectionIndex),
+        scrollOffset = clampF32(rawOffset, 0.0f32, maxOffset)
+      )
+    )
+  }
+  labels
+}
+
+private fun tcAsbYearLabels(maxOffset: F32): Buf<FluentAnnotatedScrollBarLabel> {
+  var labels = Buf<FluentAnnotatedScrollBarLabel>.withCapacity(4u64)
+  labels.push(FluentAnnotatedScrollBarLabel("2020", 0.0f32))
+  labels.push(FluentAnnotatedScrollBarLabel("2022", f32Min(400.0f32, maxOffset)))
+  labels.push(FluentAnnotatedScrollBarLabel("2024", f32Min(800.0f32, maxOffset)))
+  labels.push(FluentAnnotatedScrollBarLabel("2026", f32Min(1200.0f32, maxOffset)))
+  labels
+}
+
+private fun tcAsbYearTitle(index: U32): String =
+  if (index == 0u32) {
+    "2020 Archives"
+  } else if (index == 1u32) {
+    "2022 Milestones"
+  } else if (index == 2u32) {
+    "2024 Releases"
+  } else {
+    "2026 Current"
+  }
+
+internal fun renderAnnotatedScrollBarPage(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  page: &GalleryPageMeta
+) {
+  galleryPageHeader(ui, page)
+
+  annotatedScrollBarCard(ui, state)
+  annotatedScrollDetailCard(ui, state.showExampleCodeByDefault)
+}
+
+private fun annotatedScrollBarCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeAnnotatedScrollBar =
+    "column(Style(id = \"asb.demo\", gap = 8.0f32)) {\n  val width = f32Max(220.0f32, availableWidth())\n  val viewportHeight = 260.0f32\n  val listWidth = f32Max(140.0f32, width - 76.0f32)\n  var letters = Buf<String>()\n  letters.push(\"A\")\n  letters.push(\"B\")\n  letters.push(\"C\")\n  letters.push(\"D\")\n  val maxOffset = f32Max(0.0f32, (letters.len.truncU32() *% 6u32).toF32() * 40.0f32 - viewportHeight)\n  var scrollY = clampF32(rememberF32(\"asb.y\", 0.0f32), 0.0f32, maxOffset)\n  var showCallout = rememberBool(\"asb.callout\", true)\n  var demonstrationRtl = rememberBool(\"asb.rtl\", false)\n  wrap(Style(id = \"asb.ctrl\", gap = 12.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    fluentToggleSwitch(\"asb.sw.callout\", \"Detail callout\", showCallout,\n      onText = \"Shown\", offText = \"Hidden\")\n    fluentToggleSwitch(\"asb.sw.rtl\", \"Scoped RTL\", demonstrationRtl,\n      onText = \"RTL\", offText = \"LTR\")\n  }\n  var labels = Buf<FluentAnnotatedScrollBarLabel>()\n  for (sectionIndex in 0u32 until letters.len.truncU32()) {\n    val offset = clampF32((sectionIndex *% 6u32).toF32() * 40.0f32, 0.0f32, maxOffset)\n    labels.push(FluentAnnotatedScrollBarLabel(letters[sectionIndex.toU64()].share(), offset))\n  }\n  withDirection(demonstrationRtl) {\n    row(Style(id = \"asb.row\", gap = 8.0f32, width = width, align = Align.Start)) {\n      val previousIndex = arenaFindByNodeId(this.previousArena, childId(\"asb.list\"))\n      if (previousIndex != NODE_NONE && this.input.hasScroll && !this.st.scrollConsumed) {\n        val node = this.previousArena.nodes.get(previousIndex.toU64())\n        if (node != null && rectContains(rectFromBits(node.boundsBits), this.input.scrollX, this.input.scrollY)) {\n          scrollY = clampF32(scrollY + this.input.scrollDeltaY, 0.0f32, maxOffset)\n          markScrollConsumed()\n        }\n      }\n      scrollContainer(\"asb.list\", listWidth, viewportHeight, 0.0f32, 0.0f32, scrollY) {\n        for (sectionIndex in 0u32 until letters.len.truncU32()) {\n          for (i in 1u32 until 7u32) {\n            fluentTextBlock(\"asb.c.\${sectionIndex}.\${i}\", \"\${letters[sectionIndex.toU64()]} Contact \${i}\", FluentTypeRamp.Body, width = listWidth)\n          }\n        }\n      }\n      val result = fluentAnnotatedScrollBar(\"asb.bar\", labels, scrollY, maxOffset, viewportHeight,\n        height = viewportHeight, showDetailCallout = showCallout)\n      if (result.changed) { scrollY = clampF32(result.scrollOffset, 0.0f32, maxOffset) }\n    }\n  }\n  val activeIndex = fluentAnnotatedActiveLabelIndex(labels, scrollY)\n  val active = if (activeIndex >= 0i32) { letters[activeIndex.truncU32().toU64()].share() } else { \"A\" }\n  fluentTextBlock(\"asb.sec\", \"Section: \${active} · Offset: \${f32Round(scrollY).truncI32()} / \${f32Round(maxOffset).truncI32()} px\", FluentTypeRamp.Caption)\n  saveF32(\"asb.y\", scrollY)\n  saveBool(\"asb.callout\", showCallout)\n  saveBool(\"asb.rtl\", demonstrationRtl)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "annotated-scrollbar-sections",
+    "Alphabetical contacts with section labels",
+    "Click any letter along the rail to jump, or drag the thumb to scrub with a floating detail callout.",
+    codeAnnotatedScrollBar,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(220.0f32, availableWidth())
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val borderWidth = fluentStrokeWidth(theme.highContrast)
+
+    val viewportHeight = 260.0f32
+    val rowCount = ASB_CONTACT_LETTERS *% ASB_CONTACTS_PER_LETTER
+    val totalContentHeight = rowCount.toF32() * ASB_CONTACT_ROW_H
+    val maxOffset = f32Max(0.0f32, totalContentHeight - viewportHeight)
+
+    var scrollY = clampF32(state.annotatedScrollBarScrollOffset, 0.0f32, maxOffset)
+    var showCallout = state.annotatedScrollBarShowCallout
+    var demonstrationRtl = state.annotatedScrollBarDemonstrationRtl
+
+    annotatedScrollControls(this, innerWidth, maxOffset, scrollY, showCallout, demonstrationRtl)
+
+    val labels = tcAsbBuildLabels(maxOffset)
+    val barWidth = 68.0f32
+    val listWidth = f32Max(140.0f32, innerWidth - barWidth - 8.0f32)
+    val itemWidth = f32Max(120.0f32, listWidth - 2.0f32 * borderWidth)
+    val effectiveRtl = state.rtl || demonstrationRtl
+
+    var scrollBarResult = FluentAnnotatedScrollBarResult(scrollY, false, 0i32, "A", false)
+    annotatedScrollListAndBar(
+      this,
+      innerWidth,
+      colors,
+      AnnotatedScrollLayout(
+        borderWidth = borderWidth,
+        viewportHeight = viewportHeight,
+        maxOffset = maxOffset,
+        barWidth = barWidth,
+        listWidth = listWidth,
+        itemWidth = itemWidth,
+        effectiveRtl = effectiveRtl
+      ),
+      scrollY,
+      showCallout,
+      labels,
+      scrollBarResult
+    )
+
+    if (scrollBarResult.changed) {
+      scrollY = clampF32(scrollBarResult.scrollOffset, 0.0f32, maxOffset)
+    }
+
+    if (
+      scrollY != state.annotatedScrollBarScrollOffset ||
+        showCallout != state.annotatedScrollBarShowCallout ||
+        demonstrationRtl != state.annotatedScrollBarDemonstrationRtl
+    ) {
+      state = state.copy(
+        annotatedScrollBarScrollOffset = scrollY,
+        annotatedScrollBarShowCallout = showCallout,
+        annotatedScrollBarDemonstrationRtl = demonstrationRtl
+      )
+    }
+
+    annotatedScrollStats(this, state, innerWidth, maxOffset, labels, effectiveRtl, scrollBarResult)
+  }
+}
+
+private fun annotatedScrollControls(
+  ui: &mut Ui,
+  innerWidth: F32,
+  maxOffset: F32,
+  scrollY: &mut F32,
+  showCallout: &mut Bool,
+  demonstrationRtl: &mut Bool
+) {
+  ui.wrap(
+    Style(
+      id = "asb.ctrl.row",
+      gap = 12.0f32,
+      rowGap = 8.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    {
+      val _ = fluentToggleSwitch(
+        "asb.sw.callout",
+        "Detail callout",
+        showCallout,
+        onText = "Shown",
+        offText = "Hidden",
+        testId = "asb-callout-toggle"
+      )
+    }
+    {
+      val _ = fluentToggleSwitch(
+        "asb.sw.rtl",
+        "Scoped RTL",
+        demonstrationRtl,
+        onText = "RTL",
+        offText = "LTR",
+        testId = "asb-rtl-toggle"
+      )
+    }
+    {
+      val _ = fluentButton(
+        "asb.jump.top",
+        "Top",
+        kind = FluentButtonKind.Subtle,
+        compact = true,
+        testId = "asb-jump-top"
+      ) {
+        scrollY = 0.0f32
+      }
+    }
+    {
+      val _ = fluentButton(
+        "asb.jump.bot",
+        "Bottom",
+        kind = FluentButtonKind.Subtle,
+        compact = true,
+        testId = "asb-jump-bottom"
+      ) {
+        scrollY = maxOffset
+      }
+    }
+  }
+}
+
+/// Row and column sizes of the annotated-scroll-bar contact list.
+private data AnnotatedScrollLayout(
+  val borderWidth: F32,
+  val viewportHeight: F32,
+  val maxOffset: F32,
+  val barWidth: F32,
+  val listWidth: F32,
+  val itemWidth: F32,
+  val effectiveRtl: Bool
+)
+
+/// Wheel over the previous frame's list rect scrolls it (the list is a plain
+/// scroll container driven by `scrollY`).
+private fun asbWheelOver(ui: &mut Ui, listNodeId: U64, maxOffset: F32, scrollY: &mut F32) {
+  val previousListRectangle = galleryNodeRect(ui, listNodeId)
+  if (
+    previousListRectangle != null && ui.input.hasScroll && !ui.scrollConsumed() &&
+      f32IsFinite(ui.input.scrollDeltaY) &&
+      rectContains(previousListRectangle, ui.input.scrollX, ui.input.scrollY)
+  ) {
+    scrollY = clampF32(scrollY + ui.input.scrollDeltaY, 0.0f32, maxOffset)
+    ui.markScrollConsumed()
+  }
+}
+
+private fun annotatedScrollListAndBar(
+  ui: &mut Ui,
+  innerWidth: F32,
+  colors: &FluentColors,
+  layout: &AnnotatedScrollLayout,
+  scrollY: &mut F32,
+  showCallout: &Bool,
+  labels: &Buf<FluentAnnotatedScrollBarLabel>,
+  scrollBarResult: &mut FluentAnnotatedScrollBarResult
+) {
+  val borderWidth = layout.borderWidth
+  val viewportHeight = layout.viewportHeight
+  val maxOffset = layout.maxOffset
+  val barWidth = layout.barWidth
+  val listWidth = layout.listWidth
+  val itemWidth = layout.itemWidth
+  ui.withDirection(layout.effectiveRtl) {
+    row(Style(id = "asb.dir.row", gap = 8.0f32, width = innerWidth, align = Align.Start)) {
+      asbWheelOver(this, childId("asb.list"), maxOffset, scrollY)
+      scrollContainer(
+        "asb.list",
+        listWidth,
+        viewportHeight,
+        0.0f32,
+        0.0f32,
+        scrollY,
+        A11yRole.List,
+        "Contacts",
+        Style(
+          bg = colors.layerFillDefault,
+          border = colors.cardStrokeDefault,
+          borderWidth = borderWidth,
+          radius = FLUENT_RADIUS_CONTROL
+        )
+      ) {
+        annotatedScrollContacts(this, itemWidth)
+      }
+
+      scrollBarResult = fluentAnnotatedScrollBar(
+        "asb.bar",
+        labels,
+        scrollY,
+        maxOffset,
+        viewportHeight,
+        width = barWidth,
+        height = viewportHeight,
+        labelAreaWidth = 56.0f32,
+        showDetailCallout = showCallout,
+        testId = "asb-control"
+      )
+    }
+  }
+}
+
+private fun annotatedScrollContacts(ui: &mut Ui, itemWidth: F32) {
+  val nameWidth = f32Max(80.0f32, itemWidth - 56.0f32)
+  for (sectionIndex in 0u32 until ASB_CONTACT_LETTERS) {
+    val letter = tcAsbLetter(sectionIndex)
+    for (i in 1u32 until ASB_CONTACTS_PER_LETTER +% 1u32) {
+      val rowLetter = letter.share()
+      ui.row(
+        Style(
+          id = "asb.c.${sectionIndex}.${i}",
+          pad = 10.0f32,
+          gap = 8.0f32,
+          width = itemWidth,
+          height = ASB_CONTACT_ROW_H,
+          align = Align.Center
+        )
+      ) {
+        fluentTextBlock(
+          "asb.c.n.${sectionIndex}.${i}",
+          "${rowLetter} Contact ${i}",
+          FluentTypeRamp.Body,
+          false,
+          width = nameWidth
+        )
+        fluentTextBlock(
+          "asb.c.i.${sectionIndex}.${i}",
+          rowLetter.share(),
+          FluentTypeRamp.Caption,
+          true
+        )
+      }
+    }
+  }
+}
+
+private fun annotatedScrollStats(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  maxOffset: F32,
+  labels: &Buf<FluentAnnotatedScrollBarLabel>,
+  effectiveRtl: Bool,
+  scrollBarResult: &FluentAnnotatedScrollBarResult
+) {
+  val activeSectionIndex =
+    fluentAnnotatedActiveLabelIndex(labels, state.annotatedScrollBarScrollOffset)
+  val activeSection =
+    if (activeSectionIndex >= 0i32) { tcAsbLetter(activeSectionIndex.truncU32()) } else { "A" }
+  val offsetInteger = f32Round(state.annotatedScrollBarScrollOffset).truncI32()
+  val maxInteger = f32Round(maxOffset).truncI32()
+  ui.wrap(Style(id = "asb.stat.row", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+    galleryStatusPill(this, "Section: ${activeSection}")
+    galleryStatusPill(this, "Offset: ${offsetInteger} / ${maxInteger} px")
+    galleryStatusPill(this, if (effectiveRtl) { "Direction: RTL" } else { "Direction: LTR" })
+    if (scrollBarResult.isScrubbing) {
+      galleryStatusPill(this, "Scrubbing")
+    }
+  }
+}
+
+// Example 2: a timeline whose detail callout is formatted by the gallery.
+
+private fun annotatedScrollDetailCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  val codeDetail =
+    "column(Style(id = \"asb.years\", gap = 8.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  val theme = readFluentTheme()\n  val colors = theme.colors\n  val viewportHeight = 200.0f32\n  val listWidth = f32Min(280.0f32, f32Max(120.0f32, innerWidth - 76.0f32))\n  val maxOffset = 1424.0f32\n  var scrollY = clampF32(rememberF32(\"asb.years.y\", 0.0f32), 0.0f32, maxOffset)\n  var labels = Buf<FluentAnnotatedScrollBarLabel>()\n  labels.push(FluentAnnotatedScrollBarLabel(\"2020\", 0.0f32))\n  labels.push(FluentAnnotatedScrollBarLabel(\"2022\", 400.0f32))\n  labels.push(FluentAnnotatedScrollBarLabel(\"2024\", 800.0f32))\n  labels.push(FluentAnnotatedScrollBarLabel(\"2026\", 1200.0f32))\n  var barNodeId = 0u64\n  var scrubbing = false\n  var activeText = \"2020\"\n  row(Style(id = \"asb.years.row\", gap = 8.0f32, align = Align.Start)) {\n    barNodeId = childId(\"asb.years.bar\")\n    scrollContainer(\"asb.years.list\", listWidth, viewportHeight, 0.0f32, 12.0f32, scrollY) {\n      for (yearIndex in 0u32 until labels.len.truncU32()) {\n        box(\"asb.years.sec.\${yearIndex}\", Style(width = listWidth - 24.0f32, height = 400.0f32)) {\n          fluentTextBlock(\"asb.years.t.\${yearIndex}\", \"\${labels[yearIndex.toU64()].text} Milestones\", FluentTypeRamp.Body)\n        }\n      }\n    }\n    val result = fluentAnnotatedScrollBar(\n      \"asb.years.bar\", labels, scrollY, maxOffset, viewportHeight,\n      width = 68.0f32, height = viewportHeight, labelAreaWidth = 56.0f32, showDetailCallout = false\n    )\n    if (result.changed) { scrollY = clampF32(result.scrollOffset, 0.0f32, maxOffset) }\n    scrubbing = result.isScrubbing\n    activeText = result.activeLabelText.share()\n  }\n  if (scrubbing) {\n    val barIndex = arenaFindByNodeId(this.arena, barNodeId)\n    val barNode = if (barIndex != NODE_NONE) { this.arena.nodes.get(barIndex.toU64()) } else { null }\n    if (barNode != null) {\n      val barRectangle = rectFromBits(barNode.boundsBits)\n      val thumb = fluentAnnotatedThumbMetrics(f32Max(1.0f32, barRectangle.height - 8.0f32), viewportHeight, maxOffset, scrollY)\n      val label = \"Year \${activeText} · \${f32Round(scrollY).truncI32()} px\"\n      val calloutWidth = f32Max(36.0f32, measureText(label, 14.0f32, bold = true).width + 20.0f32)\n      val calloutHeight = 28.0f32\n      val rawX = if (this.st.isRtl) { barRectangle.x + barRectangle.width + 8.0f32 } else { barRectangle.x - 8.0f32 - calloutWidth }\n      val rawY = barRectangle.y + 4.0f32 + thumb.thumbTop + (thumb.thumbHeight - calloutHeight) * 0.5f32\n      val calloutX = clampF32(rawX, 4.0f32, f32Max(4.0f32, viewportWidth() - calloutWidth - 4.0f32))\n      val calloutY = clampF32(rawY, 4.0f32, f32Max(4.0f32, viewportHeight() - calloutHeight - 4.0f32))\n      val rectangle = fluentSnapRect(this, Rect(calloutX, calloutY, calloutWidth, calloutHeight))\n      beginOverlay()\n      val _ = fluentPaintSurfaceChrome(this, rectangle, colors.solidBackgroundQuarternary,\n        colors.surfaceStrokeFlyout, fluentStrokeWidth(theme.highContrast), FLUENT_RADIUS_CONTROL,\n        FluentElevation.Tooltip, theme.isDark, theme.highContrast)\n      paintTextClipped(rectangle.x + 10.0f32, rectangle.y + 7.0f32, calloutWidth - 20.0f32, calloutHeight - 6.0f32,\n        label, 14.0f32, colors.textPrimary, true)\n      endOverlay()\n    }\n  }\n  saveF32(\"asb.years.y\", scrollY)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "annotated-scrollbar-detail",
+    "Your own detail callout",
+    "With showDetailCallout off, the page paints its own callout from the active label and the scroll offset while you drag.",
+    codeDetail,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val borderWidth = fluentStrokeWidth(theme.highContrast)
+    val viewportHeight = 200.0f32
+    val padding = 12.0f32
+    val listWidth = f32Min(280.0f32, f32Max(120.0f32, innerWidth - 76.0f32))
+    val totalContentHeight = 4.0f32 * 400.0f32 + padding * 2.0f32
+    val maxOffset = f32Max(0.0f32, totalContentHeight - viewportHeight)
+    val slotId = childId("asb.years.offset")
+    var scrollY = clampF32(rememberF32ById(slotId, 0.0f32), 0.0f32, maxOffset)
+    val previousScrollY = scrollY
+    val labels = tcAsbYearLabels(maxOffset)
+    var barNodeId = 0u64
+    var result = FluentAnnotatedScrollBarResult(scrollY, false, 0i32, "2020", false)
+    row(Style(id = "asb.years.row", gap = 8.0f32, align = Align.Start)) {
+      barNodeId = childId("asb.years.bar")
+      asbWheelOver(this, childId("asb.years.list"), maxOffset, scrollY)
+      scrollContainer(
+        "asb.years.list",
+        listWidth,
+        viewportHeight,
+        0.0f32,
+        padding,
+        scrollY,
+        A11yRole.List,
+        "Timeline",
+        Style(
+          bg = colors.layerFillDefault,
+          border = colors.cardStrokeDefault,
+          borderWidth = borderWidth,
+          radius = FLUENT_RADIUS_CONTROL
+        )
+      ) {
+        for (yearIndex in 0u32 until 4u32) {
+          box(
+            "asb.years.sec.${yearIndex}",
+            Style(width = listWidth - padding * 2.0f32, height = 400.0f32)
+          ) {
+            fluentTextBlock(
+              "asb.years.t.${yearIndex}",
+              tcAsbYearTitle(yearIndex),
+              FluentTypeRamp.Body,
+              false
+            )
+          }
+        }
+      }
+      result = fluentAnnotatedScrollBar(
+        "asb.years.bar",
+        labels,
+        scrollY,
+        maxOffset,
+        viewportHeight,
+        width = 68.0f32,
+        height = viewportHeight,
+        labelAreaWidth = 56.0f32,
+        showDetailCallout = false,
+        testId = "asb-detail-control"
+      )
+    }
+    if (result.changed) {
+      scrollY = clampF32(result.scrollOffset, 0.0f32, maxOffset)
+    }
+    if (scrollY != previousScrollY) {
+      saveF32ById(slotId, scrollY)
+    }
+    if (result.isScrubbing && result.activeLabelText.len > 0u64) {
+      asbCustomDetailCallout(
+        this,
+        barNodeId,
+        viewportHeight,
+        maxOffset,
+        scrollY,
+        "Year ${result.activeLabelText} · ${f32Round(scrollY).truncI32()} px"
+      )
+    }
+  }
+}
+
+/// A tooltip-styled callout beside the thumb.
+private fun asbCustomDetailCallout(
+  ui: &mut Ui,
+  barNodeId: U64,
+  viewportHeight: F32,
+  maxOffset: F32,
+  scrollY: F32,
+  text: String
+) {
+  val barRectangle = galleryNodeRect(ui, barNodeId) ?: return
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val trackPadding = 4.0f32
+  val thumb = fluentAnnotatedThumbMetrics(
+    f32Max(1.0f32, barRectangle.height - trackPadding * 2.0f32),
+    viewportHeight,
+    maxOffset,
+    scrollY
+  )
+  val fontSize = 14.0f32
+  val width = f32Max(36.0f32, ui.measureText(text, fontSize, bold = true).width + 20.0f32)
+  val height = 28.0f32
+  val rawX = if (ui.isRtl()) {
+    barRectangle.x + barRectangle.width + 8.0f32
+  } else {
+    barRectangle.x - 8.0f32 - width
+  }
+  val rawY = barRectangle.y + trackPadding + thumb.thumbTop + (thumb.thumbHeight - height) * 0.5f32
+  val maxX = f32Max(4.0f32, ui.viewportWidth() - width - 4.0f32)
+  val maxY = f32Max(4.0f32, ui.viewportHeight() - height - 4.0f32)
+  val x = clampF32(rawX, 4.0f32, maxX)
+  val y = clampF32(rawY, 4.0f32, maxY)
+  val rectangle = fluentSnapRect(ui, Rect(x, y, width, height))
+  val nodeId = ui.childId("asb.years.callout")
+  ui.beginOverlay()
+  val opened = ui.beginPaintNode(nodeId, rectangle, b"asb-detail-callout")
+  ui.pushA11yNode(nodeId, A11yRole.Tooltip, 0u32, rectangle, text.share(), "")
+  val _ = fluentPaintSurfaceChrome(
+    ui,
+    rectangle,
+    if (theme.highContrast) {
+    colors.solidBackgroundBase
+  } else {
+    colors.solidBackgroundQuarternary
+  },
+    colors.surfaceStrokeFlyout,
+    fluentStrokeWidth(theme.highContrast),
+    FLUENT_RADIUS_CONTROL,
+    FluentElevation.Tooltip,
+    theme.isDark,
+    theme.highContrast
+  )
+  ui.paintTextClipped(
+    rectangle.x + 10.0f32,
+    rectangle.y + (rectangle.height - fontSize) * 0.5f32,
+    f32Max(1.0f32, rectangle.width - 20.0f32),
+    f32Max(1.0f32, rectangle.height - 6.0f32),
+    text,
+    fontSize,
+    colors.textPrimary,
+    true
+  )
+  if (opened) { ui.endPaintNode() }
+  ui.endOverlay()
+}

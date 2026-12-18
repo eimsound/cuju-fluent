@@ -1,0 +1,96 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Page metadata, lookup by id and search matching.
+
+data GalleryPageMeta(
+  val id: String,
+  val title: String,
+  val groupId: GalleryGroup,
+  val groupTitle: String,
+  val description: String,
+  val keywords: String,
+  val icon: FluentSystemIcon
+)
+
+fun galleryFindPage(id: &String): GalleryPageMeta? {
+  val pages = galleryPages()
+  for (i in 0u64 until pages.len) {
+    val pageOption = pages.get(i)
+    if (pageOption != null && pageOption.id.utf8 == id.utf8) {
+      return Some(pageOption)
+    }
+  }
+  null
+}
+
+private fun gAsciiLower(byte: U8): U8 =
+  if (byte >= 65u8 && byte <= 90u8) { byte +% 32u8 } else { byte }
+
+private fun gIsAsciiSpace(byte: U8): Bool =
+  byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
+
+private fun gBytesContainsFoldRange(
+  haystack: &Bytes,
+  needle: &Bytes,
+  needleStart: U64,
+  needleLength: U64
+): Bool {
+  if (needleLength == 0u64) { return true }
+  if (needleLength > haystack.len) { return false }
+  val limit = haystack.len -% needleLength +% 1u64
+  for (i in 0u64 until limit) {
+    var matched = true
+    for (j in 0u64 until needleLength) {
+      val haystackByte = gAsciiLower(haystack.get(i +% j) ?: 0u8)
+      val needleByte = gAsciiLower(needle.get(needleStart +% j) ?: 0u8)
+      if (haystackByte != needleByte) {
+        matched = false
+        break
+      }
+    }
+    if (matched) { return true }
+  }
+  false
+}
+
+/// Fuju-aligned multi-word search: every space-separated word in `query` must appear
+/// (case-insensitively) in the page's title, keywords, id, or group title.
+fun galleryPageMatchesSearch(metadata: &GalleryPageMeta, query: &String): Bool {
+  val raw = query.utf8
+  var position = 0u64
+  while (position < raw.len) decreases (raw.len -% position) {
+    while (position < raw.len && gIsAsciiSpace(raw.get(position) ?: 0u8))
+      decreases (raw.len -% position)
+    {
+      position = position +% 1u64
+    }
+    if (position >= raw.len) { break }
+    val start = position
+    while (position < raw.len && !gIsAsciiSpace(raw.get(position) ?: 0u8))
+      decreases (raw.len -% position)
+    {
+      position = position +% 1u64
+    }
+    val wordLength = position -% start
+    val inTitle = gBytesContainsFoldRange(metadata.title.utf8, raw, start, wordLength)
+    val inKeywords = gBytesContainsFoldRange(metadata.keywords.utf8, raw, start, wordLength)
+    val inId = gBytesContainsFoldRange(metadata.id.utf8, raw, start, wordLength)
+    val inGroup = gBytesContainsFoldRange(metadata.groupTitle.utf8, raw, start, wordLength)
+    if (!inTitle && !inKeywords && !inId && !inGroup) {
+      return false
+    }
+  }
+  true
+}
+
+internal fun galleryQueryHasNonSpace(query: &String): Bool {
+  val raw = query.utf8
+  for (i in 0u64 until raw.len) {
+    if (!gIsAsciiSpace(raw.get(i) ?: 0u8)) { return true }
+  }
+  false
+}

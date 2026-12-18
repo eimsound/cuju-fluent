@@ -1,0 +1,113 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.shared.*
+import self.pickers.*
+import self.overlays.*
+
+// Overlays smoke: two pickers side by side, on a page or in a flyout. Opening one closes the other.
+
+private data OvPair(
+  val runtime: UiRuntime,
+  val inFlyout: Bool,
+  // `second` is built before `first`.
+  val backwards: Bool,
+  val open: Bool = true,
+  val firstId: U64 = 0u64,
+  val secondId: U64 = 0u64
+)
+
+// Returns the id of what opens.
+private fun ovPairPicker(ui: &mut Ui, id: String): U64 {
+  val popupId = ui.childId("${id}.flyout")
+  val label = id.share()
+  val _ = ui.fluentCalendarDatePicker(id, FluentDate(0i32, 0i32, 0i32), placeholder = label)
+  popupId
+}
+
+private fun ovPairStep(pair: &mut OvPair, input: &Bytes) {
+  val inFlyout = pair.inFlyout
+  val backwards = pair.backwards
+  var runtime = pair.runtime.share()
+  var open = pair.open
+  var first = 0u64
+  var second = 0u64
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, input, RenderMode.GpuScene.discriminant, scene, paintSink, commands, a11y) {
+      if (inFlyout) {
+        val anchor = Rect(300.0f32, 20.0f32, 80.0f32, 30.0f32)
+        fluentFlyout("fly", anchor, open, width = 260.0f32, height = 160.0f32) {
+          if (backwards) { second = ovPairPicker(this, "second") }
+          first = ovPairPicker(this, "first")
+          if (!backwards) { second = ovPairPicker(this, "second") }
+        }
+      } else {
+        if (backwards) { second = ovPairPicker(this, "second") }
+        first = ovPairPicker(this, "first")
+        if (!backwards) { second = ovPairPicker(this, "second") }
+      }
+    }
+  pair = OvPair(runtime, inFlyout, backwards, open, first, second)
+}
+
+private fun ovPairSettle(pair: &mut OvPair) {
+  for (k in 0u32 until 4u32) {
+    ovPairStep(pair, Bytes())
+  }
+}
+
+private fun ovPairAsk(pair: &mut OvPair, label: &Bytes, action: A11yAction) {
+  var nodeId = 0u64
+  for (i in 0u64 until pair.runtime.prevA11y.nodes.len) {
+    val node = pair.runtime.prevA11y.nodes[i].share()
+    if (node.label.utf8 == label) { nodeId = node.nodeId }
+  }
+  ovPairStep(pair, flInpSmokeEvent(InputEvent.A11yAction(nodeId, action, Bytes())))
+}
+
+private fun ovPairOpen(pair: &mut OvPair, label: &Bytes, byKey: Bool) {
+  if (byKey) {
+    ovPairAsk(pair, label, A11yAction.Focus)
+    ovPairStep(pair, ovKey(KEY_ENTER))
+  } else {
+    ovPairAsk(pair, label, A11yAction.Click)
+  }
+  ovPairSettle(pair)
+}
+
+private fun ovPairShows(pair: &OvPair, first: Bool, second: Bool): Bool =
+  pair.open && (ovNodeRect(pair.runtime, pair.firstId) != null) == first &&
+  (ovNodeRect(pair.runtime, pair.secondId) != null) == second
+
+private fun ovCheckPair(inFlyout: Bool, backwards: Bool, byKey: Bool): I32 {
+  var pair =
+    OvPair(uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light), inFlyout, backwards)
+  ovPairSettle(pair)
+  if (!ovPairShows(pair, false, false)) { return 1i32 }
+  ovPairOpen(pair, b"first", byKey)
+  if (!ovPairShows(pair, true, false)) { return 2i32 }
+  ovPairOpen(pair, b"second", byKey)
+  if (!ovPairShows(pair, false, true)) { return 3i32 }
+  ovPairOpen(pair, b"first", byKey)
+  if (!ovPairShows(pair, true, false)) { return 4i32 }
+  ovPairStep(pair, ovKey(KEY_ESCAPE))
+  ovPairSettle(pair)
+  if (!ovPairShows(pair, false, false)) { return 5i32 }
+  0i32
+}
+
+export fun overlaysSiblingSmoke(): I32 {
+  for (bits in 0u32 until 8u32) {
+    val failed =
+      ovCheckPair((bits & 4u32) != 0u32, (bits & 2u32) != 0u32, (bits & 1u32) != 0u32)
+    if (failed != 0i32) { return 1100i32 +% bits.truncI32() *% 10i32 +% failed }
+  }
+  1i32
+}
+
+export fun main(): I32 = overlaysSiblingSmoke()

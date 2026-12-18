@@ -1,0 +1,1034 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: cursor catalogue, drag/scroll/double-click/context-menu/pointer-events card
+// titles, descriptions, prompts, and status labels are adapted from `PointerPage` in
+// `samples/Gallery/Gallery/Pages/Accessibility/PointerPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Pointer page.
+
+private fun a11yFmt0(value: F32): String {
+  if (!f32IsFinite(value)) { return "0" }
+  val rounded = f32Round(clampF32(value, -99999.0f32, 99999.0f32)).truncI32()
+  "${rounded}"
+}
+
+private fun ptrCursorBox(
+  ui: &mut Ui,
+  id: String,
+  label: String,
+  shape: CursorShape,
+  testId: String,
+  innerWidth: F32,
+  hoveredName: &mut String
+) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val boldSize = ui.measureText(label, 12.0f32, bold = true)
+  val boxWidth = f32Min(innerWidth, f32Max(120.0f32, boldSize.width + 20.0f32))
+  val rawBounds = ui.allocRect(boxWidth, 48.0f32)
+  val bounds = fluentSnapRect(ui, rawBounds)
+  val nodeId = ui.childId(id)
+  val opened = ui.beginPaintNode(nodeId, bounds, testId.utf8)
+  val hovered =
+    !ui.input.pointerLeave && !ui.input.pointerCancel &&
+    rectContains(bounds, ui.pointerX(), ui.pointerY())
+  if (hovered) {
+    ui.emitPlatformCmd(PlatformCmd.SetCursor(shape))
+    hoveredName = label.share()
+  }
+  val background = if (hovered) { colors.subtleFillTertiary } else { colors.subtleFillSecondary }
+  val borderColor = if (hovered) { colors.accentFillDefault } else { colors.controlStrokeDefault }
+  val _ = ui.paintQuad(
+    bounds,
+    background,
+    borderColor,
+    if (hovered) { 1.5f32 } else { borderWidth },
+    FLUENT_RADIUS_CONTROL
+  )
+  val size = ui.measureText(label, 12.0f32, bold = hovered)
+  val maxTextWidth = f32Max(20.0f32, bounds.width - 12.0f32)
+  val drawWidth = f32Min(size.width, maxTextWidth)
+  ui.paintTextClipped(
+    bounds.x + (bounds.width - drawWidth) * 0.5f32,
+    bounds.y + (bounds.height - size.height) * 0.5f32,
+    maxTextWidth,
+    bounds.height,
+    label,
+    12.0f32,
+    if (hovered) { colors.accentTextPrimary } else { colors.textPrimary },
+    hovered
+  )
+  ui.pushA11yNode(nodeId, A11yRole.Group, 0u32, bounds, "Cursor: ${label}", "")
+  if (opened) { ui.endPaintNode() }
+  ui.markFullRebuild()
+}
+
+internal fun renderPointerPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  page: &GalleryPageMeta
+) {
+  val _ = compact
+  galleryPageHeader(ui, page)
+  val innerWidth = a11yInnerWidth(ui)
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+
+  pointerCursorsCard(ui, showCodeByDefault, a11y, innerWidth)
+  pointerDragCard(ui, showCodeByDefault, a11y, innerWidth, colors, borderWidth)
+  pointerScrollCard(ui, showCodeByDefault, a11y, innerWidth, colors, borderWidth)
+  pointerDoubleClickCard(ui, showCodeByDefault, a11y, innerWidth, colors, borderWidth)
+  pointerEventsCard(ui, showCodeByDefault, a11y, innerWidth, colors, borderWidth)
+  pointerContextCard(ui, showCodeByDefault, a11y, innerWidth, colors, borderWidth)
+}
+
+// Card 1: Cursor shape gallery (`PlatformCmd.SetCursor`)
+private fun pointerCursorsCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32
+) {
+  val codeCursors =
+    "column(Style(id = \"ptr.cur.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var labels = Buf<String>()\n  labels.push(\"Arrow\")\n  labels.push(\"Pointing hand\")\n  labels.push(\"Text\")\n  labels.push(\"Crosshair\")\n  labels.push(\"Grab\")\n  labels.push(\"Resize left-right\")\n  var shapes = Buf<CursorShape>()\n  shapes.push(CursorShape.Default)\n  shapes.push(CursorShape.Pointer)\n  shapes.push(CursorShape.Text)\n  shapes.push(CursorShape.Crosshair)\n  shapes.push(CursorShape.Grab)\n  shapes.push(CursorShape.ResizeEw)\n  var active = \"None (hover a box)\"\n  wrap(Style(id = \"ptr.cur.wrap\", gap = 8.0f32, rowGap = 8.0f32, width = width)) {\n    for (i in 0u64 until labels.len) {\n      val label = labels.get(i) ?: \"\"\n      val shape = shapes.get(i) ?: CursorShape.Default\n      val boldSize = measureText(label, 12.0f32, bold = true)\n      val boxWidth = f32Min(width, f32Max(120.0f32, boldSize.width + 20.0f32))\n      val bounds = allocRect(boxWidth, 48.0f32)\n      val hovered = !this.input.pointerLeave && !this.input.pointerCancel && rectContains(bounds, this.st.pointerX, this.st.pointerY)\n      if (hovered) {\n        emitPlatformCmd(PlatformCmd.SetCursor(shape))\n        active = label.share()\n      }\n      val background = if (hovered) { colors.subtleFillTertiary } else { colors.subtleFillSecondary }\n      val border = if (hovered) { colors.accentFillDefault } else { colors.controlStrokeDefault }\n      val _ = paintQuad(bounds, background, border, if (hovered) { 1.5f32 } else { 1.0f32 }, FLUENT_RADIUS_CONTROL)\n      val size = measureText(label, 12.0f32, bold = hovered)\n      val maxWidth = f32Max(20.0f32, bounds.width - 12.0f32)\n      paintTextClipped(bounds.x + (bounds.width - f32Min(size.width, maxWidth)) * 0.5f32, bounds.y + (bounds.height - size.height) * 0.5f32, maxWidth, bounds.height, label, 12.0f32, if (hovered) { colors.accentTextPrimary } else { colors.textPrimary }, hovered)\n    }\n  }\n  fluentTextBlock(\"ptr.cur.active\", \"Active cursor: \${active}\", FluentTypeRamp.Body, width = width, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "pointer-cursors",
+    "Cursors",
+    "Hover each box.",
+    codeCursors,
+    showCodeByDefault
+  ) {
+    var hoveredCursor = "None (hover a box)"
+    wrap(Style(id = "ptr.cur.wrap", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      ptrCursorBox(
+        this,
+        "ptr.c.0",
+        "Arrow",
+        CursorShape.Default,
+        "pointer-cursor:Arrow",
+        innerWidth,
+        hoveredCursor
+      )
+      ptrCursorBox(
+        this,
+        "ptr.c.1",
+        "Pointing hand",
+        CursorShape.Pointer,
+        "pointer-cursor:Pointing hand",
+        innerWidth,
+        hoveredCursor
+      )
+      ptrCursorBox(
+        this,
+        "ptr.c.2",
+        "Text",
+        CursorShape.Text,
+        "pointer-cursor:Text",
+        innerWidth,
+        hoveredCursor
+      )
+      ptrCursorBox(
+        this,
+        "ptr.c.3",
+        "Crosshair",
+        CursorShape.Crosshair,
+        "pointer-cursor:Crosshair",
+        innerWidth,
+        hoveredCursor
+      )
+      ptrCursorBox(
+        this,
+        "ptr.c.4",
+        "Grab",
+        CursorShape.Grab,
+        "pointer-cursor:Grab",
+        innerWidth,
+        hoveredCursor
+      )
+      ptrCursorBox(
+        this,
+        "ptr.c.5",
+        "Grabbing",
+        CursorShape.Grabbing,
+        "pointer-cursor:Grabbing",
+        innerWidth,
+        hoveredCursor
+      )
+      ptrCursorBox(
+        this,
+        "ptr.c.6",
+        "Not allowed",
+        CursorShape.NotAllowed,
+        "pointer-cursor:Not allowed",
+        innerWidth,
+        hoveredCursor
+      )
+      ptrCursorBox(
+        this,
+        "ptr.c.7",
+        "Wait",
+        CursorShape.Wait,
+        "pointer-cursor:Wait",
+        innerWidth,
+        hoveredCursor
+      )
+      ptrCursorBox(
+        this,
+        "ptr.c.8",
+        "Progress",
+        CursorShape.Progress,
+        "pointer-cursor:Progress",
+        innerWidth,
+        hoveredCursor
+      )
+      ptrCursorBox(
+        this,
+        "ptr.c.9",
+        "Move",
+        CursorShape.Move,
+        "pointer-cursor:Move",
+        innerWidth,
+        hoveredCursor
+      )
+      ptrCursorBox(
+        this,
+        "ptr.c.10",
+        "Resize left-right",
+        CursorShape.ResizeEw,
+        "pointer-cursor:Resize left-right",
+        innerWidth,
+        hoveredCursor
+      )
+      ptrCursorBox(
+        this,
+        "ptr.c.11",
+        "Resize up-down",
+        CursorShape.ResizeNs,
+        "pointer-cursor:Resize up-down",
+        innerWidth,
+        hoveredCursor
+      )
+      ptrCursorBox(
+        this,
+        "ptr.c.12",
+        "Resize NW-SE",
+        CursorShape.ResizeNwse,
+        "pointer-cursor:Resize NW-SE",
+        innerWidth,
+        hoveredCursor
+      )
+      ptrCursorBox(
+        this,
+        "ptr.c.13",
+        "Resize NE-SW",
+        CursorShape.ResizeNesw,
+        "pointer-cursor:Resize NE-SW",
+        innerWidth,
+        hoveredCursor
+      )
+    }
+    if (hoveredCursor.utf8 != a11y.pointerHoveredCursor.utf8) {
+      a11y = a11y.copy(pointerHoveredCursor = hoveredCursor)
+    }
+    galleryStatusPill(this, "Active cursor: ${a11y.pointerHoveredCursor}")
+  }
+}
+
+// Card 2: Interactive drag surface (live pointer coords, delta, button state & draggable puck)
+private fun pointerDragCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32
+) {
+  val codeDrag =
+    "column(Style(id = \"ptr.drag.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var x = rememberF32(\"ptr.drag.x\", 24.0f32)\n  var y = rememberF32(\"ptr.drag.y\", 24.0f32)\n  var startX = rememberF32(\"ptr.drag.sx\", 24.0f32)\n  var startY = rememberF32(\"ptr.drag.sy\", 24.0f32)\n  var dragging = rememberBool(\"ptr.drag.active\", false)\n  var grabX = rememberF32(\"ptr.drag.gx\", 0.0f32)\n  var grabY = rememberF32(\"ptr.drag.gy\", 0.0f32)\n  var status = String.fromUtf8(rememberBytes(\"ptr.drag.st\", b\"Idle\")) ?: \"Idle\"\n  val area = allocRect(width, 168.0f32)\n  { val _ = paintQuad(area, colors.layerFillDefault, colors.cardStrokeDefault, 1.0f32, FLUENT_RADIUS_CONTROL) }\n  val pointerX = this.st.pointerX - area.x\n  val pointerY = this.st.pointerY - area.y\n  val valid = !this.input.pointerLeave && !this.input.pointerCancel\n  val over = valid && pointerX >= x && pointerX < x + 96.0f32 && pointerY >= y && pointerY < y + 44.0f32\n  if (!dragging && over && this.input.pointerDown && !this.st.pointerConsumed && this.input.pointerButton == PointerButton.Primary) {\n    dragging = true\n    grabX = pointerX - x\n    grabY = pointerY - y\n    startX = x\n    startY = y\n    status = \"Dragging\"\n    markPointerConsumed()\n  }\n  if (dragging) {\n    if (this.input.pointerCancel || this.input.pointerLeave || !this.st.windowFocused) {\n      x = startX\n      y = startY\n      dragging = false\n      status = \"Cancelled\"\n    } else {\n      x = clampF32(pointerX - grabX, 8.0f32, f32Max(8.0f32, area.width - 104.0f32))\n      y = clampF32(pointerY - grabY, 8.0f32, f32Max(8.0f32, area.height - 52.0f32))\n      if (this.input.pointerUp && this.input.pointerButton == PointerButton.Primary) {\n        dragging = false\n        val dx = f32Round(x - startX).truncI32()\n        val dy = f32Round(y - startY).truncI32()\n        status = \"Dropped, moved \${dx} by \${dy}\"\n      } else {\n        emitPlatformCmd(PlatformCmd.SetCursor(CursorShape.Grabbing))\n      }\n      markPointerConsumed()\n    }\n  } else if (over) {\n    emitPlatformCmd(PlatformCmd.SetCursor(CursorShape.Grab))\n  }\n  val puck = Rect(area.x + x, area.y + y, 96.0f32, 44.0f32)\n  { val _ = paintQuad(puck, colors.accentFillDefault, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL) }\n  val label = if (dragging) { \"Dragging\" } else { \"Drag me\" }\n  val size = measureText(label, 13.0f32, bold = true)\n  val maxWidth = f32Max(20.0f32, puck.width - 12.0f32)\n  paintTextClipped(puck.x + (puck.width - f32Min(size.width, maxWidth)) * 0.5f32, puck.y + (puck.height - size.height) * 0.5f32, maxWidth, puck.height, label, 13.0f32, colors.textOnAccentPrimary, true)\n  fluentTextBlock(\"ptr.drag.status\", status.share(), FluentTypeRamp.Body, width = width, wrap = true)\n  saveF32(\"ptr.drag.x\", x)\n  saveF32(\"ptr.drag.y\", y)\n  saveF32(\"ptr.drag.sx\", startX)\n  saveF32(\"ptr.drag.sy\", startY)\n  saveBool(\"ptr.drag.active\", dragging)\n  saveF32(\"ptr.drag.gx\", grabX)\n  saveF32(\"ptr.drag.gy\", grabY)\n  saveBytes(\"ptr.drag.st\", status.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "pointer-drag",
+    "Dragging",
+    "Drag the box. It stays under the pointer in right-to-left layout too.",
+    codeDrag,
+    showCodeByDefault
+  ) {
+    val arenaHeight = 168.0f32
+    val puckWidth = 96.0f32
+    val puckHeight = 44.0f32
+    val margin = 8.0f32
+    val maxX = f32Max(margin, innerWidth - puckWidth - margin)
+    val maxY = f32Max(margin, arenaHeight - puckHeight - margin)
+
+    var puckX = clampF32(if (f32IsFinite(a11y.dragX)) { a11y.dragX } else { 24.0f32 }, margin, maxX)
+    var puckY = clampF32(if (f32IsFinite(a11y.dragY)) { a11y.dragY } else { 24.0f32 }, margin, maxY)
+
+    val rawArea = allocRect(innerWidth, arenaHeight)
+    val area = fluentSnapRect(this, rawArea)
+    val areaId = childId("ptr.drag.area")
+    val openedArea = beginPaintNode(areaId, area, b"pointer-drag-area")
+    val _ = paintQuad(
+      area,
+      colors.layerFillDefault,
+      colors.cardStrokeDefault,
+      borderWidth,
+      FLUENT_RADIUS_CONTROL
+    )
+
+    val puckBounds = Rect(area.x + puckX, area.y + puckY, puckWidth, puckHeight)
+    val pointerX = pointerX()
+    val pointerY = pointerY()
+    val pointerValid = !this.input.pointerLeave && !this.input.pointerCancel
+    val inArea = pointerValid && rectContains(area, pointerX, pointerY)
+    val inPuck = pointerValid && rectContains(puckBounds, pointerX, pointerY)
+
+    val frame = PointerDragFrame(
+      margin, maxX, maxY, area, puckBounds, pointerX, pointerY, inArea, inPuck
+    )
+    pointerDragUpdate(this, frame, puckX, puckY, a11y)
+
+    pointerDragPaintPuck(
+      this,
+      colors,
+      puckWidth,
+      puckHeight,
+      puckX,
+      puckY,
+      area,
+      inPuck,
+      a11y.dragActive
+    )
+    if (openedArea) { endPaintNode() }
+    markFullRebuild()
+
+    a11y = a11y.copy(dragX = puckX, dragY = puckY)
+
+    fluentTextBlock(
+      "ptr.drag.status",
+      a11y.dragStatus.share(),
+      FluentTypeRamp.Body,
+      false,
+      width = innerWidth,
+      testId = "pointer-drag-status",
+      wrap = true
+    )
+    pointerDragStats(this, a11y, innerWidth)
+  }
+}
+
+/// Per-frame geometry and hit tests of the drag arena.
+private data PointerDragFrame(
+  val margin: F32,
+  val maxX: F32,
+  val maxY: F32,
+  val area: Rect,
+  val puckBounds: Rect,
+  val pointerX: F32,
+  val pointerY: F32,
+  val inArea: Bool,
+  val inPuck: Bool
+)
+
+// Assistive technology picks the puck up and puts it down in place, like a click without a drag.
+private fun pointerDragA11yDrop(
+  ui: &mut Ui,
+  drops: &mut U32,
+  deltaX: &mut F32,
+  deltaY: &mut F32,
+  dragStatus: &mut String
+) {
+  if (
+    ui.input.hasA11yAction && ui.input.a11yAction == A11yAction.Click &&
+      ui.input.a11yTargetId == ui.childId("ptr.drag.puck")
+  ) {
+    drops = drops +% 1u32
+    deltaX = 0.0f32
+    deltaY = 0.0f32
+    dragStatus = "Dropped, moved 0 by 0"
+    ui.markChanged()
+  }
+}
+
+private fun pointerDragCancelStatus(ui: &Ui): String = if (ui.input.pointerCancel) {
+  "Cancelled"
+} else if (ui.input.pointerLeave) {
+  "Cancelled (pointer left)"
+} else {
+  "Cancelled (window blur)"
+}
+
+private fun pointerDragUpdate(
+  ui: &mut Ui,
+  frame: &PointerDragFrame,
+  puckX: &mut F32,
+  puckY: &mut F32,
+  a11y: &mut GalleryA11yState
+) {
+  val margin = frame.margin
+  val maxX = frame.maxX
+  val maxY = frame.maxY
+  val area = frame.area
+  val puckBounds = frame.puckBounds
+  val pointerX = frame.pointerX
+  val pointerY = frame.pointerY
+  val inPuck = frame.inPuck
+  var dragActive = a11y.dragActive
+  var grabOffsetX = a11y.dragGrabOffsetX
+  var grabOffsetY = a11y.dragGrabOffsetY
+  var startX = a11y.dragStartX
+  var startY = a11y.dragStartY
+  var deltaX = a11y.dragDeltaX
+  var deltaY = a11y.dragDeltaY
+  var drops = a11y.dragDrops
+  var dragStatus = a11y.dragStatus.share()
+
+  if (
+    !dragActive && inPuck && ui.input.pointerDown && !ui.pointerConsumed() &&
+      ui.input.pointerButton == PointerButton.Primary
+  ) {
+    dragActive = true
+    grabOffsetX = pointerX - puckBounds.x
+    grabOffsetY = pointerY - puckBounds.y
+    startX = puckX
+    startY = puckY
+    deltaX = 0.0f32
+    deltaY = 0.0f32
+    dragStatus = "Dragging"
+    ui.markPointerConsumed()
+    ui.markChanged()
+  }
+
+  if (!dragActive) {
+    pointerDragA11yDrop(ui, drops, deltaX, deltaY, dragStatus)
+  }
+
+  if (dragActive) {
+    if (ui.input.pointerCancel || ui.input.pointerLeave || !ui.windowFocused()) {
+      puckX = clampF32(startX, margin, maxX)
+      puckY = clampF32(startY, margin, maxY)
+      deltaX = 0.0f32
+      deltaY = 0.0f32
+      dragActive = false
+      dragStatus = pointerDragCancelStatus(ui)
+      ui.markChanged()
+    } else {
+      val primaryUp = ui.input.pointerUp && ui.input.pointerButton == PointerButton.Primary
+      if (ui.input.pointerMoved || primaryUp) {
+        puckX = clampF32(pointerX - area.x - grabOffsetX, margin, maxX)
+        puckY = clampF32(pointerY - area.y - grabOffsetY, margin, maxY)
+        deltaX = puckX - startX
+        deltaY = puckY - startY
+        ui.markPointerConsumed()
+        ui.markChanged()
+      }
+      if (primaryUp) {
+        dragActive = false
+        drops = drops +% 1u32
+        dragStatus = "Dropped, moved ${a11yFmt0(deltaX)} by ${a11yFmt0(deltaY)}"
+      } else {
+        ui.emitPlatformCmd(PlatformCmd.SetCursor(CursorShape.Grabbing))
+      }
+    }
+  } else if (inPuck) {
+    ui.emitPlatformCmd(PlatformCmd.SetCursor(CursorShape.Grab))
+  }
+  a11y = a11y.copy(
+    dragActive = dragActive,
+    dragGrabOffsetX = grabOffsetX,
+    dragGrabOffsetY = grabOffsetY,
+    dragStartX = startX,
+    dragStartY = startY,
+    dragDeltaX = deltaX,
+    dragDeltaY = deltaY,
+    dragDrops = drops,
+    dragStatus = dragStatus
+  )
+}
+
+private fun pointerButtonPhrase(button: PointerButton): String = when (button) {
+  PointerButton.Primary -> " the primary button"
+  PointerButton.Secondary -> " the secondary button"
+  PointerButton.Middle -> " the middle button"
+  PointerButton.None -> ""
+}
+
+/// "Pressed the primary button (click 2) at 12, 30".
+private fun pointerDescribe(
+  action: String,
+  button: PointerButton,
+  clicks: U32,
+  x: F32,
+  y: F32
+): String {
+  val count = if (clicks > 1u32) { " (click ${clicks})" } else { "" }
+  "${action}${pointerButtonPhrase(button)}${count} at ${a11yFmt0(x)}, ${a11yFmt0(y)}"
+}
+
+private fun pointerDragPaintPuck(
+  ui: &mut Ui,
+  colors: &FluentColors,
+  puckWidth: F32,
+  puckHeight: F32,
+  puckX: F32,
+  puckY: F32,
+  area: &Rect,
+  inPuck: Bool,
+  dragActive: Bool
+) {
+  val finalPuck = fluentSnapRect(ui, Rect(area.x + puckX, area.y + puckY, puckWidth, puckHeight))
+  val puckId = ui.childId("ptr.drag.puck")
+  val openedPuck = ui.beginPaintNode(puckId, finalPuck, b"pointer-drag-box")
+  val puckBackground = if (dragActive) {
+    colors.accentFillTertiary
+  } else if (inPuck) {
+    colors.accentFillSecondary
+  } else {
+    colors.accentFillDefault
+  }
+  val _ = ui.paintQuad(finalPuck, puckBackground, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  val puckText = if (dragActive) { "Dragging" } else { "Drag me" }
+  val puckSize = ui.measureText(puckText, 13.0f32, bold = true)
+  val puckMaximumWidth = f32Max(20.0f32, finalPuck.width - 12.0f32)
+  ui.paintTextClipped(
+    finalPuck.x + (finalPuck.width - f32Min(puckSize.width, puckMaximumWidth)) * 0.5f32,
+    finalPuck.y + (finalPuck.height - puckSize.height) * 0.5f32,
+    puckMaximumWidth,
+    finalPuck.height,
+    puckText,
+    13.0f32,
+    colors.textOnAccentPrimary,
+    true
+  )
+  ui.pushA11yNode(
+    puckId,
+    A11yRole.Button,
+    A11Y_FLAG_CLICKABLE,
+    finalPuck,
+    "Draggable puck",
+    "(${a11yFmt1(puckX)}, ${a11yFmt1(puckY)})"
+  )
+  if (openedPuck) { ui.endPaintNode() }
+}
+
+private fun pointerDragStats(ui: &mut Ui, a11y: &mut GalleryA11yState, innerWidth: F32) {
+  ui.wrap(
+    Style(
+      id = "ptr.drag.stats",
+      gap = 8.0f32,
+      rowGap = 6.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    galleryStatusPill(this, "Puck: (${a11yFmt1(a11y.dragX)}, ${a11yFmt1(a11y.dragY)})")
+    galleryStatusPill(this, "Delta: (${a11yFmt1(a11y.dragDeltaX)}, ${a11yFmt1(a11y.dragDeltaY)})")
+    val _ = fluentButton(
+      "ptr.drag.reset",
+      "Reset puck",
+      kind = FluentButtonKind.Subtle,
+      compact = true
+    ) {
+      a11y = a11y.copy(
+        dragActive = false,
+        dragX = 24.0f32,
+        dragY = 24.0f32,
+        dragStartX = 24.0f32,
+        dragStartY = 24.0f32,
+        dragDeltaX = 0.0f32,
+        dragDeltaY = 0.0f32,
+        dragStatus = "Reset"
+      )
+    }
+  }
+}
+
+// Card 3: Wheel / trackpad scroll event monitor
+private fun pointerScrollCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32
+) {
+  val codeScroll =
+    "column(Style(id = \"ptr.scroll.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var events = rememberI32(\"ptr.scroll.n\", 0i32)\n  var lastX = rememberF32(\"ptr.scroll.lx\", 0.0f32)\n  var lastY = rememberF32(\"ptr.scroll.ly\", 0.0f32)\n  var totalX = rememberF32(\"ptr.scroll.tx\", 0.0f32)\n  var totalY = rememberF32(\"ptr.scroll.ty\", 0.0f32)\n  val area = allocRect(width, 88.0f32)\n  val hovered = !this.input.pointerLeave && !this.input.pointerCancel && rectContains(area, this.st.pointerX, this.st.pointerY)\n  val _ = paintQuad(area, if (hovered) { colors.subtleFillTertiary } else { colors.subtleFillSecondary }, if (hovered) { colors.accentFillDefault } else { colors.cardStrokeDefault }, 1.0f32, FLUENT_RADIUS_CONTROL)\n  val label = \"Scroll over me\"\n  val size = measureText(label, 13.0f32)\n  val maxWidth = f32Max(20.0f32, area.width - 16.0f32)\n  paintTextClipped(area.x + (area.width - f32Min(size.width, maxWidth)) * 0.5f32, area.y + (area.height - size.height) * 0.5f32, maxWidth, area.height, label, 13.0f32, colors.textPrimary, false)\n  if (this.input.hasScroll && !this.st.scrollConsumed && rectContains(area, this.input.scrollX, this.input.scrollY)) {\n    events = events +% 1i32\n    lastX = this.input.scrollDeltaX\n    lastY = this.input.scrollDeltaY\n    totalX = totalX + lastX\n    totalY = totalY + lastY\n    markScrollConsumed()\n  }\n  saveI32(\"ptr.scroll.n\", events)\n  saveF32(\"ptr.scroll.lx\", lastX)\n  saveF32(\"ptr.scroll.ly\", lastY)\n  saveF32(\"ptr.scroll.tx\", totalX)\n  saveF32(\"ptr.scroll.ty\", totalY)\n  val last = if (events == 0i32) { \"Nothing yet\" } else { \"dx \${f32Round(lastX).truncI32()}, dy \${f32Round(lastY).truncI32()}\" }\n  fluentTextBlock(\"ptr.scroll.out\", \"\${events} events; the last: \${last} · Cumulative: dx=\${f32Round(totalX).truncI32()}, dy=\${f32Round(totalY).truncI32()}\", width = width, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "pointer-scroll",
+    "Scroll events",
+    "Scroll over the area with a wheel or a touchpad.",
+    codeScroll,
+    showCodeByDefault
+  ) {
+    val rawScrollBounds = allocRect(innerWidth, 88.0f32)
+    val scrollBounds = fluentSnapRect(this, rawScrollBounds)
+    val scrollId = childId("ptr.scroll.area")
+    val opened = beginPaintNode(scrollId, scrollBounds, b"pointer-scroll-area")
+    {
+      val _ = pushArenaNode(
+        scrollId,
+        NodeKind.Scroll,
+        NODE_FLAG_VISIBLE,
+        scrollId,
+        0u64,
+        scrollBounds,
+        NODE_NONE
+      )
+    }
+    val hovered =
+      !this.input.pointerLeave && !this.input.pointerCancel &&
+      rectContains(scrollBounds, pointerX(), pointerY())
+    {
+      val _ = paintQuad(
+        scrollBounds,
+        if (hovered) { colors.subtleFillTertiary } else { colors.subtleFillSecondary },
+        if (hovered) { colors.accentFillDefault } else { colors.cardStrokeDefault },
+        borderWidth,
+        FLUENT_RADIUS_CONTROL
+      )
+    }
+    val scrollLabel = "Scroll over me"
+    val scrollSize = measureText(scrollLabel, 13.0f32)
+    val scrollMaximumWidth = f32Max(20.0f32, scrollBounds.width - 16.0f32)
+    paintTextClipped(
+      scrollBounds.x + (scrollBounds.width - f32Min(scrollSize.width, scrollMaximumWidth)) * 0.5f32,
+      scrollBounds.y + (scrollBounds.height - scrollSize.height) * 0.5f32,
+      scrollMaximumWidth,
+      scrollBounds.height,
+      scrollLabel,
+      13.0f32,
+      colors.textPrimary,
+      false
+    )
+    pushA11yNode(scrollId, A11yRole.ScrollView, 0u32, scrollBounds, "Scroll event monitor", "")
+    if (opened) { endPaintNode() }
+    markFullRebuild()
+
+    if (
+      this.input.hasScroll && !scrollConsumed() &&
+        rectContains(scrollBounds, this.input.scrollX, this.input.scrollY)
+    ) {
+      val dx = if (f32IsFinite(this.input.scrollDeltaX)) { this.input.scrollDeltaX } else { 0.0f32 }
+      val dy = if (f32IsFinite(this.input.scrollDeltaY)) { this.input.scrollDeltaY } else { 0.0f32 }
+      a11y = a11y.copy(
+        scrollEventCount = a11y.scrollEventCount +% 1u32,
+        scrollLastDeltaX = dx,
+        scrollLastDeltaY = dy,
+        scrollTotalDeltaX = a11y.scrollTotalDeltaX + dx,
+        scrollTotalDeltaY = a11y.scrollTotalDeltaY + dy
+      )
+      markScrollConsumed()
+      markChanged()
+    }
+
+    wrap(
+      Style(
+        id = "ptr.scroll.stats",
+        gap = 8.0f32,
+        rowGap = 6.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      val lastText = if (a11y.scrollEventCount == 0u32) {
+        "Nothing yet"
+      } else {
+        "dx ${a11yFmt1(a11y.scrollLastDeltaX)}, dy ${a11yFmt1(a11y.scrollLastDeltaY)}"
+      }
+      fluentTextBlock(
+        "ptr.scroll.status",
+        "${a11y.scrollEventCount} events; the last: ${lastText}",
+        FluentTypeRamp.Body,
+        false,
+        width = innerWidth,
+        testId = "pointer-scroll-status",
+        wrap = true
+      )
+      galleryStatusPill(
+        this,
+        "Cumulative: dx=${a11yFmt1(a11y.scrollTotalDeltaX)}, dy=${a11yFmt1(a11y.scrollTotalDeltaY)}"
+      )
+      if (a11y.scrollEventCount > 0u32) {
+        val _ = fluentButton(
+          "ptr.scroll.reset",
+          "Reset",
+          kind = FluentButtonKind.Subtle,
+          compact = true
+        ) {
+          a11y = a11y.copy(
+            scrollEventCount = 0u32,
+            scrollLastDeltaX = 0.0f32,
+            scrollLastDeltaY = 0.0f32,
+            scrollTotalDeltaX = 0.0f32,
+            scrollTotalDeltaY = 0.0f32
+          )
+        }
+      }
+    }
+  }
+}
+
+// Card 4: Double click
+private fun pointerDoubleClickCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32
+) {
+  val codeDouble =
+    "column(Style(id = \"ptr.dbl.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var clicks = rememberI32(\"ptr.dbl.c\", 0i32)\n  var doubles = rememberI32(\"ptr.dbl.d\", 0i32)\n  val label = \"Click or double-click\"\n  val target = allocRect(f32Min(width, measureText(label, 13.0f32).width + 32.0f32), 36.0f32)\n  val hovered = !this.input.pointerLeave && !this.input.pointerCancel && rectContains(target, this.st.pointerX, this.st.pointerY)\n  if (hovered && this.input.pointerDown && !this.st.pointerConsumed && this.input.pointerButton == PointerButton.Primary) {\n    clicks = clicks +% 1i32\n    if (this.input.pointerClickCount >= 2u32) { doubles = doubles +% 1i32 }\n    markPointerConsumed()\n  }\n  val _ = paintQuad(target, if (hovered) { colors.subtleFillTertiary } else { colors.subtleFillSecondary }, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)\n  val size = measureText(label, 13.0f32)\n  val maxWidth = f32Max(20.0f32, target.width - 16.0f32)\n  paintTextClipped(target.x + (target.width - f32Min(size.width, maxWidth)) * 0.5f32, target.y + (target.height - size.height) * 0.5f32, maxWidth, target.height, label, 13.0f32, colors.textPrimary, false)\n  saveI32(\"ptr.dbl.c\", clicks)\n  saveI32(\"ptr.dbl.d\", doubles)\n  fluentTextBlock(\"status\", \"\${clicks} clicks, \${doubles} double clicks\", width = width, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "pointer-double",
+    "Double click",
+    "The second press of a quick pair is a double click. Each press still counts as a click.",
+    codeDouble,
+    showCodeByDefault
+  ) {
+    pointerDoubleClickColumn(this, a11y, colors, borderWidth, innerWidth)
+  }
+}
+
+// Card 5: Pointer events
+private fun pointerEventsCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32
+) {
+  val codeEvents =
+    "column(Style(id = \"ptr.ev.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var last = String.fromUtf8(rememberBytes(\"ptr.ev.last\", b\"None yet\")) ?: \"None yet\"\n  val area = allocRect(width, 96.0f32)\n  if (!this.input.pointerLeave && !this.input.pointerCancel && rectContains(area, this.st.pointerX, this.st.pointerY)) {\n    val x = f32Round(this.st.pointerX - area.x).truncI32()\n    val y = f32Round(this.st.pointerY - area.y).truncI32()\n    val button = when (this.input.pointerButton) {\n      PointerButton.Primary -> \" the primary button\"\n      PointerButton.Secondary -> \" the secondary button\"\n      PointerButton.Middle -> \" the middle button\"\n      PointerButton.None -> \"\"\n    }\n    if (this.input.pointerDown) {\n      val clickCountText = if (this.input.pointerClickCount > 1u32) { \" (click \${this.input.pointerClickCount})\" } else { \"\" }\n      last = \"Pressed\${button}\${clickCountText} at \${x}, \${y}\"\n    } else if (this.input.pointerUp) {\n      last = \"Released\${button} at \${x}, \${y}\"\n    } else if (this.input.pointerMoved) {\n      last = \"Moved at \${x}, \${y}\"\n    }\n  }\n  val _ = paintQuad(area, colors.subtleFillSecondary, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)\n  val label = \"Press, move and release here\"\n  val size = measureText(label, 13.0f32)\n  val maxWidth = f32Max(20.0f32, area.width - 16.0f32)\n  paintTextClipped(area.x + (area.width - f32Min(size.width, maxWidth)) * 0.5f32, area.y + (area.height - size.height) * 0.5f32, maxWidth, area.height, label, 13.0f32, colors.textPrimary, false)\n  saveBytes(\"ptr.ev.last\", last.utf8)\n  fluentTextBlock(\"status\", last, width = width, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "pointer-events",
+    "Pointer events",
+    "Press, move and release over the area: the text shows the button, the click count and the position in the area.",
+    codeEvents,
+    showCodeByDefault
+  ) {
+    val rawArea = allocRect(innerWidth, 96.0f32)
+    val area = fluentSnapRect(this, rawArea)
+    val areaId = childId("ptr.ev.area")
+    val opened = beginPaintNode(areaId, area, b"pointer-events-area")
+    val inArea =
+      !this.input.pointerLeave && !this.input.pointerCancel &&
+      rectContains(area, pointerX(), pointerY())
+    if (inArea) {
+      val x = pointerX() - area.x
+      val y = pointerY() - area.y
+      var next: String? = null
+      if (this.input.pointerDown) {
+        next =
+          pointerDescribe("Pressed", this.input.pointerButton, this.input.pointerClickCount, x, y)
+      } else if (this.input.pointerUp) {
+        next = pointerDescribe("Released", this.input.pointerButton, 0u32, x, y)
+      } else if (this.input.pointerMoved) {
+        next = pointerDescribe("Moved", PointerButton.None, 0u32, x, y)
+      }
+      val nextValue = next
+      if (nextValue != null) {
+        a11y = a11y.copy(pointerLastX = x, pointerLastY = y, pointerLastEvent = nextValue)
+        markChanged()
+      }
+    }
+    val _ = paintQuad(area, colors.subtleFillSecondary, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+    val label = "Press, move and release here"
+    val size = measureText(label, 13.0f32)
+    val eventMaximumWidth = f32Max(20.0f32, area.width - 16.0f32)
+    paintTextClipped(
+      area.x + (area.width - f32Min(size.width, eventMaximumWidth)) * 0.5f32,
+      area.y + (area.height - size.height) * 0.5f32,
+      eventMaximumWidth,
+      area.height,
+      label,
+      13.0f32,
+      colors.textPrimary,
+      false
+    )
+    pushA11yNode(areaId, A11yRole.Group, 0u32, area, label, "")
+    if (opened) { endPaintNode() }
+    markFullRebuild()
+    fluentTextBlock(
+      "ptr.ev.status",
+      a11y.pointerLastEvent.share(),
+      FluentTypeRamp.Body,
+      false,
+      width = innerWidth,
+      testId = "pointer-events-status",
+      wrap = true
+    )
+  }
+}
+
+// Card 6: Context requests
+private fun pointerContextCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32
+) {
+  val codeContext =
+    "column(Style(id = \"ptr.ctx.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var last = String.fromUtf8(rememberBytes(\"ptr.ctx.last\", b\"None yet\")) ?: \"None yet\"\n  val label = \"Ask for a context menu here\"\n  val target = allocRect(f32Min(width, measureText(label, 13.0f32).width + 32.0f32), 36.0f32)\n  val clickResult = headlessClickable(\"target\", target, false, A11yRole.Button, label.share())\n  val hovered = !this.input.pointerLeave && !this.input.pointerCancel && rectContains(target, this.st.pointerX, this.st.pointerY)\n  val focused = isFocused(clickResult.nodeId)\n  val shift = (this.input.keyDownModifiers & MOD_SHIFT) != 0u32\n  if (hovered && this.input.pointerDown && !this.st.pointerConsumed && this.input.pointerButton == PointerButton.Secondary) {\n    val x = f32Round(this.st.pointerX - target.x).truncI32()\n    val y = f32Round(this.st.pointerY - target.y).truncI32()\n    last = \"From the pointer at \${x}, \${y}\"\n    markPointerConsumed()\n  } else if (focused && this.input.keyDown && !this.st.keyConsumed && (this.input.keyDownCode == KEY_CONTEXT_MENU || (this.input.keyDownCode == KEY_F10 && shift))) {\n    last = \"From the keyboard\"\n    markKeyConsumed()\n  }\n  val _ = paintQuad(target, if (hovered || focused) { colors.subtleFillTertiary } else { colors.subtleFillSecondary }, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)\n  val size = measureText(label, 13.0f32)\n  val maxWidth = f32Max(20.0f32, target.width - 16.0f32)\n  paintTextClipped(target.x + (target.width - f32Min(size.width, maxWidth)) * 0.5f32, target.y + (target.height - size.height) * 0.5f32, maxWidth, target.height, label, 13.0f32, colors.textPrimary, false)\n  if (isFocusVisible(clickResult.nodeId)) { fluentPaintFocusRing(this, colors, target, FLUENT_RADIUS_CONTROL) }\n  saveBytes(\"ptr.ctx.last\", last.utf8)\n  fluentTextBlock(\"status\", last, width = width, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "pointer-context",
+    "Context requests",
+    "Right-click the box, or give it the focus and press the Menu key or Shift+F10.",
+    codeContext,
+    showCodeByDefault
+  ) {
+    pointerContextColumn(this, a11y, colors, borderWidth, innerWidth)
+  }
+}
+
+// Left: Double-click target
+private fun pointerDoubleClickColumn(
+  ui: &mut Ui,
+  a11y: &mut GalleryA11yState,
+  colors: &FluentColors,
+  borderWidth: F32,
+  halfWidth: F32
+) {
+  ui.column(Style(id = "ptr.dbl.col", gap = 8.0f32, width = halfWidth)) {
+    val doubleClickLabel = "Click or double-click"
+    val doubleClickWidth = f32Min(halfWidth, measureText(doubleClickLabel, 13.0f32).width + 32.0f32)
+    val rawDoubleClickBounds = allocRect(doubleClickWidth, 36.0f32)
+    val doubleClickBounds = fluentSnapRect(this, rawDoubleClickBounds)
+    val doubleClickId = childId("ptr.dbl.target")
+    val openedDoubleClick =
+      beginPaintNode(doubleClickId, doubleClickBounds, b"pointer-double-target")
+    val hoveredDoubleClick =
+      !this.input.pointerLeave && !this.input.pointerCancel &&
+      rectContains(doubleClickBounds, pointerX(), pointerY())
+    val pressedDoubleClick =
+      hoveredDoubleClick && this.input.pointerDown && !pointerConsumed() &&
+      this.input.pointerButton == PointerButton.Primary
+    val a11yDoubleClick =
+      this.input.hasA11yAction && this.input.a11yTargetId == doubleClickId &&
+      this.input.a11yAction == A11yAction.Click
+    if (pressedDoubleClick || a11yDoubleClick) {
+      val clickCount = if (pressedDoubleClick && this.input.pointerClickCount > 0u32) {
+        this.input.pointerClickCount
+      } else {
+        1u32
+      }
+      val nextDoubles = if (clickCount >= 2u32) {
+        a11y.pointerDoubleClicks +% 1u32
+      } else {
+        a11y.pointerDoubleClicks
+      }
+      a11y = a11y.copy(
+        pointerClickCount = a11y.pointerClickCount +% 1u32,
+        pointerDoubleClicks = nextDoubles,
+        pointerLastClickCount = clickCount
+      )
+      if (pressedDoubleClick) { markPointerConsumed() }
+      markChanged()
+    }
+    val _ = paintQuad(
+      doubleClickBounds,
+      if (hoveredDoubleClick) { colors.subtleFillTertiary } else { colors.subtleFillSecondary },
+      0u32,
+      0.0f32,
+      FLUENT_RADIUS_CONTROL
+    )
+    val doubleClickSize = measureText(doubleClickLabel, 13.0f32)
+    val doubleClickMaximumWidth = f32Max(20.0f32, doubleClickBounds.width - 16.0f32)
+    paintTextClipped(
+      doubleClickBounds.x +
+        (doubleClickBounds.width - f32Min(doubleClickSize.width, doubleClickMaximumWidth)) * 0.5f32,
+      doubleClickBounds.y + (doubleClickBounds.height - doubleClickSize.height) * 0.5f32,
+      doubleClickMaximumWidth,
+      doubleClickBounds.height,
+      doubleClickLabel,
+      13.0f32,
+      colors.textPrimary,
+      false
+    )
+    pushA11yNode(
+      doubleClickId,
+      A11yRole.Button,
+      A11Y_FLAG_CLICKABLE,
+      doubleClickBounds,
+      "Double-click target",
+      "${a11y.pointerDoubleClicks} double clicks"
+    )
+    if (openedDoubleClick) { endPaintNode() }
+    markFullRebuild()
+    fluentTextBlock(
+      "ptr.dbl.status",
+      "${a11y.pointerClickCount} clicks, ${a11y.pointerDoubleClicks} double clicks",
+      FluentTypeRamp.Body,
+      false,
+      width = halfWidth,
+      testId = "pointer-double-status",
+      wrap = true
+    )
+  }
+}
+
+// Records a context menu request from the secondary button, Shift+F10 or assistive technology.
+private fun pointerContextRequest(
+  ui: &mut Ui,
+  a11y: &mut GalleryA11yState,
+  nodeId: U64,
+  target: Rect,
+  hovered: Bool,
+  focused: Bool
+) {
+  if (
+    hovered && ui.input.pointerDown && !ui.pointerConsumed() &&
+      ui.input.pointerButton == PointerButton.Secondary
+  ) {
+    val localX = ui.pointerX() - target.x
+    val localY = ui.pointerY() - target.y
+    a11y = a11y.copy(
+      pointerContextCount = a11y.pointerContextCount +% 1u32,
+      pointerContextLast = "From the pointer at ${a11yFmt0(localX)}, ${a11yFmt0(localY)}"
+    )
+    ui.markPointerConsumed()
+    ui.markChanged()
+  } else if (
+    focused && ui.input.keyDown && !ui.keyConsumed() &&
+      (
+        ui.input.keyDownCode == KEY_CONTEXT_MENU ||
+          ui.input.keyDownCode == KEY_F10 && (ui.input.keyDownModifiers & MOD_SHIFT) != 0u32
+      )
+  ) {
+    a11y = a11y.copy(
+      pointerContextCount = a11y.pointerContextCount +% 1u32,
+      pointerContextLast = "From the keyboard"
+    )
+    ui.markKeyConsumed()
+    ui.markChanged()
+  } else if (
+    ui.input.hasA11yAction && ui.input.a11yTargetId == nodeId &&
+      ui.input.a11yAction == A11yAction.ShowContextMenu
+  ) {
+    a11y = a11y.copy(
+      pointerContextCount = a11y.pointerContextCount +% 1u32,
+      pointerContextLast = "From assistive technology"
+    )
+    ui.markChanged()
+  }
+}
+
+// Right: Context menu request target
+private fun pointerContextColumn(
+  ui: &mut Ui,
+  a11y: &mut GalleryA11yState,
+  colors: &FluentColors,
+  borderWidth: F32,
+  halfWidth: F32
+) {
+  ui.column(Style(id = "ptr.ctx.col", gap = 8.0f32, width = halfWidth)) {
+    val contextLabel = "Ask for a context menu here"
+    val contextWidth = f32Min(halfWidth, measureText(contextLabel, 13.0f32).width + 32.0f32)
+    val rawContextBounds = allocRect(contextWidth, 36.0f32)
+    val contextBounds = fluentSnapRect(this, rawContextBounds)
+    val contextId = childId("ptr.ctx.target")
+    val openedContext = beginPaintNode(contextId, contextBounds, b"pointer-context-target")
+    registerFocusable(contextId, false)
+    val hoveredContext =
+      !this.input.pointerLeave && !this.input.pointerCancel &&
+      rectContains(contextBounds, pointerX(), pointerY())
+    var focusedContext = isFocused(contextId)
+    if (
+      hoveredContext && this.input.pointerDown && !pointerConsumed() &&
+        this.input.pointerButton == PointerButton.Primary
+    ) {
+      setFocus(contextId)
+      focusedContext = true
+      markPointerConsumed()
+    } else if (
+      this.input.hasA11yAction && this.input.a11yTargetId == contextId &&
+        this.input.a11yAction == A11yAction.Click
+    ) {
+      setFocus(contextId)
+      focusedContext = true
+    }
+    pointerContextRequest(this, a11y, contextId, contextBounds, hoveredContext, focusedContext)
+    {
+      val _ = pushArenaNode(
+        contextId,
+        NodeKind.Button,
+        NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE | NODE_FLAG_FOCUSABLE,
+        contextId,
+        if (focusedContext) { 1u64 } else { 0u64 },
+        contextBounds,
+        NODE_NONE
+      )
+    }
+    {
+      val _ = paintQuad(
+        contextBounds,
+        if (hoveredContext || focusedContext) {
+        colors.subtleFillTertiary
+      } else {
+        colors.subtleFillSecondary
+      },
+        0u32,
+        0.0f32,
+        FLUENT_RADIUS_CONTROL
+      )
+    }
+    val contextSize = measureText(contextLabel, 13.0f32)
+    val contextMaximumWidth = f32Max(20.0f32, contextBounds.width - 16.0f32)
+    paintTextClipped(
+      contextBounds.x +
+        (contextBounds.width - f32Min(contextSize.width, contextMaximumWidth)) * 0.5f32,
+      contextBounds.y + (contextBounds.height - contextSize.height) * 0.5f32,
+      contextMaximumWidth,
+      contextBounds.height,
+      contextLabel,
+      13.0f32,
+      colors.textPrimary,
+      false
+    )
+    pushA11yNode(
+      contextId,
+      A11yRole.Button,
+      A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE,
+      contextBounds,
+      "Context request target",
+      a11y.pointerContextLast.share()
+    )
+    if (isFocusVisible(contextId)) {
+      fluentPaintFocusRing(this, colors, contextBounds, FLUENT_RADIUS_CONTROL)
+    }
+    if (openedContext) { endPaintNode() }
+    markFullRebuild()
+    fluentTextBlock(
+      "ptr.ctx.status",
+      a11y.pointerContextLast.share(),
+      FluentTypeRamp.Body,
+      false,
+      width = halfWidth,
+      testId = "pointer-context-status",
+      wrap = true
+    )
+  }
+}

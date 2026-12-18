@@ -1,0 +1,204 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// CalendarView navigation: paging, drilling out and moving the focus between cells by keyboard.
+
+/// Requested page turns; `previous` wins when both are set.
+private data PkCalPaging(val previous: Bool, val next: Bool)
+
+/// Grid index of the focused cell, or -1.
+private fun pkCalFocusedCell(ui: &Ui, view: &PkCalView, mode: FluentCalendarMode): I32 {
+  val prefix = pkCalCellPrefix(view.id, mode)
+  var focused = -1i32
+  for (i in 0u32 until pkCalCellCount(mode).truncU32()) {
+    val cellIndex = i.truncI32()
+    if (ui.isFocused(ui.childId(pkIndexedKey(prefix.share(), cellIndex)))) {
+      focused = cellIndex
+    }
+  }
+  focused
+}
+
+private fun pkCalCellEnabled(view: &PkCalView, state: PkCalState, index: I32): Bool =
+  pkCalIsCellEnabled(
+    state.mode,
+    state.displayYear,
+    state.displayMonth,
+    view.minDate,
+    view.maxDate,
+    index
+  )
+
+/// First (or last) enabled cell in `low..high`, or -1.
+private fun pkCalFindEnabledCell(
+  view: &PkCalView,
+  state: PkCalState,
+  low: I32,
+  high: I32,
+  fromEnd: Bool
+): I32 {
+  val span = (high -% low +% 1i32).truncU32()
+  for (i in 0u32 until span) {
+    val candidate = if (fromEnd) { high -% i.truncI32() } else { low +% i.truncI32() }
+    if (pkCalCellEnabled(view, state, candidate)) { return candidate }
+  }
+  -1i32
+}
+
+/// Home / End target: the enabled edge of the focused week, or of the whole month / year grid.
+private fun pkCalEdgeCell(
+  view: &PkCalView,
+  state: PkCalState,
+  focusedCell: I32,
+  atEnd: Bool
+): I32 {
+  if (state.mode == FluentCalendarMode.Month) {
+    val weekStart = (focusedCell / 7i32) *% 7i32
+    return pkCalFindEnabledCell(view, state, weekStart, weekStart +% 6i32, atEnd)
+  }
+  pkCalFindEnabledCell(view, state, 0i32, 11i32, atEnd)
+}
+
+/// Arrow target relative to the focused cell (may leave the grid), or null for other keys.
+private fun pkCalArrowTarget(
+  keyCode: U32,
+  focusedCell: I32,
+  mode: FluentCalendarMode,
+  rtl: Bool
+): I32? {
+  val horizontalDirection = if (rtl) { -1i32 } else { 1i32 }
+  val columnCount = if (mode == FluentCalendarMode.Month) { 7i32 } else { 4i32 }
+  if (keyCode == KEY_ARROW_LEFT) { return Some(focusedCell -% horizontalDirection) }
+  if (keyCode == KEY_ARROW_RIGHT) { return Some(focusedCell +% horizontalDirection) }
+  if (keyCode == KEY_ARROW_UP) { return Some(focusedCell -% columnCount) }
+  if (keyCode == KEY_ARROW_DOWN) { return Some(focusedCell +% columnCount) }
+  null
+}
+
+private fun pkCalFocusCell(ui: &mut Ui, view: &PkCalView, mode: FluentCalendarMode, index: I32) {
+  val cellId = ui.childId(pkIndexedKey(pkCalCellPrefix(view.id, mode), index))
+  ui.requestFocusVisible(cellId)
+}
+
+/// Moves the focus with Home / End / arrows; an arrow past the grid turns the page instead.
+private fun pkCalMoveFocus(
+  ui: &mut Ui,
+  view: &PkCalView,
+  state: PkCalState,
+  header: PkCalHeader,
+  focusedCell: I32,
+  paging: &mut PkCalPaging
+) {
+  val keyCode = ui.input.keyDownCode
+  var target = -1i32
+  if (keyCode == KEY_HOME || keyCode == KEY_END) {
+    target = pkCalEdgeCell(view, state, focusedCell, keyCode == KEY_END)
+  } else {
+    val arrow = pkCalArrowTarget(keyCode, focusedCell, state.mode, ui.isRtl())
+    if (arrow == null) { return }
+    target = arrow
+    if (target < 0i32) {
+      if (header.canNavigatePrevious) { paging = paging.copy(previous = true) }
+    } else if (target >= pkCalCellCount(state.mode)) {
+      if (header.canNavigateNext) { paging = paging.copy(next = true) }
+    }
+  }
+  if (pkCalCellEnabled(view, state, target)) {
+    pkCalFocusCell(ui, view, state.mode, target)
+    ui.markChanged()
+  }
+  ui.markKeyConsumed()
+}
+
+/// PageUp / PageDown anywhere in the calendar (or its flyout), cell navigation on a focused cell.
+private fun pkCalHandleKeys(
+  ui: &mut Ui,
+  view: &PkCalView,
+  state: PkCalState,
+  header: PkCalHeader,
+  focusedCell: I32,
+  paging: &mut PkCalPaging
+) {
+  val noModifiers =
+    (ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META | MOD_SHIFT)) == 0u32
+  if (!view.enabled || !ui.input.keyDown || ui.keyConsumed() || !noModifiers) { return }
+  val keyCode = ui.input.keyDownCode
+  if (header.hasFocus || focusedCell >= 0i32 || view.inFlyout) {
+    if (keyCode == KEY_PAGE_UP && header.canNavigatePrevious) {
+      paging = paging.copy(previous = true)
+      ui.markKeyConsumed()
+    } else if (keyCode == KEY_PAGE_DOWN && header.canNavigateNext) {
+      paging = paging.copy(next = true)
+      ui.markKeyConsumed()
+    }
+  }
+  if (focusedCell >= 0i32 && !ui.keyConsumed()) {
+    pkCalMoveFocus(ui, view, state, header, focusedCell, paging)
+  }
+}
+
+/// `state` moved by one month, year or decade (`direction` is -1 or 1).
+private fun pkCalShiftPeriod(state: PkCalState, direction: I32): PkCalState {
+  val years = if (state.mode == FluentCalendarMode.Decade) { 10i32 *% direction } else { direction }
+  if (state.mode != FluentCalendarMode.Month) {
+    return state.copy(displayYear = clampI32(state.displayYear +% years, 1i32, 9999i32))
+  }
+  val edgeMonth = if (direction < 0i32) { 1i32 } else { 12i32 }
+  if (state.displayMonth != edgeMonth) {
+    return state.copy(
+      displayYear = clampI32(state.displayYear, 1i32, 9999i32),
+      displayMonth = state.displayMonth +% direction
+    )
+  }
+  state.copy(
+    displayYear = clampI32(state.displayYear +% direction, 1i32, 9999i32),
+    displayMonth = 13i32 -% edgeMonth
+  )
+}
+
+/// Turns the page and moves the focus off a cell that is disabled on the new page.
+private fun pkCalTurnPage(
+  ui: &mut Ui,
+  view: &PkCalView,
+  state: PkCalState,
+  direction: I32,
+  focusedCell: I32
+): PkCalState {
+  val next = pkCalShiftPeriod(state, direction)
+  if (focusedCell >= 0i32 && !pkCalCellEnabled(view, next, focusedCell)) {
+    val last = pkCalCellCount(next.mode) -% 1i32
+    val cell = pkCalFindEnabledCell(view, next, 0i32, last, direction < 0i32)
+    if (cell >= 0i32) {
+      pkCalFocusCell(ui, view, next.mode, cell)
+    }
+  }
+  ui.markChanged()
+  next
+}
+
+/// Applies header clicks and keys. Returns the state to show from the next frame on.
+internal fun pkCalNavigate(
+  ui: &mut Ui,
+  view: &PkCalView,
+  state: PkCalState,
+  header: PkCalHeader
+): PkCalState {
+  val focusedCell = pkCalFocusedCell(ui, view, state.mode)
+  var paging = PkCalPaging(header.previousClicked, header.nextClicked)
+  pkCalHandleKeys(ui, view, state, header, focusedCell, paging)
+  if (header.drillOut) {
+    ui.markChanged()
+    return state.copy(
+      mode = if (state.mode == FluentCalendarMode.Month) {
+      FluentCalendarMode.Year
+    } else {
+      FluentCalendarMode.Decade
+    }
+    )
+  }
+  if (paging.previous) { return pkCalTurnPage(ui, view, state, -1i32, focusedCell) }
+  if (paging.next) { return pkCalTurnPage(ui, view, state, 1i32, focusedCell) }
+  state
+}

@@ -1,0 +1,83 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+import self.shell.*
+
+// Smoke: a toast outlives the page that showed it, then goes away by itself, and Undo works in each.
+
+private fun gToastFrame(
+  runtime: &mut UiRuntime,
+  state: &mut GalleryState,
+  nowMilliseconds: U64,
+  events: &Bytes
+): Bytes {
+  var combinedEvents = Buf<U8>()
+  encodeInputEvent(combinedEvents, InputEvent.Tick(nowMilliseconds))
+  combinedEvents.append(events)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ = uiStepFast(
+    runtime,
+    combinedEvents,
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    galleryFrame(this, state)
+  }
+  paint
+}
+
+private fun gToastClick(bounds: Rect): Bytes {
+  val x = bounds.x + bounds.width * 0.5f32
+  val y = bounds.y + bounds.height * 0.5f32
+  var events = Buf<U8>()
+  encodeInputEvent(events, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(events, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  encodeInputEvent(events, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+  events
+}
+
+private fun gSmokeToastUndo(): U32 {
+  var runtime = uiRuntimeNew(1280u32, 1400u32, 1.0f32, ThemeMode.Light)
+  var state = galleryStateInit().copy(currentPage = "toast", showExampleCodeByDefault = false)
+  val first = gToastFrame(runtime, state, 1000u64, Bytes())
+  val button = gFindPaintNodeRect(first, b"toast-delete") ?: return 345u32
+  { val _ = gToastFrame(runtime, state, 1100u64, gToastClick(button)) }
+  { val _ = gToastFrame(runtime, state, 1200u64, gToastClick(button)) }
+  if (state.toasts.len != 2u64 || state.toastFilesDeleted != 2u32) { return 346u32 }
+  val both = gToastFrame(runtime, state, 1300u64, Bytes())
+  val undo = gFindPaintNodeRect(both, b"gallery-toasts.1.action") ?: return 347u32
+  { val _ = gToastFrame(runtime, state, 1310u64, gToastClick(undo)) }
+  if (state.toasts.len != 1u64 || state.toastFilesDeleted != 1u32) { return 348u32 }
+
+  state.navigate("buttons")
+  val later = gToastFrame(runtime, state, 1400u64, Bytes())
+  val secondUndo = gFindPaintNodeRect(later, b"gallery-toasts.2.action") ?: return 349u32
+  { val _ = gToastFrame(runtime, state, 1410u64, gToastClick(secondUndo)) }
+  if (state.toasts.len != 0u64 || state.toastFilesDeleted != 0u32) { return 350u32 }
+  0u32
+}
+
+internal fun gSmokeToasts(): U32 {
+  var runtime = uiRuntimeNew(1280u32, 1000u32, 1.0f32, ThemeMode.Light)
+  var state = galleryStateInit().copy(currentPage = "toast", showExampleCodeByDefault = false)
+  val first = gToastFrame(runtime, state, 1000u64, Bytes())
+  val button = gFindPaintNodeRect(first, b"toast-info") ?: return 340u32
+  { val _ = gToastFrame(runtime, state, 1100u64, gToastClick(button)) }
+  if (state.toasts.len != 1u64) { return 341u32 }
+
+  state.navigate("buttons")
+  val later = gToastFrame(runtime, state, 6000u64, Bytes())
+  val toastBounds = gFindPaintNodeRect(later, b"gallery-toasts.1") ?: return 342u32
+  if ((toastBounds.x + toastBounds.width - 1260.0f32).abs() > 1.5f32) { return 343u32 }
+  { val _ = gToastFrame(runtime, state, 8200u64, Bytes()) }
+  if (state.toasts.len != 0u64) { return 344u32 }
+  gSmokeToastUndo()
+}

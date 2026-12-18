@@ -1,0 +1,397 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+// Example cards with a collapsible, copyable source panel.
+
+private const CODE_COPIED_FEEDBACK_MS: U64 = 1800u64
+
+private const CODE_TOGGLE_SLOT_SALT: U64 = 0x434f_4445u64
+
+private const CODE_COPY_SLOT_SALT: U64 = 0x434f_5059u64
+
+private fun gcStripButtonWidth(ui: &Ui, label: &String): F32 {
+  val textWidth = ui.measureText(label, 13.0f32).width
+  f32Max(56.0f32, 8.0f32 + 16.0f32 + 6.0f32 + textWidth + 8.0f32)
+}
+
+private fun gcHashSystemIcon(seed: U64, icon: &FluentSystemIcon): U64 {
+  val metadata =
+    icon.size.toU64() |
+    (if (icon.mirroredWhenRtl) { 1u64 << 32u64 } else { 0u64 }) |
+    (icon.encoded.utf8.len << 33u64)
+  widgetIdMixBytes(widgetIdMixU64(seed, metadata), icon.name.utf8)
+}
+
+private fun gcStripButton(
+  ui: &mut Ui,
+  id: String,
+  icon: &FluentSystemIcon,
+  label: String,
+  active: Bool,
+  foregroundColor: U32,
+  testId: String
+): Bool {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val rtl = ui.isRtl()
+  val fontSize = 13.0f32
+  val textWidth = ui.measureText(label, fontSize).width
+  val buttonWidth = gcStripButtonWidth(ui, label)
+  val buttonHeight = 28.0f32
+  val rawBounds = ui.allocRect(buttonWidth, buttonHeight)
+  val bounds = fluentSnapRect(ui, rawBounds)
+  val testIdBytes = if (testId.len > 0u64) { testId.utf8 } else { id.utf8 }
+
+  val clickable = ui.headlessClickable(id.share(), bounds, false, A11yRole.Button, label.share())
+  val arenaIndex = ui.lastArenaIndex()
+  val nodeId = clickable.nodeId
+  val background = when (clickable.state) {
+    InteractionState.Pressed -> colors.subtleFillTertiary
+    InteractionState.Hovered -> colors.subtleFillSecondary
+    else -> if (active) { colors.subtleFillSecondary } else { colors.subtleFillTransparent }
+  }
+  val borderWidth =
+    if (theme.highContrast && (active || clickable.state == InteractionState.Hovered)) {
+      fluentStrokeWidth(true)
+    } else {
+      0.0f32
+    }
+  val borderColor = if (borderWidth > 0.0f32) { colors.controlStrokeDefault } else { 0u32 }
+  val effectiveForeground =
+    if (clickable.state == InteractionState.Pressed) { colors.textSecondary } else { foregroundColor }
+  val focusVisible = ui.isFocusVisible(nodeId)
+
+  val flags =
+    (if (active) { 1u64 } else { 0u64 }) |
+    (if (focusVisible) { 2u64 } else { 0u64 }) |
+    (if (rtl) { 4u64 } else { 0u64 }) |
+    (f32ToBits(borderWidth).toU64() << 32u64)
+  val propertiesHash = widgetIdMixBytes(
+    widgetIdMixBytes(gcHashSystemIcon(widgetIdMixU64(nodeId, flags), icon), label.utf8),
+    testIdBytes
+  )
+  val appearanceHash = widgetIdMixU64(
+    background.toU64() | (borderColor.toU64() << 32u64),
+    effectiveForeground.toU64()
+  )
+  val finalSpan = ui.paintLeaf(nodeId, propertiesHash, appearanceHash, bounds, testIdBytes) {
+    if (background != 0u32 || borderWidth > 0.0f32) {
+      val _ = paintQuad(bounds, background, borderColor, borderWidth, FLUENT_RADIUS_CONTROL)
+    }
+
+    val iconY = bounds.y + (bounds.height - 16.0f32) * 0.5f32
+    val textY = bounds.y + (bounds.height - fontSize) * 0.5f32
+    val iconX = if (rtl) { bounds.x + bounds.width - 8.0f32 - 16.0f32 } else { bounds.x + 8.0f32 }
+    val textX = if (rtl) {
+      f32Max(bounds.x + 8.0f32, iconX - 6.0f32 - textWidth)
+    } else {
+      iconX + 16.0f32 + 6.0f32
+    }
+    fluentSystemIconPaintAt(this, icon, Rect(iconX, iconY, 16.0f32, 16.0f32), effectiveForeground)
+    paintText(textX, textY, label, fontSize, effectiveForeground, false)
+
+    if (focusVisible) {
+      fluentPaintFocusRing(this, colors, bounds, FLUENT_RADIUS_CONTROL)
+    }
+  }
+  if (arenaIndex != NODE_NONE) {
+    ui.recordChildMeta(arenaIndex, finalSpan)
+  }
+  clickable.clicked
+}
+
+private fun gcReadToggleState(ui: &Ui, slotId: U64, defaultOpen: Bool): Bool {
+  var result = defaultOpen
+  val _ = ui.withSlotBytes(slotId) { payload ->
+      if (payload.len == 2u64) {
+        val storedOpen = (readU8(payload, 0u64) ?: 0u8) != 0u8
+        val storedDefault = (readU8(payload, 1u64) ?: 0u8) != 0u8
+        if (storedDefault == defaultOpen) {
+          result = storedOpen
+        }
+      }
+  }
+  result
+}
+
+private fun gcWriteToggleState(ui: &mut Ui, slotId: U64, isOpen: Bool, defaultOpen: Bool) {
+  var payload = Bytes.withCapacity(2u64)
+  writeU8(payload, if (isOpen) { 1u8 } else { 0u8 })
+  writeU8(payload, if (defaultOpen) { 1u8 } else { 0u8 })
+  ui.saveBytesById(slotId, payload)
+}
+
+private fun gcTouchOrWriteToggleState(ui: &mut Ui, slotId: U64, isOpen: Bool, defaultOpen: Bool) {
+  var matches = false
+  val _ = ui.withSlotBytes(slotId) { payload ->
+      if (payload.len == 2u64) {
+        val storedOpen = (readU8(payload, 0u64) ?: 0u8) != 0u8
+        val storedDefault = (readU8(payload, 1u64) ?: 0u8) != 0u8
+        matches = storedOpen == isOpen && storedDefault == defaultOpen
+      }
+  }
+  if (matches) {
+    ui.touchSlot(slotId)
+    return
+  }
+  gcWriteToggleState(ui, slotId, isOpen, defaultOpen)
+}
+
+private data GcCopyState(val active: Bool, val copiedMilliseconds: U64)
+
+private fun gcReadCopyState(ui: &Ui, slotId: U64): GcCopyState {
+  var result = GcCopyState(false, 0u64)
+  val _ = ui.withSlotBytes(slotId) { payload ->
+      if (payload.len == 9u64) {
+        val active = (readU8(payload, 0u64) ?: 0u8) != 0u8
+        val copiedMilliseconds = readU64Le(payload, 1u64) ?: 0u64
+        result = GcCopyState(active, copiedMilliseconds)
+      }
+  }
+  result
+}
+
+private fun gcWriteCopyState(
+  ui: &mut Ui,
+  slotId: U64,
+  active: Bool,
+  copiedMilliseconds: U64
+) {
+  var payload = Bytes.withCapacity(9u64)
+  writeU8(payload, if (active) { 1u8 } else { 0u8 })
+  writeU64Le(payload, copiedMilliseconds)
+  ui.saveBytesById(slotId, payload)
+}
+
+/// Returns whether the "Copied" label is still showing; clears the flag once it has expired.
+private fun gcExpireCopiedFeedback(
+  ui: &mut Ui,
+  copySlot: U64,
+  copyState: &GcCopyState,
+  nowMilliseconds: U64
+): Bool {
+  var isCopied = copyState.active
+  if (isCopied) {
+    if (nowMilliseconds > 0u64) {
+      val elapsed = animElapsedMs(nowMilliseconds, copyState.copiedMilliseconds)
+      if (elapsed >= CODE_COPIED_FEEDBACK_MS) {
+        isCopied = false
+        gcWriteCopyState(ui, copySlot, false, 0u64)
+      } else {
+        ui.touchSlot(copySlot)
+        ui.requestNextFrame(CODE_COPIED_FEEDBACK_MS -% elapsed)
+      }
+    } else {
+      ui.touchSlot(copySlot)
+    }
+  }
+  isCopied
+}
+
+/// Per-card slots and sizing shared by the source-code section.
+private data GcCodeStrip(
+  val toggleSlot: U64,
+  val copySlot: U64,
+  val nowMilliseconds: U64,
+  val showCodeByDefault: Bool,
+  val innerCodeWidth: F32
+)
+
+/// Lower collapsible bar + syntax-highlighted Clever code view (`cardBackgroundSecondary`).
+private fun gcSourceCodeSection(
+  ui: &mut Ui,
+  id: &String,
+  code: &String,
+  contentWidth: F32,
+  theme: &FluentTheme,
+  strip: &GcCodeStrip,
+  openAtStart: Bool,
+  isCopied: Bool
+) {
+  val innerCodeWidth = strip.innerCodeWidth
+  ui.fluentCard(
+    "${id}.code.sec",
+    secondary = true,
+    radius = FLUENT_RADIUS_CARD,
+    padding = 0.0f32,
+    gap = 0.0f32,
+    width = contentWidth,
+    clip = true,
+    testId = "${id}-code-sec"
+  ) {
+    var isOpen = openAtStart
+    gcSourceCodeBar(this, id, code, theme, strip, isOpen, isCopied)
+
+    if (isOpen) {
+      galleryCodeView(this, "${id}.code.view", code, innerCodeWidth)
+    }
+  }
+}
+
+/// "Code" toggle on the leading side and "Copy" on the trailing side.
+private fun gcSourceCodeBar(
+  ui: &mut Ui,
+  id: &String,
+  code: &String,
+  theme: &FluentTheme,
+  strip: &GcCodeStrip,
+  isOpen: &mut Bool,
+  isCopied: Bool
+) {
+  val colors = theme.colors
+  val toggleSlot = strip.toggleSlot
+  val copySlot = strip.copySlot
+  val nowMilliseconds = strip.nowMilliseconds
+  val showCodeByDefault = strip.showCodeByDefault
+  val innerCodeWidth = strip.innerCodeWidth
+  val copyLabel = if (isCopied) { "Copied" } else { "Copy" }
+  val toggleWidth = gcStripButtonWidth(ui, "Code")
+  val copyWidth = gcStripButtonWidth(ui, copyLabel)
+  val spacerWidth = f32Max(8.0f32, innerCodeWidth - 12.0f32 - toggleWidth - copyWidth)
+
+  val codeForCopy = code.share()
+  ui.row(
+    Style(
+      id = "${id}.code.bar",
+      width = innerCodeWidth,
+      pad = 6.0f32,
+      align = Align.Center
+    )
+  ) {
+    val chevronIcon = if (isOpen) {
+      fluentIconChevronUp16Regular()
+    } else {
+      fluentIconChevronDown16Regular()
+    }
+    val toggleColor = if (isOpen) { colors.accentTextPrimary } else { colors.textPrimary }
+    if (
+      gcStripButton(
+        this,
+        "${id}.code.tog",
+        chevronIcon,
+        "Code",
+        isOpen,
+        toggleColor,
+        "${id}-code-toggle"
+      )
+    ) {
+      isOpen = !isOpen
+      gcWriteToggleState(this, toggleSlot, isOpen, showCodeByDefault)
+      requestAnimationFrame()
+    } else {
+      gcTouchOrWriteToggleState(this, toggleSlot, isOpen, showCodeByDefault)
+    }
+
+    box("${id}.code.sp", Style(width = spacerWidth, height = 1.0f32)) {}
+
+    val copyIcon = if (isCopied) {
+      fluentIconCheckmark16Regular()
+    } else {
+      fluentIconCopy16Regular()
+    }
+    val copyColor = if (isCopied) {
+      if (theme.highContrast) { colors.accentTextPrimary } else { colors.systemSuccess }
+    } else {
+      colors.textPrimary
+    }
+    if (
+      gcStripButton(
+        this,
+        "${id}.code.copy",
+        copyIcon,
+        copyLabel,
+        false,
+        copyColor,
+        "${id}-code-copy"
+      )
+    ) {
+      var clipboardBytes = Bytes.withCapacity(codeForCopy.utf8.len)
+      clipboardBytes.append(codeForCopy.utf8)
+      emitPlatformCmd(PlatformCmd.SetClipboard(clipboardBytes))
+      setClipboard(codeForCopy)
+      gcWriteCopyState(this, copySlot, true, nowMilliseconds)
+      requestAnimationFrame()
+    }
+  }
+}
+
+/// Fuju-parity Example Card with collapsible syntax-highlighted Clever source code:
+///   - Upper surface (`cardBackgroundDefault`) showing the live interactive example.
+///   - Lower collapsible bar (`cardBackgroundSecondary`) with a "Code" toggle
+///     button (chevron icon) and a "Copy" button (`ui.setClipboard` + "Copied" feedback),
+///     respecting `showCodeByDefault` as initial expanded state per card ID.
+fun galleryExampleCardWithCode(
+  ui: &mut Ui,
+  id: String,
+  title: String,
+  description: String,
+  code: String,
+  showCodeByDefault: Bool,
+  body: once(&mut Ui).() -> Unit
+) {
+  val theme = ui.readFluentTheme()
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val contentWidth = galleryContentWidth(ui)
+  val innerCodeWidth = f32Max(200.0f32, contentWidth - borderWidth * 2.0f32)
+
+  ui.column(Style(id = "${id}.hdr", gap = 4.0f32, width = contentWidth)) {
+    fluentTextBlock(
+      "${id}.title",
+      title,
+      FluentTypeRamp.BodyStrong,
+      false,
+      width = contentWidth,
+      wrap = true
+    )
+    if (description.len > 0u64) {
+      fluentTextBlock(
+        "${id}.desc",
+        description,
+        FluentTypeRamp.Caption,
+        true,
+        width = contentWidth,
+        wrap = true
+      )
+    }
+  }
+
+  val cardNodeId = ui.childId("${id}.card")
+  val toggleSlot = widgetIdMixU64(cardNodeId, CODE_TOGGLE_SLOT_SALT)
+  val copySlot = widgetIdMixU64(cardNodeId, CODE_COPY_SLOT_SALT)
+  val isOpen = gcReadToggleState(ui, toggleSlot, showCodeByDefault)
+  val copyState = gcReadCopyState(ui, copySlot)
+  val nowMilliseconds = ui.timestampMs()
+  val isCopied = gcExpireCopiedFeedback(ui, copySlot, copyState, nowMilliseconds)
+
+  // Group upper live demo card and lower collapsible code card tightly (2px seam)
+  // while passing `once` `body` directly to `fluentCard` without an extra wrapper lambda.
+  val seamFrame = ui.beginSurface(
+    "${id}.stack",
+    SurfaceStyle(width = contentWidth, minWidth = contentWidth, gap = 2.0f32, pushId = false)
+  )
+
+  // Upper surface: ExampleBackground (`cardBackgroundDefault` + `cardStrokeDefault`)
+  ui.fluentCard(
+    "${id}.card",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 12.0f32,
+    width = contentWidth,
+    testId = id.share(),
+    content = body
+  )
+
+  // Lower collapsible bar + syntax-highlighted Clever code view (`cardBackgroundSecondary`)
+  val strip = GcCodeStrip(
+    toggleSlot = toggleSlot,
+    copySlot = copySlot,
+    nowMilliseconds = nowMilliseconds,
+    showCodeByDefault = showCodeByDefault,
+    innerCodeWidth = innerCodeWidth
+  )
+  gcSourceCodeSection(ui, id, code, contentWidth, theme, strip, isOpen, isCopied)
+
+  val _ = ui.endSurface(seamFrame)
+}

@@ -1,0 +1,276 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// WinUI 3 `ToggleSwitch`.
+
+private const FL_SWITCH_TRACK_W: F32 = 40.0f32
+private const FL_SWITCH_TRACK_H: F32 = 20.0f32
+private const FL_SWITCH_CAPTION_GAP: F32 = 12.0f32
+private const FL_SWITCH_HEADER_GAP: F32 = 4.0f32
+
+/// Allocated rect plus header size and switch row height of one toggle switch.
+private data FlSwitchMetrics(
+  val bounds: Rect,
+  val fontSize: F32,
+  val headerSize: Size,
+  val rowHeight: F32
+)
+
+/// Sized for the wider of both captions so toggling never changes the layout.
+private fun flSwitchAlloc(
+  ui: &mut Ui,
+  theme: &FluentTheme,
+  label: &String,
+  onText: &String,
+  offText: &String,
+  size: &FlInpLayout
+): FlSwitchMetrics {
+  val effectiveCompact = theme.compactDensity || size.compact
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact)
+  val onSize = ui.measureText(onText, typography.fontSize)
+  val offSize = ui.measureText(offText, typography.fontSize)
+  val maxCaptionWidth = f32Max(onSize.width, offSize.width)
+  val hasHeader = label.len > 0u64
+  val headerSize =
+    if (hasHeader) { ui.measureText(label, typography.fontSize) } else { sizeZero() }
+
+  val rowWidth = FL_SWITCH_TRACK_W + FL_SWITCH_CAPTION_GAP + maxCaptionWidth
+  val baseRowHeight = f32Max(
+    if (effectiveCompact) { 24.0f32 } else { 28.0f32 },
+    f32Max(onSize.height, offSize.height)
+  )
+  val autoWidth = f32Max(120.0f32, f32Max(rowWidth, headerSize.width))
+  val totalWidth = fluentResolveWidth(size.width, size.minWidth, autoWidth)
+  val autoHeight = if (hasHeader) {
+    headerSize.height + FL_SWITCH_HEADER_GAP + baseRowHeight
+  } else {
+    baseRowHeight
+  }
+  val totalHeight =
+    fluentResolveHeight(size.height, autoHeight, autoHeight, effectiveCompact, FL_SWITCH_TRACK_H)
+  val rowHeight = if (hasHeader) {
+    f32Max(FL_SWITCH_TRACK_H, totalHeight - headerSize.height - FL_SWITCH_HEADER_GAP)
+  } else {
+    totalHeight
+  }
+  FlSwitchMetrics(ui.allocRect(totalWidth, totalHeight), typography.fontSize, headerSize, rowHeight)
+}
+
+/// Animated appearance of one toggle switch; `knobProgress` is 0 when off and 1 when on.
+private data FlSwitchFace(
+  val checked: Bool,
+  val trackBackground: U32,
+  val trackBorder: U32,
+  val thumbColor: U32,
+  val textColor: U32,
+  val knobProgress: F32,
+  val thumbWidth: F32,
+  val thumbHeight: F32,
+  val focusVisible: Bool
+)
+
+private fun flSwitchThumbColor(colors: &FluentColors, checked: Bool, enabled: Bool): U32 =
+  if (checked) {
+    if (!enabled) { colors.textOnBrandDisabled } else { colors.textOnBrandPrimary }
+  } else if (!enabled) {
+    colors.textDisabled
+  } else {
+    colors.textSecondary
+  }
+
+private fun flSwitchThumbSize(state: InteractionState): Size = when (state) {
+  InteractionState.Pressed -> Size(17.0f32, 14.0f32)
+  InteractionState.Hovered -> Size(14.0f32, 14.0f32)
+  InteractionState.Disabled -> Size(12.0f32, 12.0f32)
+  InteractionState.Focused -> Size(12.0f32, 12.0f32)
+  InteractionState.Idle -> Size(12.0f32, 12.0f32)
+}
+
+private fun flSwitchFace(
+  ui: &mut Ui,
+  checkable: &HeadlessCheckableOut,
+  id: &String,
+  checked: Bool,
+  enabled: Bool,
+  theme: &FluentTheme
+): FlSwitchFace {
+  val fill = flSelToggleFill(theme.colors, checked, checkable.state)
+  val trackBackground = ui.useAnimatedColor("${id}.trackBg", fill, 83u32, EaseCurve.Linear)
+  val thumb = flSwitchThumbSize(checkable.state)
+  val knobProgress = ui.useAnimatedF32(
+    "${id}.knobT",
+    if (checked) { 1.0f32 } else { 0.0f32 },
+    250u32,
+    EaseCurve.Reposition
+  )
+  val thumbWidth = ui.useAnimatedF32("${id}.knobW", thumb.width, 83u32, EaseCurve.FastOutSlowIn)
+  val thumbHeight = ui.useAnimatedF32("${id}.knobH", thumb.height, 83u32, EaseCurve.FastOutSlowIn)
+  FlSwitchFace(
+    checked = checked,
+    trackBackground = trackBackground,
+    trackBorder = flSelToggleBorder(theme, checked, enabled, trackBackground),
+    thumbColor = flSwitchThumbColor(theme.colors, checked, enabled),
+    textColor = if (!enabled) { theme.colors.textDisabled } else { theme.colors.textPrimary },
+    knobProgress = knobProgress,
+    thumbWidth = thumbWidth,
+    thumbHeight = thumbHeight,
+    focusVisible = enabled && ui.isFocusVisible(checkable.nodeId)
+  )
+}
+
+private fun flSwitchLeaf(
+  ui: &Ui,
+  checkable: &HeadlessCheckableOut,
+  face: FlSwitchFace,
+  bounds: Rect,
+  label: &String,
+  caption: &String,
+  idBytes: &Bytes
+): FluentLeaf {
+  val flags = (if (face.checked) { 1u64 } else { 0u64 }) |
+    (if (face.focusVisible) { 2u64 } else { 0u64 }) |
+    (if (ui.isRtl()) { 4u64 } else { 0u64 }) |
+    (interactionStateCode(checkable.state).toU64() << 8u64)
+  var propertiesHash = flInpHash2(checkable.nodeId, flags)
+  propertiesHash = flInpHash2(
+    propertiesHash,
+    face.trackBackground.toU64() | (f32ToBits(face.knobProgress).toU64() << 32u64)
+  )
+  propertiesHash = flInpHash2(
+    propertiesHash,
+    f32ToBits(face.thumbWidth).toU64() | (f32ToBits(face.thumbHeight).toU64() << 32u64)
+  )
+  propertiesHash = flInpHashStr(flInpHashStr(propertiesHash, label), caption)
+  propertiesHash = widgetIdMixBytes(propertiesHash, idBytes)
+  val appearanceHash = flInpHashU32x4(
+    FNV1A_OFFSET_64,
+    face.trackBackground,
+    face.trackBorder,
+    face.thumbColor,
+    face.textColor
+  )
+  FluentLeaf(checkable.nodeId, propertiesHash, appearanceHash, bounds)
+}
+
+/// Header above, then track, thumb and caption; mirrored in RTL.
+private fun flSwitchPaint(
+  ui: &mut Ui,
+  metrics: FlSwitchMetrics,
+  label: &String,
+  caption: &String,
+  face: FlSwitchFace,
+  theme: &FluentTheme
+) {
+  val bounds = metrics.bounds
+  var rowTopY = bounds.y
+  if (label.len > 0u64) {
+    val headerX = if (ui.isRtl()) {
+      bounds.x + f32Max(0.0f32, bounds.width - metrics.headerSize.width)
+    } else {
+      bounds.x
+    }
+    ui.paintText(headerX, bounds.y, label, metrics.fontSize, face.textColor, false)
+    rowTopY = bounds.y + metrics.headerSize.height + FL_SWITCH_HEADER_GAP
+  }
+  val trackX = if (ui.isRtl()) { bounds.x + bounds.width - FL_SWITCH_TRACK_W } else { bounds.x }
+  val trackY = rowTopY + (metrics.rowHeight - FL_SWITCH_TRACK_H) * 0.5f32
+  flSwitchPaintTrack(ui, trackX, trackY, face, fluentStrokeWidth(theme.highContrast))
+
+  val captionSize = ui.measureText(caption, metrics.fontSize)
+  val captionX = if (ui.isRtl()) {
+    f32Max(bounds.x, trackX - FL_SWITCH_CAPTION_GAP - captionSize.width)
+  } else {
+    trackX + FL_SWITCH_TRACK_W + FL_SWITCH_CAPTION_GAP
+  }
+  val captionY = rowTopY + (metrics.rowHeight - ui.scaledFontSize(metrics.fontSize)) * 0.5f32
+  ui.paintText(captionX, captionY, caption, metrics.fontSize, face.textColor, false)
+  if (face.focusVisible) {
+    fluentPaintFocusRing(ui, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+/// RTL-aware smooth thumb travel: LTR off=left / on=right; RTL off=right / on=left
+private fun flSwitchPaintTrack(
+  ui: &mut Ui,
+  trackX: F32,
+  trackY: F32,
+  face: FlSwitchFace,
+  borderWidth: F32
+) {
+  val trackBounds = Rect(trackX, trackY, FL_SWITCH_TRACK_W, FL_SWITCH_TRACK_H)
+  {
+    val _ = ui.paintQuad(
+      trackBounds,
+      face.trackBackground,
+      face.trackBorder,
+      borderWidth,
+      FL_SWITCH_TRACK_H * 0.5f32
+    )
+  }
+  val thumbPadding = (FL_SWITCH_TRACK_H - face.thumbHeight) * 0.5f32
+  val leftX = trackX + thumbPadding
+  val rightX = trackX + FL_SWITCH_TRACK_W - face.thumbWidth - thumbPadding
+  val visualProgress = if (ui.isRtl()) { 1.0f32 - face.knobProgress } else { face.knobProgress }
+  val thumbX = f32Lerp(leftX, rightX, visualProgress)
+  val thumbBounds = Rect(thumbX, trackY + thumbPadding, face.thumbWidth, face.thumbHeight)
+  val _ = ui.paintQuad(thumbBounds, face.thumbColor, 0u32, 0.0f32, face.thumbHeight * 0.5f32)
+}
+
+impl Ui {
+  /// Fluent 2 ToggleSwitch (WinUI 3 40x20 pill track, 12/14px thumb, RTL-aware travel, on/off caption).
+  fun fluentToggleSwitch(
+    &mut this,
+    id: String,
+    label: String,
+    checked: &mut Bool,
+    onText: String = "On",
+    offText: String = "Off",
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): Bool {
+    val theme = readFluentTheme()
+    val effectiveOn = if (onText.len > 0u64) { onText } else { "On" }
+    val effectiveOff = if (offText.len > 0u64) { offText } else { "Off" }
+    val size = FlInpLayout(width, minWidth, height, compact)
+    val metrics = flSwitchAlloc(this, theme, label, effectiveOn, effectiveOff, size)
+
+    val a11yName = if (label.len > 0u64) { label.share() } else { id.share() }
+    val idBytes = fluentTestIdBytes(id, testId)
+    val checkable = headlessCheckable(
+      id.share(),
+      metrics.bounds,
+      checkStateFromBool(checked),
+      false,
+      !enabled,
+      A11yRole.Switch,
+      a11yName.share()
+    )
+    val arenaIndex = flInpLastArenaIdx(this)
+    val nextChecked = checkable.checkState == CheckState.Checked
+    if (nextChecked != checked) {
+      checked = nextChecked
+    }
+
+    val caption = if (nextChecked) { effectiveOn } else { effectiveOff }
+    val face = flSwitchFace(this, checkable, id, nextChecked, enabled, theme)
+    val leaf = flSwitchLeaf(this, checkable, face, metrics.bounds, label, caption, idBytes)
+    val span = fluentPaintLeaf(this, leaf, idBytes) {
+      flSwitchPaint(this, metrics, label, caption, face, theme)
+    }
+    recordChildMeta(arenaIndex, span)
+
+    var a11yFlags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+    if (!enabled) { a11yFlags = a11yFlags | A11Y_FLAG_DISABLED }
+    if (nextChecked) { a11yFlags = a11yFlags | A11Y_FLAG_CHECKED }
+    pushA11yNode(checkable.nodeId, A11yRole.Switch, a11yFlags, metrics.bounds, a11yName, caption)
+    checkable.changed
+  }
+}

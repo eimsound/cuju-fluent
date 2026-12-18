@@ -1,0 +1,150 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Images page: the corners and opacity card.
+
+private const IMAGES_CLIP_SIZE: F32 = 128.0f32
+
+private const IMAGES_MAX_RADIUS: F32 = 64.0f32
+
+internal fun imagesClipCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCode: Bool,
+  innerWidth: F32,
+  flower: &ImageSource,
+  radius: &mut F32,
+  circular: &mut Bool,
+  opacity: &mut F32
+) {
+  val code =
+    "column(Style(id = \"img.clip\", gap = 16.0f32)) {\n  val colors = readFluentColors()\n  val availableWidthValue = availableWidth()\n  val photo = loadImage(\"flower.webp\") { Bytes() }\n  var circle = rememberBool(\"img.circle\", false)\n  var cornerRadius = clampF32(rememberF32(\"img.rad\", 16.0f32), 0.0f32, 64.0f32)\n  var alpha = clampF32(rememberF32(\"img.alpha\", 100.0f32), 10.0f32, 100.0f32)\n  wrap(Style(id = \"img.ctrl\", gap = 16.0f32, rowGap = 10.0f32, width = availableWidthValue)) {\n    val _ = fluentToggleSwitch(\"shape\", \"Shape\", circle, onText = \"Circle\", offText = \"Rounded\")\n    column(Style(id = \"rad.col\", gap = 2.0f32, width = 190.0f32)) {\n      fluentTextBlock(\"rad.lbl\", \"Corner radius: \${f32Round(cornerRadius).truncI32()}\", FluentTypeRamp.Caption, true)\n      val _ = fluentSlider(\"rad\", cornerRadius, 0.0f32, 64.0f32, 2.0f32, enabled = !circle, width = 180.0f32)\n    }\n    column(Style(id = \"op.col\", gap = 2.0f32, width = 190.0f32)) {\n      fluentTextBlock(\"op.lbl\", \"Opacity: \${f32Round(alpha).truncI32()} %\", FluentTypeRamp.Caption, true)\n      val _ = fluentSlider(\"alpha\", alpha, 10.0f32, 100.0f32, 5.0f32, width = 180.0f32)\n    }\n  }\n  saveBool(\"img.circle\", circle)\n  saveF32(\"img.rad\", cornerRadius)\n  saveF32(\"img.alpha\", alpha)\n  // A radius of half the size makes a circle; the tint's alpha is the opacity.\n  val shownRadius = if (circle) { 64.0f32 } else { cornerRadius }\n  val tint = rgbaWithAlpha(0xffff_ffffu32, f32Round(alpha * 2.55f32).truncU8())\n  wrap(Style(id = \"img.stage.row\", gap = 24.0f32, rowGap = 16.0f32, width = availableWidthValue)) {\n    stack(Style(id = \"stage\", width = 128.0f32, height = 128.0f32)) {\n      customCanvas(\"checks\", 128.0f32, 128.0f32) {\n        for (y in 0u32 until 8u32) {\n          for (x in 0u32 until 8u32) {\n            if (((x + y) & 1u32) == 0u32) {\n              fillRect(x.toF32() * 16.0f32, y.toF32() * 16.0f32, 16.0f32, 16.0f32, colors.controlStrokeDefault)\n            }\n          }\n        }\n      }\n      image(\"flower\", photo, 128.0f32, 128.0f32, ImageFit.Cover,\n        radius = shownRadius, tintRgba8 = tint, alternativeText = \"A pink flower\")\n    }\n    val sizes = [32.0f32, 48.0f32, 64.0f32]\n    row(Style(id = \"avatars\", gap = 12.0f32, align = Align.Center, width = 168.0f32)) {\n      for (i in 0u64 until 3u64) {\n        val size = sizes[i]\n        image(\"av.\${i}\", photo, size, size, ImageFit.Cover,\n          radius = size * 0.5f32, tintRgba8 = tint, alternativeText = \"A pink flower in a circle\")\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "images-clip",
+    "Corners and opacity",
+    "The radius cuts the corners of the picture, the alpha of its tint makes it see-through.",
+    code,
+    showCode
+  ) {
+    column(Style(id = "img.co", gap = 16.0f32, width = innerWidth)) {
+      imagesClipControls(this, compact, innerWidth, radius, circular, opacity)
+      val shownRadius = if (circular) { IMAGES_MAX_RADIUS } else { radius }
+      val shownOpacity = clampF32(opacity, 0.0f32, 100.0f32)
+      val tint = rgbaWithAlpha(0xffff_ffffu32, f32Round(shownOpacity * 2.55f32).truncU8())
+      wrap(Style(id = "img.co.row", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {
+        stack(
+          Style(id = "img.co.stage", width = IMAGES_CLIP_SIZE, height = IMAGES_CLIP_SIZE)
+        ) {
+          imagesChecks(this)
+          image(
+            "img.co.big",
+            flower,
+            IMAGES_CLIP_SIZE,
+            IMAGES_CLIP_SIZE,
+            ImageFit.Cover,
+            radius = shownRadius,
+            tintRgba8 = tint,
+            alternativeText = "A pink flower"
+          )
+        }
+        imagesAvatars(this, flower, tint)
+      }
+    }
+  }
+}
+
+private fun imagesClipControls(
+  ui: &mut Ui,
+  compact: Bool,
+  innerWidth: F32,
+  radius: &mut F32,
+  circular: &mut Bool,
+  opacity: &mut F32
+) {
+  ui.wrap(Style(id = "img.co.ctrl", gap = 16.0f32, rowGap = 10.0f32, width = innerWidth)) {
+    val _ = fluentToggleSwitch(
+      "img.circ.sw",
+      "Shape",
+      circular,
+      onText = "Circle",
+      offText = "Rounded",
+      compact = compact,
+      testId = "images-circular"
+    )
+    column(Style(id = "img.rad.col", gap = 2.0f32, width = 190.0f32)) {
+      fluentTextBlock(
+        "img.rad.lbl",
+        "Corner radius: ${mlRoundU32(radius)}",
+        FluentTypeRamp.Caption,
+        true
+      )
+      val _ = fluentSlider(
+        "img.rad.sl",
+        radius,
+        0.0f32,
+        IMAGES_MAX_RADIUS,
+        2.0f32,
+        enabled = !circular,
+        width = 180.0f32,
+        compact = compact,
+        testId = "images-radius"
+      )
+    }
+    column(Style(id = "img.op.col", gap = 2.0f32, width = 190.0f32)) {
+      fluentTextBlock(
+        "img.op.lbl",
+        "Opacity: ${mlRoundU32(opacity)} %",
+        FluentTypeRamp.Caption,
+        true
+      )
+      val _ = fluentSlider(
+        "img.op.sl",
+        opacity,
+        10.0f32,
+        100.0f32,
+        5.0f32,
+        width = 180.0f32,
+        compact = compact,
+        testId = "images-opacity"
+      )
+    }
+  }
+}
+
+private fun imagesChecks(ui: &mut Ui) {
+  val colors = ui.readFluentTheme().colors
+  val cell = IMAGES_CLIP_SIZE / 8.0f32
+  ui.customCanvas("img.co.checks", IMAGES_CLIP_SIZE, IMAGES_CLIP_SIZE) {
+    for (y in 0u32 until 8u32) {
+      for (x in 0u32 until 8u32) {
+        if (((x + y) & 1u32) == 0u32) {
+          fillRect(x.toF32() * cell, y.toF32() * cell, cell, cell, colors.controlStrokeDefault)
+        }
+      }
+    }
+  }
+}
+
+private fun imagesAvatars(ui: &mut Ui, flower: &ImageSource, tint: U32) {
+  val sizes = [32.0f32, 48.0f32, 64.0f32]
+  ui.row(Style(id = "img.co.av", gap = 12.0f32, align = Align.Center, width = 168.0f32)) {
+    for (i in 0u64 until 3u64) {
+      val size = sizes[i]
+      image(
+        "img.co.av.${mlRoundU32(size)}",
+        flower,
+        size,
+        size,
+        ImageFit.Cover,
+        radius = size * 0.5f32,
+        tintRgba8 = tint,
+        alternativeText = "A pink flower in a circle"
+      )
+    }
+  }
+}

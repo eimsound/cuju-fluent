@@ -1,0 +1,295 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.*
+
+// Curved split-stroke border of TextBox: resting, focused, disabled and High Contrast.
+
+private fun qf(bits: U32): F32 = bitsToF32(bits)
+
+private fun nearF32(first: F32, second: F32, epsilon: F32 = 0.02f32): Bool =
+  (first - second).abs() <= epsilon
+
+private fun quadMatchesColor(
+  redBits: U32,
+  greenBits: U32,
+  blueBits: U32,
+  alphaBits: U32,
+  rgba8: U32
+): Bool {
+  val color = rgba8ToF32x4(rgba8)
+  nearF32(qf(redBits), color.r, 0.01f32) &&
+    nearF32(qf(greenBits), color.g, 0.01f32) &&
+    nearF32(qf(blueBits), color.b, 0.01f32) &&
+    nearF32(qf(alphaBits), color.a, 0.01f32)
+}
+
+private fun quadHasRadii(
+  quad: &QuadCmd,
+  topLeft: F32,
+  topRight: F32,
+  bottomRight: F32,
+  bottomLeft: F32
+): Bool =
+  nearF32(qf(quad.radiusTopLeft), topLeft) &&
+  nearF32(qf(quad.radiusTopRight), topRight) &&
+  nearF32(qf(quad.radiusBottomRight), bottomRight) &&
+  nearF32(qf(quad.radiusBottomLeft), bottomLeft)
+
+private fun quadHasBw(
+  quad: &QuadCmd,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32
+): Bool =
+  nearF32(qf(quad.borderWidthLeft), left) &&
+  nearF32(qf(quad.borderWidthTop), top) &&
+  nearF32(qf(quad.borderWidthRight), right) &&
+  nearF32(qf(quad.borderWidthBottom), bottom)
+
+private fun quadBgZero(quad: &QuadCmd): Bool = qf(quad.backgroundAlpha) <= 0.001f32
+
+private fun findBorderQuad(
+  scene: &GpuScene,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32,
+  radiusTopLeft: F32,
+  radiusTopRight: F32,
+  radiusBottomRight: F32,
+  radiusBottomLeft: F32,
+  borderRgba8: U32,
+  requireTransparentBackground: Bool
+): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    val backgroundMatches = if (requireTransparentBackground) { quadBgZero(quad) } else { true }
+    if (
+      backgroundMatches &&
+        quadHasBw(quad, left, top, right, bottom) &&
+        quadHasRadii(quad, radiusTopLeft, radiusTopRight, radiusBottomRight, radiusBottomLeft) &&
+        quadMatchesColor(
+          quad.borderColorRed,
+          quad.borderColorGreen,
+          quad.borderColorBlue,
+          quad.borderColorAlpha,
+          borderRgba8
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun hasFlatZeroRadiusBottomBar(scene: &GpuScene, fillRgba8: U32): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    val boundsHeight = qf(quad.boundsHeight)
+    if (
+      boundsHeight > 0.0f32 && boundsHeight <= 2.5f32 &&
+        quadHasRadii(quad, 0.0f32, 0.0f32, 0.0f32, 0.0f32) &&
+        quadHasBw(quad, 0.0f32, 0.0f32, 0.0f32, 0.0f32) &&
+        quadMatchesColor(
+          quad.backgroundRed,
+          quad.backgroundGreen,
+          quad.backgroundBlue,
+          quad.backgroundAlpha,
+          fillRgba8
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun clickPointDown(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(output, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+}
+
+/// `findBorderQuad` for the 4px control corner radius over a transparent fill.
+private fun hasControlRim(
+  scene: &GpuScene,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32,
+  borderRgba8: U32
+): Bool =
+  findBorderQuad(scene, left, top, right, bottom, 4.0f32, 4.0f32, 4.0f32, 4.0f32, borderRgba8, true)
+
+private fun stepTextBox(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  mode: FluentThemeMode,
+  enabled: Bool
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var text = "Hello"
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      withFluentMode(mode) {
+        column(Style(id = "tb_root", pad = 16.0f32)) {
+          val _ = fluentTextBox("tb", text, "Name", enabled, false, width = 200.0f32)
+        }
+      }
+    }
+}
+
+private fun testTextBoxResting(runtime: &mut UiRuntime): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  // Frame 1: Resting TextBox in Light mode
+  stepTextBox(runtime, Bytes(), FluentThemeMode.Light, true)
+  val restingScene = runtime.prevScene.share()
+  if (
+    !hasControlRim(restingScene, 1.0f32, 1.0f32, 1.0f32, 0.0f32, lightColors.controlStrokeDefault)
+  ) {
+    return 10i32
+  }
+  if (
+    !hasControlRim(
+      restingScene,
+      0.0f32,
+      0.0f32,
+      0.0f32,
+      1.0f32,
+      lightColors.controlStrongStrokeDefault
+    )
+  ) {
+    return 11i32
+  }
+  if (hasFlatZeroRadiusBottomBar(restingScene, lightColors.controlStrongStrokeDefault)) {
+    return 12i32
+  }
+  0i32
+}
+
+private fun testTextBoxFocused(runtime: &mut UiRuntime): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  // Locate TextBox bounds & click to focus
+  var textBoxBounds = rectZero()
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val a11yNode = runtime.prevA11y.nodes[i].share()
+    if (a11yNode.role == A11yRole.TextInput) { textBoxBounds = rectFromBits(a11yNode.boundsBits) }
+  }
+  if (textBoxBounds.width <= 0.0f32) { return 13i32 }
+
+  var focusEvents = Bytes()
+  clickPointDown(focusEvents, textBoxBounds.x + 20.0f32, textBoxBounds.y + 16.0f32)
+  stepTextBox(runtime, focusEvents, FluentThemeMode.Light, true)
+  val focusedScene = runtime.prevScene.share()
+  // Focused Light TextBox: main (1,1,1,0) controlStrokeDefault + curved bottom (0,0,0,2) accentFillDefault
+  if (
+    !hasControlRim(focusedScene, 1.0f32, 1.0f32, 1.0f32, 0.0f32, lightColors.controlStrokeDefault)
+  ) {
+    return 14i32
+  }
+  if (!hasControlRim(focusedScene, 0.0f32, 0.0f32, 0.0f32, 2.0f32, lightColors.accentFillDefault)) {
+    return 15i32
+  }
+  if (hasFlatZeroRadiusBottomBar(focusedScene, lightColors.accentFillDefault)) { return 16i32 }
+  0i32
+}
+
+private fun testTextBoxFocusedThemes(runtime: &mut UiRuntime): I32 {
+  val darkColors = fluentColorsDark(fluentDefaultAccentPalette())
+  val highContrastColors = fluentColorsHighContrast()
+  // Focused TextBox in Dark mode: still curved bottom (0,0,0,2) accentFillDefault
+  stepTextBox(runtime, Bytes(), FluentThemeMode.Dark, true)
+  val darkFocusedScene = runtime.prevScene.share()
+  if (
+    !hasControlRim(
+      darkFocusedScene,
+      1.0f32,
+      1.0f32,
+      1.0f32,
+      0.0f32,
+      darkColors.controlStrokeDefault
+    ) ||
+      !hasControlRim(
+        darkFocusedScene,
+        0.0f32,
+        0.0f32,
+        0.0f32,
+        2.0f32,
+        darkColors.accentFillDefault
+      )
+  ) {
+    return 17i32
+  }
+
+  // Focused TextBox in High Contrast: main (2,2,2,0) textPrimary + curved bottom (0,0,0,2) accentFillDefault
+  stepTextBox(runtime, Bytes(), FluentThemeMode.HighContrast, true)
+  val highContrastFocusedScene = runtime.prevScene.share()
+  if (
+    !hasControlRim(
+      highContrastFocusedScene,
+      2.0f32,
+      2.0f32,
+      2.0f32,
+      0.0f32,
+      highContrastColors.textPrimary
+    ) ||
+      !hasControlRim(
+        highContrastFocusedScene,
+        0.0f32,
+        0.0f32,
+        0.0f32,
+        2.0f32,
+        highContrastColors.accentFillDefault
+      )
+  ) {
+    return 18i32
+  }
+  0i32
+}
+
+private fun testTextBoxDisabled(runtime: &mut UiRuntime): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+  // Disabled TextBox: uniform (1,1,1,1) controlStrokeDefault, no split bottom edge
+  stepTextBox(runtime, Bytes(), FluentThemeMode.Light, false)
+  val disabledScene = runtime.prevScene.share()
+  if (
+    !hasControlRim(disabledScene, 1.0f32, 1.0f32, 1.0f32, 1.0f32, lightColors.controlStrokeDefault)
+  ) {
+    return 19i32
+  }
+  if (
+    hasControlRim(
+      disabledScene,
+      0.0f32,
+      0.0f32,
+      0.0f32,
+      1.0f32,
+      lightColors.controlStrongStrokeDefault
+    )
+  ) {
+    return 20i32
+  }
+  0i32
+}
+
+private fun testTextBoxCurvedElevation(): I32 {
+  var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  val restingResult = testTextBoxResting(runtime)
+  if (restingResult != 0i32) { return restingResult }
+  val focusedResult = testTextBoxFocused(runtime)
+  if (focusedResult != 0i32) { return focusedResult }
+  val themesResult = testTextBoxFocusedThemes(runtime)
+  if (themesResult != 0i32) { return themesResult }
+  testTextBoxDisabled(runtime)
+}
+
+export fun textBoxElevationSmoke(): I32 {
+  val elevationResult = testTextBoxCurvedElevation()
+  if (elevationResult != 0i32) { return elevationResult }
+  1i32
+}

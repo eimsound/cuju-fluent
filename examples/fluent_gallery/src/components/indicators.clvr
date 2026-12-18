@@ -1,0 +1,98 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+// Small shared widgets: status pill, muted note, node rect, hover tooltip.
+
+/// Compact Fluent 2 status pill displaying a live state readout.
+fun galleryStatusPill(ui: &mut Ui, label: String) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val availableWidth = ui.availableWidth()
+  val flags =
+    (if (theme.compactDensity) { 1u64 } else { 0u64 }) |
+    (if (theme.highContrast) { 2u64 } else { 0u64 }) |
+    (if (theme.isDark) { 4u64 } else { 0u64 })
+  var hash = widgetIdMixBytes(widgetIdMixU64(FNV1A_OFFSET_64, flags), label.utf8)
+  hash = widgetIdMixU64(
+    hash,
+    colors.controlFillSecondary.toU64() | (colors.controlStrokeDefault.toU64() << 32u64)
+  )
+  hash = widgetIdMixU64(
+    hash,
+    colors.textPrimary.toU64() | (f32ToBits(ui.fontScale()).toU64() << 32u64)
+  )
+  hash = widgetIdMixU64(hash, f32ToBits(availableWidth).toU64())
+  ui.memo("pill.memo.${label}", true, hash) {
+    val borderWidth = fluentStrokeWidth(theme.highContrast)
+    val caption = fluentTypographyStyle(FluentTypeRamp.Caption, theme.compactDensity)
+    val size = measureText(label, caption.fontSize)
+    val naturalWidth = f32Max(44.0f32, size.width + 18.0f32)
+    val pillWidth = if (availableWidth > 0.0f32) {
+      f32Max(44.0f32, f32Min(naturalWidth, availableWidth))
+    } else {
+      naturalWidth
+    }
+    val pillHeight = 24.0f32
+    val innerWidth = f32Max(1.0f32, pillWidth - 12.0f32)
+    val shown = truncateText(label, caption.fontSize, innerWidth)
+    box(
+      "pill.${label}",
+      Style(
+        width = pillWidth,
+        height = pillHeight,
+        bg = colors.controlFillSecondary,
+        border = colors.controlStrokeDefault,
+        borderWidth = borderWidth,
+        radius = 12.0f32,
+        pad = 4.0f32,
+        clip = true
+      )
+    ) {
+      row(
+        Style(
+          id = "pill.r.${label}",
+          width = f32Max(1.0f32, pillWidth - 8.0f32),
+          height = f32Max(1.0f32, pillHeight - 8.0f32),
+          align = Align.Center,
+          justify = Justify.Center,
+          clip = true
+        )
+      ) {
+        fluentTextBlock("pill.t.${label}", shown, FluentTypeRamp.Caption, false)
+      }
+    }
+  }
+}
+
+/// Muted explanatory note (`FluentTypeRamp.Body`, secondary text color),
+/// mirroring Fuju `Examples.Note`.
+fun galleryMutedNote(ui: &mut Ui, text: String) {
+  val contentWidth = galleryContentWidth(ui)
+  ui.fluentTextBlock(
+    "note.${text}",
+    text,
+    FluentTypeRamp.Body,
+    true,
+    width = contentWidth,
+    wrap = true
+  )
+}
+
+/// Resolves a node's current-frame or previous-frame layout rectangle for flyout/tooltip anchoring.
+internal fun galleryNodeRect(ui: &Ui, nodeId: U64): Rect? {
+  val current = ui.nodeBounds(nodeId)
+  if (current != null) { return Some(current) }
+  ui.prevNodeBounds(nodeId)
+}
+
+/// Gives node `anchorNodeId` a tooltip.
+internal fun galleryHoverTooltip(
+  ui: &mut Ui,
+  anchorNodeId: U64,
+  _: String,
+  tooltipText: String
+) {
+  ui.fluentToolTipFor(anchorNodeId, tooltipText)
+}

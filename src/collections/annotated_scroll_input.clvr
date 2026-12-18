@@ -1,0 +1,198 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// AnnotatedScrollBar input: thumb scrubbing, wheel, keyboard and clickable section labels.
+
+private const ASB_LABEL_HEIGHT: F32 = 20.0f32
+private const ASB_LABEL_HEIGHT_COMPACT: F32 = 18.0f32
+
+/// Geometry and scroll range. The hit bounds are the bounds from the previous frame.
+internal data AsbBar(
+  val bounds: Rect,
+  val height: F32,
+  val trackBounds: Rect,
+  val trackWidth: F32,
+  val labelX: F32,
+  val labelWidth: F32,
+  val hitBounds: Rect,
+  val trackHitBounds: Rect,
+  val trackHovered: Bool,
+  val enabled: Bool,
+  val maxOffset: F32,
+  val viewportHeight: F32
+)
+
+/// Scroll offset of this frame and the thumb drag kept across frames.
+/// `grab` is the pointer position inside the thumb.
+internal data AsbScrub(
+  val offset: F32,
+  val changed: Bool,
+  val scrubbing: Bool,
+  val grab: F32
+)
+
+/// Label that fits without overlapping the previous one.
+internal data AsbVisibleLabel(
+  val labelIndex: U32,
+  val bounds: Rect,
+  val text: String,
+  val click: HeadlessClickableOut
+)
+
+private fun asbOffsetFromDragY(
+  localY: F32,
+  grabOffset: F32,
+  travel: F32,
+  maxOffset: F32
+): F32 {
+  if (!(travel > 0.0f32) || !(maxOffset > 0.0f32) || !f32IsFinite(localY) || !f32IsFinite(grabOffset)) {
+    return 0.0f32
+  }
+  val desiredTop = localY - grabOffset
+  val fraction = clampF32((desiredTop - ASB_TRACK_PADDING) / travel, 0.0f32, 1.0f32)
+  fraction * maxOffset
+}
+
+private fun asbMoveTo(scrub: &mut AsbScrub, target: F32) {
+  if ((target - scrub.offset).abs() > 1.0e-5f32) {
+    scrub = scrub.copy(offset = target, changed = true)
+  }
+}
+
+/// Pressing the track centers the thumb there, pressing the thumb grabs it, dragging follows the pointer.
+internal fun asbStepPointer(
+  ui: &mut Ui,
+  nodeId: U64,
+  bar: AsbBar,
+  thumb: FluentAnnotatedThumbMetrics,
+  scrub: &mut AsbScrub
+) {
+  val pointerDown =
+    ui.input.pointerDown && !ui.pointerConsumed() &&
+    ui.input.pointerButton == PointerButton.Primary
+  val pointerUp = ui.input.pointerUp && ui.input.pointerButton == PointerButton.Primary
+  val localY = ui.pointerY() - bar.trackHitBounds.y
+  if (!bar.enabled || ui.input.pointerCancel) {
+    scrub = scrub.copy(scrubbing = false)
+  } else if (pointerDown && bar.trackHovered) {
+    val onThumb =
+      localY >= thumb.thumbTop && localY <= thumb.thumbTop + thumb.thumbHeight
+    if (!pointerUp) {
+      val grab = if (onThumb) { localY - thumb.thumbTop } else { thumb.thumbHeight * 0.5f32 }
+      scrub = scrub.copy(grab = grab)
+    }
+    if (!onThumb) {
+      asbMoveTo(
+        scrub,
+        fluentAnnotatedOffsetFromPointerY(
+          localY,
+          bar.trackHitBounds.height,
+          thumb.thumbHeight,
+          bar.maxOffset
+        )
+      )
+    }
+    scrub = scrub.copy(scrubbing = !pointerUp)
+    ui.markPointerConsumed()
+    ui.requestFocus(nodeId)
+  } else if (scrub.scrubbing) {
+    asbMoveTo(scrub, asbOffsetFromDragY(localY, scrub.grab, thumb.travel, bar.maxOffset))
+    scrub = scrub.copy(scrubbing = !pointerUp)
+  }
+}
+
+internal fun asbStepWheel(ui: &mut Ui, bar: AsbBar, scrub: &mut AsbScrub) {
+  if (
+    bar.enabled && ui.input.hasScroll && !ui.scrollConsumed() &&
+      rectContains(bar.hitBounds, ui.input.scrollX, ui.input.scrollY) &&
+      bar.maxOffset > 0.0f32 && f32IsFinite(ui.input.scrollDeltaY) &&
+      ui.input.scrollDeltaY != 0.0f32
+  ) {
+    asbMoveTo(scrub, clampF32(scrub.offset + ui.input.scrollDeltaY, 0.0f32, bar.maxOffset))
+    ui.markScrollConsumed()
+  }
+}
+
+/// Up / Down scroll by a tenth of the viewport, PageUp / PageDown by all of it, Home / End to the limits.
+internal fun asbStepKeys(ui: &mut Ui, nodeId: U64, bar: AsbBar, scrub: &mut AsbScrub) {
+  if (
+    !bar.enabled || !ui.isFocused(nodeId) || !ui.input.keyDown || ui.keyConsumed() ||
+      (ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META)) != 0u32
+  ) {
+    return
+  }
+  val keyCode = ui.input.keyDownCode
+  val smallStep = f32Max(1.0f32, bar.viewportHeight * 0.1f32)
+  val offset = scrub.offset
+  val target = if (keyCode == KEY_ARROW_UP) {
+    clampF32(offset - smallStep, 0.0f32, bar.maxOffset)
+  } else if (keyCode == KEY_ARROW_DOWN) {
+    clampF32(offset + smallStep, 0.0f32, bar.maxOffset)
+  } else if (keyCode == KEY_PAGE_UP) {
+    clampF32(offset - bar.viewportHeight, 0.0f32, bar.maxOffset)
+  } else if (keyCode == KEY_PAGE_DOWN) {
+    clampF32(offset + bar.viewportHeight, 0.0f32, bar.maxOffset)
+  } else if (keyCode == KEY_HOME) {
+    0.0f32
+  } else if (keyCode == KEY_END) {
+    bar.maxOffset
+  } else {
+    return
+  }
+  asbMoveTo(scrub, target)
+  ui.markKeyConsumed()
+}
+
+/// Position of a label along the bar; evenly spread when there is nothing to scroll.
+private fun asbLabelRatio(offset: F32, maxOffset: F32, index: U64, count: U64): F32 =
+  if (maxOffset > 0.0f32) {
+    clampF32(offset / maxOffset, 0.0f32, 1.0f32)
+  } else if (count > 1u64) {
+    index.toF32() / (count -% 1u64).toF32()
+  } else {
+    0.0f32
+  }
+
+/// Places the labels that do not collide; a click scrolls to the label's offset.
+internal fun asbStepLabels(
+  ui: &mut Ui,
+  id: &String,
+  nodeId: U64,
+  labels: &Buf<FluentAnnotatedScrollBarLabel>,
+  bar: AsbBar,
+  compact: Bool,
+  scrub: &mut AsbScrub
+): Buf<AsbVisibleLabel> {
+  val labelHeight = if (compact) { ASB_LABEL_HEIGHT_COMPACT } else { ASB_LABEL_HEIGHT }
+  val trackSpan = f32Max(0.0f32, bar.height - 2.0f32 * ASB_TRACK_PADDING)
+  val travel = f32Max(0.0f32, trackSpan - labelHeight)
+  var shown = Buf<AsbVisibleLabel>()
+  var lastBottom = -1.0e9f32
+  for (i in 0u64 until labels.len) {
+    val label = labels.get(i)
+    if (label != null) {
+      val raw = label.scrollOffset
+      val offset = if (f32IsFinite(raw)) { f32Max(0.0f32, raw) } else { 0.0f32 }
+      val y =
+        bar.bounds.y + ASB_TRACK_PADDING +
+        asbLabelRatio(offset, bar.maxOffset, i, labels.len) * travel
+      if (y >= lastBottom - 0.1f32 && bar.labelWidth > 0.0f32 && bar.height >= labelHeight) {
+        val bounds = fluentSnapRect(ui, Rect(bar.labelX, y, bar.labelWidth, labelHeight))
+        val index = i.truncU32()
+        val key = semColIndexedId(id, ".label.", index)
+        val click =
+          ui.headlessClickable(key, bounds, !bar.enabled, A11yRole.Button, label.text.share())
+        if (bar.enabled && click.clicked) {
+          scrub =
+            scrub.copy(offset = clampF32(offset, 0.0f32, bar.maxOffset), changed = true)
+          ui.requestFocus(nodeId)
+        }
+        shown.push(AsbVisibleLabel(index, bounds, label.text.share(), click))
+        lastBottom = y + labelHeight
+      }
+    }
+  }
+  shown
+}

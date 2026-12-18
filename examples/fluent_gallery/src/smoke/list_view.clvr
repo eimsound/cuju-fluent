@@ -1,0 +1,115 @@
+package fluent_gallery
+
+import cuju.*
+import self.model.*
+
+// Smoke: the keyboard on the List view page.
+
+private fun gListFrame(runtime: &mut UiRuntime, state: &mut GalleryState, events: &Bytes): Bytes {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ = uiStepNaive(
+    runtime,
+    events,
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    gRenderPageOnly(this, state)
+  }
+  paint
+}
+
+private fun gListClick(x: F32, y: F32): Bytes {
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(events, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  encodeInputEvent(events, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+  events
+}
+
+private fun gListRow(runtime: &UiRuntime, label: &String): Rect {
+  val nodes = runtime.prevA11y.nodes.share()
+  var bounds = rectZero()
+  for (node in nodes) {
+    if (node.role == A11yRole.ListItem && node.label == label) {
+      bounds = rectFromBits(node.boundsBits)
+    }
+  }
+  bounds
+}
+
+private fun gListClickRow(runtime: &UiRuntime, label: &String): Bytes {
+  val bounds = gListRow(runtime, label)
+  gListClick(bounds.x + bounds.width * 0.5f32, bounds.y + bounds.height * 0.5f32)
+}
+
+/// Typing selects a track, and only Enter or a click invokes it.
+private fun gSmokeListTyping(runtime: &mut UiRuntime, state: &mut GalleryState): U32 {
+  val _ = gListFrame(runtime, state, Bytes())
+  val click = gListClickRow(runtime, "Glass Harbour — M. Sato")
+  if (
+    !gPaintStreamContainsText(
+      gListFrame(runtime, state, click),
+      b"1 selected. Invoked: Glass Harbour (M. Sato)"
+    )
+  ) {
+    return 341u32
+  }
+  var typed = gMakeKeyDownInput(83u32)
+  encodeInputEvent(typed, InputEvent.TextInput(b"s"))
+  val afterTyping = gListFrame(runtime, state, typed)
+  if (
+    !gPaintStreamContainsText(afterTyping, b"1 selected. Invoked: Glass Harbour (M. Sato)")
+  ) {
+    return 342u32
+  }
+  val afterEnter = gListFrame(runtime, state, gMakeKeyDownInput(KEY_ENTER))
+  if (!gPaintStreamContainsText(afterEnter, b"1 selected. Invoked: Silver Birch (H. Park)")) {
+    return 343u32
+  }
+  0u32
+}
+
+private fun gListAlt(code: U32): Bytes {
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.KeyDown(code, MOD_ALT | MOD_NUM_LOCK, 0u32))
+  events
+}
+
+/// Alt+Up and Alt+Down move the focused task, but not above the pinned one.
+private fun gSmokeListReorder(runtime: &mut UiRuntime, state: &mut GalleryState): U32 {
+  val _ = gListFrame(runtime, state, gListClickRow(runtime, "Run native smoke tests, CI"))
+  val up = gListFrame(runtime, state, gListAlt(KEY_ARROW_UP))
+  val moved =
+    b"Order: Prepare release notes -> Run native smoke tests -> Verify documentation snippets -> Publish packages"
+  if (!gPaintStreamContainsText(up, moved)) { return 344u32 }
+  val blocked = gListFrame(runtime, state, gListAlt(KEY_ARROW_UP))
+  if (!gPaintStreamContainsText(blocked, moved)) { return 345u32 }
+  val down = gListFrame(runtime, state, gListAlt(KEY_ARROW_DOWN))
+  if (
+    !gPaintStreamContainsText(
+      down,
+      b"Order: Prepare release notes -> Verify documentation snippets -> Run native smoke tests -> Publish packages"
+    )
+  ) {
+    return 346u32
+  }
+  0u32
+}
+
+internal fun gSmokeListView(): U32 {
+  var runtime = uiRuntimeNew(1280u32, 2000u32, 1.0f32, ThemeMode.Light)
+  var state = galleryStateInit().copy(
+    currentPage = "list-view",
+    showExampleCodeByDefault = false,
+    listMode = SelectionMode.Single
+  )
+  val typing = gSmokeListTyping(runtime, state)
+  if (typing != 0u32) { return typing }
+  gSmokeListReorder(runtime, state)
+}

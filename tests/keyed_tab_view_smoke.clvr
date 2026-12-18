@@ -1,0 +1,972 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.navigation.*
+
+// Keyed TabView: selection, add / close, overflow scrolling, keyboard navigation and themes.
+
+private fun nearF32(first: F32, second: F32, epsilon: F32 = 0.5f32): Bool =
+  (first - second).abs() <= epsilon
+
+private fun verifyPaintSinkBalanced(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.BeginNode -> nodeDepth = nodeDepth +% 1i32
+      is PaintOp.EndNode -> {
+        nodeDepth = nodeDepth -% 1i32
+        if (nodeDepth < 0i32) { return false }
+      }
+      is PaintOp.PushClip -> clipDepth = clipDepth +% 1i32
+      is PaintOp.PopClip -> {
+        clipDepth = clipDepth -% 1i32
+        if (clipDepth < 0i32) { return false }
+      }
+      else -> {}
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32
+}
+
+private fun findA11yRect(tree: &A11yTree, role: A11yRole, label: &Bytes): Rect {
+  for (i in 0u64 until tree.nodes.len) {
+    val a11yNode = tree.nodes[i].share()
+    if (a11yNode.role == role && a11yNode.label.utf8 == label) {
+      return rectFromBits(a11yNode.boundsBits)
+    }
+  }
+  rectZero()
+}
+
+private fun findNthA11yRect(tree: &A11yTree, role: A11yRole, label: &Bytes, nth: U32): Rect {
+  var seen = 0u32
+  for (i in 0u64 until tree.nodes.len) {
+    val a11yNode = tree.nodes[i].share()
+    if (a11yNode.role == role && a11yNode.label.utf8 == label) {
+      if (seen == nth) {
+        return rectFromBits(a11yNode.boundsBits)
+      }
+      seen = seen +% 1u32
+    }
+  }
+  rectZero()
+}
+
+private fun findA11yNode(tree: &A11yTree, role: A11yRole, label: &Bytes): A11yNode? {
+  for (i in 0u64 until tree.nodes.len) {
+    val a11yNode = tree.nodes[i].share()
+    if (a11yNode.role == role && a11yNode.label.utf8 == label) {
+      return a11yNode
+    }
+  }
+  null
+}
+
+private fun clickDown(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(output, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+}
+
+private fun clickUp(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+}
+
+private fun makeBaseTabs(): Buf<FluentKeyedTabItem> {
+  var items = Buf<FluentKeyedTabItem>()
+  items.push(FluentKeyedTabItem("home", "Home", fluentIconHome16Regular(), true, true))
+  items.push(FluentKeyedTabItem("code", "Editor", fluentIconCode16Regular(), true, true))
+  items.push(FluentKeyedTabItem("notes", "Notes", fluentIconEdit16Regular(), true, false))
+  items
+}
+
+private fun makeOverflowTabs(): Buf<FluentKeyedTabItem> {
+  var items = Buf<FluentKeyedTabItem>()
+  items.push(FluentKeyedTabItem("t0", "Tab Zero", fluentIconDocument16Regular(), true, true))
+  items.push(FluentKeyedTabItem("t1", "Tab One", fluentIconDocument16Regular(), true, true))
+  items.push(FluentKeyedTabItem("t2", "Tab Two", fluentIconDocument16Regular(), true, true))
+  items.push(FluentKeyedTabItem("t3", "Tab Three", fluentIconDocument16Regular(), true, true))
+  items.push(FluentKeyedTabItem("t4", "Tab Four", fluentIconDocument16Regular(), true, true))
+  items.push(FluentKeyedTabItem("t5", "Tab Five", fluentIconDocument16Regular(), true, true))
+  items
+}
+
+private fun emptyResult(): FluentKeyedTabViewResult =
+  FluentKeyedTabViewResult("", false, "", false, "", -1i32, -1i32, "", false, false)
+
+private data TabSpec(
+  val width: F32 = 0.0f32,
+  val tabWidth: F32 = 160.0f32,
+  val showAddButton: Bool = true,
+  val canReorder: Bool = true,
+  val canTearOut: Bool = false,
+  val tearOutThreshold: F32 = 40.0f32,
+  val compact: Bool = false,
+  val testId: String = ""
+)
+
+private fun stepKeyedWith(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  mode: RenderMode,
+  items: &Buf<FluentKeyedTabItem>,
+  selectedKey: &String,
+  specification: &TabSpec,
+  themeMode: FluentThemeMode,
+  rtl: Bool,
+  outputPaint: &mut Buf<U8>
+): FluentKeyedTabViewResult {
+  var fastScene = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var result = emptyResult()
+  val key = selectedKey.share()
+  val properties = specification.share()
+  val _ = uiStepFast(
+    runtime,
+    events.toBuf(),
+    mode.discriminant,
+    fastScene,
+    outputPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(themeMode) {
+      withDirection(rtl) {
+        column(Style(id = "ktv_root", pad = 12.0f32)) {
+          result = fluentKeyedTabViewPanel(
+            "tabs",
+            items,
+            key.share(),
+            width = properties.width,
+            tabWidth = properties.tabWidth,
+            showAddButton = properties.showAddButton,
+            canReorder = properties.canReorder,
+            canTearOut = properties.canTearOut,
+            tearOutThreshold = properties.tearOutThreshold,
+            compact = properties.compact,
+            testId = properties.testId.share()
+          ) {
+            text("Body")
+          }
+        }
+      }
+    }
+  }
+  result
+}
+
+private fun stepKeyedStripFast(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  items: &Buf<FluentKeyedTabItem>,
+  selectedKey: &String,
+  specification: &TabSpec,
+  themeMode: FluentThemeMode,
+  rtl: Bool
+): FluentKeyedTabViewResult {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var result = emptyResult()
+  val key = selectedKey.share()
+  val properties = specification.share()
+  val _ = uiStepFast(
+    runtime,
+    events.toBuf(),
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    fastCommands,
+    fastA11y
+  ) {
+    withFluentMode(themeMode) {
+      withDirection(rtl) {
+        column(Style(id = "ktv_strip", pad = 16.0f32)) {
+          result = fluentKeyedTabView(
+            "tabs",
+            items,
+            key.share(),
+            width = properties.width,
+            tabWidth = properties.tabWidth,
+            showAddButton = properties.showAddButton,
+            canReorder = properties.canReorder,
+            canTearOut = properties.canTearOut,
+            tearOutThreshold = properties.tearOutThreshold,
+            compact = properties.compact,
+            testId = properties.testId.share()
+          )
+        }
+      }
+    }
+  }
+  result
+}
+
+private fun stepKeyedStripNaive(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  items: &Buf<FluentKeyedTabItem>,
+  selectedKey: &String,
+  specification: &TabSpec,
+  themeMode: FluentThemeMode,
+  rtl: Bool
+): FluentKeyedTabViewResult {
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  var result = emptyResult()
+  val key = selectedKey.share()
+  val properties = specification.share()
+  val _ = uiStepNaive(
+    runtime,
+    events.toBuf(),
+    RenderMode.GpuScene.discriminant,
+    naiveScene,
+    naivePaint,
+    naiveCommands,
+    naiveA11y
+  ) {
+    withFluentMode(themeMode) {
+      withDirection(rtl) {
+        column(Style(id = "ktv_strip", pad = 16.0f32)) {
+          result = fluentKeyedTabView(
+            "tabs",
+            items,
+            key.share(),
+            width = properties.width,
+            tabWidth = properties.tabWidth,
+            showAddButton = properties.showAddButton,
+            canReorder = properties.canReorder,
+            canTearOut = properties.canTearOut,
+            tearOutThreshold = properties.tearOutThreshold,
+            compact = properties.compact,
+            testId = properties.testId.share()
+          )
+        }
+      }
+    }
+  }
+  result
+}
+
+/// `stepKeyedWith` in the Light theme, LTR, with the paint bytes dropped.
+private fun stepLight(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  items: &Buf<FluentKeyedTabItem>,
+  selectedKey: &String,
+  specification: &TabSpec
+): FluentKeyedTabViewResult {
+  var paint = Bytes()
+  stepKeyedWith(
+    runtime,
+    events,
+    RenderMode.GpuScene,
+    items,
+    selectedKey,
+    specification,
+    FluentThemeMode.Light,
+    false,
+    paint
+  )
+}
+
+private fun testSelectionAddCloseAndJitter(): I32 {
+  var runtime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  val items = makeBaseTabs()
+  val properties = TabSpec(width = 640.0f32, tabWidth = 160.0f32, testId = "tid.ktv")
+  var selectedKey = "missing_key"
+
+  // Frame 1: missing selectedKey falls back to first item ("home") with selectionChanged == true
+  val initialResult = stepLight(runtime, Bytes(), items, selectedKey, properties)
+  if (
+    initialResult.selectedKey.utf8 != b"home" || !initialResult.selectionChanged ||
+      initialResult.addClicked || initialResult.closedKey.len != 0u64 ||
+      initialResult.isDragging || initialResult.isTearingOut
+  ) {
+    return 10i32
+  }
+  selectedKey = initialResult.selectedKey.share()
+
+  // Locate second tab ("Editor"), Add button (32x24), and third tab's Close button (16x16)
+  val codeTabBounds = findA11yRect(runtime.prevA11y, A11yRole.Tab, b"Editor")
+  val addBounds = findA11yRect(runtime.prevA11y, A11yRole.Button, b"Add New Tab")
+  val closeNotesBounds = findNthA11yRect(runtime.prevA11y, A11yRole.Button, b"Close Tab", 2u32)
+  if (
+    codeTabBounds.width <= 0.0f32 || !nearF32(addBounds.width, 32.0f32) ||
+      !nearF32(addBounds.height, 24.0f32) || !nearF32(closeNotesBounds.width, 16.0f32) ||
+      !nearF32(closeNotesBounds.height, 16.0f32)
+  ) {
+    return 11i32
+  }
+
+  // Click second tab with 4px horizontal jitter (< 8px drag threshold) -> selects without drag
+  var pointerDownEvents = Bytes()
+  clickDown(pointerDownEvents, codeTabBounds.x + 24.0f32, codeTabBounds.y + 16.0f32)
+  { val _ = stepLight(runtime, pointerDownEvents, items, selectedKey, properties) }
+
+  var jitterEvents = Bytes()
+  encodeInputEvent(
+    jitterEvents,
+    InputEvent.PointerMove(codeTabBounds.x + 28.0f32, codeTabBounds.y + 16.0f32, 0u32)
+  )
+  val jitterResult = stepLight(runtime, jitterEvents, items, selectedKey, properties)
+  if (jitterResult.isDragging) { return 12i32 }
+
+  var pointerUpEvents = Bytes()
+  clickUp(pointerUpEvents, codeTabBounds.x + 28.0f32, codeTabBounds.y + 16.0f32)
+  val selectResult = stepLight(runtime, pointerUpEvents, items, selectedKey, properties)
+  if (
+    selectResult.selectedKey.utf8 != b"code" || !selectResult.selectionChanged ||
+      selectResult.movedKey.len != 0u64 || selectResult.isDragging
+  ) {
+    return 13i32
+  }
+  selectedKey = selectResult.selectedKey.share()
+
+  // Click Add button -> addClicked == true, selection unchanged
+  var addDownEvents = Bytes()
+  clickDown(addDownEvents, addBounds.x + 16.0f32, addBounds.y + 12.0f32)
+  { val _ = stepLight(runtime, addDownEvents, items, selectedKey, properties) }
+  var addUpEvents = Bytes()
+  clickUp(addUpEvents, addBounds.x + 16.0f32, addBounds.y + 12.0f32)
+  val addResult = stepLight(runtime, addUpEvents, items, selectedKey, properties)
+  if (
+    !addResult.addClicked || addResult.selectedKey.utf8 != b"code" ||
+      addResult.closedKey.len != 0u64
+  ) {
+    return 14i32
+  }
+
+  // Click Close button on "Notes" -> closedKey == "notes", selection stays "code", no drag
+  var closeDownEvents = Bytes()
+  clickDown(closeDownEvents, closeNotesBounds.x + 8.0f32, closeNotesBounds.y + 8.0f32)
+  { val _ = stepLight(runtime, closeDownEvents, items, selectedKey, properties) }
+  var closeUpEvents = Bytes()
+  clickUp(closeUpEvents, closeNotesBounds.x + 8.0f32, closeNotesBounds.y + 8.0f32)
+  val closeResult = stepLight(runtime, closeUpEvents, items, selectedKey, properties)
+  if (
+    closeResult.closedKey.utf8 != b"notes" || closeResult.selectedKey.utf8 != b"code" ||
+      closeResult.selectionChanged || closeResult.isDragging
+  ) {
+    return 15i32
+  }
+
+  0i32
+}
+
+private fun testOverflowScrollButtons(): I32 {
+  var runtime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  val items = makeOverflowTabs()
+  val properties = TabSpec(width = 380.0f32, tabWidth = 120.0f32)
+  val selectedKey = "t0"
+
+  // Narrow width (380px) with 6 x 120px tabs -> overflow scroll buttons appear before Add button
+  {
+    val _ = stepKeyedStripFast(
+      runtime,
+      Bytes(),
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+
+  val backNode = findA11yNode(runtime.prevA11y, A11yRole.Button, b"Scroll Tabs Back")
+  val forwardNode = findA11yNode(runtime.prevA11y, A11yRole.Button, b"Scroll Tabs Forward")
+  val addBounds = findA11yRect(runtime.prevA11y, A11yRole.Button, b"Add New Tab")
+  val tab0Before = findA11yRect(runtime.prevA11y, A11yRole.Tab, b"Tab Zero")
+  if (
+    backNode == null || forwardNode == null || addBounds.width <= 0.0f32 ||
+      tab0Before.width <= 0.0f32
+  ) {
+    return 20i32
+  }
+  val backBounds = rectFromBits(backNode.boundsBits)
+  val forwardBounds = rectFromBits(forwardNode.boundsBits)
+  if (
+    !nearF32(backBounds.width, 32.0f32) || !nearF32(backBounds.height, 24.0f32) ||
+      !nearF32(forwardBounds.width, 32.0f32) || !nearF32(forwardBounds.height, 24.0f32) ||
+      (backNode.flags & A11Y_FLAG_DISABLED) == 0u32 ||
+      (forwardNode.flags & A11Y_FLAG_DISABLED) != 0u32 ||
+      !(backBounds.x < forwardBounds.x && forwardBounds.x < addBounds.x)
+  ) {
+    return 21i32
+  }
+
+  // Click Forward scroll button -> shifts tabs left by 50px and enables Back button
+  var forwardDownEvents = Bytes()
+  clickDown(forwardDownEvents, forwardBounds.x + 16.0f32, forwardBounds.y + 12.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      runtime,
+      forwardDownEvents,
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  var forwardUpEvents = Bytes()
+  clickUp(forwardUpEvents, forwardBounds.x + 16.0f32, forwardBounds.y + 12.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      runtime,
+      forwardUpEvents,
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+
+  val tab0AfterForward = findA11yRect(runtime.prevA11y, A11yRole.Tab, b"Tab Zero")
+  val backNodeAfter = findA11yNode(runtime.prevA11y, A11yRole.Button, b"Scroll Tabs Back")
+  if (
+    !nearF32(tab0Before.x - tab0AfterForward.x, 50.0f32, 1.0f32) || backNodeAfter == null ||
+      (backNodeAfter.flags & A11Y_FLAG_DISABLED) != 0u32
+  ) {
+    return 22i32
+  }
+
+  // Click Back scroll button -> returns tab 0 to original X
+  var backDownEvents = Bytes()
+  clickDown(backDownEvents, backBounds.x + 16.0f32, backBounds.y + 12.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      runtime,
+      backDownEvents,
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  var backUpEvents = Bytes()
+  clickUp(backUpEvents, backBounds.x + 16.0f32, backBounds.y + 12.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      runtime,
+      backUpEvents,
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  val tab0AfterBack = findA11yRect(runtime.prevA11y, A11yRole.Tab, b"Tab Zero")
+  if (!nearF32(tab0AfterBack.x, tab0Before.x, 1.0f32)) {
+    return 23i32
+  }
+
+  // RTL overflow: Add is on far left, then Forward, then strip, then Back on far right
+  var rtlRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  {
+    val _ = stepKeyedStripFast(
+      rtlRuntime,
+      Bytes(),
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      true
+    )
+  }
+  val backRtlBounds = findA11yRect(rtlRuntime.prevA11y, A11yRole.Button, b"Scroll Tabs Back")
+  val forwardRtlBounds =
+    findA11yRect(rtlRuntime.prevA11y, A11yRole.Button, b"Scroll Tabs Forward")
+  val addRtlBounds = findA11yRect(rtlRuntime.prevA11y, A11yRole.Button, b"Add New Tab")
+  if (!(addRtlBounds.x < forwardRtlBounds.x && forwardRtlBounds.x < backRtlBounds.x)) {
+    return 24i32
+  }
+
+  0i32
+}
+
+private fun testKeyboardThemesAndPaintSink(): I32 {
+  var runtime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  val items = makeBaseTabs()
+  val properties = TabSpec(width = 640.0f32, tabWidth = 160.0f32, showAddButton = false)
+  var selectedKey = "home"
+
+  // Initial mount
+  {
+    val _ = stepKeyedStripFast(
+      runtime,
+      Bytes(),
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+
+  // Click tab 0 to focus it, then ArrowRight -> "code", End -> "notes", Ctrl+W -> closes "notes"
+  val homeBounds = findA11yRect(runtime.prevA11y, A11yRole.Tab, b"Home")
+  var clickEvents = Bytes()
+  clickDown(clickEvents, homeBounds.x + 20.0f32, homeBounds.y + 16.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      runtime,
+      clickEvents,
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  var pointerUpEvents = Bytes()
+  clickUp(pointerUpEvents, homeBounds.x + 20.0f32, homeBounds.y + 16.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      runtime,
+      pointerUpEvents,
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+
+  var rightKeyEvents = Bytes()
+  encodeInputEvent(rightKeyEvents, InputEvent.KeyDown(KEY_ARROW_RIGHT, 0u32, 0u32))
+  val rightKeyResult = stepKeyedStripFast(
+    runtime,
+    rightKeyEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (rightKeyResult.selectedKey.utf8 != b"code" || !rightKeyResult.selectionChanged) {
+    return 50i32
+  }
+  selectedKey = rightKeyResult.selectedKey.share()
+
+  var endKeyEvents = Bytes()
+  encodeInputEvent(endKeyEvents, InputEvent.KeyDown(KEY_END, 0u32, 0u32))
+  val endKeyResult = stepKeyedStripFast(
+    runtime,
+    endKeyEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (endKeyResult.selectedKey.utf8 != b"notes" || !endKeyResult.selectionChanged) { return 51i32 }
+  selectedKey = endKeyResult.selectedKey.share()
+
+  var closeShortcutEvents = Bytes()
+  encodeInputEvent(closeShortcutEvents, InputEvent.KeyDown(87u32, MOD_CONTROL, 0u32))
+  val closeKeyResult = stepKeyedStripFast(
+    runtime,
+    closeShortcutEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (closeKeyResult.closedKey.utf8 != b"notes") { return 52i32 }
+
+  // Dark & High-Contrast fast == naive parity
+  var fastRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Dark)
+  var naiveRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Dark)
+  val overflowItems = makeOverflowTabs()
+  val overflowProperties = TabSpec(width = 380.0f32, tabWidth = 120.0f32, compact = true)
+  val tab1Key = "t1"
+  {
+    val _ = stepKeyedStripFast(
+      fastRuntime,
+      Bytes(),
+      overflowItems,
+      tab1Key,
+      overflowProperties,
+      FluentThemeMode.Dark,
+      false
+    )
+  }
+  {
+    val _ = stepKeyedStripNaive(
+      naiveRuntime,
+      Bytes(),
+      overflowItems,
+      tab1Key,
+      overflowProperties,
+      FluentThemeMode.Dark,
+      false
+    )
+  }
+  if (
+    !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 53i32
+  }
+
+  val tab2Key = "t2"
+  {
+    val _ = stepKeyedStripFast(
+      fastRuntime,
+      Bytes(),
+      overflowItems,
+      tab2Key,
+      overflowProperties,
+      FluentThemeMode.HighContrast,
+      true
+    )
+  }
+  {
+    val _ = stepKeyedStripNaive(
+      naiveRuntime,
+      Bytes(),
+      overflowItems,
+      tab2Key,
+      overflowProperties,
+      FluentThemeMode.HighContrast,
+      true
+    )
+  }
+  if (
+    !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 54i32
+  }
+
+  // PaintSink balance check across normal and tearing-out frames
+  var paintSinkRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  var paintSinkBytes = Bytes()
+  val paintSinkProperties = TabSpec(
+    width = 640.0f32,
+    tabWidth = 160.0f32,
+    canReorder = true,
+    canTearOut = true,
+    tearOutThreshold = 40.0f32,
+    testId = "tid.ktv.ps"
+  )
+  val homeKey = "home"
+  {
+    val _ = stepKeyedWith(
+      paintSinkRuntime,
+      Bytes(),
+      RenderMode.PaintSink,
+      items,
+      homeKey,
+      paintSinkProperties,
+      FluentThemeMode.Light,
+      false,
+      paintSinkBytes
+    )
+  }
+  if (
+    !psIsBalanced(paintSinkRuntime.prevPaintSink) || !verifyPaintSinkBalanced(paintSinkBytes) ||
+      !fluentPaintSinkHasTestId(paintSinkBytes, "tid.ktv.ps")
+  ) {
+    return 55i32
+  }
+
+  val paintSinkHomeBounds = findA11yRect(paintSinkRuntime.prevA11y, A11yRole.Tab, b"Home")
+  var paintSinkDownEvents = Bytes()
+  clickDown(
+    paintSinkDownEvents,
+    paintSinkHomeBounds.x + 30.0f32,
+    paintSinkHomeBounds.y + 16.0f32
+  )
+  {
+    val _ = stepKeyedWith(
+      paintSinkRuntime,
+      paintSinkDownEvents,
+      RenderMode.PaintSink,
+      items,
+      homeKey,
+      paintSinkProperties,
+      FluentThemeMode.Light,
+      false,
+      paintSinkBytes
+    )
+  }
+  var paintSinkTearEvents = Bytes()
+  encodeInputEvent(
+    paintSinkTearEvents,
+    InputEvent.PointerMove(paintSinkHomeBounds.x + 30.0f32, paintSinkHomeBounds.y + 90.0f32, 0u32)
+  )
+  {
+    val _ = stepKeyedWith(
+      paintSinkRuntime,
+      paintSinkTearEvents,
+      RenderMode.PaintSink,
+      items,
+      homeKey,
+      paintSinkProperties,
+      FluentThemeMode.Light,
+      false,
+      paintSinkBytes
+    )
+  }
+  if (!psIsBalanced(paintSinkRuntime.prevPaintSink) || !verifyPaintSinkBalanced(paintSinkBytes)) {
+    return 56i32
+  }
+
+  0i32
+}
+
+private fun checkOverflowTabRectsNonOverlapping(tree: &A11yTree, tabWidth: F32): Bool {
+  val tab0Bounds = findA11yRect(tree, A11yRole.Tab, b"Tab Zero")
+  val tab1Bounds = findA11yRect(tree, A11yRole.Tab, b"Tab One")
+  val tab2Bounds = findA11yRect(tree, A11yRole.Tab, b"Tab Two")
+  val tab3Bounds = findA11yRect(tree, A11yRole.Tab, b"Tab Three")
+  val tab4Bounds = findA11yRect(tree, A11yRole.Tab, b"Tab Four")
+  val tab5Bounds = findA11yRect(tree, A11yRole.Tab, b"Tab Five")
+  if (
+    tab0Bounds.width <= 0.0f32 || tab1Bounds.width <= 0.0f32 || tab2Bounds.width <= 0.0f32 ||
+      tab3Bounds.width <= 0.0f32 || tab4Bounds.width <= 0.0f32 || tab5Bounds.width <= 0.0f32
+  ) {
+    return false
+  }
+  nearF32(tab1Bounds.x - tab0Bounds.x, tabWidth, 1.0f32) &&
+    nearF32(tab2Bounds.x - tab1Bounds.x, tabWidth, 1.0f32) &&
+    nearF32(tab3Bounds.x - tab2Bounds.x, tabWidth, 1.0f32) &&
+    nearF32(tab4Bounds.x - tab3Bounds.x, tabWidth, 1.0f32) &&
+    nearF32(tab5Bounds.x - tab4Bounds.x, tabWidth, 1.0f32) &&
+    tab0Bounds.x + tab0Bounds.width <= tab1Bounds.x + 0.5f32 &&
+    tab1Bounds.x + tab1Bounds.width <= tab2Bounds.x + 0.5f32 &&
+    tab2Bounds.x + tab2Bounds.width <= tab3Bounds.x + 0.5f32 &&
+    tab3Bounds.x + tab3Bounds.width <= tab4Bounds.x + 0.5f32 &&
+    tab4Bounds.x + tab4Bounds.width <= tab5Bounds.x + 0.5f32
+}
+
+private fun testOverflowKeyboardEndHome(): I32 {
+  var fastRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  val items = makeOverflowTabs()
+  val properties = TabSpec(width = 380.0f32, tabWidth = 120.0f32)
+  var selectedKey = "t0"
+
+  {
+    val _ = stepKeyedStripFast(
+      fastRuntime,
+      Bytes(),
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  {
+    val _ = stepKeyedStripNaive(
+      naiveRuntime,
+      Bytes(),
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+
+  // Click tab 0 to focus it
+  val tab0Bounds = findA11yRect(fastRuntime.prevA11y, A11yRole.Tab, b"Tab Zero")
+  var pointerDownEvents = Bytes()
+  clickDown(pointerDownEvents, tab0Bounds.x + 20.0f32, tab0Bounds.y + 16.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      fastRuntime,
+      pointerDownEvents,
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  {
+    val _ = stepKeyedStripNaive(
+      naiveRuntime,
+      pointerDownEvents,
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  var pointerUpEvents = Bytes()
+  clickUp(pointerUpEvents, tab0Bounds.x + 20.0f32, tab0Bounds.y + 16.0f32)
+  {
+    val _ = stepKeyedStripFast(
+      fastRuntime,
+      pointerUpEvents,
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+  {
+    val _ = stepKeyedStripNaive(
+      naiveRuntime,
+      pointerUpEvents,
+      items,
+      selectedKey,
+      properties,
+      FluentThemeMode.Light,
+      false
+    )
+  }
+
+  // Press KEY_END: must settle scrollX to maxScroll in the SAME frame with zero overlaps,
+  // Tab Five visible + selected, Back enabled, Forward disabled.
+  var endKeyEvents = Bytes()
+  encodeInputEvent(endKeyEvents, InputEvent.KeyDown(KEY_END, 0u32, 0u32))
+  val fastEndResult = stepKeyedStripFast(
+    fastRuntime,
+    endKeyEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  val naiveEndResult = stepKeyedStripNaive(
+    naiveRuntime,
+    endKeyEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    fastEndResult.selectedKey.utf8 != b"t5" || !fastEndResult.selectionChanged ||
+      naiveEndResult.selectedKey.utf8 != b"t5" ||
+      !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 60i32
+  }
+  selectedKey = fastEndResult.selectedKey.share()
+
+  if (!checkOverflowTabRectsNonOverlapping(fastRuntime.prevA11y, 120.0f32)) {
+    return 61i32
+  }
+  val backEndNode = findA11yNode(fastRuntime.prevA11y, A11yRole.Button, b"Scroll Tabs Back")
+  val forwardEndNode = findA11yNode(fastRuntime.prevA11y, A11yRole.Button, b"Scroll Tabs Forward")
+  val tab5EndNode = findA11yNode(fastRuntime.prevA11y, A11yRole.Tab, b"Tab Five")
+  val tab0EndNode = findA11yNode(fastRuntime.prevA11y, A11yRole.Tab, b"Tab Zero")
+  if (
+    backEndNode == null || forwardEndNode == null || tab5EndNode == null || tab0EndNode == null
+  ) {
+    return 62i32
+  }
+  val backEndBounds = rectFromBits(backEndNode.boundsBits)
+  val forwardEndBounds = rectFromBits(forwardEndNode.boundsBits)
+  val tab5EndBounds = rectFromBits(tab5EndNode.boundsBits)
+  if (
+    (backEndNode.flags & A11Y_FLAG_DISABLED) != 0u32 ||
+      (forwardEndNode.flags & A11Y_FLAG_DISABLED) == 0u32 ||
+      (tab5EndNode.flags & A11Y_FLAG_SELECTED) == 0u32 ||
+      (tab5EndNode.flags & A11Y_FLAG_DISABLED) != 0u32 ||
+      (tab0EndNode.flags & A11Y_FLAG_SELECTED) != 0u32 ||
+      !(tab5EndBounds.x >= backEndBounds.x + backEndBounds.width &&
+          tab5EndBounds.x + tab5EndBounds.width <= forwardEndBounds.x + 1.0f32)
+  ) {
+    return 63i32
+  }
+
+  // Press KEY_HOME: must settle scrollX to 0 in the SAME frame with zero overlaps,
+  // Tab Zero visible + selected, Back disabled, Forward enabled.
+  var homeKeyEvents = Bytes()
+  encodeInputEvent(homeKeyEvents, InputEvent.KeyDown(KEY_HOME, 0u32, 0u32))
+  val fastHomeResult = stepKeyedStripFast(
+    fastRuntime,
+    homeKeyEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  val naiveHomeResult = stepKeyedStripNaive(
+    naiveRuntime,
+    homeKeyEvents,
+    items,
+    selectedKey,
+    properties,
+    FluentThemeMode.Light,
+    false
+  )
+  if (
+    fastHomeResult.selectedKey.utf8 != b"t0" || !fastHomeResult.selectionChanged ||
+      naiveHomeResult.selectedKey.utf8 != b"t0" ||
+      !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) ||
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+  ) {
+    return 64i32
+  }
+  if (!checkOverflowTabRectsNonOverlapping(fastRuntime.prevA11y, 120.0f32)) {
+    return 65i32
+  }
+  val backHomeNode = findA11yNode(fastRuntime.prevA11y, A11yRole.Button, b"Scroll Tabs Back")
+  val forwardHomeNode =
+    findA11yNode(fastRuntime.prevA11y, A11yRole.Button, b"Scroll Tabs Forward")
+  val tab0HomeNode = findA11yNode(fastRuntime.prevA11y, A11yRole.Tab, b"Tab Zero")
+  val tab5HomeNode = findA11yNode(fastRuntime.prevA11y, A11yRole.Tab, b"Tab Five")
+  if (
+    backHomeNode == null || forwardHomeNode == null || tab0HomeNode == null || tab5HomeNode == null
+  ) {
+    return 66i32
+  }
+  val backHomeBounds = rectFromBits(backHomeNode.boundsBits)
+  val forwardHomeBounds = rectFromBits(forwardHomeNode.boundsBits)
+  val tab0HomeBounds = rectFromBits(tab0HomeNode.boundsBits)
+  if (
+    (backHomeNode.flags & A11Y_FLAG_DISABLED) == 0u32 ||
+      (forwardHomeNode.flags & A11Y_FLAG_DISABLED) != 0u32 ||
+      (tab0HomeNode.flags & A11Y_FLAG_SELECTED) == 0u32 ||
+      (tab0HomeNode.flags & A11Y_FLAG_DISABLED) != 0u32 ||
+      (tab5HomeNode.flags & A11Y_FLAG_SELECTED) != 0u32 ||
+      !(tab0HomeBounds.x >= backHomeBounds.x + backHomeBounds.width &&
+          tab0HomeBounds.x + tab0HomeBounds.width <= forwardHomeBounds.x + 1.0f32)
+  ) {
+    return 67i32
+  }
+
+  0i32
+}
+
+export fun main(): I32 {
+  val selectionResult = testSelectionAddCloseAndJitter()
+  if (selectionResult != 0i32) { return selectionResult }
+  val overflowResult = testOverflowScrollButtons()
+  if (overflowResult != 0i32) { return overflowResult }
+  val keyboardResult = testKeyboardThemesAndPaintSink()
+  if (keyboardResult != 0i32) { return keyboardResult }
+  val endHomeResult = testOverflowKeyboardEndHome()
+  if (endHomeResult != 0i32) { return endHomeResult }
+  1i32
+}

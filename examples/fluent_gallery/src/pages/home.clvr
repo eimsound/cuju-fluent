@@ -1,0 +1,679 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: overview showcase sections, sample control labels, flavour/track option lists,
+// expander prose, and status strings are adapted from `HomePage` in
+// `samples/Gallery/Gallery/Pages/Overview/HomePage.cs` of Fuju (https://github.com/eimsound/Fuju;
+// Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Home page.
+
+private fun homeFlavourOptions(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Vanilla")
+  items.push("Chocolate")
+  items.push("Strawberry")
+  items.push("Pistachio")
+  items
+}
+
+private fun homeViewLabels(): Buf<String> {
+  var items = Buf<String>()
+  items.push("Recent")
+  items.push("Shared")
+  items.push("Favourites")
+  items
+}
+
+private fun homeTrackItems(view: U32): Buf<String> {
+  var items = Buf<String>()
+  if (view == 1u32) {
+    items.push("Harbour Lights — Glass Harbour")
+    items.push("Two Rivers — Ines Vale")
+    items.push("Copper Sky — The Lanterns")
+    items.push("Letters Home — Mira Hale")
+  } else if (view == 2u32) {
+    items.push("Slow Tide — Ana Brook")
+    items.push("First Snow — Ines Vale")
+    items.push("Morning Light — The Lanterns")
+    items.push("Long Way Round — Tom Arden")
+  } else {
+    items.push("Morning Light — The Lanterns")
+    items.push("Paper Boats — Mira Hale")
+    items.push("Northbound — Glass Harbour")
+    items.push("Slow Tide — Ana Brook")
+  }
+  items
+}
+
+private fun homeSortMenuItems(): Buf<FluentMenuItem> {
+  var items = Buf<FluentMenuItem>()
+  items.push(fluentMenuItem("sort.name", "Name", "", null))
+  items.push(fluentMenuItem("sort.date", "Date", "", null))
+  items.push(fluentMenuItem("sort.size", "Size", "", null))
+  items
+}
+
+private fun homePasteMenuItems(): Buf<FluentMenuItem> {
+  var items = Buf<FluentMenuItem>()
+  items.push(fluentMenuItem("paste.text", "Paste as text", "", null))
+  items.push(fluentMenuItem("paste.match", "Paste and match style", "", null))
+  items
+}
+
+private fun homeBumpClicks(state: &mut GalleryState) {
+  val step = if (state.homeByTen) { 10u32 } else { 1u32 }
+  state = state.copy(homeClicks = state.homeClicks +% step)
+}
+
+private fun renderHomeCardHeader(
+  ui: &mut Ui,
+  id: String,
+  title: String,
+  targetPageId: String,
+  innerWidth: F32,
+  state: &mut GalleryState
+) {
+  val titleWidth = ui.measureText(title, 14.0f32, bold = true).width + 4.0f32
+  val linkWidth = f32Max(32.0f32, ui.measureText("Open page", 14.0f32).width + 16.0f32)
+  if (titleWidth + 8.0f32 + linkWidth <= innerWidth) {
+    ui.row(
+      Style(
+        id = "${id}.hdr",
+        gap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center,
+        justify = Justify.SpaceBetween
+      )
+    ) {
+      fluentTextBlock("${id}.title", title.share(), FluentTypeRamp.BodyStrong)
+      val _ = fluentHyperlinkButton(
+        "${id}.open",
+        "Open page",
+        compact = true,
+        testId = "open:${targetPageId}",
+        showUnderline = false,
+        accessibleName = "Open page: ${title}"
+      ) {
+        galleryNavigate(state, targetPageId)
+      }
+    }
+  } else {
+    ui.column(Style(id = "${id}.hdr", gap = 4.0f32, width = innerWidth, align = Align.Start)) {
+      fluentTextBlock(
+        "${id}.title",
+        title.share(),
+        FluentTypeRamp.BodyStrong,
+        width = innerWidth,
+        wrap = true
+      )
+      val _ = fluentHyperlinkButton(
+        "${id}.open",
+        "Open page",
+        compact = true,
+        testId = "open:${targetPageId}",
+        showUnderline = false,
+        accessibleName = "Open page: ${title}"
+      ) {
+        galleryNavigate(state, targetPageId)
+      }
+    }
+  }
+}
+
+// Card 1: Buttons -> "buttons"
+private fun renderHomeCardButtons(ui: &mut Ui, state: &mut GalleryState, columnWidth: F32) {
+  val innerWidth = f32Max(180.0f32, columnWidth - 32.0f32)
+  ui.fluentCard(
+    "hm.card.buttons",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 12.0f32,
+    width = columnWidth,
+    testId = "card:buttons"
+  ) {
+    renderHomeCardHeader(this, "hm.btns", "Buttons", "buttons", innerWidth, state)
+
+    wrap(
+      Style(
+        id = "hm.btns.r1",
+        gap = 8.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      {
+        val _ = fluentButton(
+          "hm.btn.std",
+          "Standard",
+          kind = FluentButtonKind.Standard
+        ) {
+          homeBumpClicks(state)
+        }
+      }
+      {
+        val _ = fluentButton(
+          "hm.btn.acc",
+          "Accent",
+          kind = FluentButtonKind.Accent
+        ) {
+          homeBumpClicks(state)
+        }
+      }
+      {
+        val _ = fluentButton(
+          "hm.btn.sub",
+          "Subtle",
+          kind = FluentButtonKind.Subtle
+        ) {
+          homeBumpClicks(state)
+        }
+      }
+    }
+
+    wrap(
+      Style(
+        id = "hm.btns.r2",
+        gap = 8.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      var byTen = state.homeByTen
+      { val _ = fluentToggleButton("hm.btn.byten", "Count by ten", byTen) }
+      if (byTen != state.homeByTen) {
+        state = state.copy(homeByTen = byTen)
+      }
+      {
+        val _ = fluentHyperlinkButton("hm.btn.link", "Hyperlink") {
+          homeBumpClicks(state)
+        }
+      }
+    }
+
+    fluentTextBlock(
+      "hm.btns.count",
+      "Count: ${state.homeClicks}",
+      FluentTypeRamp.BodyStrong,
+      false,
+      testId = "home-count"
+    )
+  }
+}
+
+// Card 2: Choices -> "check-box"
+private fun renderHomeCardChoices(ui: &mut Ui, state: &mut GalleryState, columnWidth: F32) {
+  val innerWidth = f32Max(180.0f32, columnWidth - 32.0f32)
+  ui.fluentCard(
+    "hm.card.choices",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 10.0f32,
+    width = columnWidth,
+    testId = "card:check-box"
+  ) {
+    renderHomeCardHeader(this, "hm.chc", "Choices", "check-box", innerWidth, state)
+
+    var email = state.homeEmail
+    { val _ = fluentCheckBox("hm.chk.email", "Email me the news", email) }
+    if (email != state.homeEmail) { state = state.copy(homeEmail = email) }
+
+    var texts = state.homeTexts
+    { val _ = fluentCheckBox("hm.chk.texts", "Text me the news", texts) }
+    if (texts != state.homeTexts) { state = state.copy(homeTexts = texts) }
+
+    {
+      val _ = fluentRadioButton("hm.rad.0", "Small", state.homeSize == 0u32, true) {
+        state = state.copy(homeSize = 0u32)
+      }
+    }
+    {
+      val _ = fluentRadioButton("hm.rad.1", "Medium", state.homeSize == 1u32, true) {
+        state = state.copy(homeSize = 1u32)
+      }
+    }
+    {
+      val _ = fluentRadioButton("hm.rad.2", "Large", state.homeSize == 2u32, true) {
+        state = state.copy(homeSize = 2u32)
+      }
+    }
+
+    var wifi = state.homeWifi
+    { val _ = fluentToggleSwitch("hm.sw.wifi", "Wi-Fi", wifi) }
+    if (wifi != state.homeWifi) { state = state.copy(homeWifi = wifi) }
+  }
+}
+
+// Card 3: Slider and progress -> "slider"
+private fun renderHomeCardSliderProgress(ui: &mut Ui, state: &mut GalleryState, columnWidth: F32) {
+  val innerWidth = f32Max(180.0f32, columnWidth - 32.0f32)
+  val progress = clampF32(state.homeVolume / 100.0f32, 0.0f32, 1.0f32)
+  val percentage = f32Round(state.homeVolume).truncI32()
+
+  ui.fluentCard(
+    "hm.card.slider",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 14.0f32,
+    width = columnWidth,
+    testId = "card:slider"
+  ) {
+    renderHomeCardHeader(this, "hm.sld", "Slider and progress", "slider", innerWidth, state)
+
+    var volume = state.homeVolume
+    val _ = fluentSlider(
+      "hm.slider.vol",
+      volume,
+      0.0f32,
+      100.0f32,
+      1.0f32,
+      width = innerWidth,
+      testId = "home-volume"
+    )
+    if (volume != state.homeVolume) { state = state.copy(homeVolume = volume) }
+
+    fluentProgressBar("hm.prog.bar", progress, false, 0u32, width = innerWidth)
+
+    row(Style(id = "hm.prog.row", gap = 16.0f32, align = Align.Center)) {
+      fluentProgressRing("hm.prog.ring", progress, 32.0f32, false)
+      fluentTextBlock("hm.prog.pct", "$percentage %", FluentTypeRamp.Body)
+    }
+  }
+}
+
+// Card 4: Text and pickers -> "text-field"
+private fun renderHomeCardTextPickers(ui: &mut Ui, state: &mut GalleryState, columnWidth: F32) {
+  val innerWidth = f32Max(180.0f32, columnWidth - 32.0f32)
+  val flavours = homeFlavourOptions()
+
+  ui.fluentCard(
+    "hm.card.text",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 10.0f32,
+    width = columnWidth,
+    testId = "card:text-field"
+  ) {
+    renderHomeCardHeader(this, "hm.txt", "Text and pickers", "text-field", innerWidth, state)
+
+    column(Style(id = "hm.txt.name.wrap", gap = 4.0f32, width = innerWidth)) {
+      fluentTextBlock("hm.txt.name.lbl", "Name", FluentTypeRamp.Caption, true)
+      var name = state.homeName.share()
+      val _ = fluentTextBox("hm.txt.name", name, "Your name", width = innerWidth)
+      if (name.utf8 != state.homeName.utf8) { state = state.copy(homeName = name) }
+    }
+
+    column(Style(id = "hm.txt.pw.wrap", gap = 4.0f32, width = innerWidth)) {
+      fluentTextBlock("hm.txt.pw.lbl", "Password", FluentTypeRamp.Caption, true)
+      var password = state.homePassword.share()
+      val _ = fluentPasswordBox("hm.txt.pw", password, "Password", width = innerWidth)
+      if (password.utf8 != state.homePassword.utf8) { state = state.copy(homePassword = password) }
+    }
+
+    var flavourIndex = state.homeFlavourIndex
+    val _ =
+      fluentComboBox("hm.txt.flavour", flavours, flavourIndex, "Pick a flavour", width = innerWidth)
+    if (flavourIndex != state.homeFlavourIndex) { state = state.copy(homeFlavourIndex = flavourIndex) }
+
+    val nextDate = fluentDatePicker(
+      "hm.txt.date",
+      state.homeDate,
+      width = innerWidth,
+      minWidth = f32Min(innerWidth, 240.0f32)
+    )
+    if (nextDate != state.homeDate) {
+      state = state.copy(homeDate = nextDate)
+    }
+  }
+}
+
+// Card 5: List view -> "list-view"
+private fun renderHomeCardListView(ui: &mut Ui, state: &mut GalleryState, columnWidth: F32) {
+  val innerWidth = f32Max(180.0f32, columnWidth - 32.0f32)
+  val views = homeViewLabels()
+
+  ui.fluentCard(
+    "hm.card.list",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 10.0f32,
+    width = columnWidth,
+    testId = "card:list-view"
+  ) {
+    renderHomeCardHeader(this, "hm.lv", "List view", "list-view", innerWidth, state)
+
+    var viewIndex = state.homeViewIndex
+    fluentSelectorBar("hm.lv.sel", views, viewIndex, width = innerWidth, compact = true)
+    if (viewIndex != state.homeViewIndex) {
+      val emptySelection = selectionModelNew(SelectionMode.Multi, 4u32)
+      state = state.copy(
+        homeViewIndex = viewIndex,
+        homeSelectedTracks = emptySelection.selectedWords.share(),
+        homeSelectedActive = emptySelection.activeIndex
+      )
+    }
+
+    val tracks = homeTrackItems(state.homeViewIndex)
+    var selection = galleryHomeSelection(state)
+    val _ =
+      fluentListView("hm.lv.tracks", tracks, selection, 36.0f32, 168.0f32, true, width = innerWidth)
+    state = state.copy(
+      homeSelectedTracks = selection.selectedWords.share(),
+      homeSelectedActive = selection.activeIndex
+    )
+  }
+}
+
+// Card 6: Status -> "info-bar"
+private fun renderHomeCardStatus(ui: &mut Ui, state: &mut GalleryState, columnWidth: F32) {
+  val innerWidth = f32Max(180.0f32, columnWidth - 32.0f32)
+
+  ui.fluentCard(
+    "hm.card.status",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 12.0f32,
+    width = columnWidth,
+    testId = "card:info-bar"
+  ) {
+    renderHomeCardHeader(this, "hm.st", "Status", "info-bar", innerWidth, state)
+
+    var shown = state.homeUpdateShown
+    fluentInfoBar(
+      "hm.st.ib",
+      "Saved",
+      shown,
+      message = "Your changes are safe.",
+      severity = FluentSeverity.Success,
+      closable = true,
+      width = innerWidth
+    )
+    if (shown != state.homeUpdateShown) { state = state.copy(homeUpdateShown = shown) }
+
+    wrap(Style(id = "hm.st.btns", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      {
+        val _ = fluentButton(
+          "hm.st.toast",
+          "Show a toast",
+          compact = true
+        ) {
+          galleryShowToast(state, "Cuju Gallery", "Hello from Cuju.", FluentSeverity.Informational)
+        }
+      }
+      {
+        val _ = fluentButton(
+          "hm.st.bringback",
+          "Bring back the bar",
+          compact = true
+        ) {
+          state = state.copy(homeUpdateShown = true)
+        }
+      }
+    }
+
+    var detailsOpen = state.homeDetailsOpen
+    fluentExpander(
+      "hm.st.exp",
+      "Details",
+      detailsOpen,
+      width = innerWidth,
+      compact = true
+    ) {
+      fluentTextBlock(
+        "hm.st.exp.body",
+        "An expander keeps what is secondary out of the way until it is wanted.",
+        FluentTypeRamp.Caption,
+        true,
+        width = f32Max(120.0f32, innerWidth - 24.0f32),
+        wrap = true
+      )
+    }
+    if (detailsOpen != state.homeDetailsOpen) { state = state.copy(homeDetailsOpen = detailsOpen) }
+  }
+}
+
+private fun renderHomeIconItem(
+  ui: &mut Ui,
+  id: String,
+  icon: &FluentSystemIcon,
+  label: String
+) {
+  val iconNodeId = ui.childId(id)
+  ui.fluentSystemIcon(id.share(), icon, 24.0f32)
+  galleryHoverTooltip(ui, iconNodeId, "${id}.tip", label)
+}
+
+// Card 7: Icons -> "icons"
+private fun renderHomeCardIcons(ui: &mut Ui, state: &mut GalleryState, columnWidth: F32) {
+  val innerWidth = f32Max(180.0f32, columnWidth - 32.0f32)
+
+  ui.fluentCard(
+    "hm.card.icons",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 12.0f32,
+    width = columnWidth,
+    testId = "card:icons"
+  ) {
+    renderHomeCardHeader(this, "hm.ic", "Icons", "icons", innerWidth, state)
+
+    wrap(Style(id = "hm.ic.wrap", gap = 16.0f32, rowGap = 16.0f32, width = innerWidth)) {
+      renderHomeIconItem(this, "hm.ic.0", fluentIconHome24Regular(), "Home")
+      renderHomeIconItem(this, "hm.ic.1", fluentIconSearch24Regular(), "Search")
+      renderHomeIconItem(this, "hm.ic.2", fluentIconMail24Regular(), "Mail")
+      renderHomeIconItem(this, "hm.ic.3", fluentIconCalendar24Regular(), "Calendar")
+      renderHomeIconItem(this, "hm.ic.4", fluentIconCamera24Regular(), "Camera")
+      renderHomeIconItem(this, "hm.ic.5", fluentIconMusicNote224Regular(), "Music")
+      renderHomeIconItem(this, "hm.ic.6", fluentIconCloud24Regular(), "Cloud")
+      renderHomeIconItem(this, "hm.ic.7", fluentIconHeart24Regular(), "Heart")
+      renderHomeIconItem(this, "hm.ic.8", fluentIconStar24Regular(), "Star")
+      renderHomeIconItem(this, "hm.ic.9", fluentIconShare24Regular(), "Share")
+      renderHomeIconItem(this, "hm.ic.10", fluentIconEdit24Regular(), "Edit")
+      renderHomeIconItem(this, "hm.ic.11", fluentIconSettings24Regular(), "Settings")
+    }
+  }
+}
+
+// Card 8: Menus -> "menus"
+private fun renderHomeCardMenus(ui: &mut Ui, state: &mut GalleryState, columnWidth: F32) {
+  val innerWidth = f32Max(180.0f32, columnWidth - 32.0f32)
+  val sortItems = homeSortMenuItems()
+  val pasteItems = homePasteMenuItems()
+
+  ui.fluentCard(
+    "hm.card.menus",
+    radius = FLUENT_RADIUS_CARD,
+    padding = 16.0f32,
+    gap = 12.0f32,
+    width = columnWidth,
+    testId = "card:menus"
+  ) {
+    renderHomeCardHeader(this, "hm.mn", "Menus", "menus", innerWidth, state)
+
+    var sortOpen = state.homeDropdownOpen
+    var splitOpen = state.homeSplitOpen
+    var sortAnchor = Rect(0.0f32, 0.0f32, 96.0f32, 32.0f32)
+    var splitAnchor = Rect(0.0f32, 0.0f32, 108.0f32, 32.0f32)
+    var sortNodeId = 0u64
+    var splitNodeId = 0u64
+
+    wrap(
+      Style(
+        id = "hm.mn.row",
+        gap = 8.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      sortNodeId = childId("hm.mn.sort")
+      { val _ = fluentDropDownButton("hm.mn.sort", "Sort by", sortOpen) }
+
+      splitNodeId = childId("hm.mn.paste")
+      {
+        val _ = fluentSplitButton("hm.mn.paste", "Paste", splitOpen) {
+          state = state.copy(homeLastCommand = "Pasted")
+        }
+      }
+    }
+
+    val sortRectangle = galleryNodeRect(this, sortNodeId)
+    if (sortRectangle != null) { sortAnchor = sortRectangle }
+    val pasteRectangle = galleryNodeRect(this, splitNodeId)
+    if (pasteRectangle != null) { splitAnchor = pasteRectangle }
+
+    var sortClicked = -1i32
+    fluentMenuFlyout("hm.mn.sort.menu", sortAnchor, sortItems, sortOpen, sortClicked)
+    if (sortClicked == 0i32) {
+      state = state.copy(homeLastCommand = "Sorted by name")
+    } else if (sortClicked == 1i32) {
+      state = state.copy(homeLastCommand = "Sorted by date")
+    } else if (sortClicked == 2i32) {
+      state = state.copy(homeLastCommand = "Sorted by size")
+    }
+
+    var pasteClicked = -1i32
+    fluentMenuFlyout("hm.mn.paste.menu", splitAnchor, pasteItems, splitOpen, pasteClicked)
+    if (pasteClicked == 0i32) {
+      state = state.copy(homeLastCommand = "Pasted as text")
+    } else if (pasteClicked == 1i32) {
+      state = state.copy(homeLastCommand = "Pasted, matching the style")
+    }
+
+    if (sortOpen != state.homeDropdownOpen || splitOpen != state.homeSplitOpen) {
+      state = state.copy(homeDropdownOpen = sortOpen, homeSplitOpen = splitOpen)
+    }
+
+    fluentTextBlock(
+      "hm.mn.last",
+      state.homeLastCommand.share(),
+      FluentTypeRamp.Body,
+      true,
+      width = innerWidth,
+      wrap = true
+    )
+  }
+}
+
+private const HOME_MASONRY_MIN_COL_WIDTH: F32 = 300.0f32
+private const HOME_MASONRY_GAP: F32 = 12.0f32
+private const HOME_CARD_COUNT: U32 = 8u32
+
+internal fun homeMasonryColumnCount(contentWidth: F32): U32 {
+  val raw = f32Floor(
+    (contentWidth + HOME_MASONRY_GAP) / (HOME_MASONRY_MIN_COL_WIDTH + HOME_MASONRY_GAP)
+  )
+  if (!f32IsFinite(raw) || raw < 1.0f32) {
+    1u32
+  } else if (raw >= HOME_CARD_COUNT.toF32()) {
+    HOME_CARD_COUNT
+  } else {
+    raw.truncU32()
+  }
+}
+
+private fun homeBaselineCardHeight(
+  cardIndex: U32,
+  columnWidth: F32,
+  compactDensity: Bool,
+  fontScale: F32
+): F32 {
+  val scale = if (f32IsFinite(fontScale) && fontScale > 0.5f32) { fontScale } else { 1.0f32 }
+  val innerWidth = f32Max(180.0f32, columnWidth - 32.0f32)
+  when (cardIndex) {
+    0u32 -> (if (compactDensity) { 171.0f32 } else { 180.0f32 }) * scale
+    1u32 -> (if (compactDensity) { 307.0f32 } else { 331.0f32 }) * scale
+    2u32 -> (if (compactDensity) { 156.0f32 } else { 169.0f32 }) * scale
+    3u32 -> (if (compactDensity) { 252.0f32 } else { 268.0f32 }) * scale
+    4u32 -> 278.0f32 * scale
+    5u32 -> (if (compactDensity) { 276.0f32 } else { 284.0f32 }) * scale
+    6u32 -> {
+      val perRow = f32Max(1.0f32, f32Floor((innerWidth + 16.0f32) / 40.0f32))
+      val rows = f32Ceil(12.0f32 / perRow)
+      val gridHeight = rows * 24.0f32 + f32Max(0.0f32, rows - 1.0f32) * 16.0f32
+      72.0f32 * scale + gridHeight
+    }
+    else -> (if (compactDensity) { 131.0f32 } else { 136.0f32 }) * scale
+  }
+}
+
+private fun homeAssignMasonryColumns(
+  columnCount: U32,
+  columnWidth: F32,
+  compactDensity: Bool,
+  fontScale: F32
+): Buf<U32> {
+  var columnHeights = Buf<F32>()
+  for (i in 0u32 until columnCount) {
+    columnHeights.push(0.0f32)
+  }
+  var assigned = Buf<U32>()
+  for (i in 0u32 until HOME_CARD_COUNT) {
+    var shortest = 0u32
+    for (columnIndex in 1u32 until columnCount) {
+      if (columnHeights[columnIndex.toU64()] < columnHeights[shortest.toU64()]) {
+        shortest = columnIndex
+      }
+    }
+    assigned.push(shortest)
+    val height = homeBaselineCardHeight(i, columnWidth, compactDensity, fontScale)
+    columnHeights[shortest.toU64()] = columnHeights[shortest.toU64()] + height + HOME_MASONRY_GAP
+  }
+  assigned
+}
+
+private fun renderHomeCardByIndex(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  cardIndex: U32,
+  columnWidth: F32
+) {
+  when (cardIndex) {
+    0u32 -> renderHomeCardButtons(ui, state, columnWidth)
+    1u32 -> renderHomeCardChoices(ui, state, columnWidth)
+    2u32 -> renderHomeCardSliderProgress(ui, state, columnWidth)
+    3u32 -> renderHomeCardTextPickers(ui, state, columnWidth)
+    4u32 -> renderHomeCardListView(ui, state, columnWidth)
+    5u32 -> renderHomeCardStatus(ui, state, columnWidth)
+    6u32 -> renderHomeCardIcons(ui, state, columnWidth)
+    else -> renderHomeCardMenus(ui, state, columnWidth)
+  }
+}
+
+fun renderHomePage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  galleryPageHeader(ui, page)
+
+  val gap = HOME_MASONRY_GAP
+  val columnCount = homeMasonryColumnCount(contentWidth)
+  val columnWidth = f32Max(
+    180.0f32,
+    f32Floor((contentWidth - gap * (columnCount.toF32() - 1.0f32)) / columnCount.toF32())
+  )
+  val theme = ui.readFluentTheme()
+  val assigned =
+    homeAssignMasonryColumns(columnCount, columnWidth, theme.compactDensity, ui.fontScale())
+
+  ui.row(Style(id = "hm.masonry", gap = gap, width = contentWidth, align = Align.Start)) {
+    for (columnIndex in 0u32 until columnCount) {
+      column(Style(id = "hm.col.${columnIndex}", gap = gap, width = columnWidth)) {
+        for (i in 0u32 until HOME_CARD_COUNT) {
+          if (assigned[i.toU64()] == columnIndex) {
+            renderHomeCardByIndex(this, state, i, columnWidth)
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,62 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Tab strip node shared by the index-based and keyed TabView.
+
+/// Opens the TabList node and paints the strip background and bottom line.
+internal fun navOpenTabStrip(
+  ui: &mut Ui,
+  id: &String,
+  nodeId: U64,
+  stripBounds: Rect,
+  appearanceHash: U64,
+  testIdBytes: &Bytes,
+  colors: &FluentColors
+): FluentNodeScope {
+  val opened = ui.beginPaintNode(nodeId, stripBounds, testIdBytes)
+  {
+    val _ = ui.paintQuad(stripBounds, colors.solidBackgroundSecondary, 0u32, 0.0f32, 0.0f32)
+  }
+  val bottomLine =
+    Rect(stripBounds.x, stripBounds.y + stripBounds.height - 1.0f32, stripBounds.width, 1.0f32)
+  {
+    val _ = ui.paintQuad(
+      fluentSnapRect(ui, bottomLine),
+      colors.cardStrokeDefault,
+      0u32,
+      0.0f32,
+      0.0f32
+    )
+  }
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Container,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    appearanceHash,
+    stripBounds,
+    NODE_NONE
+  )
+  ui.pushA11yNode(nodeId, A11yRole.TabList, 0u32, stripBounds, id.share(), "")
+  fluentEnterNodeScope(ui, nodeId, arenaIndex, stripBounds, opened)
+}
+
+/// Tab that Ctrl+Tab, or Ctrl+Shift+Tab, moves to from `selected` while the focus is inside the control
+/// rooted at `nodeId`. Takes the key.
+internal fun navTakeTabCycle(ui: &mut Ui, nodeId: U64, selected: U32, count: U32): U32? {
+  val modifiers = ui.input.keyDownModifiers
+  if (
+    !ui.input.keyDown || ui.keyConsumed() || ui.input.keyDownCode != KEY_TAB ||
+      (modifiers & MOD_CONTROL) == 0u32 || (modifiers & (MOD_ALT | MOD_META)) != 0u32 ||
+      count == 0u32 ||
+      !ui.isFocusWithin(nodeId)
+  ) {
+    return null
+  }
+  ui.markKeyConsumed()
+  ui.requestAnimationFrame()
+  val step = if ((modifiers & MOD_SHIFT) != 0u32) { -1i32 } else { 1i32 }
+  Some(rovingTabIndexStep(selected, count, step, true))
+}

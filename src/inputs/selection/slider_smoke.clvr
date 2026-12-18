@@ -1,0 +1,144 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.shared.*
+
+// Vertical and reversed sliders, and tick marks.
+
+private data SlSmokeSetup(
+  val vertical: Bool,
+  val reversed: Bool,
+  val rtl: Bool = false,
+  val placement: FluentTickPlacement? = null
+)
+
+private fun slSmokePage(ui: &mut Ui, setup: &SlSmokeSetup, value: &mut F32) {
+  ui.withFluentMode(FluentThemeMode.Light) {
+    withDirection(setup.rtl) {
+      column(Style(id = "root", pad = 20.0f32, width = 400.0f32)) {
+        val _ = fluentSlider(
+          "slider",
+          value,
+          0.0f32,
+          100.0f32,
+          5.0f32,
+          vertical = setup.vertical,
+          reversed = setup.reversed,
+          tickFrequency = if (setup.placement != null) { 10.0f32 } else { 0.0f32 },
+          tickPlacement = setup.placement,
+          label = "Level"
+        )
+      }
+    }
+  }
+}
+
+/// One frame in both runtimes; the value both end at, or -1 when they disagree.
+private fun slSmokeStep(
+  fast: &mut UiRuntime,
+  naive: &mut UiRuntime,
+  setup: &SlSmokeSetup,
+  value: F32,
+  events: &Bytes
+): F32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var fastValue = value
+  var naiveValue = value
+  val mode = RenderMode.GpuScene.discriminant
+  {
+    val _ = uiStepFast(fast, events, mode, scene, paint, commands, a11y) {
+      slSmokePage(this, setup, fastValue)
+    }
+  }
+  val _ = uiStepNaive(naive, events, mode, scene, paint, commands, a11y) {
+    slSmokePage(this, setup, naiveValue)
+  }
+  if (fastValue == naiveValue && flInpSmokeSame(fast, naive)) { fastValue } else { -1.0f32 }
+}
+
+/// Presses the slider at (`atX`, `atY`) of its size, then a key; expects these values.
+private fun slSmokeInput(
+  setup: &SlSmokeSetup,
+  atX: F32,
+  atY: F32,
+  pressed: F32,
+  key: U32,
+  keyed: F32
+): Bool {
+  var fast = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var naive = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var value = slSmokeStep(fast, naive, setup, 50.0f32, Bytes())
+  val bounds = flInpSmokeA11yRect(fast, A11yRole.Slider, b"Level")
+  val x = bounds.x + bounds.width * atX
+  val y = bounds.y + bounds.height * atY
+  value = slSmokeStep(fast, naive, setup, value, flInpSmokePress(x, y))
+  if (value != pressed) { return false }
+  value = slSmokeStep(fast, naive, setup, value, flInpSmokeRelease(x, y))
+  value = slSmokeStep(fast, naive, setup, value, flInpSmokeKey(key))
+  value == keyed
+}
+
+private data SlSmokeQuads(val ticks: U32, val thumb: Rect, val slider: Rect)
+
+private fun slSmokeQuads(setup: &SlSmokeSetup, value: F32): SlSmokeQuads {
+  var fast = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  var naive = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  val _ = slSmokeStep(fast, naive, setup, value, Bytes())
+  var ticks = 0u32
+  var thumb = rectZero()
+  val quads = fast.prevScene.quads.share()
+  for (quad in quads) {
+    val bounds = Rect(
+      bitsToF32(quad.boundsX),
+      bitsToF32(quad.boundsY),
+      bitsToF32(quad.boundsWidth),
+      bitsToF32(quad.boundsHeight)
+    )
+    val along = if (setup.vertical) { bounds.height } else { bounds.width }
+    val across = if (setup.vertical) { bounds.width } else { bounds.height }
+    if (along == 1.0f32 && across == 4.0f32) { ticks = ticks +% 1u32 }
+    if (along == 20.0f32 && across == 20.0f32) { thumb = bounds }
+  }
+  SlSmokeQuads(ticks, thumb, flInpSmokeA11yRect(fast, A11yRole.Slider, b"Level"))
+}
+
+private fun slSmokeAxes(): I32 {
+  val up = SlSmokeSetup(vertical = true, reversed = false)
+  if (!slSmokeInput(up, 0.5f32, 0.25f32, 75.0f32, KEY_ARROW_UP, 80.0f32)) { return 70i32 }
+  val upRtl = SlSmokeSetup(vertical = true, reversed = false, rtl = true)
+  if (!slSmokeInput(upRtl, 0.5f32, 0.25f32, 75.0f32, KEY_ARROW_UP, 80.0f32)) { return 71i32 }
+  val down = SlSmokeSetup(vertical = true, reversed = true)
+  if (!slSmokeInput(down, 0.5f32, 0.25f32, 25.0f32, KEY_ARROW_UP, 20.0f32)) { return 72i32 }
+  val back = SlSmokeSetup(vertical = false, reversed = true)
+  if (!slSmokeInput(back, 0.25f32, 0.5f32, 75.0f32, KEY_ARROW_LEFT, 80.0f32)) { return 73i32 }
+  val backRtl = SlSmokeSetup(vertical = false, reversed = true, rtl = true)
+  if (!slSmokeInput(backRtl, 0.25f32, 0.5f32, 25.0f32, KEY_ARROW_LEFT, 20.0f32)) { return 74i32 }
+  if (!slSmokeInput(up, 0.5f32, 0.25f32, 75.0f32, KEY_HOME, 0.0f32)) { return 75i32 }
+  1i32
+}
+
+private fun slSmokePicture(): I32 {
+  val inline = SlSmokeSetup(true, false, placement = Some(FluentTickPlacement.Inline))
+  val atTop = slSmokeQuads(inline, 100.0f32)
+  if (atTop.ticks != 11u32 || atTop.slider.height != 200.0f32) { return 80i32 }
+  if (atTop.thumb.y != atTop.slider.y) { return 81i32 }
+  val outside = SlSmokeSetup(false, false, placement = Some(FluentTickPlacement.Outside))
+  if (slSmokeQuads(outside, 100.0f32).ticks != 22u32) { return 82i32 }
+  val before = SlSmokeSetup(false, true, placement = Some(FluentTickPlacement.Before))
+  val reversed = slSmokeQuads(before, 100.0f32)
+  if (reversed.ticks != 11u32 || reversed.thumb.x != reversed.slider.x) { return 83i32 }
+  if (slSmokeQuads(SlSmokeSetup(false, false), 0.0f32).ticks != 0u32) { return 84i32 }
+  1i32
+}
+
+internal fun sliderSmoke(): I32 {
+  val axes = slSmokeAxes()
+  if (axes != 1i32) { return axes }
+  val drag = sliderDragSmoke()
+  if (drag != 1i32) { return drag }
+  slSmokePicture()
+}

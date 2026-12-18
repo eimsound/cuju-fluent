@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: the 15-group navigation taxonomy order (`GalleryGroup`, omitting Fuju's `Async`
+// group) and group display titles (`galleryGroupTitle`) are adapted from `PageGroup` (16 groups
+// including `Async`) and `Groups.Title` in `samples/Gallery/Gallery/Infrastructure/Pages.cs` of
+// Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Navigation groups in pane order.
+
+// Navigation group IDs (exact Fuju Pages.cs order)
+@derive(Eq, Show)
+enum GalleryGroup: U32 {
+  Overview = 0,
+  BasicInput = 1,
+  Text = 2,
+  Collections = 3,
+  Navigation = 4,
+  Status = 5,
+  Overlays = 6,
+  Media = 7,
+  Layout = 8,
+  Styling = 9,
+  Motion = 10,
+  Windows = 11,
+  Desktop = 12,
+  Accessibility = 13,
+  Settings = 14
+}
+
+fun galleryGroupTitle(group: GalleryGroup): String = when (group) {
+  GalleryGroup.Overview -> "Overview"
+  GalleryGroup.BasicInput -> "Basic input"
+  GalleryGroup.Text -> "Text"
+  GalleryGroup.Collections -> "Collections"
+  GalleryGroup.Navigation -> "Navigation"
+  GalleryGroup.Status -> "Status and information"
+  GalleryGroup.Overlays -> "Dialogs and flyouts"
+  GalleryGroup.Media -> "Media, icons and paths"
+  GalleryGroup.Layout -> "Layout"
+  GalleryGroup.Styling -> "Styling and themes"
+  GalleryGroup.Motion -> "Motion"
+  GalleryGroup.Windows -> "Windows"
+  GalleryGroup.Desktop -> "Desktop integration"
+  GalleryGroup.Accessibility -> "Accessibility"
+  GalleryGroup.Settings -> "Settings"
+}
+
+fun galleryAllGroups(): Buf<GalleryGroup> {
+  var groups = Buf<GalleryGroup>.withCapacity(15u64)
+  groups.push(GalleryGroup.Overview)
+  groups.push(GalleryGroup.BasicInput)
+  groups.push(GalleryGroup.Text)
+  groups.push(GalleryGroup.Collections)
+  groups.push(GalleryGroup.Navigation)
+  groups.push(GalleryGroup.Status)
+  groups.push(GalleryGroup.Overlays)
+  groups.push(GalleryGroup.Media)
+  groups.push(GalleryGroup.Layout)
+  groups.push(GalleryGroup.Styling)
+  groups.push(GalleryGroup.Motion)
+  groups.push(GalleryGroup.Windows)
+  groups.push(GalleryGroup.Desktop)
+  groups.push(GalleryGroup.Accessibility)
+  groups.push(GalleryGroup.Settings)
+  groups
+}
+
+fun galleryContentGroupCount(): U64 = galleryAllGroups().len -% 1u64

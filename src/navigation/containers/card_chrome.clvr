@@ -1,0 +1,168 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.navigation.shared.*
+
+// Pieces shared by Expander, SettingsCard and SettingsExpander: card header text, icon and collapsible body.
+
+private const CT_CARD_PAD_X: F32 = 16.0f32
+
+/// Title / description metrics of a card header. `stackHeight` is the height of both lines together.
+/// `trailingSpace` reserves end-edge room (trailing controls / chevron + gap) so long text clips cleanly.
+internal data CtCardText(
+  val iconSpace: F32,
+  val stackHeight: F32,
+  val descriptionOffset: F32,
+  val titleColor: U32,
+  val descriptionColor: U32,
+  val trailingSpace: F32 = 0.0f32
+)
+
+/// Title with an optional description below it, start-aligned, vertically centered in `height`,
+/// and clipped to the available width between leading icon and trailing controls.
+internal fun ctPaintCardText(
+  ui: &mut Ui,
+  bounds: Rect,
+  height: F32,
+  title: &String,
+  description: &String,
+  text: CtCardText,
+  compact: Bool
+) {
+  val rtl = ui.isRtl()
+  val textWidth = bounds.width - CT_CARD_PAD_X * 2.0f32 - text.iconSpace - text.trailingSpace
+  if (!(textWidth > 1.0f32)) { return }
+  val textX = if (rtl) {
+    bounds.x + CT_CARD_PAD_X + text.trailingSpace
+  } else {
+    bounds.x + CT_CARD_PAD_X + text.iconSpace
+  }
+  val titleSize = fluentTypographyStyle(FluentTypeRamp.Body, compact).fontSize
+  val fontScale = ui.fontScale()
+  val scaledTitleSize = ui.scaledFontSize(titleSize)
+  if (description.len == 0u64) {
+    val titleY = bounds.y + (height - scaledTitleSize) * 0.5f32
+    val titleMaximumHeight = f32Max(1.0f32, bounds.y + height - titleY)
+    navPaintClippedText(
+      ui,
+      textX,
+      titleY,
+      textWidth,
+      titleMaximumHeight,
+      title,
+      titleSize,
+      text.titleColor,
+      false,
+      rtl
+    )
+    return
+  }
+  val stackHeight =
+    if (fontScale == 1.0f32) { text.stackHeight } else { text.stackHeight * fontScale }
+  val descriptionOffset =
+    if (fontScale == 1.0f32) { text.descriptionOffset } else { text.descriptionOffset * fontScale }
+  val top = f32Max(6.0f32, (height - stackHeight) * 0.5f32)
+  val titleY = bounds.y + top
+  val titleMaximumHeight = f32Max(1.0f32, f32Min(descriptionOffset, bounds.y + height - titleY))
+  navPaintClippedText(
+    ui,
+    textX,
+    titleY,
+    textWidth,
+    titleMaximumHeight,
+    title,
+    titleSize,
+    text.titleColor,
+    false,
+    rtl
+  )
+  val descriptionSize = fluentTypographyStyle(FluentTypeRamp.Caption, compact).fontSize
+  val descriptionY = bounds.y + top + descriptionOffset
+  val descriptionMaximumHeight = f32Max(1.0f32, bounds.y + height - descriptionY)
+  navPaintClippedText(
+    ui,
+    textX,
+    descriptionY,
+    textWidth,
+    descriptionMaximumHeight,
+    description,
+    descriptionSize,
+    text.descriptionColor,
+    false,
+    rtl
+  )
+}
+
+internal fun ctPaintCardIcon(
+  ui: &mut Ui,
+  icon: &FluentSystemIcon,
+  bounds: Rect,
+  height: F32,
+  color: U32
+) {
+  val x = if (ui.isRtl()) {
+    bounds.x + bounds.width - CT_CARD_PAD_X - 20.0f32
+  } else {
+    bounds.x + CT_CARD_PAD_X
+  }
+  val iconBounds = Rect(x, bounds.y + (height - 20.0f32) * 0.5f32, 20.0f32, 20.0f32)
+  fluentSystemIconPaintAt(ui, icon, iconBounds, color)
+}
+
+/// Applies an accessibility Expand / Collapse request aimed at the header.
+internal fun ctApplyExpandAction(ui: &mut Ui, nodeId: U64, expanded: &mut Bool) {
+  if (!ui.input.hasA11yAction || ui.input.a11yTargetId != nodeId) { return }
+  if (ui.input.a11yAction == A11yAction.Expand) {
+    expanded = true
+    ui.markChanged()
+  } else if (ui.input.a11yAction == A11yAction.Collapse) {
+    expanded = false
+    ui.markChanged()
+  }
+}
+
+internal fun ctPushExpanderA11y(
+  ui: &mut Ui,
+  nodeId: U64,
+  bounds: Rect,
+  label: &String,
+  expanded: Bool,
+  enabled: Bool
+) {
+  var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (!enabled) { flags = flags | A11Y_FLAG_DISABLED }
+  if (expanded) { flags = flags | A11Y_FLAG_EXPANDED }
+  ui.pushA11yNode(
+    nodeId,
+    A11yRole.Button,
+    flags,
+    bounds,
+    label.share(),
+    if (expanded) { "expanded" } else { "collapsed" }
+  )
+}
+
+/// Box height while expanding or collapsing; `0` sizes the body to its content.
+internal fun ctRevealHeight(progress: F32, measuredHeight: F32): F32 =
+  if (progress < 0.999f32 && measuredHeight > 1.0f32) {
+    f32Max(1.0f32, measuredHeight * progress)
+  } else {
+    0.0f32
+  }
+
+/// Remembers the natural body height once fully open, or while none has been measured yet.
+internal fun ctSaveRevealHeight(
+  ui: &mut Ui,
+  contentNodeId: U64,
+  progress: F32,
+  measuredHeight: F32,
+  heightSlot: U64
+) {
+  if (!(progress >= 0.999f32 || measuredHeight <= 1.0f32)) { return }
+  val bounds = ui.nodeBounds(contentNodeId) ?: return
+  if (f32IsFinite(bounds.height) && bounds.height > 1.0f32) {
+    ui.saveF32ById(heightSlot, bounds.height)
+  }
+}

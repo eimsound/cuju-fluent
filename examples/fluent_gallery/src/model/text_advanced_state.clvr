@@ -1,0 +1,493 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: advanced text sample documents, prose, and token-streaming helpers (`taLogSample`,
+// `taLargeTemplate`, `taRevealBaseText`, `taRevealUnitsText`, `taRevealStyledText`,
+// `taStreamInitDoc`, `taStreamReply`, `taStreamWordCount`, `taStreamAppendToken`, and initial
+// `textAreaBoundNotes`/`textAreaSharedDocument`/`emojiFieldText`) are adapted from
+// `TextAreaPage.cs`, `EmojiPage.cs`, `StreamingTextPage.cs`, and `RevealPage.cs` in
+// `samples/Gallery/Gallery/Pages/Text/` of Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE
+// reads "Fuju / Copyright 2026 Tryanks"), modified (adapted from C# to Clever by the cuju-fluent
+// contributors) and remaining under the Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`).
+// Other code in this file is offered under the MIT License. See `NOTICE` and section 1.1 of
+// `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+// Advanced text page state, sample documents and field updaters.
+
+internal const TEXT_AREA_LARGE_LINE_COUNT: U64 = 100_000u64
+
+internal fun taLogSample(): String =
+  "2026-11-29 08:00:01 INFO  The gallery started.\n2026-11-29 08:00:02 WARN  This line is long on purpose: the read-only area wraps it, and the area without wrapping scrolls sideways to its end."
+
+internal fun taLargeTemplate(): String =
+  "One line of a hundred thousand, shaped only while it is in view."
+
+internal fun taRevealBaseText(): String =
+  "Text in Cuju is drawn by Cuju itself 😀, so new words can appear as they arrive: each piece of this answer is revealed with the effect you chose, emoji 🚀🌈 and flags 🇯🇵 included. שלום עולם 🌍 is right to left, so its letters appear from the right. A long answer wraps, and the effect carries on from line to line."
+
+internal fun taRevealUnitsText(): String =
+  "A word comes with the punctuation and the white space after it, so a comma appears with its word, and an emoji 🎉 after a space is a word. A line is a line the text is laid out on, so a paragraph that wraps comes in one line after another, and right-to-left text such as שלום עולם comes in from the right."
+
+internal fun taRevealStyledText(): String =
+  "שלום עולם 🌍 — the emoji 👨‍👩‍👧‍👦 and the flag 🇯🇵 each come in as one."
+
+data GalleryTextAdvState(
+  // Page 1: text-area
+  val textAreaBoundNotes: String,
+  val textAreaSharedDocument: TextDocument,
+  val textAreaSharedInsertCount: U32,
+  val textAreaUnwrappedText: String,
+  val textAreaLargeLoaded: Bool,
+  val textAreaLargeDocument: TextDocument,
+  // Page 2: selection-area
+  val selectionArticle: SelectionAreaState,
+  val selectionArticleDownloads: U32,
+  val selectionArticleLinkClicks: U32,
+  val selectionNestedOuter: SelectionAreaState,
+  val selectionNestedInner: SelectionAreaState,
+  val selectionSwatches: SelectionAreaState,
+  val selectionSteps: SelectionAreaState,
+  // Page 3: inline-content
+  val inlineLinkClicks: U32,
+  val inlineLastLink: String,
+  val inlineWarmHighlight: Bool,
+  val inlineWrapWidth: F32,
+  // Page 4: emoji
+  val emojiBoxWidth: F32,
+  val emojiFieldText: String,
+  val emojiOpacity: F32,
+  val emojiSelectionArea: SelectionAreaState,
+  // Page 5: streaming-text
+  val streamDocument: StreamingTextDoc,
+  val streamTokenIndex: U32,
+  val streamRunning: Bool,
+  val streamLastStepMilliseconds: U64,
+  val streamLinkClicks: U32,
+  val streamRunCount: U32,
+  // Page 6: text-reveal
+  val revealMode: TextRevealMode,
+  val revealUnit: TextRevealUnit,
+  val revealText: String,
+  val revealSentenceIndex: U32,
+  val revealMainState: TextRevealState,
+  val revealUnitsMode: TextRevealUnit,
+  val revealUnitsState: TextRevealState,
+  val revealStyledState: TextRevealState,
+  val revealForceReducedMotion: Bool,
+  val revealLinkClicks: U32
+)
+
+internal fun taMakeLargeDoc(): TextDocument =
+  textDocRepeatLine(taLargeTemplate(), TEXT_AREA_LARGE_LINE_COUNT)
+
+internal fun taStreamInitDoc(): StreamingTextDoc {
+  var document = streamingTextNew()
+  streamingTextAppendSpan(
+    document,
+    richSpan("Why do leaves change colour in autumn?\n", bold = true)
+  )
+  document
+}
+
+internal fun taStreamReply(): String =
+  "Leaves are green because of *chlorophyll*, which they use to make food from sunlight. As the days grow shorter the tree stops making it, and the *yellow* and *orange* pigments that were there all along show through. Some trees also make *red* pigments in autumn, from the sugars left in the leaf."
+
+// Words of the reply, split at single spaces.
+internal fun taStreamWordCount(): U32 {
+  val reply = taStreamReply()
+  val bytes = reply.utf8
+  var count = 1u32
+  for (i in 0u64 until bytes.len) {
+    if ((bytes.get(i) ?: 0u8) == 32u8) {
+      count = count +% 1u32
+    }
+  }
+  count
+}
+
+// One piece per word, then the "Ask again" link.
+internal fun taStreamTokenCount(): U32 = taStreamWordCount() +% 1u32
+
+internal fun taStreamAppendToken(document: &mut StreamingTextDoc, index: U32) {
+  val words = taStreamWordCount()
+  if (index == words) {
+    streamingTextAppendSpan(document, richHyperlinkSpan("Ask again", "ask-again"))
+    return
+  }
+  if (index > words) { return }
+  val reply = taStreamReply()
+  val bytes = reply.utf8
+  var wordIndex = 0u32
+  var start = 0u64
+  var end = bytes.len
+  for (i in 0u64 until bytes.len) {
+    if ((bytes.get(i) ?: 0u8) == 32u8) {
+      if (wordIndex == index) {
+        end = i
+        break
+      }
+      wordIndex = wordIndex +% 1u32
+      start = i +% 1u64
+    }
+  }
+  val emphasised = (bytes.get(start) ?: 0u8) == 42u8
+  var piece = Bytes.withCapacity(end -% start +% 1u64)
+  for (k in start until end) {
+    val byte = bytes.get(k) ?: 0u8
+    if (byte != 42u8) {
+      piece.push(byte)
+    }
+  }
+  piece.push(32u8)
+  val text = String.fromUtf8(piece) ?: ""
+  if (emphasised) {
+    // An emphasised word is a span of its own.
+    streamingTextAppendSpan(document, richSpan(text, bold = true))
+  } else {
+    streamingTextAppend(document, text)
+  }
+}
+
+internal fun taStreamBuildUpTo(tokenIndex: U32): StreamingTextDoc {
+  var document = taStreamInitDoc()
+  val limit = if (tokenIndex <= taStreamTokenCount()) { tokenIndex } else { taStreamTokenCount() }
+  var i = 0u32
+  while (i < limit) decreases (limit -% i) {
+    taStreamAppendToken(document, i)
+    i = i +% 1u32
+  }
+  document
+}
+
+fun galleryTextAdvStateDefault(): GalleryTextAdvState = GalleryTextAdvState(
+  textAreaBoundNotes = "First line\nSecond line",
+  textAreaSharedDocument = textDocNew("Shopping\n- bread\n- milk"),
+  textAreaSharedInsertCount = 0u32,
+  textAreaUnwrappedText = taLogSample(),
+  textAreaLargeLoaded = false,
+  textAreaLargeDocument = textDocEmpty(),
+  selectionArticle = selectionAreaStateNew(),
+  selectionArticleDownloads = 0u32,
+  selectionArticleLinkClicks = 0u32,
+  selectionNestedOuter = selectionAreaStateNew(),
+  selectionNestedInner = selectionAreaStateNew(),
+  selectionSwatches = selectionAreaStateNew(),
+  selectionSteps = selectionAreaStateNew(),
+  inlineLinkClicks = 0u32,
+  inlineLastLink = "",
+  inlineWarmHighlight = true,
+  inlineWrapWidth = 520.0f32,
+  emojiBoxWidth = 320.0f32,
+  emojiFieldText = "Hi 👋🏽 from the 👨‍👩‍👧‍👦 in 🇯🇵 1️⃣",
+  emojiOpacity = 0.5f32,
+  emojiSelectionArea = selectionAreaStateNew(),
+  streamDocument = taStreamInitDoc(),
+  streamTokenIndex = 0u32,
+  streamRunning = false,
+  streamLastStepMilliseconds = 0u64,
+  streamLinkClicks = 0u32,
+  streamRunCount = 0u32,
+  revealMode = TextRevealMode.FadeRise,
+  revealUnit = TextRevealUnit.Grapheme,
+  revealText = "",
+  revealSentenceIndex = 0u32,
+  revealMainState = textRevealStateNew(),
+  revealUnitsMode = TextRevealUnit.Word,
+  revealUnitsState = textRevealStateNew(),
+  revealStyledState = textRevealStateNew(),
+  revealForceReducedMotion = false,
+  revealLinkClicks = 0u32
+)
+
+internal fun taWithTextArea(
+  textAdvanced: &GalleryTextAdvState,
+  textAreaBoundNotes: String,
+  textAreaSharedDocument: TextDocument,
+  textAreaSharedInsertCount: U32,
+  textAreaUnwrappedText: String,
+  textAreaLargeLoaded: Bool,
+  textAreaLargeDocument: TextDocument
+): GalleryTextAdvState = GalleryTextAdvState(
+  textAreaBoundNotes = textAreaBoundNotes,
+  textAreaSharedDocument = textAreaSharedDocument,
+  textAreaSharedInsertCount = textAreaSharedInsertCount,
+  textAreaUnwrappedText = textAreaUnwrappedText,
+  textAreaLargeLoaded = textAreaLargeLoaded,
+  textAreaLargeDocument = textAreaLargeDocument,
+  selectionArticle = textAdvanced.selectionArticle.share(),
+  selectionArticleDownloads = textAdvanced.selectionArticleDownloads,
+  selectionArticleLinkClicks = textAdvanced.selectionArticleLinkClicks,
+  selectionNestedOuter = textAdvanced.selectionNestedOuter.share(),
+  selectionNestedInner = textAdvanced.selectionNestedInner.share(),
+  selectionSwatches = textAdvanced.selectionSwatches.share(),
+  selectionSteps = textAdvanced.selectionSteps.share(),
+  inlineLinkClicks = textAdvanced.inlineLinkClicks,
+  inlineLastLink = textAdvanced.inlineLastLink.share(),
+  inlineWarmHighlight = textAdvanced.inlineWarmHighlight,
+  inlineWrapWidth = textAdvanced.inlineWrapWidth,
+  emojiBoxWidth = textAdvanced.emojiBoxWidth,
+  emojiFieldText = textAdvanced.emojiFieldText.share(),
+  emojiOpacity = textAdvanced.emojiOpacity,
+  emojiSelectionArea = textAdvanced.emojiSelectionArea.share(),
+  streamDocument = textAdvanced.streamDocument.share(),
+  streamTokenIndex = textAdvanced.streamTokenIndex,
+  streamRunning = textAdvanced.streamRunning,
+  streamLastStepMilliseconds = textAdvanced.streamLastStepMilliseconds,
+  streamLinkClicks = textAdvanced.streamLinkClicks,
+  streamRunCount = textAdvanced.streamRunCount,
+  revealMode = textAdvanced.revealMode,
+  revealUnit = textAdvanced.revealUnit,
+  revealText = textAdvanced.revealText.share(),
+  revealSentenceIndex = textAdvanced.revealSentenceIndex,
+  revealMainState = textAdvanced.revealMainState.share(),
+  revealUnitsMode = textAdvanced.revealUnitsMode,
+  revealUnitsState = textAdvanced.revealUnitsState.share(),
+  revealStyledState = textAdvanced.revealStyledState.share(),
+  revealForceReducedMotion = textAdvanced.revealForceReducedMotion,
+  revealLinkClicks = textAdvanced.revealLinkClicks
+)
+
+internal fun taWithSelection(
+  textAdvanced: &GalleryTextAdvState,
+  selectionArticle: SelectionAreaState,
+  selectionArticleDownloads: U32,
+  selectionArticleLinkClicks: U32,
+  selectionNestedOuter: SelectionAreaState,
+  selectionNestedInner: SelectionAreaState,
+  selectionSwatches: SelectionAreaState,
+  selectionSteps: SelectionAreaState
+): GalleryTextAdvState = GalleryTextAdvState(
+  textAreaBoundNotes = textAdvanced.textAreaBoundNotes.share(),
+  textAreaSharedDocument = textAdvanced.textAreaSharedDocument.share(),
+  textAreaSharedInsertCount = textAdvanced.textAreaSharedInsertCount,
+  textAreaUnwrappedText = textAdvanced.textAreaUnwrappedText.share(),
+  textAreaLargeLoaded = textAdvanced.textAreaLargeLoaded,
+  textAreaLargeDocument = textAdvanced.textAreaLargeDocument.share(),
+  selectionArticle = selectionArticle,
+  selectionArticleDownloads = selectionArticleDownloads,
+  selectionArticleLinkClicks = selectionArticleLinkClicks,
+  selectionNestedOuter = selectionNestedOuter,
+  selectionNestedInner = selectionNestedInner,
+  selectionSwatches = selectionSwatches,
+  selectionSteps = selectionSteps,
+  inlineLinkClicks = textAdvanced.inlineLinkClicks,
+  inlineLastLink = textAdvanced.inlineLastLink.share(),
+  inlineWarmHighlight = textAdvanced.inlineWarmHighlight,
+  inlineWrapWidth = textAdvanced.inlineWrapWidth,
+  emojiBoxWidth = textAdvanced.emojiBoxWidth,
+  emojiFieldText = textAdvanced.emojiFieldText.share(),
+  emojiOpacity = textAdvanced.emojiOpacity,
+  emojiSelectionArea = textAdvanced.emojiSelectionArea.share(),
+  streamDocument = textAdvanced.streamDocument.share(),
+  streamTokenIndex = textAdvanced.streamTokenIndex,
+  streamRunning = textAdvanced.streamRunning,
+  streamLastStepMilliseconds = textAdvanced.streamLastStepMilliseconds,
+  streamLinkClicks = textAdvanced.streamLinkClicks,
+  streamRunCount = textAdvanced.streamRunCount,
+  revealMode = textAdvanced.revealMode,
+  revealUnit = textAdvanced.revealUnit,
+  revealText = textAdvanced.revealText.share(),
+  revealSentenceIndex = textAdvanced.revealSentenceIndex,
+  revealMainState = textAdvanced.revealMainState.share(),
+  revealUnitsMode = textAdvanced.revealUnitsMode,
+  revealUnitsState = textAdvanced.revealUnitsState.share(),
+  revealStyledState = textAdvanced.revealStyledState.share(),
+  revealForceReducedMotion = textAdvanced.revealForceReducedMotion,
+  revealLinkClicks = textAdvanced.revealLinkClicks
+)
+
+internal fun taWithInline(
+  textAdvanced: &GalleryTextAdvState,
+  inlineLinkClicks: U32,
+  inlineLastLink: String,
+  inlineWarmHighlight: Bool,
+  inlineWrapWidth: F32
+): GalleryTextAdvState = GalleryTextAdvState(
+  textAreaBoundNotes = textAdvanced.textAreaBoundNotes.share(),
+  textAreaSharedDocument = textAdvanced.textAreaSharedDocument.share(),
+  textAreaSharedInsertCount = textAdvanced.textAreaSharedInsertCount,
+  textAreaUnwrappedText = textAdvanced.textAreaUnwrappedText.share(),
+  textAreaLargeLoaded = textAdvanced.textAreaLargeLoaded,
+  textAreaLargeDocument = textAdvanced.textAreaLargeDocument.share(),
+  selectionArticle = textAdvanced.selectionArticle.share(),
+  selectionArticleDownloads = textAdvanced.selectionArticleDownloads,
+  selectionArticleLinkClicks = textAdvanced.selectionArticleLinkClicks,
+  selectionNestedOuter = textAdvanced.selectionNestedOuter.share(),
+  selectionNestedInner = textAdvanced.selectionNestedInner.share(),
+  selectionSwatches = textAdvanced.selectionSwatches.share(),
+  selectionSteps = textAdvanced.selectionSteps.share(),
+  inlineLinkClicks = inlineLinkClicks,
+  inlineLastLink = inlineLastLink,
+  inlineWarmHighlight = inlineWarmHighlight,
+  inlineWrapWidth = inlineWrapWidth,
+  emojiBoxWidth = textAdvanced.emojiBoxWidth,
+  emojiFieldText = textAdvanced.emojiFieldText.share(),
+  emojiOpacity = textAdvanced.emojiOpacity,
+  emojiSelectionArea = textAdvanced.emojiSelectionArea.share(),
+  streamDocument = textAdvanced.streamDocument.share(),
+  streamTokenIndex = textAdvanced.streamTokenIndex,
+  streamRunning = textAdvanced.streamRunning,
+  streamLastStepMilliseconds = textAdvanced.streamLastStepMilliseconds,
+  streamLinkClicks = textAdvanced.streamLinkClicks,
+  streamRunCount = textAdvanced.streamRunCount,
+  revealMode = textAdvanced.revealMode,
+  revealUnit = textAdvanced.revealUnit,
+  revealText = textAdvanced.revealText.share(),
+  revealSentenceIndex = textAdvanced.revealSentenceIndex,
+  revealMainState = textAdvanced.revealMainState.share(),
+  revealUnitsMode = textAdvanced.revealUnitsMode,
+  revealUnitsState = textAdvanced.revealUnitsState.share(),
+  revealStyledState = textAdvanced.revealStyledState.share(),
+  revealForceReducedMotion = textAdvanced.revealForceReducedMotion,
+  revealLinkClicks = textAdvanced.revealLinkClicks
+)
+
+internal fun taWithEmoji(
+  textAdvanced: &GalleryTextAdvState,
+  emojiBoxWidth: F32,
+  emojiFieldText: String,
+  emojiOpacity: F32,
+  emojiSelectionArea: SelectionAreaState
+): GalleryTextAdvState = GalleryTextAdvState(
+  textAreaBoundNotes = textAdvanced.textAreaBoundNotes.share(),
+  textAreaSharedDocument = textAdvanced.textAreaSharedDocument.share(),
+  textAreaSharedInsertCount = textAdvanced.textAreaSharedInsertCount,
+  textAreaUnwrappedText = textAdvanced.textAreaUnwrappedText.share(),
+  textAreaLargeLoaded = textAdvanced.textAreaLargeLoaded,
+  textAreaLargeDocument = textAdvanced.textAreaLargeDocument.share(),
+  selectionArticle = textAdvanced.selectionArticle.share(),
+  selectionArticleDownloads = textAdvanced.selectionArticleDownloads,
+  selectionArticleLinkClicks = textAdvanced.selectionArticleLinkClicks,
+  selectionNestedOuter = textAdvanced.selectionNestedOuter.share(),
+  selectionNestedInner = textAdvanced.selectionNestedInner.share(),
+  selectionSwatches = textAdvanced.selectionSwatches.share(),
+  selectionSteps = textAdvanced.selectionSteps.share(),
+  inlineLinkClicks = textAdvanced.inlineLinkClicks,
+  inlineLastLink = textAdvanced.inlineLastLink.share(),
+  inlineWarmHighlight = textAdvanced.inlineWarmHighlight,
+  inlineWrapWidth = textAdvanced.inlineWrapWidth,
+  emojiBoxWidth = emojiBoxWidth,
+  emojiFieldText = emojiFieldText,
+  emojiOpacity = emojiOpacity,
+  emojiSelectionArea = emojiSelectionArea,
+  streamDocument = textAdvanced.streamDocument.share(),
+  streamTokenIndex = textAdvanced.streamTokenIndex,
+  streamRunning = textAdvanced.streamRunning,
+  streamLastStepMilliseconds = textAdvanced.streamLastStepMilliseconds,
+  streamLinkClicks = textAdvanced.streamLinkClicks,
+  streamRunCount = textAdvanced.streamRunCount,
+  revealMode = textAdvanced.revealMode,
+  revealUnit = textAdvanced.revealUnit,
+  revealText = textAdvanced.revealText.share(),
+  revealSentenceIndex = textAdvanced.revealSentenceIndex,
+  revealMainState = textAdvanced.revealMainState.share(),
+  revealUnitsMode = textAdvanced.revealUnitsMode,
+  revealUnitsState = textAdvanced.revealUnitsState.share(),
+  revealStyledState = textAdvanced.revealStyledState.share(),
+  revealForceReducedMotion = textAdvanced.revealForceReducedMotion,
+  revealLinkClicks = textAdvanced.revealLinkClicks
+)
+
+internal fun taWithStreaming(
+  textAdvanced: &GalleryTextAdvState,
+  streamDocument: StreamingTextDoc,
+  streamTokenIndex: U32,
+  streamRunning: Bool,
+  streamLastStepMilliseconds: U64,
+  streamLinkClicks: U32,
+  streamRunCount: U32
+): GalleryTextAdvState = GalleryTextAdvState(
+  textAreaBoundNotes = textAdvanced.textAreaBoundNotes.share(),
+  textAreaSharedDocument = textAdvanced.textAreaSharedDocument.share(),
+  textAreaSharedInsertCount = textAdvanced.textAreaSharedInsertCount,
+  textAreaUnwrappedText = textAdvanced.textAreaUnwrappedText.share(),
+  textAreaLargeLoaded = textAdvanced.textAreaLargeLoaded,
+  textAreaLargeDocument = textAdvanced.textAreaLargeDocument.share(),
+  selectionArticle = textAdvanced.selectionArticle.share(),
+  selectionArticleDownloads = textAdvanced.selectionArticleDownloads,
+  selectionArticleLinkClicks = textAdvanced.selectionArticleLinkClicks,
+  selectionNestedOuter = textAdvanced.selectionNestedOuter.share(),
+  selectionNestedInner = textAdvanced.selectionNestedInner.share(),
+  selectionSwatches = textAdvanced.selectionSwatches.share(),
+  selectionSteps = textAdvanced.selectionSteps.share(),
+  inlineLinkClicks = textAdvanced.inlineLinkClicks,
+  inlineLastLink = textAdvanced.inlineLastLink.share(),
+  inlineWarmHighlight = textAdvanced.inlineWarmHighlight,
+  inlineWrapWidth = textAdvanced.inlineWrapWidth,
+  emojiBoxWidth = textAdvanced.emojiBoxWidth,
+  emojiFieldText = textAdvanced.emojiFieldText.share(),
+  emojiOpacity = textAdvanced.emojiOpacity,
+  emojiSelectionArea = textAdvanced.emojiSelectionArea.share(),
+  streamDocument = streamDocument,
+  streamTokenIndex = streamTokenIndex,
+  streamRunning = streamRunning,
+  streamLastStepMilliseconds = streamLastStepMilliseconds,
+  streamLinkClicks = streamLinkClicks,
+  streamRunCount = streamRunCount,
+  revealMode = textAdvanced.revealMode,
+  revealUnit = textAdvanced.revealUnit,
+  revealText = textAdvanced.revealText.share(),
+  revealSentenceIndex = textAdvanced.revealSentenceIndex,
+  revealMainState = textAdvanced.revealMainState.share(),
+  revealUnitsMode = textAdvanced.revealUnitsMode,
+  revealUnitsState = textAdvanced.revealUnitsState.share(),
+  revealStyledState = textAdvanced.revealStyledState.share(),
+  revealForceReducedMotion = textAdvanced.revealForceReducedMotion,
+  revealLinkClicks = textAdvanced.revealLinkClicks
+)
+
+internal fun taWithReveal(
+  textAdvanced: &GalleryTextAdvState,
+  revealMode: TextRevealMode,
+  revealUnit: TextRevealUnit,
+  revealText: String,
+  revealSentenceIndex: U32,
+  revealMainState: TextRevealState,
+  revealUnitsMode: TextRevealUnit,
+  revealUnitsState: TextRevealState,
+  revealStyledState: TextRevealState,
+  revealForceReducedMotion: Bool,
+  revealLinkClicks: U32
+): GalleryTextAdvState = GalleryTextAdvState(
+  textAreaBoundNotes = textAdvanced.textAreaBoundNotes.share(),
+  textAreaSharedDocument = textAdvanced.textAreaSharedDocument.share(),
+  textAreaSharedInsertCount = textAdvanced.textAreaSharedInsertCount,
+  textAreaUnwrappedText = textAdvanced.textAreaUnwrappedText.share(),
+  textAreaLargeLoaded = textAdvanced.textAreaLargeLoaded,
+  textAreaLargeDocument = textAdvanced.textAreaLargeDocument.share(),
+  selectionArticle = textAdvanced.selectionArticle.share(),
+  selectionArticleDownloads = textAdvanced.selectionArticleDownloads,
+  selectionArticleLinkClicks = textAdvanced.selectionArticleLinkClicks,
+  selectionNestedOuter = textAdvanced.selectionNestedOuter.share(),
+  selectionNestedInner = textAdvanced.selectionNestedInner.share(),
+  selectionSwatches = textAdvanced.selectionSwatches.share(),
+  selectionSteps = textAdvanced.selectionSteps.share(),
+  inlineLinkClicks = textAdvanced.inlineLinkClicks,
+  inlineLastLink = textAdvanced.inlineLastLink.share(),
+  inlineWarmHighlight = textAdvanced.inlineWarmHighlight,
+  inlineWrapWidth = textAdvanced.inlineWrapWidth,
+  emojiBoxWidth = textAdvanced.emojiBoxWidth,
+  emojiFieldText = textAdvanced.emojiFieldText.share(),
+  emojiOpacity = textAdvanced.emojiOpacity,
+  emojiSelectionArea = textAdvanced.emojiSelectionArea.share(),
+  streamDocument = textAdvanced.streamDocument.share(),
+  streamTokenIndex = textAdvanced.streamTokenIndex,
+  streamRunning = textAdvanced.streamRunning,
+  streamLastStepMilliseconds = textAdvanced.streamLastStepMilliseconds,
+  streamLinkClicks = textAdvanced.streamLinkClicks,
+  streamRunCount = textAdvanced.streamRunCount,
+  revealMode = revealMode,
+  revealUnit = revealUnit,
+  revealText = revealText,
+  revealSentenceIndex = revealSentenceIndex,
+  revealMainState = revealMainState,
+  revealUnitsMode = revealUnitsMode,
+  revealUnitsState = revealUnitsState,
+  revealStyledState = revealStyledState,
+  revealForceReducedMotion = revealForceReducedMotion,
+  revealLinkClicks = revealLinkClicks
+)

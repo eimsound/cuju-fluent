@@ -1,0 +1,20 @@
+package cuju.fluent
+
+import cuju.*
+import self.inputs.buttons.*
+import self.inputs.selection.*
+import self.inputs.text.*
+
+// Combined smoke over the three input groups.
+
+/// Comprehensive end-to-end smoke entrypoint covering all Fluent 2 input controls
+/// across Light, Dark, HighContrast, and RTL modes with `uiStepFast == uiStepNaive`.
+export fun inputsSmoke(): I32 {
+  val buttonsResult = buttonsSmoke()
+  if (buttonsResult != 1i32) { return 100i32 +% buttonsResult }
+  val selectionResult = selectionSmoke()
+  if (selectionResult != 1i32) { return 200i32 +% selectionResult }
+  val textResult = textInputsSmoke()
+  if (textResult != 1i32) { return 300i32 +% textResult }
+  1i32
+}

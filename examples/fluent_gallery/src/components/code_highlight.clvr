@@ -1,0 +1,448 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+// Clever syntax highlighting: palette, lexing and line painting.
+
+internal const CODE_FONT_SIZE: F32 = 12.0f32
+
+internal fun gcCodeSpaceWidth(ui: &Ui): F32 = ui.measureText(" ", CODE_FONT_SIZE, true).width
+
+/// Advance of one code point; a tab takes two spaces.
+internal fun gcCodepointWidth(ui: &Ui, codepoint: U32): F32 =
+  if (codepoint == 9u32) {
+    gcCodeSpaceWidth(ui) * 2.0f32
+  } else {
+    ui.measureCodepoint(codepoint, CODE_FONT_SIZE, true)
+  }
+
+internal fun gcMeasureSliceWidth(ui: &Ui, raw: &Bytes, start: U64, end: U64): F32 {
+  val limit = if (end <= raw.len) { end } else { raw.len }
+  if (start >= limit) { return 0.0f32 }
+  var position = start
+  var width = 0.0f32
+  while (position < limit) decreases (limit -% position) {
+    val decoded = unicodeDecodeUtf8At(raw, position)
+    val nextPosition = if (decoded.nextPosition > position && decoded.nextPosition <= limit) {
+      decoded.nextPosition
+    } else {
+      position +% 1u64
+    }
+    width = width + gcCodepointWidth(ui, decoded.codepoint)
+    position = nextPosition
+  }
+  width
+}
+
+data GalleryCodePalette(
+  val text: U32,
+  val keyword: U32,
+  val typeName: U32,
+  val stringLiteral: U32,
+  val comment: U32,
+  val number: U32
+)
+
+/// Theme-adaptive syntax highlighting palette matching Fuju `GalleryTokens.cs`
+/// across Light, Dark, and High Contrast themes.
+fun galleryCodePalette(theme: &FluentTheme): GalleryCodePalette {
+  val colors = theme.colors
+  if (theme.highContrast) {
+    return GalleryCodePalette(
+      text = colors.textPrimary,
+      keyword = colors.accentTextPrimary,
+      typeName = colors.textPrimary,
+      stringLiteral = colors.textPrimary,
+      comment = colors.textDisabled,
+      number = colors.textPrimary
+    )
+  }
+  if (theme.isDark) {
+    return GalleryCodePalette(
+      text = colors.textPrimary,
+      keyword = 0x569c_d6ffu32,
+      typeName = 0x4ec9_b0ffu32,
+      stringLiteral = 0xd69d_85ffu32,
+      comment = 0x57a6_4affu32,
+      number = 0xb5ce_a8ffu32
+    )
+  }
+  GalleryCodePalette(
+    text = colors.textPrimary,
+    keyword = 0x0000_ffffu32,
+    typeName = 0x2b91_afffu32,
+    stringLiteral = 0xa315_15ffu32,
+    comment = 0x0080_00ffu32,
+    number = 0x0986_58ffu32
+  )
+}
+
+private fun gcIsDigit(byte: U8): Bool = byte >= 48u8 && byte <= 57u8
+
+private fun gcIsUpper(byte: U8): Bool = byte >= 65u8 && byte <= 90u8
+
+private fun gcIsLower(byte: U8): Bool = byte >= 97u8 && byte <= 122u8
+
+private fun gcIsIdentStart(byte: U8): Bool = gcIsUpper(byte) || gcIsLower(byte) || byte == 95u8
+
+private fun gcIsIdentCont(byte: U8): Bool = gcIsIdentStart(byte) || gcIsDigit(byte)
+
+private fun gcIsHexDigit(byte: U8): Bool =
+  gcIsDigit(byte) || (byte >= 65u8 && byte <= 70u8) || (byte >= 97u8 && byte <= 102u8)
+
+private fun gcRangeEqAscii(bytes: &Bytes, start: U64, end: U64, literal: &Bytes): Bool {
+  val length = end -% start
+  if (length != literal.len) { return false }
+  for (k in 0u64 until length) {
+    val leftByte = bytes.get(start +% k) ?: 0u8
+    val rightByte = literal.get(k) ?: 0u8
+    if (leftByte != rightByte) { return false }
+  }
+  true
+}
+
+private fun gcIsCleverKeyword(bytes: &Bytes, start: U64, end: U64): Bool {
+  val length = end -% start
+  if (length == 2u64) {
+    return gcRangeEqAscii(bytes, start, end, b"if") ||
+      gcRangeEqAscii(bytes, start, end, b"in") ||
+      gcRangeEqAscii(bytes, start, end, b"is") ||
+      gcRangeEqAscii(bytes, start, end, b"as")
+  }
+  if (length == 3u64) {
+    return gcRangeEqAscii(bytes, start, end, b"fun") ||
+      gcRangeEqAscii(bytes, start, end, b"val") ||
+      gcRangeEqAscii(bytes, start, end, b"var") ||
+      gcRangeEqAscii(bytes, start, end, b"for") ||
+      gcRangeEqAscii(bytes, start, end, b"mut") ||
+      gcRangeEqAscii(bytes, start, end, b"law")
+  }
+  if (length == 4u64) {
+    return gcRangeEqAscii(bytes, start, end, b"else") ||
+      gcRangeEqAscii(bytes, start, end, b"when") ||
+      gcRangeEqAscii(bytes, start, end, b"true") ||
+      gcRangeEqAscii(bytes, start, end, b"null") ||
+      gcRangeEqAscii(bytes, start, end, b"data") ||
+      gcRangeEqAscii(bytes, start, end, b"enum") ||
+      gcRangeEqAscii(bytes, start, end, b"impl") ||
+      gcRangeEqAscii(bytes, start, end, b"once") ||
+      gcRangeEqAscii(bytes, start, end, b"this") ||
+      gcRangeEqAscii(bytes, start, end, b"self") ||
+      gcRangeEqAscii(bytes, start, end, b"type")
+  }
+  if (length == 5u64) {
+    return gcRangeEqAscii(bytes, start, end, b"while") ||
+      gcRangeEqAscii(bytes, start, end, b"false") ||
+      gcRangeEqAscii(bytes, start, end, b"const") ||
+      gcRangeEqAscii(bytes, start, end, b"break") ||
+      gcRangeEqAscii(bytes, start, end, b"trait") ||
+      gcRangeEqAscii(bytes, start, end, b"until")
+  }
+  if (length == 6u64) {
+    return gcRangeEqAscii(bytes, start, end, b"return") ||
+      gcRangeEqAscii(bytes, start, end, b"import") ||
+      gcRangeEqAscii(bytes, start, end, b"public") ||
+      gcRangeEqAscii(bytes, start, end, b"export") ||
+      gcRangeEqAscii(bytes, start, end, b"module")
+  }
+  if (length == 7u64) {
+    return gcRangeEqAscii(bytes, start, end, b"package") ||
+      gcRangeEqAscii(bytes, start, end, b"private") ||
+      gcRangeEqAscii(bytes, start, end, b"ensures") ||
+      gcRangeEqAscii(bytes, start, end, b"partial")
+  }
+  if (length == 8u64) {
+    return gcRangeEqAscii(bytes, start, end, b"internal") ||
+      gcRangeEqAscii(bytes, start, end, b"requires")
+  }
+  if (length == 9u64) {
+    return gcRangeEqAscii(bytes, start, end, b"decreases") ||
+      gcRangeEqAscii(bytes, start, end, b"invariant")
+  }
+  false
+}
+
+internal fun gcRangeToString(bytes: &Bytes, start: U64, end: U64): String {
+  if (end <= start || start >= bytes.len) { return "" }
+  val clampedEnd = if (end < bytes.len) { end } else { bytes.len }
+  val length = clampedEnd -% start
+  var output = Bytes.withCapacity(length)
+  output.append(bytes.sub(start, length))
+  String.fromUtf8(output) ?: ""
+}
+
+private fun gcRangeToDisplayString(bytes: &Bytes, start: U64, end: U64): String {
+  if (end <= start || start >= bytes.len) { return "" }
+  val clampedEnd = if (end < bytes.len) { end } else { bytes.len }
+  var hasTab = false
+  for (k in start until clampedEnd) {
+    if ((bytes.get(k) ?: 0u8) == 9u8) {
+      hasTab = true
+      break
+    }
+  }
+  if (!hasTab) {
+    return gcRangeToString(bytes, start, clampedEnd)
+  }
+  val length = clampedEnd -% start
+  var output = Bytes.withCapacity(length +% 8u64)
+  for (k in start until clampedEnd) {
+    val byte = bytes.get(k) ?: 0u8
+    if (byte == 9u8) {
+      output.push(32u8)
+      output.push(32u8)
+    } else {
+      output.push(byte)
+    }
+  }
+  String.fromUtf8(output) ?: ""
+}
+
+private fun gcPaintRun(
+  ui: &mut Ui,
+  raw: &Bytes,
+  start: U64,
+  end: U64,
+  currentX: &mut F32,
+  y: F32,
+  color: U32
+) {
+  if (end <= start) { return }
+  val text = gcRangeToDisplayString(raw, start, end)
+  if (text.len == 0u64) { return }
+  ui.paintText(currentX, y, text, CODE_FONT_SIZE, color, false, true)
+  currentX = currentX + ui.measureText(text, CODE_FONT_SIZE, true).width
+}
+
+/// Leading whitespace of a code line: where the text starts and how many columns it is indented.
+internal data GcIndent(val textStart: U64, val columns: U32)
+
+internal fun gcLineIndent(raw: &Bytes, lineStart: U64, lineEnd: U64): GcIndent {
+  var i = lineStart
+  var indentColumns = 0u32
+  while (i < lineEnd) decreases (lineEnd -% i) {
+    val byte = raw.get(i) ?: 0u8
+    if (byte == 32u8) {
+      indentColumns = indentColumns +% 1u32
+      i = i +% 1u64
+    } else if (byte == 9u8) {
+      indentColumns = indentColumns +% 2u32
+      i = i +% 1u64
+    } else {
+      break
+    }
+  }
+  GcIndent(i, indentColumns)
+}
+
+/// Scans block-comment text from `from`; clears `inBlockComment` after the closing `*/`.
+private fun gcScanBlockComment(
+  raw: &Bytes,
+  from: U64,
+  lineEnd: U64,
+  inBlockComment: &mut Bool
+): U64 {
+  var i = from
+  while (i < lineEnd) decreases (lineEnd -% i) {
+    val currentByte = raw.get(i) ?: 0u8
+    if (currentByte == 42u8 && i +% 1u64 < lineEnd && (raw.get(i +% 1u64) ?: 0u8) == 47u8) {
+      i = i +% 2u64
+      inBlockComment = false
+      break
+    }
+    i = i +% 1u64
+  }
+  i
+}
+
+/// Scans a string body from just past the opening quote to just past the closing one.
+private fun gcScanStringBody(raw: &Bytes, from: U64, lineEnd: U64): U64 {
+  var i = from
+  while (i < lineEnd) decreases (lineEnd -% i) {
+    val stringByte = raw.get(i) ?: 0u8
+    if (stringByte == 92u8 && i +% 1u64 < lineEnd) {
+      i = i +% 2u64
+    } else if (stringByte == 34u8) {
+      i = i +% 1u64
+      break
+    } else {
+      i = i +% 1u64
+    }
+  }
+  i
+}
+
+private fun gcScanIdentTail(raw: &Bytes, from: U64, lineEnd: U64): U64 {
+  var i = from
+  while (i < lineEnd && gcIsIdentCont(raw.get(i) ?: 0u8)) decreases (lineEnd -% i) {
+    i = i +% 1u64
+  }
+  i
+}
+
+/// Scans the rest of a numeric literal (decimal, hex, float, typed suffix).
+private fun gcScanNumberTail(raw: &Bytes, from: U64, lineEnd: U64): U64 {
+  var i = from
+  while (i < lineEnd) decreases (lineEnd -% i) {
+    val numberByte = raw.get(i) ?: 0u8
+    if (gcIsIdentCont(numberByte) || gcIsHexDigit(numberByte)) {
+      i = i +% 1u64
+    } else if (
+      numberByte == 46u8 && i +% 1u64 < lineEnd && gcIsDigit(raw.get(i +% 1u64) ?: 0u8)
+    ) {
+      i = i +% 1u64
+    } else {
+      break
+    }
+  }
+  i
+}
+
+/// Paints the pending plain text before a token, then the token, and moves `plainStart` past it.
+private fun gcPaintToken(
+  ui: &mut Ui,
+  raw: &Bytes,
+  plainStart: &mut U64,
+  tokenStart: U64,
+  tokenEnd: U64,
+  currentX: &mut F32,
+  y: F32,
+  plainColor: U32,
+  tokenColor: U32
+) {
+  gcPaintRun(ui, raw, plainStart, tokenStart, currentX, y, plainColor)
+  gcPaintRun(ui, raw, tokenStart, tokenEnd, currentX, y, tokenColor)
+  plainStart = tokenEnd
+}
+
+internal fun gcPaintHighlightedLine(
+  ui: &mut Ui,
+  raw: &Bytes,
+  lineStart: U64,
+  lineEnd: U64,
+  baseX: F32,
+  y: F32,
+  palette: &GalleryCodePalette,
+  inBlockComment: &mut Bool
+) {
+  val indent = gcLineIndent(raw, lineStart, lineEnd)
+  val indentPixels = gcCodeSpaceWidth(ui)
+  var i = indent.textStart
+  var currentX = baseX + indent.columns.toF32() * indentPixels
+  var plainStart = i
+
+  while (i < lineEnd) decreases (lineEnd -% i) {
+    if (inBlockComment) {
+      val commentStart = i
+      i = gcScanBlockComment(raw, i, lineEnd, inBlockComment)
+      gcPaintToken(ui, raw, plainStart, commentStart, i, currentX, y, palette.text, palette.comment)
+    } else {
+      val currentByte = raw.get(i) ?: 0u8
+      val hasNext = i +% 1u64 < lineEnd
+      val nextByte = if (hasNext) { raw.get(i +% 1u64) ?: 0u8 } else { 0u8 }
+
+      if (currentByte == 47u8 && nextByte == 47u8) {
+        // Line comment: // ...
+        gcPaintRun(ui, raw, plainStart, i, currentX, y, palette.text)
+        gcPaintRun(ui, raw, i, lineEnd, currentX, y, palette.comment)
+        return
+      } else if (currentByte == 47u8 && nextByte == 42u8) {
+        // Block comment: /* ... */
+        val commentStart = i
+        inBlockComment = true
+        i = gcScanBlockComment(raw, i +% 2u64, lineEnd, inBlockComment)
+        gcPaintToken(
+          ui,
+          raw,
+          plainStart,
+          commentStart,
+          i,
+          currentX,
+          y,
+          palette.text,
+          palette.comment
+        )
+      } else if (currentByte == 34u8 || (currentByte == 98u8 && nextByte == 34u8)) {
+        // String or byte string literal: "..." / b"..."
+        val stringStart = i
+        val bodyStart = if (currentByte == 98u8) { i +% 2u64 } else { i +% 1u64 }
+        i = gcScanStringBody(raw, bodyStart, lineEnd)
+        gcPaintToken(
+          ui,
+          raw,
+          plainStart,
+          stringStart,
+          i,
+          currentX,
+          y,
+          palette.text,
+          palette.stringLiteral
+        )
+      } else if (currentByte == 64u8 && hasNext && gcIsIdentStart(nextByte)) {
+        // Annotation: @derive, @noabort
+        val annotationStart = i
+        i = gcScanIdentTail(raw, i +% 1u64, lineEnd)
+        gcPaintToken(
+          ui,
+          raw,
+          plainStart,
+          annotationStart,
+          i,
+          currentX,
+          y,
+          palette.text,
+          palette.keyword
+        )
+      } else if (
+        gcIsDigit(currentByte) && (i == lineStart || !gcIsIdentCont(raw.get(i -% 1u64) ?: 0u8))
+      ) {
+        val numberStart = i
+        i = gcScanNumberTail(raw, i +% 1u64, lineEnd)
+        gcPaintToken(
+          ui,
+          raw,
+          plainStart,
+          numberStart,
+          i,
+          currentX,
+          y,
+          palette.text,
+          palette.number
+        )
+      } else if (gcIsIdentStart(currentByte)) {
+        val wordStart = i
+        i = gcScanIdentTail(raw, i +% 1u64, lineEnd)
+        val previousIsDot = wordStart > lineStart && (raw.get(wordStart -% 1u64) ?: 0u8) == 46u8
+        if (gcIsCleverKeyword(raw, wordStart, i)) {
+          gcPaintToken(
+            ui,
+            raw,
+            plainStart,
+            wordStart,
+            i,
+            currentX,
+            y,
+            palette.text,
+            palette.keyword
+          )
+        } else if (gcIsUpper(currentByte) && !previousIsDot) {
+          gcPaintToken(
+            ui,
+            raw,
+            plainStart,
+            wordStart,
+            i,
+            currentX,
+            y,
+            palette.text,
+            palette.typeName
+          )
+        }
+      } else {
+        i = i +% 1u64
+      }
+    }
+  }
+  gcPaintRun(ui, raw, plainStart, lineEnd, currentX, y, palette.text)
+}

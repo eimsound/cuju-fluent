@@ -1,0 +1,197 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Accessibility smoke: semantic tree page.
+
+internal fun a11ySmokeSemanticTreeCheck(): U32 {
+  val page = a11ySmokePageMeta("semantic-tree", "Semantic tree", "Live inspector")
+  var runtime = uiRuntimeNew(1100u32, 900u32, 1.0f32, ThemeMode.Light)
+  var state = galleryA11yStateDefault()
+  var sceneOutput = Bytes()
+  var paintSinkOutput = Bytes()
+  var commandOutput = Bytes()
+  var a11yOutput = Bytes()
+
+  // Frame 1: Render page -> populates runtime.prevA11y and exposes Capture button rect
+  a11ySmokeFrame(
+    runtime,
+    a11ySmokeTick(1000u64),
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (!a11ySmokePaintSinkBalanced(paintSinkOutput)) { return 20u32 }
+  val captureBounds = a11ySmokeFindPaintRect(paintSinkOutput, b"semantic-tree-read") ?: return 21u32
+
+  // Frame 2: Click "Read the tree" -> captures real A11yTree nodes
+  var clickEvents = Bytes()
+  encodeInputEvent(clickEvents, InputEvent.Tick(1016u64))
+  val captureCenterX = captureBounds.x + captureBounds.width * 0.5f32
+  val captureCenterY = captureBounds.y + captureBounds.height * 0.5f32
+  encodeInputEvent(clickEvents, InputEvent.PointerMove(captureCenterX, captureCenterY, 0u32))
+  encodeInputEvent(
+    clickEvents,
+    InputEvent.PointerDown(captureCenterX, captureCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    clickEvents,
+    InputEvent.PointerUp(captureCenterX, captureCenterY, PointerButton.Primary, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    clickEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (!state.treeCaptured || state.treeSnapshotNodes.len < 3u64 || state.treeSelectedId == 0u64) {
+    return 22u32
+  }
+  if (!a11ySmokePaintSinkBalanced(paintSinkOutput)) { return 23u32 }
+  if (a11ySmokeFindPaintRect(paintSinkOutput, b"semantic-tree-details") == null) { return 24u32 }
+
+  // Locate `stree.list` bounds from runtime.prevA11y for Frame 3+ scrollbar drag & row click
+  var listBoundsOption: Rect? = null
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val nodeOption = runtime.prevA11y.nodes.get(i)
+    if (
+      nodeOption != null && nodeOption.role == A11yRole.List &&
+        nodeOption.label.utf8 == b"Semantic tree nodes"
+    ) {
+      listBoundsOption = Some(rectFromBits(nodeOption.boundsBits))
+      break
+    }
+  }
+  val listBounds = listBoundsOption ?: return 105u32
+
+  // Ensure enough snapshot rows to overflow view height (264px, row height=32px -> >= 14 rows)
+  if (state.treeSnapshotNodes.len < 14u64) {
+    var extra = state.treeSnapshotNodes.share()
+    for (k in 0u32 until 14u32) {
+      extra.push(
+        GalleryA11ySnapNode(
+          nodeId = 9000u64 +% k.toU64(),
+          parentId = 0u64,
+          role = A11yRole.Button,
+          flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE,
+          x = 0.0f32,
+          y = 0.0f32,
+          width = 80.0f32,
+          height = 28.0f32,
+          label = "Synthetic Node ${k}",
+          value = "",
+          childCount = 0u32
+        )
+      )
+    }
+    state = state.copy(treeSnapshotNodes = extra)
+    a11ySmokeFrame(
+      runtime,
+      a11ySmokeTick(1024u64),
+      false,
+      state,
+      page,
+      sceneOutput,
+      paintSinkOutput,
+      commandOutput,
+      a11yOutput
+    )
+  }
+
+  // Frame 3a+3b: Drag the interactive Fluent scrollbar thumb inside `stree.list`
+  val scrollbarX = listBounds.x + listBounds.width - 8.0f32
+  val scrollbarStartY = listBounds.y + 28.0f32
+  val scrollbarEndY = listBounds.y + 130.0f32
+  var scrollbarDownEvents = Bytes()
+  encodeInputEvent(scrollbarDownEvents, InputEvent.Tick(1032u64))
+  encodeInputEvent(scrollbarDownEvents, InputEvent.PointerMove(scrollbarX, scrollbarStartY, 0u32))
+  encodeInputEvent(
+    scrollbarDownEvents,
+    InputEvent.PointerDown(scrollbarX, scrollbarStartY, PointerButton.Primary, 1u32, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    scrollbarDownEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  var scrollbarMoveUpEvents = Bytes()
+  encodeInputEvent(scrollbarMoveUpEvents, InputEvent.Tick(1048u64))
+  encodeInputEvent(scrollbarMoveUpEvents, InputEvent.PointerMove(scrollbarX, scrollbarEndY, 0u32))
+  encodeInputEvent(
+    scrollbarMoveUpEvents,
+    InputEvent.PointerUp(scrollbarX, scrollbarEndY, PointerButton.Primary, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    scrollbarMoveUpEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.treeScrollY <= 10.0f32) { return 106u32 }
+
+  // Frame 4: Click a visible row inside the scrolled list and verify treeSelectedId updates
+  val previousSelectedId = state.treeSelectedId
+  val rowClickX = listBounds.x + 80.0f32
+  val rowClickY = listBounds.y + 80.0f32
+  var rowClickEvents = Bytes()
+  encodeInputEvent(rowClickEvents, InputEvent.Tick(1064u64))
+  encodeInputEvent(rowClickEvents, InputEvent.PointerMove(rowClickX, rowClickY, 0u32))
+  encodeInputEvent(
+    rowClickEvents,
+    InputEvent.PointerDown(rowClickX, rowClickY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    rowClickEvents,
+    InputEvent.PointerUp(rowClickX, rowClickY, PointerButton.Primary, 0u32)
+  )
+  a11ySmokeFrame(
+    runtime,
+    rowClickEvents,
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (state.treeSelectedId == previousSelectedId || state.treeSelectedId == 0u64) { return 107u32 }
+
+  // Frame 5: Filter by "button" and verify balanced PaintSink
+  state = state.copy(treeFilter = "button")
+  a11ySmokeFrame(
+    runtime,
+    a11ySmokeTick(1080u64),
+    false,
+    state,
+    page,
+    sceneOutput,
+    paintSinkOutput,
+    commandOutput,
+    a11yOutput
+  )
+  if (!a11ySmokePaintSinkBalanced(paintSinkOutput)) { return 25u32 }
+  0u32
+}

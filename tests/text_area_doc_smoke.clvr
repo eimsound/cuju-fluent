@@ -1,0 +1,518 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.inputs.*
+
+// `fluentTextAreaDoc` scrolling of long documents, and a centered, memoized `fluentTextArea`; fast == naive parity.
+
+private fun qf(bits: U32): F32 = bitsToF32(bits)
+
+private fun nearF32(first: F32, second: F32, epsilon: F32 = 0.05f32): Bool =
+  (first - second).abs() <= epsilon
+
+private fun quadMatchesColor(
+  redBits: U32,
+  greenBits: U32,
+  blueBits: U32,
+  alphaBits: U32,
+  rgba8: U32
+): Bool {
+  val color = rgba8ToF32x4(rgba8)
+  nearF32(qf(redBits), color.r, 0.01f32) &&
+    nearF32(qf(greenBits), color.g, 0.01f32) &&
+    nearF32(qf(blueBits), color.b, 0.01f32) &&
+    nearF32(qf(alphaBits), color.a, 0.01f32)
+}
+
+private fun quadHasRadii(
+  quad: &QuadCmd,
+  topLeft: F32,
+  topRight: F32,
+  bottomRight: F32,
+  bottomLeft: F32
+): Bool =
+  nearF32(qf(quad.radiusTopLeft), topLeft) &&
+  nearF32(qf(quad.radiusTopRight), topRight) &&
+  nearF32(qf(quad.radiusBottomRight), bottomRight) &&
+  nearF32(qf(quad.radiusBottomLeft), bottomLeft)
+
+private fun quadHasBw(
+  quad: &QuadCmd,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32
+): Bool =
+  nearF32(qf(quad.borderWidthLeft), left) &&
+  nearF32(qf(quad.borderWidthTop), top) &&
+  nearF32(qf(quad.borderWidthRight), right) &&
+  nearF32(qf(quad.borderWidthBottom), bottom)
+
+private fun quadBgZero(quad: &QuadCmd): Bool = qf(quad.backgroundAlpha) <= 0.001f32
+
+private fun a11yTreesEqual(first: &A11yTree, second: &A11yTree): Bool {
+  if (first.focusId != second.focusId || first.nodes.len != second.nodes.len) { return false }
+  for (i in 0u64 until first.nodes.len) {
+    val firstNode = first.nodes[i].share()
+    val secondNode = second.nodes[i].share()
+    if (
+      firstNode.nodeId != secondNode.nodeId ||
+        firstNode.parentId != secondNode.parentId ||
+        firstNode.role != secondNode.role ||
+        firstNode.flags != secondNode.flags ||
+        firstNode.boundsBits != secondNode.boundsBits ||
+        firstNode.label.utf8 != secondNode.label.utf8 ||
+        firstNode.value.utf8 != secondNode.value.utf8
+    ) {
+      return false
+    }
+  }
+  true
+}
+
+private fun quadMatchesRect(quad: &QuadCmd, bounds: &Rect, epsilon: F32 = 0.5f32): Bool =
+  nearF32(qf(quad.boundsX), bounds.x, epsilon) &&
+  nearF32(qf(quad.boundsY), bounds.y, epsilon) &&
+  nearF32(qf(quad.boundsWidth), bounds.width, epsilon) &&
+  nearF32(qf(quad.boundsHeight), bounds.height, epsilon)
+
+private fun findBorderQuadInRect(
+  scene: &GpuScene,
+  bounds: &Rect,
+  left: F32,
+  top: F32,
+  right: F32,
+  bottom: F32,
+  radius: F32,
+  borderRgba8: U32,
+  requireTransparentBackground: Bool
+): Bool {
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    val backgroundMatches = if (requireTransparentBackground) { quadBgZero(quad) } else { true }
+    if (
+      backgroundMatches &&
+        quadMatchesRect(quad, bounds) &&
+        quadHasBw(quad, left, top, right, bottom) &&
+        quadHasRadii(quad, radius, radius, radius, radius) &&
+        quadMatchesColor(
+          quad.borderColorRed,
+          quad.borderColorGreen,
+          quad.borderColorBlue,
+          quad.borderColorAlpha,
+          borderRgba8
+        )
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+private fun verifyPaintSinkBalanced(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.BeginNode -> nodeDepth = nodeDepth +% 1i32
+      is PaintOp.EndNode -> {
+        nodeDepth = nodeDepth -% 1i32
+        if (nodeDepth < 0i32) { return false }
+      }
+      is PaintOp.PushClip -> clipDepth = clipDepth +% 1i32
+      is PaintOp.PopClip -> {
+        clipDepth = clipDepth -% 1i32
+        if (clipDepth < 0i32) { return false }
+      }
+      else -> {}
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32
+}
+
+private fun findA11yRectByRole(tree: &A11yTree, role: A11yRole): Rect {
+  for (i in 0u64 until tree.nodes.len) {
+    val a11yNode = tree.nodes[i].share()
+    if (a11yNode.role == role) {
+      return rectFromBits(a11yNode.boundsBits)
+    }
+  }
+  rectZero()
+}
+
+private fun encodeClick(output: &mut Buf<U8>, x: F32, y: F32) {
+  encodeInputEvent(output, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(output, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  encodeInputEvent(output, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+}
+
+private fun stepTaDoc(
+  runtime: &mut UiRuntime,
+  naive: Bool,
+  events: &Bytes,
+  renderMode: RenderMode,
+  themeMode: FluentThemeMode,
+  rtl: Bool,
+  document: &mut TextDocument,
+  outputScene: &mut Buf<U8>,
+  outputPaint: &mut Buf<U8>,
+  outputA11y: &mut Buf<U8>
+): TextAreaResult {
+  var commands = Bytes()
+  var result = TextAreaResult(false, false, 0u64, 0u64, 0.0f32, 0.0f32, 0u64, 0u64, 0u64)
+  if (naive) {
+    val _ = uiStepNaive(
+      runtime,
+      events.toBuf(),
+      renderMode.discriminant,
+      outputScene,
+      outputPaint,
+      commands,
+      outputA11y
+    ) {
+      setScrollBarMode(ScrollBarMode.AlwaysShown)
+      withFluentMode(themeMode) {
+        withDirection(rtl) {
+          column(Style(id = "doc_root", pad = 16.0f32)) {
+            result = fluentTextAreaDoc(
+              "doc_editor",
+              document,
+              width = 300.0f32,
+              height = 120.0f32,
+              header = "RTL Document",
+              compact = true
+            )
+          }
+        }
+      }
+    }
+  } else {
+    val _ = uiStepFast(
+      runtime,
+      events.toBuf(),
+      renderMode.discriminant,
+      outputScene,
+      outputPaint,
+      commands,
+      outputA11y
+    ) {
+      setScrollBarMode(ScrollBarMode.AlwaysShown)
+      withFluentMode(themeMode) {
+        withDirection(rtl) {
+          column(Style(id = "doc_root", pad = 16.0f32)) {
+            result = fluentTextAreaDoc(
+              "doc_editor",
+              document,
+              width = 300.0f32,
+              height = 120.0f32,
+              header = "RTL Document",
+              compact = true
+            )
+          }
+        }
+      }
+    }
+  }
+  result
+}
+
+// `fluentTextAreaDoc` 80-line doc, RTL, wheel scroll, PaintSink balance, fast == naive
+private fun testTextAreaDocScrolling(): I32 {
+  var fastDocument = textDocRepeatLine("Line item content for fluent text area", 80u64)
+  var naiveDocument = textDocRepeatLine("Line item content for fluent text area", 80u64)
+  var fastRuntime = uiRuntimeNew(640u32, 420u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(640u32, 420u32, 1.0f32, ThemeMode.Light)
+
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveA11y = Bytes()
+
+  val firstFastResult = stepTaDoc(
+    fastRuntime,
+    false,
+    Bytes(),
+    RenderMode.GpuScene,
+    FluentThemeMode.Light,
+    true,
+    fastDocument,
+    fastScene,
+    fastPaint,
+    fastA11y
+  )
+  val firstNaiveResult = stepTaDoc(
+    naiveRuntime,
+    true,
+    Bytes(),
+    RenderMode.GpuScene,
+    FluentThemeMode.Light,
+    true,
+    naiveDocument,
+    naiveScene,
+    naivePaint,
+    naiveA11y
+  )
+  if (
+    firstFastResult.lineCount != 80u64 || firstFastResult.lineCount != firstNaiveResult.lineCount ||
+      fastScene != naiveScene || fastA11y != naiveA11y
+  ) {
+    return 27i32
+  }
+
+  val documentBounds = findA11yRectByRole(fastRuntime.prevA11y, A11yRole.MultilineTextInput)
+  var scrollEvents = Bytes()
+  encodeInputEvent(
+    scrollEvents,
+    InputEvent.Scroll(
+      documentBounds.x + 60.0f32,
+      documentBounds.y + 40.0f32,
+      0.0f32,
+      180.0f32,
+      0u32
+    )
+  )
+  val secondFastResult = stepTaDoc(
+    fastRuntime,
+    false,
+    scrollEvents,
+    RenderMode.GpuScene,
+    FluentThemeMode.Light,
+    true,
+    fastDocument,
+    fastScene,
+    fastPaint,
+    fastA11y
+  )
+  val secondNaiveResult = stepTaDoc(
+    naiveRuntime,
+    true,
+    scrollEvents,
+    RenderMode.GpuScene,
+    FluentThemeMode.Light,
+    true,
+    naiveDocument,
+    naiveScene,
+    naivePaint,
+    naiveA11y
+  )
+  if (
+    !(secondFastResult.scrollY > 100.0f32) || secondFastResult.visibleFirstLine == 0u64 ||
+      !nearF32(secondFastResult.scrollY, secondNaiveResult.scrollY) || fastScene != naiveScene ||
+      fastA11y != naiveA11y
+  ) {
+    return 28i32
+  }
+
+  {
+    val _ = stepTaDoc(
+      fastRuntime,
+      false,
+      Bytes(),
+      RenderMode.PaintSink,
+      FluentThemeMode.Dark,
+      true,
+      fastDocument,
+      fastScene,
+      fastPaint,
+      fastA11y
+    )
+  }
+  {
+    val _ = stepTaDoc(
+      naiveRuntime,
+      true,
+      Bytes(),
+      RenderMode.PaintSink,
+      FluentThemeMode.Dark,
+      true,
+      naiveDocument,
+      naiveScene,
+      naivePaint,
+      naiveA11y
+    )
+  }
+  if (!verifyPaintSinkBalanced(fastPaint) || fastPaint != naivePaint) { return 29i32 }
+
+  0i32
+}
+
+/// Memoized `Align.Center` column around one `fluentTextArea`.
+private fun centeredMemoPage(ui: &mut Ui, text: &mut String) {
+  val memoHash = 0x51a7_c0deu64
+  ui.withFluentMode(FluentThemeMode.Light) {
+    memo("ta_cen_memo", true, memoHash) {
+      column(Style(id = "ta_cen_root", width = 640.0f32, align = Align.Center, pad = 16.0f32)) {
+        val _ = fluentTextArea(
+          "centered_notes",
+          text,
+          width = 240.0f32,
+          height = 96.0f32,
+          header = "Centered Notes"
+        )
+      }
+    }
+  }
+}
+
+/// Memo hits of the fast frame and which outputs equal the naive ones.
+private data CenteredFrame(val memoHits: U32, val sceneEqual: Bool, val a11yBytesEqual: Bool)
+
+private fun stepCentered(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  fastText: &mut String,
+  naiveText: &mut String,
+  events: &Bytes
+): CenteredFrame {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveA11y = Bytes()
+  var commands = Bytes()
+  val fast = uiStepFast(
+    fastRuntime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaint,
+    commands,
+    fastA11y
+  ) {
+    centeredMemoPage(this, fastText)
+  }
+  val _ = uiStepNaive(
+    naiveRuntime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    naiveScene,
+    naivePaint,
+    commands,
+    naiveA11y
+  ) {
+    centeredMemoPage(this, naiveText)
+  }
+  CenteredFrame(
+    fast.memoHits,
+    scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene),
+    fastA11y == naiveA11y
+  )
+}
+
+/// Resting split stroke: main (1,1,1,0) controlStrokeDefault + bottom (0,0,0,1) strong stroke.
+private fun hasRestingRim(scene: &GpuScene, area: Rect, colors: &FluentColors): Bool =
+  findBorderQuadInRect(
+    scene,
+    area,
+    1.0f32,
+    1.0f32,
+    1.0f32,
+    0.0f32,
+    4.0f32,
+    colors.controlStrokeDefault,
+    true
+  ) &&
+  findBorderQuadInRect(
+    scene,
+    area,
+    0.0f32,
+    0.0f32,
+    0.0f32,
+    1.0f32,
+    4.0f32,
+    colors.controlStrongStrokeDefault,
+    true
+  )
+
+// Pass-2 `Align.Center` parent + `ui.memo(...)`: verify `uiStepFast == uiStepNaive` and shifted border bounds
+private fun testTextAreaCenteredMemo(): I32 {
+  val lightColors = fluentColorsLight(fluentDefaultAccentPalette())
+
+  var centeredFastRuntime = uiRuntimeNew(640u32, 420u32, 1.0f32, ThemeMode.Light)
+  var centeredNaiveRuntime = uiRuntimeNew(640u32, 420u32, 1.0f32, ThemeMode.Light)
+  var centeredFastText = "Centered memo text"
+  var centeredNaiveText = "Centered memo text"
+
+  // Frame A: Cold memo populate wrapping Pass-2 Align.Center column + fluentTextArea
+  val cold = stepCentered(
+    centeredFastRuntime,
+    centeredNaiveRuntime,
+    centeredFastText,
+    centeredNaiveText,
+    Bytes()
+  )
+  val centeredBounds = findA11yRectByRole(centeredFastRuntime.prevA11y, A11yRole.MultilineTextInput)
+  if (
+    !nearF32(centeredBounds.x, 200.0f32, 0.5f32) ||
+      !cold.sceneEqual ||
+      !cold.a11yBytesEqual ||
+      !hasRestingRim(centeredFastRuntime.prevScene, centeredBounds, lightColors)
+  ) {
+    return 35i32
+  }
+
+  // Frame B: Warm memo cache hit preserving Pass-2 shifted bounds
+  val warm = stepCentered(
+    centeredFastRuntime,
+    centeredNaiveRuntime,
+    centeredFastText,
+    centeredNaiveText,
+    Bytes()
+  )
+  if (
+    warm.memoHits == 0u32 ||
+      !warm.sceneEqual ||
+      !a11yTreesEqual(centeredFastRuntime.prevA11y, centeredNaiveRuntime.prevA11y) ||
+      !hasRestingRim(centeredFastRuntime.prevScene, centeredBounds, lightColors)
+  ) {
+    return 36i32
+  }
+
+  // Frame C: Click inside shifted centered TextArea -> focus accent bar matches shifted bounds
+  var centeredClickEvents = Bytes()
+  encodeClick(centeredClickEvents, centeredBounds.x + 40.0f32, centeredBounds.y + 20.0f32)
+  val clicked = stepCentered(
+    centeredFastRuntime,
+    centeredNaiveRuntime,
+    centeredFastText,
+    centeredNaiveText,
+    centeredClickEvents
+  )
+  if (
+    !clicked.sceneEqual ||
+      !a11yTreesEqual(centeredFastRuntime.prevA11y, centeredNaiveRuntime.prevA11y) ||
+      !findBorderQuadInRect(
+        centeredFastRuntime.prevScene,
+        centeredBounds,
+        0.0f32,
+        0.0f32,
+        0.0f32,
+        2.0f32,
+        4.0f32,
+        lightColors.accentFillDefault,
+        true
+      )
+  ) {
+    return 37i32
+  }
+
+  0i32
+}
+
+export fun textAreaDocSmoke(): I32 {
+  val scrollingResult = testTextAreaDocScrolling()
+  if (scrollingResult != 0i32) { return scrollingResult }
+  val centeredMemoResult = testTextAreaCenteredMemo()
+  if (centeredMemoResult != 0i32) { return centeredMemoResult }
+  1i32
+}

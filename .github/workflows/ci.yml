@@ -1,0 +1,88 @@
+# Linux verification for cuju-fluent.
+# Checks out cuju-fluent alongside its sibling Clever package dependencies (cuju and
+# cuju-icons-fluent), installs the checksum-pinned Clever toolchain from ./clever-toolchain,
+# and runs every gate of scripts/verify.sh.
+#
+# Adapted from Cuju's .github/workflows/ci.yml (MIT License, Copyright (c) 2026 Cuju contributors).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: cuju-fluent
+
+env:
+  # Keep Clever check and smoke memory well inside ubuntu-24.04 runner RAM.
+  CUJU_FLUENT_VERIFY_JOBS: "2"
+  CUJU_FLUENT_SMOKE_JOBS: "2"
+
+jobs:
+  linux-verify:
+    name: linux verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out cuju-fluent
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: cuju-fluent
+          persist-credentials: false
+
+      - name: Check out sibling cuju
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/cuju
+          path: cuju
+          persist-credentials: false
+
+      - name: Check out sibling cuju-icons-fluent
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/cuju-icons-fluent
+          path: cuju-icons-fluent
+          persist-credentials: false
+
+      - name: Install Clever (version from clever-toolchain, checksum-pinned)
+        timeout-minutes: 15
+        run: |
+          bin_dir=$(scripts/install-clever.sh "$RUNNER_TEMP/clever")
+          case "$bin_dir" in /*) ;; *) echo "::error::install-clever.sh printed '$bin_dir'"; exit 1 ;; esac
+          test -x "$bin_dir/clever"
+          echo "$bin_dir" >>"$GITHUB_PATH"
+
+      - name: Prerequisites
+        id: prereqs
+        timeout-minutes: 5
+        run: scripts/verify.sh prereqs
+
+      # Run remaining gates even if an earlier one fails so a single run reports every failure.
+      - name: Clever fmt
+        if: ${{ !cancelled() && steps.prereqs.outcome == 'success' }}
+        timeout-minutes: 15
+        run: scripts/verify.sh fmt
+
+      - name: Clever check (src, tests, examples/fluent_gallery/src)
+        if: ${{ !cancelled() && steps.prereqs.outcome == 'success' }}
+        timeout-minutes: 50
+        run: scripts/verify.sh check
+
+      # Intentionally excludes `examples/fluent_gallery/src/smoke/gallery_smoke.clvr` due to CI
+      # runner memory/runtime budgets (gallery sources are covered by `fmt` and `check` above; see
+      # `README.md` for the manual gallery smoke command).
+      - name: Clever smokes (tests/*.clvr + src/ module smokes)
+        if: ${{ !cancelled() && steps.prereqs.outcome == 'success' }}
+        timeout-minutes: 30
+        run: scripts/verify.sh smoke

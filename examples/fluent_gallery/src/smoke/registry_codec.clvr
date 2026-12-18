@@ -1,0 +1,482 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+import self.shell.*
+
+// Smoke: page registry integrity and state codec.
+
+private fun gExpectModelDecodeRejected(state: &GalleryState): Bool {
+  var buffer = Bytes()
+  galleryEncodeState(state, buffer)
+  galleryDecodeState(buffer.sub(0u64, buffer.len)) == null
+}
+
+/// The encoded `state` under a header of `version`.
+private fun gEncodedAsVersion(state: &GalleryState, version: U32): Bytes {
+  var encoded = Bytes()
+  galleryEncodeState(state, encoded)
+  var output = Bytes()
+  writeU32Le(output, GALLERY_STATE_MAGIC)
+  writeU32Le(output, version)
+  output.append(sliceBytes(encoded, ByteSpan(8u64, encoded.len -% 8u64)))
+  output
+}
+
+private fun gAppendTrailingZero(raw: &Bytes): Bytes {
+  var output = Bytes.withCapacity(raw.len +% 1u64)
+  output.append(raw)
+  output.push(0u8)
+  output
+}
+
+internal fun gVerifyCatalogIntegrity(allPages: &Buf<GalleryPageMeta>): U32 {
+  if (allPages.len != 67u64) { return 10u32 }
+  val allGroups = galleryAllGroups()
+  if (allGroups.len != 15u64 || galleryContentGroupCount() != 14u64) { return 100u32 }
+
+  // Verify zero duplicate slugs, exact Fuju group order, and matching group titles
+  var seenGroupMask = 0u32
+  var previousGroupDiscriminant = 0u32
+  for (i in 0u64 until allPages.len) {
+    val page = allPages.get(i) ?: return 101u32
+    val groupDiscriminant = page.groupId.discriminant
+    if (groupDiscriminant >= 15u32) { return 102u32 }
+    if (i > 0u64 && groupDiscriminant < previousGroupDiscriminant) { return 103u32 }
+    previousGroupDiscriminant = groupDiscriminant
+    seenGroupMask = seenGroupMask | (1u32 << groupDiscriminant)
+    if (!galleryStrEq(page.groupTitle, galleryGroupTitle(page.groupId))) { return 104u32 }
+    for (j in (i +% 1u64) until allPages.len) {
+      val otherPage = allPages.get(j) ?: return 105u32
+      if (galleryStrEq(page.id, otherPage.id)) { return 106u32 }
+    }
+  }
+  if (seenGroupMask != 0x7fffu32) { return 107u32 }
+  0u32
+}
+
+internal fun gSmokeRegistryAndCodec(): U32 {
+  // 1. Page registry completeness (67 pages across 14 categories + Settings)
+  val allPages = galleryPages()
+  val catalogCode = gVerifyCatalogIntegrity(allPages)
+  if (catalogCode != 0u32) { return catalogCode }
+  val slugCode = gVerifyPageLookups()
+  if (slugCode != 0u32) { return slugCode }
+  val navigationCode = gVerifySearchAndHistory()
+  if (navigationCode != 0u32) { return navigationCode }
+  gVerifyStateCodec()
+}
+
+private fun gVerifyPageLookups(): U32 {
+  if (galleryFindPage("home") == null) { return 11u32 }
+  if (galleryFindPage("pickers") == null) { return 12u32 }
+  if (galleryFindPage("command-bar-flyout") == null) { return 13u32 }
+  if (galleryFindPage("animated") == null) { return 14u32 }
+  if (galleryFindPage("settings") == null) { return 15u32 }
+  if (galleryFindPage("nonexistent") != null) { return 16u32 }
+  if (galleryFindPage("async-button") != null) { return 160u32 }
+  if (galleryFindPage("annotated-scroll-bar") == null) { return 17u32 }
+  if (galleryFindPage("semantic-zoom") == null) { return 18u32 }
+  if (galleryFindPage("absolute") == null) { return 19u32 }
+  if (galleryFindPage("relative-panel") == null) { return 190u32 }
+  if (galleryFindPage("viewbox") == null) { return 191u32 }
+  if (galleryFindPage("title-bar") == null) { return 220u32 }
+  if (galleryFindPage("windows") == null) { return 222u32 }
+  if (galleryFindPage("text-area") == null) { return 270u32 }
+  if (galleryFindPage("selection-area") == null) { return 271u32 }
+  if (galleryFindPage("inline-content") == null) { return 272u32 }
+  if (galleryFindPage("emoji") == null) { return 273u32 }
+  if (galleryFindPage("streaming-text") == null) { return 274u32 }
+  if (galleryFindPage("text-reveal") == null) { return 275u32 }
+  if (galleryFindPage("list") == null) { return 276u32 }
+  if (galleryFindPage("images") == null) { return 277u32 }
+  if (galleryFindPage("svg") != null) { return 278u32 }
+  if (galleryFindPage("file-pickers") == null) { return 279u32 }
+  if (galleryFindPage("drag-drop") == null) { return 280u32 }
+  if (galleryFindPage("notifications") == null) { return 281u32 }
+  if (galleryFindPage("async") != null) { return 284u32 }
+  if (galleryFindPage("accessibility") == null) { return 285u32 }
+  if (galleryFindPage("semantic-tree") == null) { return 286u32 }
+  if (galleryFindPage("keyboard") == null) { return 287u32 }
+  if (galleryFindPage("pointer") == null) { return 288u32 }
+  0u32
+}
+
+private fun gVerifySearchAndHistory(): U32 {
+  // 2. Multi-word case-insensitive search filtering + Navigation history stack
+  val navigationAll = galleryBuildNavModel("")
+  if (!galleryStrEq(navigationAll.firstMatchPageId, "home")) { return 20u32 }
+  val navigationPickers = galleryBuildNavModel("date COLOUR")
+  if (!galleryStrEq(navigationPickers.firstMatchPageId, "pickers")) { return 21u32 }
+  val navigationSpring = galleryBuildNavModel("SpRiNg")
+  if (!galleryStrEq(navigationSpring.firstMatchPageId, "animated")) { return 22u32 }
+  val navigationTable = galleryBuildNavModel("table view")
+  if (!galleryStrEq(navigationTable.firstMatchPageId, "table-view")) { return 23u32 }
+  val navigationEmpty = galleryBuildNavModel("zzz_no_such_control")
+  if (navigationEmpty.firstMatchIndex != NAV_IDX_NONE) { return 24u32 }
+  val navigationZoom = galleryBuildNavModel("semantic ZOOM")
+  if (!galleryStrEq(navigationZoom.firstMatchPageId, "semantic-zoom")) { return 192u32 }
+  val navigationViewbox = galleryBuildNavModel("viewbox scale")
+  if (!galleryStrEq(navigationViewbox.firstMatchPageId, "viewbox")) { return 193u32 }
+  val navigationTitleBar = galleryBuildNavModel("title bar chrome")
+  if (!galleryStrEq(navigationTitleBar.firstMatchPageId, "title-bar")) { return 223u32 }
+  val navigationWindows = galleryBuildNavModel("full SCREEN")
+  if (!galleryStrEq(navigationWindows.firstMatchPageId, "windows")) { return 225u32 }
+  // Search across all new groups & pages
+  val navigationTextArea = galleryBuildNavModel("text area DOCUMENT")
+  if (!galleryStrEq(navigationTextArea.firstMatchPageId, "text-area")) { return 290u32 }
+  val navigationEmoji = galleryBuildNavModel("emoji ZWJ")
+  if (!galleryStrEq(navigationEmoji.firstMatchPageId, "emoji")) { return 291u32 }
+  val navigationList = galleryBuildNavModel("lazy GRIDVIEW")
+  if (!galleryStrEq(navigationList.firstMatchPageId, "list")) { return 292u32 }
+  val navigationPaths = galleryBuildNavModel("svg GEOMETRY")
+  if (!galleryStrEq(navigationPaths.firstMatchPageId, "paths")) { return 293u32 }
+  val navigationFilePickers = galleryBuildNavModel("desktop PORTAL")
+  if (!galleryStrEq(navigationFilePickers.firstMatchPageId, "file-pickers")) { return 294u32 }
+  val navigationNotifications = galleryBuildNavModel("notification DBUS")
+  if (!galleryStrEq(navigationNotifications.firstMatchPageId, "notifications")) { return 295u32 }
+  val navigationSemanticTree = galleryBuildNavModel("semantic tree ACCESSKIT")
+  if (!galleryStrEq(navigationSemanticTree.firstMatchPageId, "semantic-tree")) { return 297u32 }
+  val navigationPointer = galleryBuildNavModel("pointer DRAGGABLE")
+  if (!galleryStrEq(navigationPointer.firstMatchPageId, "pointer")) { return 298u32 }
+
+  var navigationState = galleryStateInit()
+  if (navigationState.canGoBack()) { return 25u32 }
+  navigationState.navigate("pickers")
+  navigationState.navigate("semantic-tree")
+  if (
+    !navigationState.canGoBack() || !galleryStrEq(navigationState.currentPage, "semantic-tree") ||
+      navigationState.history.len != 2u64
+  ) {
+    return 26u32
+  }
+  navigationState.goBack()
+  if (
+    !galleryStrEq(navigationState.currentPage, "pickers") || navigationState.history.len != 1u64
+  ) {
+    return 27u32
+  }
+  navigationState.goBack()
+  if (!galleryStrEq(navigationState.currentPage, "home") || navigationState.canGoBack()) {
+    return 28u32
+  }
+  0u32
+}
+
+private fun gCustomWindowsState(): GalleryWindowsState =
+  GalleryWindowsState(backdropMaterial = FluentMaterialKind.Acrylic, windowTitle = "Studio tools")
+
+private fun gCustomTextAdvState(): GalleryTextAdvState {
+  val defaults = galleryTextAdvStateDefault()
+  val customTextAdvanced = GalleryTextAdvState(
+    textAreaBoundNotes = "v8 multiline notes",
+    textAreaSharedDocument = defaults.textAreaSharedDocument.share(),
+    textAreaSharedInsertCount = 3u32,
+    textAreaUnwrappedText = defaults.textAreaUnwrappedText.share(),
+    textAreaLargeLoaded = false,
+    textAreaLargeDocument = defaults.textAreaLargeDocument.share(),
+    selectionArticle = defaults.selectionArticle.share(),
+    selectionArticleDownloads = 2u32,
+    selectionArticleLinkClicks = 1u32,
+    selectionNestedOuter = defaults.selectionNestedOuter.share(),
+    selectionNestedInner = defaults.selectionNestedInner.share(),
+    selectionSwatches = defaults.selectionSwatches.share(),
+    selectionSteps = defaults.selectionSteps.share(),
+    inlineLinkClicks = 4u32,
+    inlineLastLink = "docs",
+    inlineWarmHighlight = false,
+    inlineWrapWidth = 440.0f32,
+    emojiBoxWidth = 300.0f32,
+    emojiFieldText = "Wave 👋🏽 🚀",
+    emojiOpacity = 0.85f32,
+    emojiSelectionArea = defaults.emojiSelectionArea.share(),
+    streamDocument = defaults.streamDocument.share(),
+    streamTokenIndex = 3u32,
+    streamRunning = true,
+    streamLastStepMilliseconds = 140u64,
+    streamLinkClicks = 2u32,
+    streamRunCount = 2u32,
+    revealMode = TextRevealMode.Fade,
+    revealUnit = TextRevealUnit.Word,
+    revealText = defaults.revealText.share(),
+    revealSentenceIndex = 1u32,
+    revealMainState = defaults.revealMainState.share(),
+    revealUnitsMode = TextRevealUnit.Line,
+    revealUnitsState = defaults.revealUnitsState.share(),
+    revealStyledState = defaults.revealStyledState.share(),
+    revealForceReducedMotion = true,
+    revealLinkClicks = 3u32
+  )
+  customTextAdvanced
+}
+
+private fun gCustomMediaListState(): GalleryMediaListState {
+  val defaults = galleryMediaListStateDefault()
+  val customMediaList = GalleryMediaListState(
+    imageCornerRadius = 16.0f32,
+    imageCircular = true,
+    imageOpacity = 80.0f32,
+    lazyState = defaults.lazyState.share(),
+    lazyItemCount = defaults.lazyItemCount,
+    lazyInsertedAbove = 2u32,
+    lazyRemovedAbove = 1u32,
+    lazyScrollAlignment = ScrollAlignment.Center,
+    hierarchyNodes = defaults.hierarchyNodes.share(),
+    hierarchyState = defaults.hierarchyState.share(),
+    gridSelection = defaults.gridSelection.share(),
+    gridLastInvoked = 7u32
+  )
+  customMediaList
+}
+
+private fun gCustomDesktopAsyncState(): GalleryDesktopAsyncState {
+  val defaults = galleryDesktopAsyncStateDefault()
+  val customDesktopAsynchronous = GalleryDesktopAsyncState(
+    filePickers = defaults.filePickers.share().copy(
+      nextRequestId = 9u32,
+      openStatus = "notes.md: 12 bytes",
+      notes = "v8 desktop notes"
+    ),
+    dragDrop = defaults.dragDrop.share(),
+    notifications = defaults.notifications.share()
+  )
+  customDesktopAsynchronous
+}
+
+private fun gCustomA11yState(): GalleryA11yState {
+  val customA11y = galleryA11yStateDefault().copy(
+    deleteCount = 3u32,
+    email = "a11y@cuju.dev",
+    liveResults = 12u32,
+    liveOffline = true,
+    rating = 4i32,
+    shortcutAlt1 = 3u32,
+    pointerContextCount = 2u32,
+    pointerContextLast = "Keyboard Menu key"
+  )
+  customA11y
+}
+
+/// The five encoded sub-states embedded in the customised gallery state.
+private data GCustomSubStates(
+  val windows: Bytes,
+  val textAdvanced: Bytes,
+  val mediaList: Bytes,
+  val desktopAsynchronous: Bytes,
+  val a11y: Bytes
+)
+
+private fun gCustomSubStates(): GCustomSubStates = GCustomSubStates(
+  windows = galleryWindowsStateToBytes(gCustomWindowsState()),
+  textAdvanced = galleryTextAdvStateToBytes(gCustomTextAdvState()),
+  mediaList = galleryMediaListStateToBytes(gCustomMediaListState()),
+  desktopAsynchronous = galleryDesktopAsyncStateToBytes(gCustomDesktopAsyncState()),
+  a11y = galleryA11yStateToBytes(gCustomA11yState())
+)
+
+/// One with a time limit, one with a button and none.
+private fun gCustomToasts(): Buf<FluentToastItem> {
+  var toasts = fluentToastsNew()
+  toasts.show("Saved", "State roundtrip verified.", FluentSeverity.Success)
+  val _ = toasts.showWithAction("Deleted", "Undo", durationMilliseconds = 0u64)
+  toasts.items.share()
+}
+
+private fun gCustomUndoIds(): Buf<U32> {
+  var ids = Buf<U32>()
+  ids.push(2u32)
+  ids
+}
+
+private fun gCustomAppModel(substates: &GCustomSubStates): AppModel {
+  var history = Buf<String>()
+  history.push("home")
+  history.push("buttons")
+  val customModel = AppModel(
+    galleryStateInit().copy(
+      currentPage = "semantic-tree",
+      history = history,
+      searchQuery = "spring",
+      paneOpen = false,
+      themeMode = FluentThemeMode.Dark,
+      accent = GalleryAccent.Violet,
+      compact = true,
+      rtl = true,
+      motion = GalleryMotion.Reduced,
+      alwaysShowScrollBars = true,
+      showExampleCodeByDefault = false,
+      fontFamily = "Noto Sans",
+      monospaceFontFamily = "JetBrains Mono",
+      fontScale = 1.25f32,
+      globalScale = 1.5f32,
+      toasts = gCustomToasts(),
+      toastNextId = 3u32,
+      toastPressedId = 1u32,
+      toastFilesDeleted = 4u32,
+      toastUndoIds = gCustomUndoIds(),
+      homeClicks = 42u32,
+      homeByTen = true,
+      homeVolume = 82.5f32,
+      homeName = "Cuju Fluent",
+      homeDate = FluentDate(2027i32, 3i32, 15i32),
+      buttonDropdownOpen = true,
+      buttonSplitOpen = true,
+      buttonToggleSplitOpen = true,
+      buttonLoading = true,
+      buttonLoadingClicks = 7u32,
+      buttonLoadingToggle = false,
+      buttonLoadingDropdownOpen = false,
+      buttonLoadingSplitOpen = true,
+      buttonLoadingLast = "Accent clicked",
+      annotatedScrollBarScrollOffset = 444.0f32,
+      annotatedScrollBarShowCallout = false,
+      annotatedScrollBarDemonstrationRtl = true,
+      semanticZoomZoomedIn = false,
+      semanticZoomActiveGroupIndex = 4u32,
+      semanticZoomScrollOffset = 312.0f32,
+      semanticZoomShowToggle = false,
+      menuBarOpenIndex = 2i32,
+      menuFlyoutOpen = true,
+      pickerTime = FluentTime(14i32, 45i32),
+      pickerColorRgba8 = ACCENT_RGBA_CRIMSON,
+      dialogResult = FluentDialogResult.Primary,
+      iconSearch = "arrow 20",
+      iconStyleFilterIndex = 2u32,
+      iconSelectedIndex = 42u32,
+      absoluteStretchBanner = false,
+      absoluteFrontCard = GalleryAbsFrontCard.Beta,
+      absoluteInset = 28.0f32,
+      absoluteDemonstrationRtl = true,
+      relativeGap = 20.0f32,
+      relativePadding = 20.0f32,
+      relativeDemonstrationRtl = true,
+      viewboxStretch = StretchMode.UniformToFill,
+      viewboxDirection = StretchDirection.UpOnly,
+      viewboxContainerWidth = 460.0f32,
+      viewboxContainerHeight = 240.0f32,
+      viewboxInnerClicks = 9u32,
+      windowsState = substates.windows.share(),
+      textAdvancedState = substates.textAdvanced.share(),
+      mediaListState = substates.mediaList.share(),
+      desktopAsynchronousState = substates.desktopAsynchronous.share(),
+      a11yState = substates.a11y.share()
+    )
+  )
+  customModel
+}
+
+// 3. Lossless v8 state codec roundtrip across ALL 5 sub-states + strict corruption rejection
+private fun gVerifyStateCodec(): U32 {
+  val substates = gCustomSubStates()
+  val customModel = gCustomAppModel(substates)
+  var encoded = Bytes()
+  appEncodeState(customModel, encoded)
+  val decodedOption = appDecodeState(encoded.sub(0u64, encoded.len))
+  if (decodedOption == null) { return 30u32 }
+  if (
+    !galleryStrEq(decodedOption.state.fontFamily, "Noto Sans") ||
+      !galleryStrEq(decodedOption.state.monospaceFontFamily, "JetBrains Mono") ||
+      (decodedOption.state.fontScale - 1.25f32).abs() > 1.0e-4f32 ||
+      (decodedOption.state.globalScale - 1.5f32).abs() > 1.0e-4f32
+  ) {
+    return 305u32
+  }
+  var reencoded = Bytes()
+  appEncodeState(decodedOption, reencoded)
+  if (reencoded != encoded) { return 31u32 }
+  // Out-of-range & NaN fontScale / globalScale sanitize cleanly
+  val badScaleModel = AppModel(
+    galleryStateInit().copy(
+      fontScale = F32.fromBits(0x7fc0_0000u32),
+      globalScale = 9.0f32
+    )
+  )
+  var badScaleBuffer = Bytes()
+  appEncodeState(badScaleModel, badScaleBuffer)
+  val sanitizedOption =
+    appDecodeState(badScaleBuffer.sub(0u64, badScaleBuffer.len)) ?: return 306u32
+  if (
+    (sanitizedOption.state.fontScale - 1.0f32).abs() > 1.0e-4f32 ||
+      (sanitizedOption.state.globalScale - 2.0f32).abs() > 1.0e-4f32
+  ) {
+    return 307u32
+  }
+  // Overlong (>256 byte) fontFamily / monospaceFontFamily strings are rejected cleanly
+  var overlongBytes = Bytes.withCapacity(260u64)
+  for (_ in 0u64 until 260u64) {
+    overlongBytes.push(65u8)
+  }
+  val overlongFont = String.fromUtf8(overlongBytes) ?: return 308u32
+  if (!gExpectModelDecodeRejected(galleryStateInit().copy(fontFamily = overlongFont.share()))) {
+    return 309u32
+  }
+  if (!gExpectModelDecodeRejected(galleryStateInit().copy(monospaceFontFamily = overlongFont))) {
+    return 310u32
+  }
+  val badBytes = b"BAD!"
+  if (appDecodeState(badBytes.sub(0u64, 4u64)) != null) { return 32u32 }
+  if (encoded.len > 0u64 && appDecodeState(encoded.sub(0u64, encoded.len -% 1u64)) != null) {
+    return 33u32
+  }
+  var trailing = encoded.share()
+  trailing.push(0u8)
+  if (appDecodeState(trailing.sub(0u64, trailing.len)) != null) { return 34u32 }
+
+  val current = gEncodedAsVersion(customModel.state, GALLERY_STATE_VERSION)
+  if (galleryDecodeState(current.sub(0u64, current.len)) == null) { return 311u32 }
+  val older = gEncodedAsVersion(customModel.state, GALLERY_STATE_VERSION -% 1u32)
+  if (galleryDecodeState(older.sub(0u64, older.len)) != null) { return 312u32 }
+
+  // Strict per-sub-state corruption + trailing-byte rejection across ALL 5 sub-states
+  val baseState = customModel.state.share()
+  if (!gExpectModelDecodeRejected(baseState.share().copy(windowsState = b"BAD!"))) { return 35u32 }
+  if (
+    !gExpectModelDecodeRejected(
+      baseState.share().copy(windowsState = gAppendTrailingZero(substates.windows))
+    )
+  ) {
+    return 36u32
+  }
+  if (!gExpectModelDecodeRejected(baseState.share().copy(textAdvancedState = b"BAD!"))) {
+    return 37u32
+  }
+  if (
+    !gExpectModelDecodeRejected(
+      baseState.share().copy(textAdvancedState = gAppendTrailingZero(substates.textAdvanced))
+    )
+  ) {
+    return 38u32
+  }
+  if (!gExpectModelDecodeRejected(baseState.share().copy(mediaListState = b"BAD!"))) {
+    return 39u32
+  }
+  if (
+    !gExpectModelDecodeRejected(
+      baseState.share().copy(mediaListState = gAppendTrailingZero(substates.mediaList))
+    )
+  ) {
+    return 300u32
+  }
+  if (!gExpectModelDecodeRejected(baseState.share().copy(desktopAsynchronousState = b"BAD!"))) {
+    return 301u32
+  }
+  if (
+    !gExpectModelDecodeRejected(
+      baseState.share().copy(
+        desktopAsynchronousState = gAppendTrailingZero(substates.desktopAsynchronous)
+      )
+    )
+  ) {
+    return 302u32
+  }
+  if (!gExpectModelDecodeRejected(baseState.share().copy(a11yState = b"BAD!"))) { return 303u32 }
+  if (
+    !gExpectModelDecodeRejected(
+      baseState.share().copy(a11yState = gAppendTrailingZero(substates.a11y))
+    )
+  ) {
+    return 304u32
+  }
+  0u32
+}

@@ -1,0 +1,655 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: focus-visual, custom focusable node, Tab-order, shortcut (`Ctrl+B`/`F5`), and
+// key-log card titles, descriptions, and labels are adapted from `KeyboardPage` in
+// `samples/Gallery/Gallery/Pages/Accessibility/KeyboardPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Keyboard page.
+
+internal fun renderKeyboardPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  page: &GalleryPageMeta
+) {
+  galleryPageHeader(ui, page)
+  val innerWidth = a11yInnerWidth(ui)
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+
+  keyboardFocusCard(ui, compact, showCodeByDefault, a11y, innerWidth, colors, borderWidth)
+  keyboardTabOrderCard(ui, showCodeByDefault, a11y, innerWidth)
+  keyboardScopeCard(ui, compact, showCodeByDefault, a11y, innerWidth, colors, borderWidth)
+  keyboardShortcutsCard(ui, showCodeByDefault, a11y, innerWidth)
+  keyboardEventLogCard(ui, showCodeByDefault, a11y, innerWidth, colors, borderWidth)
+}
+
+// Card 1: Focus visuals (keyboard Tab ring vs pointer click)
+private fun keyboardFocusCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32
+) {
+  val codeFocus =
+    "column(Style(id = \"kb.focus.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var checked = rememberBool(\"kb.fv.chk.v\", false)\n  var volume = rememberF32(\"kb.fv.vol.v\", 40.0f32)\n  var focusedName = \"nothing\"\n  var focusRingShown = false\n  wrap(Style(id = \"kb.focus.row\", gap = 12.0f32, rowGap = 10.0f32, width = width, align = Align.Center)) {\n    val buttonId = childId(\"btn\")\n    { val _ = fluentButton(\"btn\", \"Button\") {} }\n    if (isFocused(buttonId)) { focusedName = \"the button\"; focusRingShown = isFocusVisible(buttonId) }\n    val checkBoxId = childId(\"chk\")\n    { val _ = fluentCheckBox(\"chk\", \"Check box\", checked) }\n    saveBool(\"kb.fv.chk.v\", checked)\n    if (isFocused(checkBoxId)) { focusedName = \"the check box\"; focusRingShown = isFocusVisible(checkBoxId) }\n    val sliderId = childId(\"slider\")\n    { val _ = fluentSlider(\"slider\", volume, 0.0f32, 100.0f32, 5.0f32, width = f32Min(160.0f32, width)) }\n    saveF32(\"kb.fv.vol.v\", volume)\n    if (isFocused(sliderId)) { focusedName = \"the slider\"; focusRingShown = isFocusVisible(sliderId) }\n    val label = \"A custom focusable node\"\n    val size = measureText(label, 13.0f32)\n    val customWidth = f32Min(width, f32Max(190.0f32, size.width + 24.0f32))\n    val bounds = allocRect(customWidth, 34.0f32)\n    val clickResult = headlessClickable(\"node\", bounds, false, A11yRole.Button, label.share())\n    val background = if (clickResult.focused) { colors.subtleFillSecondary } else if (clickResult.hovered) { colors.controlFillSecondary } else { colors.controlFillDefault }\n    { val _ = paintQuad(bounds, background, colors.controlStrokeDefault, 1.0f32, 8.0f32) }\n    val maxWidth = f32Max(20.0f32, bounds.width - 16.0f32)\n    paintTextClipped(bounds.x + (bounds.width - f32Min(size.width, maxWidth)) * 0.5f32, bounds.y + (bounds.height - size.height) * 0.5f32, maxWidth, bounds.height, label, 13.0f32, colors.textPrimary, false)\n    if (isFocusVisible(clickResult.nodeId)) { fluentPaintFocusRing(this, colors, bounds, 8.0f32) }\n    if (isFocused(clickResult.nodeId)) { focusedName = \"the custom node\"; focusRingShown = isFocusVisible(clickResult.nodeId) }\n  }\n  val visual = if (focusRingShown) { \"Visible (keyboard)\" } else { \"Hidden\" }\n  val source = if (lastInputWasKeyboard()) { \"Keyboard\" } else { \"Pointer\" }\n  fluentTextBlock(\"kb.fv.out\", \"Focused: \${focusedName} · Focus visual: \${visual} · Last input: \${source}\", width = width, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "keyboard-focus",
+    "Focus visuals",
+    "Click a control: no ring. Press Tab: the two-ring Fluent focus visual follows the keyboard, around rounded corners, and hides while the window is not active.",
+    codeFocus,
+    showCodeByDefault
+  ) {
+    var focusedName = "nothing"
+    var focusRingShown = false
+
+    keyboardFocusRow(
+      this,
+      compact,
+      a11y,
+      innerWidth,
+      colors,
+      borderWidth,
+      focusedName,
+      focusRingShown
+    )
+
+    wrap(
+      Style(
+        id = "kb.fv.status",
+        gap = 8.0f32,
+        rowGap = 6.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      fluentTextBlock(
+        "kb.fv.focused",
+        "Focused: ${focusedName}",
+        FluentTypeRamp.Body,
+        false,
+        testId = "keyboard-focused"
+      )
+      galleryStatusPill(
+        this,
+        if (focusRingShown) { "Focus visual: Visible (keyboard)" } else { "Focus visual: Hidden" }
+      )
+      galleryStatusPill(
+        this,
+        if (lastInputWasKeyboard()) { "Last input: Keyboard" } else { "Last input: Pointer" }
+      )
+    }
+  }
+}
+
+private fun keyboardFocusRow(
+  ui: &mut Ui,
+  compact: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32,
+  focusedName: &mut String,
+  focusRingShown: &mut Bool
+) {
+  ui.wrap(
+    Style(
+      id = "kb.fv.wrap",
+      gap = 12.0f32,
+      rowGap = 10.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    val buttonId = childId("kb.fv.btn")
+    {
+      val _ = fluentButton(
+        "kb.fv.btn",
+        "Button",
+        testId = "keyboard-focus-btn"
+      ) {}
+    }
+    if (isFocused(buttonId)) {
+      focusedName = "the button"
+      focusRingShown = isFocusVisible(buttonId)
+    }
+
+    val checkBoxId = childId("kb.fv.chk")
+    var checked = a11y.keyboardFocusChecked
+    {
+      val _ = fluentCheckBox(
+        "kb.fv.chk",
+        "Check box",
+        checked,
+        compact = compact,
+        testId = "keyboard-focus-chk"
+      )
+    }
+    if (checked != a11y.keyboardFocusChecked) {
+      a11y = a11y.copy(keyboardFocusChecked = checked)
+    }
+    if (isFocused(checkBoxId)) {
+      focusedName = "the check box"
+      focusRingShown = isFocusVisible(checkBoxId)
+    }
+
+    val sliderId = childId("kb.fv.slider")
+    var volume = a11y.keyboardFocusVolume
+    {
+      val _ = fluentSlider(
+        "kb.fv.slider",
+        volume,
+        0.0f32,
+        100.0f32,
+        5.0f32,
+        width = 160.0f32,
+        testId = "keyboard-focus-slider"
+      )
+    }
+    if ((volume - a11y.keyboardFocusVolume).abs() > 0.01f32) {
+      a11y = a11y.copy(keyboardFocusVolume = volume)
+    }
+    if (isFocused(sliderId)) {
+      focusedName = "the slider"
+      focusRingShown = isFocusVisible(sliderId)
+    }
+
+    val clickResult = keyboardFocusCustomTile(this, a11y, innerWidth, colors, borderWidth)
+    markFullRebuild()
+    if (isFocused(clickResult.nodeId)) {
+      focusedName = "the custom node"
+      focusRingShown = isFocusVisible(clickResult.nodeId)
+    }
+  }
+}
+
+// Custom focusable box
+private fun keyboardFocusCustomTile(
+  ui: &mut Ui,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32
+): HeadlessClickableOut {
+  val label = "A custom focusable node"
+  val size = ui.measureText(label, 13.0f32)
+  val customWidth = f32Min(innerWidth, f32Max(190.0f32, size.width + 24.0f32))
+  val customHeight = 34.0f32
+  val rawBounds = ui.allocRect(customWidth, customHeight)
+  val bounds = fluentSnapRect(ui, rawBounds)
+  val customId = ui.childId("kb.fv.custom")
+  val opened = ui.beginPaintNode(customId, bounds, b"keyboard-custom")
+  val clickResult = ui.headlessClickable(
+    "kb.fv.custom",
+    bounds,
+    false,
+    A11yRole.Button,
+    "A custom focusable node"
+  )
+  if (clickResult.clicked) {
+    a11y = a11y.copy(keyboardFocusCustomClicks = a11y.keyboardFocusCustomClicks +% 1u32)
+  }
+  val customBackground = if (clickResult.focused) {
+    colors.subtleFillSecondary
+  } else if (clickResult.hovered) {
+    colors.controlFillSecondary
+  } else {
+    colors.controlFillDefault
+  }
+  val _ = ui.paintQuad(bounds, customBackground, colors.controlStrokeDefault, borderWidth, 8.0f32)
+  val maxTextWidth = f32Max(20.0f32, bounds.width - 16.0f32)
+  val drawWidth = f32Min(size.width, maxTextWidth)
+  ui.paintTextClipped(
+    bounds.x + (bounds.width - drawWidth) * 0.5f32,
+    bounds.y + (bounds.height - size.height) * 0.5f32,
+    maxTextWidth,
+    bounds.height,
+    label,
+    13.0f32,
+    colors.textPrimary,
+    false
+  )
+  if (ui.isFocusVisible(clickResult.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, 8.0f32)
+  }
+  if (opened) { ui.endPaintNode() }
+  clickResult
+}
+
+// Card 2: Tab order traversal playground (visual: Third, First, Second -> Tab order: 1, 2, 3)
+private fun keyboardTabOrderCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32
+) {
+  val codeOrder =
+    "column(Style(id = \"kb.order.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val focusScope = beginFocusScope()\n  var thirdId = 0u64\n  var firstId = 0u64\n  var secondId = 0u64\n  wrap(Style(id = \"kb.order.row\", gap = 8.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    thirdId = childId(\"third\")\n    { val _ = fluentButton(\"third\", \"Third\") {} }\n    firstId = childId(\"first\")\n    { val _ = fluentButton(\"first\", \"First\") {} }\n    secondId = childId(\"second\")\n    { val _ = fluentButton(\"second\", \"Second\") {} }\n  }\n  var desiredOrder = Buf<U64>.withCapacity(3u64)\n  desiredOrder.push(firstId)\n  desiredOrder.push(secondId)\n  desiredOrder.push(thirdId)\n  val _ = reorderFocusScope(focusScope, desiredOrder)\n  val focused = if (isFocused(firstId)) { \"First\" } else if (isFocused(secondId)) { \"Second\" } else if (isFocused(thirdId)) { \"Third\" } else { \"none\" }\n  wrap(Style(id = \"kb.order.foot\", gap = 10.0f32, rowGap = 6.0f32, width = width, align = Align.Center)) {\n    if (fluentButton(\"jump\", \"Focus First\", kind = FluentButtonKind.Subtle, compact = true) {}) {\n      requestFocusVisible(firstId)\n    }\n    fluentTextBlock(\"ord.focused\", \"Focused in group: \${focused}\", FluentTypeRamp.Body)\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "keyboard-order",
+    "Tab order",
+    "Tab follows the order on the page unless the page changes it: here First, Second, Third.",
+    codeOrder,
+    showCodeByDefault
+  ) {
+    val focusScope = beginFocusScope()
+    var thirdId = 0u64
+    var firstId = 0u64
+    var secondId = 0u64
+    var orderFocused = "none"
+
+    wrap(
+      Style(
+        id = "kb.ord.row",
+        gap = 8.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      thirdId = childId("kb.ord.3")
+      {
+        val _ = fluentButton(
+          "kb.ord.3",
+          "Third",
+          testId = "keyboard-third"
+        ) {
+          a11y = a11y.copy(keyboardOrderClicks = a11y.keyboardOrderClicks +% 1u32)
+        }
+      }
+      firstId = childId("kb.ord.1")
+      {
+        val _ = fluentButton(
+          "kb.ord.1",
+          "First",
+          testId = "keyboard-first"
+        ) {
+          a11y = a11y.copy(keyboardOrderClicks = a11y.keyboardOrderClicks +% 1u32)
+        }
+      }
+      secondId = childId("kb.ord.2")
+      {
+        val _ = fluentButton(
+          "kb.ord.2",
+          "Second",
+          testId = "keyboard-second"
+        ) {
+          a11y = a11y.copy(keyboardOrderClicks = a11y.keyboardOrderClicks +% 1u32)
+        }
+      }
+    }
+
+    // Reorder the 3 focusOrder entries from [Third, First, Second] -> [First, Second, Third]
+    var desiredOrder = Buf<U64>.withCapacity(3u64)
+    desiredOrder.push(firstId)
+    desiredOrder.push(secondId)
+    desiredOrder.push(thirdId)
+    val _ = reorderFocusScope(focusScope, desiredOrder)
+
+    if (isFocused(firstId)) {
+      orderFocused = "First"
+    } else if (isFocused(secondId)) {
+      orderFocused = "Second"
+    } else if (isFocused(thirdId)) {
+      orderFocused = "Third"
+    }
+
+    wrap(
+      Style(
+        id = "kb.ord.foot",
+        gap = 10.0f32,
+        rowGap = 6.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      if (
+        fluentButton(
+          "kb.ord.jump",
+          "Focus First",
+          kind = FluentButtonKind.Subtle,
+          compact = true,
+          testId = "keyboard-order-jump"
+        ) {}
+      ) {
+        requestFocusVisible(firstId)
+      }
+      galleryStatusPill(this, "Focused in group: ${orderFocused}")
+    }
+  }
+}
+
+// Card 4: Keyboard shortcuts (`KeyChord` & `keyChordMatches`)
+private fun keyboardShortcutsCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32
+) {
+  val codeShortcuts =
+    "column(Style(id = \"kb.sc.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val keyB = 66u32\n  val keyF5 = 116u32\n  val key1 = 49u32\n  var boldCount = rememberI32(\"kb.sc.bold\", 0i32)\n  var refreshCount = rememberI32(\"kb.sc.ref\", 0i32)\n  var alt1Count = rememberI32(\"kb.sc.alt1\", 0i32)\n  var last = String.fromUtf8(rememberBytes(\"kb.sc.last\", b\"None yet\")) ?: \"None yet\"\n  val bold = KeyChord(keyB, SHORTCUT_PRIMARY)\n  val refresh = KeyChord(keyF5, 0u32)\n  val alt1 = KeyChord(key1, SHORTCUT_ALT)\n  if (this.input.keyDown && !this.st.keyConsumed) {\n    val code = this.input.keyDownCode\n    val modifiers = this.input.keyDownModifiers\n    if (keyChordMatches(bold, code, modifiers, HostPlatform.Linux)) {\n      boldCount = boldCount +% 1i32\n      last = \"Ctrl+B\"\n      markKeyConsumed()\n    } else if (keyChordMatches(refresh, code, modifiers, HostPlatform.Linux)) {\n      refreshCount = refreshCount +% 1i32\n      last = \"F5\"\n      markKeyConsumed()\n    } else if (keyChordMatches(alt1, code, modifiers, HostPlatform.Linux)) {\n      alt1Count = alt1Count +% 1i32\n      last = \"Alt+1\"\n      markKeyConsumed()\n    }\n  }\n  fluentTextBlock(\"count\", \"Ctrl+B pressed \${boldCount} times, F5 pressed \${refreshCount} times\", width = width, wrap = true)\n  wrap(Style(id = \"kb.sc.actions\", gap = 10.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    fluentTextBlock(\"alt1\", \"Alt+1: \${alt1Count} · Triggered: \${last}\", FluentTypeRamp.Caption, true)\n    val _ = fluentButton(\"reset\", \"Reset counts\", kind = FluentButtonKind.Subtle, compact = true) {\n      boldCount = 0i32\n      refreshCount = 0i32\n      alt1Count = 0i32\n      last = \"None yet\"\n    }\n  }\n  saveI32(\"kb.sc.bold\", boldCount)\n  saveI32(\"kb.sc.ref\", refreshCount)\n  saveI32(\"kb.sc.alt1\", alt1Count)\n  saveBytes(\"kb.sc.last\", last.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "keyboard-shortcuts",
+    "Shortcuts",
+    "They work anywhere in the window, except while the region above keeps Tab inside.",
+    codeShortcuts,
+    showCodeByDefault
+  ) {
+    val chordBold = KeyChord(KEY_B, SHORTCUT_PRIMARY)
+    val chordRefresh = KeyChord(KEY_F5, 0u32)
+    val chordAlt1 = KeyChord(KEY_1, SHORTCUT_ALT)
+
+    val shortcutsPaused = a11y.keyboardScopeOpen && a11y.keyboardScopeTrap
+    if (!shortcutsPaused && this.input.keyDown && !keyConsumed()) {
+      val code = this.input.keyDownCode
+      val modifiers = this.input.keyDownModifiers
+      if (keyChordMatches(chordBold, code, modifiers, HostPlatform.Linux)) {
+        a11y = a11y.copy(
+          shortcutBold = a11y.shortcutBold +% 1u32,
+          shortcutLast = "Ctrl+B"
+        )
+        markKeyConsumed()
+      } else if (keyChordMatches(chordRefresh, code, modifiers, HostPlatform.Linux)) {
+        a11y = a11y.copy(
+          shortcutRefresh = a11y.shortcutRefresh +% 1u32,
+          shortcutLast = "F5"
+        )
+        markKeyConsumed()
+      } else if (keyChordMatches(chordAlt1, code, modifiers, HostPlatform.Linux)) {
+        a11y = a11y.copy(
+          shortcutAlt1 = a11y.shortcutAlt1 +% 1u32,
+          shortcutLast = "Alt+1"
+        )
+        markKeyConsumed()
+      }
+    }
+
+    fluentTextBlock(
+      "kb.sc.count",
+      "Ctrl+B pressed ${a11y.shortcutBold} times, F5 pressed ${a11y.shortcutRefresh} times",
+      FluentTypeRamp.Body,
+      false,
+      width = innerWidth,
+      testId = "keyboard-shortcut-count",
+      wrap = true
+    )
+    fluentTextBlock(
+      "kb.sc.hint",
+      "Press Ctrl+B or F5 anywhere in the window while focus is not in a text field (a field keeps the keys without Ctrl).",
+      FluentTypeRamp.Body,
+      false,
+      width = innerWidth,
+      wrap = true
+    )
+
+    wrap(
+      Style(
+        id = "kb.sc.actions",
+        gap = 10.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      galleryStatusPill(this, "Alt+1: ${a11y.shortcutAlt1}")
+      galleryStatusPill(this, "Triggered: ${a11y.shortcutLast}")
+      val _ = fluentButton(
+        "kb.sc.reset",
+        "Reset counts",
+        kind = FluentButtonKind.Subtle,
+        compact = true
+      ) {
+        a11y = a11y.copy(
+          shortcutBold = 0u32,
+          shortcutRefresh = 0u32,
+          shortcutAlt1 = 0u32,
+          shortcutLast = "None yet"
+        )
+      }
+    }
+  }
+}
+
+// Card 5: Live `KeyDown` / `KeyUp` event monitor
+private fun keyboardEventLogCard(
+  ui: &mut Ui,
+  showCodeByDefault: Bool,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32
+) {
+  val codeKeyLog =
+    "column(Style(id = \"kb.log.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var lastEvent = String.fromUtf8(rememberBytes(\"kb.log.last.v\", b\"None\")) ?: \"None\"\n  var repeats = rememberI32(\"kb.log.rep\", 0i32)\n  var logText = String.fromUtf8(rememberBytes(\"kb.log.buf\", b\"\")) ?: \"\"\n  val bounds = allocRect(width, 54.0f32)\n  val area = headlessClickable(\"keys\", bounds, false, A11yRole.Group, \"Key event capture box\")\n  val focused = isFocused(area.nodeId)\n  val borderColor = if (focused) { colors.accentFillDefault } else { colors.controlStrokeDefault }\n  val _ = paintQuad(bounds, if (focused) { colors.subtleFillSecondary } else { colors.layerFillDefault }, borderColor, if (focused) { 1.5f32 } else { 1.0f32 }, FLUENT_RADIUS_CONTROL)\n  val hint = \"Focus here and type\"\n  val hintSize = measureText(hint, 13.0f32, bold = focused)\n  paintTextClipped(bounds.x + 14.0f32, bounds.y + (bounds.height - hintSize.height) * 0.5f32, f32Max(20.0f32, bounds.width - 28.0f32), bounds.height, hint, 13.0f32, if (focused) { colors.textPrimary } else { colors.textSecondary }, focused)\n  if (isFocusVisible(area.nodeId)) { fluentPaintFocusRing(this, colors, bounds, FLUENT_RADIUS_CONTROL) }\n  if (focused) {\n    if (this.input.keyDown && this.input.keyDownCode != KEY_TAB) {\n      if (this.input.keyRepeat) { repeats = repeats +% 1i32 }\n      val repeatSuffix = if (this.input.keyRepeat) { \" (repeat)\" } else { \"\" }\n      val line = \"down \${this.input.keyDownCode} mods=\${this.input.keyDownModifiers}\${repeatSuffix}\"\n      lastEvent = line.share()\n      logText = if (logText.len == 0u64) { line } else { \"\${logText}\\n\${line}\" }\n      markKeyConsumed()\n    }\n    if (this.input.keyUp) {\n      val line = \"up \${this.input.keyUpCode} mods=\${this.input.keyUpModifiers}\"\n      lastEvent = line.share()\n      logText = if (logText.len == 0u64) { line } else { \"\${logText}\\n\${line}\" }\n    }\n  }\n  wrap(Style(id = \"kb.log.stats\", gap = 8.0f32, rowGap = 6.0f32, width = width, align = Align.Center)) {\n    fluentTextBlock(\"kb.log.last\", \"Last: \${lastEvent} · Repeats: \${repeats}\", FluentTypeRamp.Caption, true)\n    if (logText.len > 0u64) {\n      val _ = fluentButton(\"kb.log.clear\", \"Clear log\", kind = FluentButtonKind.Subtle, compact = true) {\n        lastEvent = \"None\"\n        repeats = 0i32\n        logText = \"\"\n      }\n    }\n  }\n  if (logText.len > 0u64) {\n    val shownLog = logText.share()\n    box(\"kb.log.lines\", Style(width = width, pad = 10.0f32, bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n      fluentTextBlock(\"kb.log.out\", shownLog, FluentTypeRamp.Caption, width = f32Max(80.0f32, width - 20.0f32), wrap = true)\n    }\n  }\n  saveBytes(\"kb.log.last.v\", lastEvent.utf8)\n  saveI32(\"kb.log.rep\", repeats)\n  saveBytes(\"kb.log.buf\", logText.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "keyboard-log",
+    "Key events",
+    "Focus the box and type: it lists each key press and release the window receives.",
+    codeKeyLog,
+    showCodeByDefault
+  ) {
+    val boxHeight = 54.0f32
+    val rawBounds = allocRect(innerWidth, boxHeight)
+    val bounds = fluentSnapRect(this, rawBounds)
+    val logId = childId("kb.log.box")
+    val opened = beginPaintNode(logId, bounds, b"keyboard-log-target")
+    registerFocusable(logId, false)
+    val focused = isFocused(logId)
+    val hovered =
+      !this.input.pointerLeave && !this.input.pointerCancel &&
+      rectContains(bounds, pointerX(), pointerY())
+    if (
+      hovered && this.input.pointerDown && !pointerConsumed() &&
+        this.input.pointerButton == PointerButton.Primary
+    ) {
+      setFocus(logId)
+      markPointerConsumed()
+    } else if (
+      this.input.hasA11yAction && this.input.a11yTargetId == logId &&
+        this.input.a11yAction == A11yAction.Click
+    ) {
+      setFocus(logId)
+    }
+    val _ = pushArenaNode(
+      logId,
+      NodeKind.Button,
+      NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE | NODE_FLAG_FOCUSABLE,
+      logId,
+      if (focused) { 1u64 } else { 0u64 },
+      bounds,
+      NODE_NONE
+    )
+    pushA11yNode(
+      logId,
+      A11yRole.Group,
+      A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE,
+      bounds,
+      "Key event capture box",
+      a11y.keyLastKind.share()
+    )
+
+    keyboardLogSurface(this, colors, borderWidth, bounds, focused, hovered)
+    if (isFocusVisible(logId)) {
+      fluentPaintFocusRing(this, colors, bounds, FLUENT_RADIUS_CONTROL)
+    }
+    if (opened) { endPaintNode() }
+    markFullRebuild()
+
+    keyboardLogCapture(this, a11y, focused)
+
+    keyboardLogHistory(this, a11y, innerWidth, colors, borderWidth)
+  }
+}
+
+private fun keyboardLogSurface(
+  ui: &mut Ui,
+  colors: &FluentColors,
+  borderWidth: F32,
+  bounds: &Rect,
+  focused: Bool,
+  hovered: Bool
+) {
+  val boxBackground = if (focused) {
+    colors.subtleFillSecondary
+  } else if (hovered) {
+    colors.controlFillSecondary
+  } else {
+    colors.layerFillDefault
+  }
+  val boxBorder = if (focused) { colors.accentFillDefault } else { colors.controlStrokeDefault }
+  val _ = ui.paintQuad(
+    bounds,
+    boxBackground,
+    boxBorder,
+    if (focused) { 1.5f32 } else { borderWidth },
+    FLUENT_RADIUS_CONTROL
+  )
+  val hintText = "Focus here and type"
+  val hintMaximumWidth = f32Max(20.0f32, bounds.width - 28.0f32)
+  val hintDrawn = ui.truncateText(hintText, 13.0f32, hintMaximumWidth, bold = focused)
+  val hintSize = ui.measureText(hintDrawn, 13.0f32, bold = focused)
+  val hintX = if (ui.isRtl()) {
+    bounds.x + bounds.width - 14.0f32 - hintSize.width
+  } else {
+    bounds.x + 14.0f32
+  }
+  ui.paintText(
+    hintX,
+    bounds.y + (bounds.height - hintSize.height) * 0.5f32,
+    hintDrawn,
+    13.0f32,
+    if (focused) { colors.textPrimary } else { colors.textSecondary },
+    focused
+  )
+}
+
+private fun keyboardLogCapture(ui: &mut Ui, a11y: &mut GalleryA11yState, focused: Bool) {
+  if (focused) {
+    if (ui.input.keyDown && ui.input.keyDownCode != KEY_TAB) {
+      val code = ui.input.keyDownCode
+      val modifiers = ui.input.keyDownModifiers
+      val isRepeat = ui.input.keyRepeat
+      val nextCount = a11y.keyEventCount +% 1u32
+      val nextRepeatCount =
+        if (isRepeat) { a11y.keyRepeatCount +% 1u32 } else { a11y.keyRepeatCount }
+      val description = a11yFormatKeyWithMods(code, modifiers)
+      val repeatTag = if (isRepeat) { " (repeat)" } else { "" }
+      val entry = "${nextCount} down ${description}${repeatTag}"
+      a11y = a11y.copy(
+        keyLastKind = "KeyDown",
+        keyLastCode = code,
+        keyLastModifiers = modifiers,
+        keyRepeatCount = nextRepeatCount,
+        keyEventCount = nextCount,
+        keyLog = a11yPushKeyLog(a11y.keyLog, entry)
+      )
+      ui.markKeyConsumed()
+    }
+    if (ui.input.keyUp) {
+      val code = ui.input.keyUpCode
+      val modifiers = ui.input.keyUpModifiers
+      val nextCount = a11y.keyEventCount +% 1u32
+      val description = a11yFormatKeyWithMods(code, modifiers)
+      val entry = "${nextCount} up ${description}"
+      a11y = a11y.copy(
+        keyLastKind = "KeyUp",
+        keyLastCode = code,
+        keyLastModifiers = modifiers,
+        keyEventCount = nextCount,
+        keyLog = a11yPushKeyLog(a11y.keyLog, entry)
+      )
+    }
+  }
+}
+
+private fun keyboardLogHistory(
+  ui: &mut Ui,
+  a11y: &mut GalleryA11yState,
+  innerWidth: F32,
+  colors: &FluentColors,
+  borderWidth: F32
+) {
+  ui.wrap(
+    Style(
+      id = "kb.log.stats",
+      gap = 8.0f32,
+      rowGap = 6.0f32,
+      width = innerWidth,
+      align = Align.Center
+    )
+  ) {
+    galleryStatusPill(
+      this,
+      "Last: ${a11y.keyLastKind} ${a11yDescribeKeyCode(a11y.keyLastCode)} (${a11y.keyLastCode})"
+    )
+    galleryStatusPill(
+      this,
+      "Mods: ${a11yFormatMods(a11y.keyLastModifiers)} (mask ${a11y.keyLastModifiers})"
+    )
+    galleryStatusPill(this, "Repeats: ${a11y.keyRepeatCount}")
+    if (a11y.keyLog.len > 0u64) {
+      val _ = fluentButton(
+        "kb.log.clear",
+        "Clear log",
+        kind = FluentButtonKind.Subtle,
+        compact = true
+      ) {
+        a11y = a11y.copy(
+          keyLastKind = "None",
+          keyLastCode = 0u32,
+          keyLastModifiers = 0u32,
+          keyRepeatCount = 0u32,
+          keyEventCount = 0u32,
+          keyLog = Buf<String>()
+        )
+      }
+    }
+  }
+
+  if (a11y.keyLog.len > 0u64) {
+    ui.box(
+      "kb.log.lines",
+      Style(
+        width = innerWidth,
+        pad = 10.0f32,
+        gap = 3.0f32,
+        bg = colors.cardBackgroundSecondary,
+        border = colors.cardStrokeDefault,
+        borderWidth = borderWidth,
+        radius = FLUENT_RADIUS_CONTROL
+      )
+    ) {
+      for (i in 0u64 until a11y.keyLog.len) {
+        val line = a11y.keyLog.get(i) ?: ""
+        fluentTextBlock(
+          "kb.log.l.${i}",
+          line,
+          FluentTypeRamp.Caption,
+          false,
+          width = f32Max(80.0f32, innerWidth - 20.0f32),
+          wrap = true
+        )
+      }
+    }
+  }
+}

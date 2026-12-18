@@ -1,0 +1,17 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// The window's toasts, drawn above every page.
+
+private const GALLERY_TITLE_BAR_H: F32 = 48.0f32
+
+internal fun galleryRenderToasts(ui: &mut Ui, state: &mut GalleryState) {
+  if (state.toasts.len == 0u64) { return }
+  var toasts = galleryToasts(state)
+  ui.fluentToastHost("gallery-toasts", toasts, topInset = GALLERY_TITLE_BAR_H)
+  galleryTakeUndo(state, toasts)
+  gallerySetToasts(state, toasts)
+}

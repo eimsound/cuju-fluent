@@ -1,0 +1,72 @@
+package fluent_gallery
+
+import cuju.*
+import self.model.*
+
+// How notification effect events update `DaNotificationsPageState`.
+
+internal fun daNotificationAsked(id: U64): DaNotification =
+  DaNotification(id = id, status = "Asking the system…")
+
+internal fun daNotificationActionLabel(actionId: &String): String =
+  if (actionId == "reply") { "Reply" } else { "Mute" }
+
+internal fun notificationsPageOnEffect(
+  notifications: &mut DaNotificationsPageState,
+  event: &EffectEvent
+) {
+  notifications = notifications.copy(
+    simple = daNotificationAfter(notifications.simple, event),
+    buttons = daNotificationAfter(notifications.buttons, event),
+    counter = daNotificationAfter(notifications.counter, event)
+  )
+}
+
+private fun daNotificationAfter(
+  notification: &DaNotification,
+  event: &EffectEvent
+): DaNotification {
+  if (event.taskId == TASK_ID_INVALID) { return notification.share() }
+  if (event.taskId == notification.withdrawTask) {
+    val failed = event.kind == EffectEventKind.TaskError && notification.onScreen
+    val done = notification.copy(withdrawTask = TASK_ID_INVALID, onScreen = false)
+    return if (failed) { daNotificationFailed(done, event) } else { done }
+  }
+  if (event.taskId != notification.id) { return notification.share() }
+  val told = systemNotificationEvent(event) ?: return daNotificationFailed(notification, event)
+  when (told.kind) {
+    NotificationEventKind.Shown -> notification.copy(
+      onScreen = true,
+      status = if (told.interactive) {
+      "On the screen"
+    } else {
+      "On the screen, but this system reports no clicks and shows no buttons"
+    }
+    )
+    NotificationEventKind.Activated -> notification.copy(answered = true, status = "You clicked it")
+    NotificationEventKind.ActionClicked -> notification.copy(
+      answered = true,
+      status = "You chose ${daNotificationActionLabel(told.actionId)}"
+    )
+    NotificationEventKind.Dismissed -> daNotificationClosed(notification, "You closed it")
+    NotificationEventKind.Withdrawn -> daNotificationClosed(notification, "Withdrawn")
+    NotificationEventKind.Expired -> daNotificationClosed(notification, "Its time was up")
+    NotificationEventKind.Lost -> daNotificationClosed(
+      notification,
+      "The system no longer reports on it"
+    )
+  }
+}
+
+private fun daNotificationFailed(
+  notification: &DaNotification,
+  event: &EffectEvent
+): DaNotification =
+  notification.copy(onScreen = false, failed = true, status = "Failed: ${event.text}")
+
+private fun daNotificationClosed(notification: &DaNotification, status: String): DaNotification =
+  notification.copy(
+    onScreen = false,
+    failed = false,
+    status = if (notification.answered) { notification.status.share() } else { status }
+  )

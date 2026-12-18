@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: determinate, indeterminate, and paused/error progress card titles and descriptions
+// are adapted from `ProgressPage` in `samples/Gallery/Gallery/Pages/Status/ProgressPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Progress page.
+
+internal fun renderProgressPage(ui: &mut Ui, state: &mut GalleryState) {
+  val innerWidth = soInnerWidth(ui)
+  val severityCode = if (state.progressError) {
+    3u32
+  } else if (state.progressPaused) {
+    2u32
+  } else {
+    0u32
+  }
+
+  progressDeterminateCard(ui, state, innerWidth)
+  progressIndeterminateCard(ui, state, innerWidth)
+  progressStatesCard(ui, state, innerWidth, severityCode)
+}
+
+// Card 1: A value, shown by a bar and a ring, set by a slider
+private fun progressDeterminateCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val codeProgressDeterminate =
+    "column(Style(id = \"prog.det.col\", gap = 12.0f32)) {\n  var value = rememberF32(\"prog.val\", 45.0f32)\n  val innerWidth = availableWidth()\n  val barWidth = f32Min(240.0f32, f32Max(80.0f32, innerWidth - 112.0f32))\n  wrap(Style(id = \"prog.row\", gap = 16.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n    fluentProgressBar(\"prog.bar\", value / 100.0f32, width = barWidth, label = \"Download\")\n    fluentProgressRing(\"prog.ring\", value / 100.0f32, 32.0f32, label = \"Download\")\n    fluentTextBlock(\"prog.value\", \"\${f32Round(value).truncI32()} %\", width = 48.0f32)\n  }\n  fluentSlider(\"prog.slider\", value, 0.0f32, 100.0f32, 1.0f32, width = barWidth)\n  saveF32(\"prog.val\", value)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "progress-determinate",
+    "A value",
+    "Changes slide the bar's end and turn the ring.",
+    codeProgressDeterminate,
+    state.showExampleCodeByDefault
+  ) {
+    val progress = clampF32(state.progressValue, 0.0f32, 1.0f32)
+    val percent = clampF32(f32Round(progress * 100.0f32), 0.0f32, 100.0f32).truncI32()
+    val barWidth = f32Min(240.0f32, f32Max(80.0f32, innerWidth - 112.0f32))
+    column(Style(id = "prog.det.col", gap = 12.0f32)) {
+      wrap(
+        Style(
+          id = "prog.det.row",
+          gap = 16.0f32,
+          rowGap = 8.0f32,
+          width = innerWidth,
+          align = Align.Center
+        )
+      ) {
+        fluentProgressBar(
+          "prog.det.bar",
+          progress,
+          false,
+          0u32,
+          width = barWidth,
+          testId = "progress-bar",
+          label = "Download"
+        )
+        fluentProgressRing(
+          "prog.det.ring",
+          progress,
+          testId = "progress-ring",
+          label = "Download"
+        )
+        fluentTextBlock(
+          "prog.det.value",
+          "${percent} %",
+          width = 48.0f32,
+          testId = "progress-value"
+        )
+      }
+
+      var sliderPercent = progress * 100.0f32
+      val _ = fluentSlider(
+        "prog.slider",
+        sliderPercent,
+        0.0f32,
+        100.0f32,
+        1.0f32,
+        width = barWidth,
+        testId = "progress-slider"
+      )
+      val nextProgress = clampF32(sliderPercent / 100.0f32, 0.0f32, 1.0f32)
+      if ((nextProgress - state.progressValue).abs() > 0.0001f32) {
+        state = state.copy(progressValue = nextProgress)
+      }
+    }
+  }
+}
+
+// Card 2: No value: work of unknown length
+private fun progressIndeterminateCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeProgressIndeterminate =
+    "val innerWidth = availableWidth()\nval barWidth = f32Min(240.0f32, f32Max(80.0f32, innerWidth - 112.0f32))\nwrap(Style(id = \"prog.indet\", gap = 16.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n  fluentProgressBar(\"prog.indet.bar\", indeterminate = true, width = barWidth, label = \"Loading\")\n  fluentProgressRing(\"prog.r32\", sizePixels = 32.0f32, indeterminate = true, label = \"Loading\")\n  fluentProgressRing(\"prog.r16\", sizePixels = 16.0f32, indeterminate = true, label = \"Loading\")\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "progress-indeterminate",
+    "No value: work of unknown length",
+    "",
+    codeProgressIndeterminate,
+    state.showExampleCodeByDefault
+  ) {
+    val barWidth = f32Min(240.0f32, f32Max(80.0f32, innerWidth - 112.0f32))
+    wrap(
+      Style(
+        id = "prog.indet.row",
+        gap = 16.0f32,
+        rowGap = 8.0f32,
+        width = innerWidth,
+        align = Align.Center
+      )
+    ) {
+      fluentProgressBar(
+        "prog.indet.bar",
+        0.0f32,
+        true,
+        0u32,
+        width = barWidth,
+        testId = "progress-indet-bar",
+        label = "Loading"
+      )
+      fluentProgressRing(
+        "prog.indet.r32",
+        indeterminate = true,
+        testId = "progress-indet-ring",
+        label = "Loading"
+      )
+      fluentProgressRing(
+        "prog.indet.r16",
+        sizePixels = 16.0f32,
+        indeterminate = true,
+        label = "Loading"
+      )
+    }
+  }
+}
+
+// Card 3: Paused and error
+private fun progressStatesCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  severityCode: U32
+) {
+  val codeProgressStates =
+    "column(Style(id = \"prog.st.col\", gap = 12.0f32)) {\n  var paused = rememberBool(\"prog.paused.val\", false)\n  var failed = rememberBool(\"prog.error.val\", false)\n  // 0 = normal, 2 = paused, 3 = error; error wins over paused\n  val severity = if (failed) { 3u32 } else if (paused) { 2u32 } else { 0u32 }\n  fluentProgressBar(\"prog.st.value\", 0.6f32, false, severity, width = 240.0f32, label = \"Copying\")\n  fluentProgressBar(\"prog.st.loop\", 0.0f32, true, severity, width = 240.0f32, label = \"Connecting\")\n  wrap(Style(id = \"prog.st.row\", gap = 24.0f32, rowGap = 10.0f32, width = availableWidth())) {\n    fluentToggleSwitch(\"prog.paused\", \"Paused\", paused)\n    fluentToggleSwitch(\"prog.error\", \"Error\", failed)\n  }\n  saveBool(\"prog.paused.val\", paused)\n  saveBool(\"prog.error.val\", failed)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "progress-states",
+    "Paused and error",
+    "The bar recolours, and one without a value stops moving; error wins over paused.",
+    codeProgressStates,
+    state.showExampleCodeByDefault
+  ) {
+    val barWidth = f32Min(240.0f32, innerWidth)
+    column(Style(id = "prog.st.col", gap = 12.0f32, width = innerWidth)) {
+      fluentProgressBar(
+        "prog.st.value",
+        0.6f32,
+        false,
+        severityCode,
+        width = barWidth,
+        testId = "progress-states-value",
+        label = "Copying"
+      )
+      fluentProgressBar(
+        "prog.st.loop",
+        0.0f32,
+        true,
+        severityCode,
+        width = barWidth,
+        testId = "progress-states-indet",
+        label = "Connecting"
+      )
+      var paused = state.progressPaused
+      var error = state.progressError
+      wrap(Style(id = "prog.st.row", gap = 24.0f32, rowGap = 10.0f32, width = innerWidth)) {
+        {
+          val _ = fluentToggleSwitch("prog.paused", "Paused", paused, testId = "progress-paused")
+        }
+        {
+          val _ = fluentToggleSwitch("prog.error", "Error", error, testId = "progress-error")
+        }
+      }
+      if (paused != state.progressPaused || error != state.progressError) {
+        state = state.copy(progressPaused = paused, progressError = error)
+      }
+    }
+  }
+}

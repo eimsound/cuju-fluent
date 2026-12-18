@@ -1,0 +1,345 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.navigation.shared.*
+import cuju.icons.fluent.*
+
+// WinUI 3 `SelectorBar`.
+
+private const NAV_SELECTOR_ICON: F32 = 16.0f32
+private const NAV_SELECTOR_ICON_GAP: F32 = 8.0f32
+
+/// One item of a selector bar. A disabled item cannot be selected with the pointer or the keyboard.
+data FluentSelectorBarItem(
+  val label: String,
+  val icon: FluentSystemIcon? = null,
+  val enabled: Bool = true
+)
+
+/// Underline of the selected item; `relativeX` is relative to the bar.
+private data NavSelectorPill(
+  val visible: Bool,
+  val relativeX: F32,
+  val width: F32,
+  val y: F32
+)
+
+/// Placement and metrics of one item.
+private data NavSelectorSlot(
+  val bounds: Rect,
+  val index: U32,
+  val tabStop: Bool,
+  val contentWidth: F32,
+  val fontSize: F32
+)
+
+private fun navSelectorKey(id: &String, index: U32): String = navIndexedId(id, ".sel.", index)
+
+private fun navSelectorEnabled(items: &Buf<FluentSelectorBarItem>): Buf<Bool> {
+  var output = Buf<Bool>()
+  for (item in items) {
+    output.push(item.enabled)
+  }
+  output
+}
+
+private fun navSelectorFocused(ui: &Ui, id: &String, count: U32): U32 {
+  for (i in 0u32 until count) {
+    if (ui.isFocused(ui.childId(navSelectorKey(id, i)))) { return i }
+  }
+  INDEX_NONE
+}
+
+/// Unmodified Left / Right / Home / End select and focus the next item that is enabled.
+private fun navSelectorKeys(
+  ui: &mut Ui,
+  id: &String,
+  enabled: &Buf<Bool>,
+  focused: U32,
+  selectedIndex: &mut U32
+): U32 {
+  if (focused == INDEX_NONE || !ui.input.keyDown || ui.keyConsumed()) { return focused }
+  if (
+    (ui.input.keyDownModifiers & (MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_META)) != 0u32
+  ) {
+    return focused
+  }
+  val keyCode = ui.input.keyDownCode
+  if (keyCode == KEY_ARROW_UP || keyCode == KEY_ARROW_DOWN) { return focused }
+  val target = radioGroupKeyTarget(enabled, focused, keyCode, ui.isRtl()) ?: return focused
+  selectedIndex = target
+  ui.requestFocus(ui.childId(navSelectorKey(id, target)))
+  ui.markKeyConsumed()
+  target
+}
+
+/// The item Tab stops at: the focused one, else the selected one, else the first that is enabled.
+private fun navSelectorTabStop(enabled: &Buf<Bool>, focused: U32, selected: U32): U32 {
+  if (enabled.get(focused.toU64()) ?: false) { return focused }
+  if (enabled.get(selected.toU64()) ?: false) { return selected }
+  radioGroupKeyTarget(enabled, INDEX_NONE, KEY_HOME) ?: INDEX_NONE
+}
+
+private fun navPaintSelectorContent(
+  ui: &mut Ui,
+  slot: NavSelectorSlot,
+  item: &FluentSelectorBarItem,
+  color: U32,
+  bold: Bool
+) {
+  val bounds = slot.bounds
+  val paddingX = f32Min(4.0f32, bounds.width * 0.1f32)
+  val availableWidth = f32Max(1.0f32, bounds.width - paddingX * 2.0f32)
+  val scaledSize = ui.scaledFontSize(slot.fontSize)
+  val textY = bounds.y + f32Max(0.0f32, (bounds.height - scaledSize) * 0.5f32)
+  val maxHeight = f32Max(1.0f32, bounds.y + bounds.height - textY)
+  val icon = item.icon.share()
+  if (icon == null) {
+    val shown = ui.truncateText(item.label, slot.fontSize, availableWidth, bold = bold)
+    if (shown.len == 0u64) { return }
+    val textWidth = ui.measureText(shown, slot.fontSize, bold = bold).width
+    val offset = f32Max(0.0f32, (availableWidth - textWidth) * 0.5f32)
+    val drawX = bounds.x + paddingX + offset
+    val drawWidth = f32Max(1.0f32, availableWidth - offset)
+    ui.paintTextClipped(drawX, textY, drawWidth, maxHeight, shown, slot.fontSize, color, bold)
+    return
+  }
+  val rtl = ui.isRtl()
+  val maxLabelWidth = f32Max(0.0f32, availableWidth - NAV_SELECTOR_ICON - NAV_SELECTOR_ICON_GAP)
+  val shown = if (maxLabelWidth > 4.0f32) {
+    ui.truncateText(item.label, slot.fontSize, maxLabelWidth, bold = bold)
+  } else {
+    ""
+  }
+  val hasLabel = shown.len > 0u64
+  val labelWidth =
+    if (hasLabel) { ui.measureText(shown, slot.fontSize, bold = bold).width } else { 0.0f32 }
+  val contentWidth = if (hasLabel) {
+    NAV_SELECTOR_ICON + NAV_SELECTOR_ICON_GAP + labelWidth
+  } else {
+    NAV_SELECTOR_ICON
+  }
+  val startX = bounds.x + paddingX + f32Max(0.0f32, (availableWidth - contentWidth) * 0.5f32)
+  val iconX = if (rtl) { startX + contentWidth - NAV_SELECTOR_ICON } else { startX }
+  val iconY = bounds.y + (bounds.height - NAV_SELECTOR_ICON) * 0.5f32
+  fluentSystemIconPaintAt(
+    ui,
+    icon,
+    Rect(iconX, iconY, NAV_SELECTOR_ICON, NAV_SELECTOR_ICON),
+    color
+  )
+  if (hasLabel) {
+    val textX = if (rtl) { startX } else { startX + NAV_SELECTOR_ICON + NAV_SELECTOR_ICON_GAP }
+    val drawWidth =
+      f32Max(1.0f32, f32Min(maxLabelWidth, bounds.x + bounds.width - paddingX - textX))
+    ui.paintTextClipped(textX, textY, drawWidth, maxHeight, shown, slot.fontSize, color, bold)
+  }
+}
+
+/// The selected item sets `pill`.
+private fun navSelectorItem(
+  ui: &mut Ui,
+  id: &String,
+  barX: F32,
+  slot: NavSelectorSlot,
+  item: &FluentSelectorBarItem,
+  selectedIndex: &mut U32,
+  pill: &mut NavSelectorPill,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val index = slot.index
+  val itemBounds = slot.bounds
+  val click = ui.headlessClickable(
+    navSelectorKey(id, index),
+    itemBounds,
+    !item.enabled,
+    A11yRole.Tab,
+    item.label.share(),
+    slot.tabStop
+  )
+  if (click.clicked) { selectedIndex = index }
+  val isSelected = selectedIndex == index
+  var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (isSelected) { flags = flags | A11Y_FLAG_SELECTED }
+  if (!item.enabled) { flags = flags | A11Y_FLAG_DISABLED }
+  ui.pushA11yNode(click.nodeId, A11yRole.Tab, flags, itemBounds, item.label.share(), "")
+
+  val targetFill = navSubtleFill(colors, click.state, false, theme.highContrast)
+  val fill =
+    ui.useAnimatedColor(navIndexedId(id, ".sel.bg.", index), targetFill, 83u32, EaseCurve.Linear)
+  if (fill != 0u32) {
+    val _ = ui.paintQuad(itemBounds, fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  val foreground = if (!item.enabled) {
+    colors.textDisabled
+  } else if (isSelected || click.state == InteractionState.Hovered) {
+    colors.textPrimary
+  } else {
+    colors.textSecondary
+  }
+  navPaintSelectorContent(ui, slot, item, foreground, isSelected)
+  if (isSelected) {
+    val pillWidth =
+      f32Min(f32Max(4.0f32, itemBounds.width - 8.0f32), f32Max(16.0f32, itemBounds.width - 24.0f32))
+    pill = NavSelectorPill(
+      visible = true,
+      relativeX = itemBounds.x - barX + (itemBounds.width - pillWidth) * 0.5f32,
+      width = pillWidth,
+      y = itemBounds.y + itemBounds.height - 3.0f32
+    )
+  }
+  if (ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, colors, itemBounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+private fun navPaintSelectorPill(
+  ui: &mut Ui,
+  id: &String,
+  barX: F32,
+  pill: NavSelectorPill,
+  colors: &FluentColors
+) {
+  val relativeX = ui.useAnimatedF32("${id}.pillX", pill.relativeX, 250u32, EaseCurve.FastOutSlowIn)
+  val pillWidth = ui.useAnimatedF32("${id}.pillW", pill.width, 250u32, EaseCurve.FastOutSlowIn)
+  if (pill.visible) {
+    val bounds =
+      fluentSnapRect(ui, Rect(barX + relativeX, pill.y, f32Max(8.0f32, pillWidth), 3.0f32))
+    val _ = ui.paintQuad(bounds, colors.accentFillDefault, 0u32, 0.0f32, 1.5f32)
+  }
+}
+
+impl Ui {
+  /// WinUI 3 `SelectorBar` of text items. See `fluentSelectorBarItems`.
+  fun fluentSelectorBar(
+    &mut this,
+    id: String,
+    labels: &Buf<String>,
+    selectedIndex: &mut U32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ) {
+    var items = Buf<FluentSelectorBarItem>()
+    for (label in labels) {
+      items.push(FluentSelectorBarItem(label.share()))
+    }
+    fluentSelectorBarItems(
+      id,
+      items,
+      selectedIndex,
+      width,
+      minWidth,
+      height,
+      compact,
+      testId
+    )
+  }
+
+  /// WinUI 3 `SelectorBar`: flat horizontal bar with 3px underline Accent pill on the
+  /// active item and optional item icons. The bar is one Tab stop; Left/Right/Home/End move the
+  /// selection, passing over disabled items.
+  fun fluentSelectorBarItems(
+    &mut this,
+    id: String,
+    items: &Buf<FluentSelectorBarItem>,
+    selectedIndex: &mut U32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ) {
+    val theme = readFluentTheme()
+    val rtl = this.isRtl()
+    val effectiveCompact = theme.compactDensity || compact
+    val count = items.len.truncU32()
+    if (count > 0u32 && selectedIndex >= count) {
+      selectedIndex = 0u32
+    }
+    val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact).fontSize
+    val itemHeight = fluentResolveHeight(height, 36.0f32, 30.0f32, effectiveCompact, 24.0f32)
+    val gap = 4.0f32
+    val totalWidth = fluentResolveWidth(width, minWidth, f32Max(120.0f32, availableWidth()))
+    val bounds = allocRect(totalWidth, itemHeight)
+    val nodeId = childId(id)
+    val spanStart = beginSpan()
+    val opened = beginPaintNode(nodeId, bounds, fluentTestIdBytes(id, testId))
+    val arenaIndex = pushArenaNode(
+      nodeId,
+      NodeKind.Container,
+      NODE_FLAG_VISIBLE,
+      nodeId,
+      selectedIndex.toU64(),
+      bounds,
+      NODE_NONE
+    )
+    pushA11yNode(nodeId, A11yRole.TabList, 0u32, bounds, id.share(), "")
+    val scope = fluentEnterNodeScope(this, nodeId, arenaIndex, bounds, opened)
+
+    var pill = NavSelectorPill(false, 0.0f32, 16.0f32, bounds.y + itemHeight - 3.0f32)
+    var currentX = if (rtl) { bounds.x + bounds.width } else { bounds.x }
+    val enabled = navSelectorEnabled(items)
+    val focused = navSelectorFocused(this, id, count)
+    val focusedNow = navSelectorKeys(this, id, enabled, focused, selectedIndex)
+    val tabStop = navSelectorTabStop(enabled, focusedNow, selectedIndex)
+
+    var naturalWidths = Buf<F32>.withCapacity(count.toU64())
+    var naturalSum = 0.0f32
+    for (i in 0u32 until count) {
+      val itemOption = items.get(i.toU64())
+      val naturalWidth = if (itemOption != null) {
+        val item = itemOption.share()
+        val iconWidth =
+          if (item.icon.share() == null) { 0.0f32 } else { NAV_SELECTOR_ICON + NAV_SELECTOR_ICON_GAP }
+        val widestLabelWidth = measureText(item.label, fontSize, bold = true).width
+        f32Max(48.0f32, iconWidth + widestLabelWidth + 24.0f32)
+      } else {
+        48.0f32
+      }
+      naturalWidths.push(naturalWidth)
+      naturalSum = naturalSum + naturalWidth
+    }
+    val gapCount = if (count > 1u32) { (count -% 1u32).toF32() } else { 0.0f32 }
+    val totalNaturalWidth = naturalSum + gapCount * gap
+    val needsScale = count > 0u32 && totalNaturalWidth > bounds.width
+    val effectiveGap = if (needsScale && count > 1u32) {
+      f32Min(gap, f32Max(0.0f32, (bounds.width - count.toF32() * 12.0f32) / gapCount))
+    } else {
+      gap
+    }
+    val availableForItems = f32Max(1.0f32, bounds.width - gapCount * effectiveGap)
+    val scale =
+      if (needsScale && naturalSum > 0.0f32) { availableForItems / naturalSum } else { 1.0f32 }
+    val clip = if (needsScale) {
+      fluentPushClip(this, bounds, 0.0f32)
+    } else {
+      FluentClipGuard(false, false)
+    }
+
+    for (i in 0u32 until count) {
+      val itemOption = items.get(i.toU64())
+      if (itemOption != null) {
+        val item = itemOption.share()
+        val iconWidth =
+          if (item.icon.share() == null) { 0.0f32 } else { NAV_SELECTOR_ICON + NAV_SELECTOR_ICON_GAP }
+        val labelWidth = measureText(item.label, fontSize, bold = i == selectedIndex).width
+        val naturalWidth = naturalWidths.get(i.toU64()) ?: 48.0f32
+        val itemWidth =
+          if (needsScale) { f32Max(1.0f32, naturalWidth * scale) } else { naturalWidth }
+        val itemX = if (rtl) { currentX - itemWidth } else { currentX }
+        val itemBounds = fluentSnapRect(this, Rect(itemX, bounds.y, itemWidth, itemHeight))
+        val slot = NavSelectorSlot(itemBounds, i, i == tabStop, iconWidth + labelWidth, fontSize)
+        navSelectorItem(this, id, bounds.x, slot, item, selectedIndex, pill, theme)
+        currentX = if (rtl) { itemX - effectiveGap } else { itemX + itemWidth + effectiveGap }
+      }
+    }
+    navPaintSelectorPill(this, id, bounds.x, pill, theme.colors)
+    fluentPopClip(this, clip)
+    fluentCloseInlineNode(this, scope, spanStart)
+  }
+}

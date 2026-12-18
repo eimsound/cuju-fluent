@@ -1,0 +1,279 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+import self.shell.*
+
+// Smoke: the gallery follows the system's accent and animation settings unless told otherwise.
+
+private const SYS_RED: U32 = 0xd134_38ffu32
+private const SYS_TEAL: U32 = 0x0383_87ffu32
+
+@derive(Eq)
+private data SysLook(val accent: U32, val dark: Bool, val calm: Bool)
+
+private fun sysFrame(
+  runtime: &mut UiRuntime,
+  state: &mut GalleryState,
+  input: &Bytes
+): SysLook {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var look = SysLook(0u32, false, false)
+  val _ = uiStepFast(
+    runtime,
+    input,
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    galleryFrame(this, state)
+    val theme = readFluentTheme()
+    look = SysLook(theme.accentPalette.accent, theme.isDark, reducedMotion())
+  }
+  look
+}
+
+private fun sysFramePaint(
+  runtime: &mut UiRuntime,
+  state: &mut GalleryState,
+  input: &Bytes,
+  paintOutput: &mut Buf<U8>
+): SysLook {
+  var scene = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var look = SysLook(0u32, false, false)
+  val _ = uiStepFast(
+    runtime,
+    input,
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paintOutput,
+    commands,
+    a11y
+  ) {
+    galleryFrame(this, state)
+    val theme = readFluentTheme()
+    look = SysLook(theme.accentPalette.accent, theme.isDark, reducedMotion())
+  }
+  look
+}
+
+private fun sysReports(
+  runtime: &mut UiRuntime,
+  state: &mut GalleryState,
+  dark: U32,
+  calm: U32,
+  accent: U32
+): SysLook {
+  var input = Bytes()
+  encodeInputEvent(input, InputEvent.Appearance(dark, 0u32, calm, accent))
+  sysFrame(runtime, state, input)
+}
+
+/// Clicks the control `label` names; returns whether there is one.
+private fun sysClick(runtime: &mut UiRuntime, state: &mut GalleryState, label: String): Bool {
+  val target = gNamedRect(runtime, label) ?: return false
+  val _ = sysFrame(runtime, state, gMakeClickInput(target))
+  true
+}
+
+/// Clicks the control painted with `testId` in `paint`; returns whether it was found.
+private fun sysClickTestId(
+  runtime: &mut UiRuntime,
+  state: &mut GalleryState,
+  paint: &Bytes,
+  testId: String
+): Bool {
+  val target = gFindPaintNodeRect(paint, testId.utf8) ?: return false
+  val _ = sysFrame(runtime, state, gMakeClickInput(target))
+  true
+}
+
+private fun sysCountA11yByLabelRole(runtime: &UiRuntime, label: String, role: A11yRole): U32 {
+  var count = 0u32
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == role && node.label == label) {
+      count = count +% 1u32
+    }
+  }
+  count
+}
+
+private fun sysFindA11yByLabelRole(runtime: &UiRuntime, label: String, role: A11yRole): A11yNode? {
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == role && node.label == label) {
+      return Some(node)
+    }
+  }
+  null
+}
+
+/// Verifies that `paint` and `runtime.prevA11y` expose all 6 canonical accent options in exact
+/// top-to-bottom order (System, Blue, Emerald, Crimson, Violet, Orange), with uniform selection
+/// button widths, crisp visual `"Active"` / `"Use"` text, distinct accessible names, checked state
+/// exclusively on the active row, clean preview control a11y names when `expectPreview` is true,
+/// and none of the legacy button labels.
+private fun sysCheckAccentRows(
+  runtime: &UiRuntime,
+  paint: &Bytes,
+  testIdPrefix: String,
+  activeAccent: GalleryAccent,
+  expectPreview: Bool
+): Bool {
+  if (GALLERY_ACCENT_COUNT != 6u32) { return false }
+  if (gPaintStreamContainsText(paint, b"Back to the system's accent")) { return false }
+  if (gPaintStreamContainsText(paint, b"Use for the app")) { return false }
+  if (sysCountA11yByLabelRole(runtime, "Use", A11yRole.Button) != 0u32) { return false }
+  if (sysCountA11yByLabelRole(runtime, "Active", A11yRole.Button) != 0u32) { return false }
+
+  var previousLabelY = -1.0e9f32
+  var previousButtonY = -1.0e9f32
+  var firstButtonWidth = -1.0f32
+  for (i in 0u32 until GALLERY_ACCENT_COUNT) {
+    val accent = galleryAccentAt(i)
+    val expectedAccent = if (i == 0u32) {
+      GalleryAccent.System
+    } else if (i == 1u32) {
+      GalleryAccent.Blue
+    } else if (i == 2u32) {
+      GalleryAccent.Emerald
+    } else if (i == 3u32) {
+      GalleryAccent.Crimson
+    } else if (i == 4u32) {
+      GalleryAccent.Violet
+    } else {
+      GalleryAccent.Orange
+    }
+    if (accent != expectedAccent) { return false }
+
+    val key = galleryAccentKey(accent)
+    val name = galleryAccentName(accent)
+    val labelTestId = "${testIdPrefix}-label-${key}"
+    val buttonTestId = "${testIdPrefix}-${key}"
+
+    val labelBounds = gFindPaintNodeRect(paint, labelTestId.utf8) ?: return false
+    val buttonBounds = gFindPaintNodeRect(paint, buttonTestId.utf8) ?: return false
+    if (labelBounds.y <= previousLabelY || buttonBounds.y <= previousButtonY) { return false }
+    previousLabelY = labelBounds.y
+    previousButtonY = buttonBounds.y
+
+    if (buttonBounds.width <= 0.0f32) { return false }
+    if (firstButtonWidth < 0.0f32) {
+      firstButtonWidth = buttonBounds.width
+    } else if ((buttonBounds.width - firstButtonWidth).abs() > 0.01f32) {
+      return false
+    }
+
+    if (!gPaintNodeContainsText(paint, labelTestId.utf8, name.utf8)) { return false }
+    val expectedButtonText = if (accent == activeAccent) { b"Active" } else { b"Use" }
+    if (!gPaintNodeContainsText(paint, buttonTestId.utf8, expectedButtonText)) { return false }
+
+    val buttonA11yName = "${name} accent"
+    if (sysCountA11yByLabelRole(runtime, buttonA11yName.share(), A11yRole.Button) != 1u32) {
+      return false
+    }
+    val buttonNode = sysFindA11yByLabelRole(runtime, buttonA11yName, A11yRole.Button) ?:
+      return false
+    val checked = (buttonNode.flags & A11Y_FLAG_CHECKED) != 0u32
+    if (checked != (accent == activeAccent)) { return false }
+    val expectedValue = if (accent == activeAccent) { "Active" } else { "" }
+    if (buttonNode.value != expectedValue) { return false }
+
+    if (expectPreview) {
+      if (sysCountA11yByLabelRole(runtime, "${name} accent sample", A11yRole.Button) != 1u32) {
+        return false
+      }
+      if (sysCountA11yByLabelRole(runtime, "${name} accent preview", A11yRole.Slider) != 1u32) {
+        return false
+      }
+      if (sysCountA11yByLabelRole(runtime, "thm.acc.${key}.s", A11yRole.Slider) != 0u32) {
+        return false
+      }
+    }
+  }
+  true
+}
+
+private fun sysFollowsSystem(runtime: &mut UiRuntime, state: &mut GalleryState): Bool {
+  val red = sysReports(runtime, state, 0u32, 1u32, SYS_RED)
+  if (red != SysLook(SYS_RED, false, true)) { return false }
+  val teal = sysReports(runtime, state, 1u32, 0u32, SYS_TEAL)
+  teal == SysLook(SYS_TEAL, true, false)
+}
+
+internal fun gSmokeSystemSettings(): U32 {
+  if (galleryAccentResolvedRgba8(GalleryAccent.System, 0x1234_5680u32) != 0x1234_56ffu32) {
+    return 488u32
+  }
+  if (galleryAccentResolvedRgba8(GalleryAccent.System, 0u32) != FLUENT_DEFAULT_ACCENT_RGBA8) {
+    return 488u32
+  }
+
+  var runtime = uiRuntimeNew(1280u32, 2400u32, 1.0f32, ThemeMode.Light)
+  var state = galleryStateInit().copy(currentPage = "settings")
+  if (!sysFollowsSystem(runtime, state)) { return 490u32 }
+
+  var settingsPaint = Bytes()
+  { val _ = sysFramePaint(runtime, state, Bytes(), settingsPaint) }
+  if (!sysCheckAccentRows(runtime, settingsPaint, "settings-accent", GalleryAccent.System, false)) {
+    return 489u32
+  }
+
+  if (
+    !sysClick(runtime, state, "Emerald accent") ||
+      !sysClick(runtime, state, "Always animate")
+  ) {
+    return 491u32
+  }
+  val own = sysReports(runtime, state, 0u32, 1u32, SYS_RED)
+  if (own != SysLook(ACCENT_RGBA_EMERALD, false, false)) { return 492u32 }
+  var settingsEmeraldPaint = Bytes()
+  { val _ = sysFramePaint(runtime, state, Bytes(), settingsEmeraldPaint) }
+  if (
+    !sysCheckAccentRows(
+      runtime,
+      settingsEmeraldPaint,
+      "settings-accent",
+      GalleryAccent.Emerald,
+      false
+    )
+  ) {
+    return 492u32
+  }
+  if (!sysClick(runtime, state, "Reduce motion")) { return 493u32 }
+  val calm = sysReports(runtime, state, 0u32, 0u32, SYS_RED)
+  if (!calm.calm) { return 494u32 }
+
+  var saved = Buf<U8>()
+  galleryEncodeState(state, saved)
+  val restored = galleryDecodeState(saved) ?: return 495u32
+  if (restored.accent != GalleryAccent.Emerald || restored.motion != GalleryMotion.Reduced) {
+    return 496u32
+  }
+
+  if (!sysClick(runtime, state, "Restore the defaults")) { return 497u32 }
+  if (!sysFollowsSystem(runtime, state)) { return 498u32 }
+
+  state = state.copy(currentPage = "themes", accent = GalleryAccent.Violet)
+  var themesPaint = Bytes()
+  { val _ = sysFramePaint(runtime, state, Bytes(), themesPaint) }
+  if (!sysCheckAccentRows(runtime, themesPaint, "themes-accent", GalleryAccent.Violet, true)) {
+    return 499u32
+  }
+  if (!sysClickTestId(runtime, state, themesPaint, "themes-accent-blue")) { return 500u32 }
+  val blueLook = sysReports(runtime, state, 0u32, 0u32, SYS_RED)
+  if (blueLook.accent != ACCENT_RGBA_BLUE) { return 501u32 }
+  if (!sysClick(runtime, state, "System accent") || !sysFollowsSystem(runtime, state)) {
+    return 502u32
+  }
+  0u32
+}

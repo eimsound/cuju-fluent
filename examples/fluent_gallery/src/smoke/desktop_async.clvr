@@ -1,0 +1,299 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+import self.pages.*
+import self.pages.desktop.*
+
+// Smoke: desktop/async entry point, harness and parity.
+
+internal fun daSmokeMeta(id: String, title: String, description: String): GalleryPageMeta =
+  GalleryPageMeta(
+    id = id,
+    title = title,
+    groupId = GalleryGroup.Overview,
+    groupTitle = "Desktop & Async",
+    description = description,
+    keywords = "",
+    icon = fluentIconDesktop20Regular()
+  )
+
+private fun daSmokePaintOpTag(operation: &PaintOp): I32 = when (operation) {
+  is PaintOp.BeginNode -> 1i32
+  PaintOp.EndNode -> -1i32
+  is PaintOp.PushClip -> 2i32
+  PaintOp.PopClip -> -2i32
+  is PaintOp.PushLayer -> 3i32
+  PaintOp.PopLayer -> -3i32
+  is PaintOp.PushTransform -> 4i32
+  PaintOp.PopTransform -> -4i32
+  else -> 0i32
+}
+
+internal fun daCheckPaintSinkBalanced(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var layerDepth = 0i32
+  var transformDepth = 0i32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val tag = daSmokePaintOpTag(decoded.operation)
+    if (tag == 1i32) {
+      nodeDepth = nodeDepth +% 1i32
+    } else if (tag == -1i32) {
+      nodeDepth = nodeDepth -% 1i32
+      if (nodeDepth < 0i32) { return false }
+    } else if (tag == 2i32) {
+      clipDepth = clipDepth +% 1i32
+    } else if (tag == -2i32) {
+      clipDepth = clipDepth -% 1i32
+      if (clipDepth < 0i32) { return false }
+    } else if (tag == 3i32) {
+      layerDepth = layerDepth +% 1i32
+    } else if (tag == -3i32) {
+      layerDepth = layerDepth -% 1i32
+      if (layerDepth < 0i32) { return false }
+    } else if (tag == 4i32) {
+      transformDepth = transformDepth +% 1i32
+    } else if (tag == -4i32) {
+      transformDepth = transformDepth -% 1i32
+      if (transformDepth < 0i32) { return false }
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32 && layerDepth == 0i32 && transformDepth == 0i32
+}
+
+private fun daBeginNodeRectIfMatch(operation: &PaintOp, targetTestId: &Bytes): Rect? =
+  when (operation) {
+    is PaintOp.BeginNode -> if (operation.testId == targetTestId) {
+      Some(Rect(operation.x, operation.y, operation.width, operation.height))
+    } else {
+      null
+    }
+    else -> null
+  }
+
+internal fun daFindPaintNodeRect(bytes: &Bytes, targetTestId: &Bytes): Rect? {
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return null
+    val boundsOption = daBeginNodeRectIfMatch(decoded.operation, targetTestId)
+    if (boundsOption != null) { return boundsOption }
+    if (decoded.nextOffset <= offset) { return null }
+    offset = decoded.nextOffset
+  }
+  null
+}
+
+/// The id of the file dialog that a frame asked for in `expectedMode`.
+internal fun daFileDialogAsked(commandBytes: &Bytes, expectedMode: U32): U32? {
+  var offset = 0u64
+  while (offset < commandBytes.len) decreases (commandBytes.len -% offset) {
+    val decoded = decodePlatformCmd(commandBytes, offset) ?: return null
+    val command = decoded.command.share()
+    when (command) {
+      is PlatformCmd.OpenFileDialog -> {
+        if (command.mode == expectedMode && command.requestId > 0u32 && command.title.len > 0u64) {
+          return Some(command.requestId)
+        }
+      }
+      else -> {}
+    }
+    if (decoded.nextOffset <= offset) { return null }
+    offset = decoded.nextOffset
+  }
+  null
+}
+
+internal fun daMakeTick(timestampMilliseconds: U64): Bytes {
+  var buffer = Bytes()
+  encodeInputEvent(buffer, InputEvent.Tick(timestampMilliseconds))
+  buffer
+}
+
+internal fun daMakeClickAt(timestampMilliseconds: U64, bounds: Rect): Bytes {
+  var buffer = Bytes()
+  encodeInputEvent(buffer, InputEvent.Tick(timestampMilliseconds))
+  val centerX = bounds.x + bounds.width * 0.5f32
+  val centerY = bounds.y + bounds.height * 0.5f32
+  encodeInputEvent(buffer, InputEvent.PointerMove(centerX, centerY, 0u32))
+  encodeInputEvent(
+    buffer,
+    InputEvent.PointerDown(centerX, centerY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(buffer, InputEvent.PointerUp(centerX, centerY, PointerButton.Primary, 0u32))
+  buffer
+}
+
+internal fun daRenderStandaloneHost(
+  ui: &mut Ui,
+  themeMode: FluentThemeMode,
+  compact: Bool,
+  rtl: Bool,
+  showCode: Bool,
+  desktopState: &mut GalleryDesktopAsyncState,
+  effects: &mut EffectQueue,
+  page: &GalleryPageMeta
+) {
+  ui.setFluentTheme(
+    FluentThemeConfig(
+      mode = themeMode,
+      useCustomAccent = false,
+      customAccentRgba8 = 0u32,
+      material = FluentMaterialKind.Mica,
+      compactDensity = compact
+    )
+  )
+  val viewportWidth = f32Max(640.0f32, ui.availableWidth())
+  val viewportHeight = f32Max(600.0f32, ui.availableHeight())
+  ui.withDirection(rtl) {
+    fluentSurface(
+      "da.smoke.root",
+      variant = FluentSurfaceKind.Base,
+      width = viewportWidth,
+      height = viewportHeight
+    ) {
+      column(
+        Style(id = "da.smoke.col", gap = 16.0f32, pad = 20.0f32, width = viewportWidth - 40.0f32)
+      ) {
+        renderDesktopAsyncPage(this, compact, showCode, desktopState, effects, page)
+      }
+    }
+  }
+}
+
+private fun daSmokeParityOne(pageIndex: U64): U32 {
+  var pages = Buf<GalleryPageMeta>()
+  pages.push(daSmokeMeta("file-pickers", "File pickers", "System file pickers"))
+  pages.push(daSmokeMeta("drag-drop", "Drag and drop", "Drag sources and drop targets"))
+  pages.push(daSmokeMeta("notifications", "System notifications", "OS notifications"))
+  val page = pages.get(pageIndex) ?: return 80u32
+  val themeMode = if (pageIndex == 1u64) {
+    FluentThemeMode.Dark
+  } else if (pageIndex == 2u64) {
+    FluentThemeMode.HighContrast
+  } else {
+    FluentThemeMode.Light
+  }
+  val rtl = pageIndex == 2u64
+  val compact = pageIndex == 1u64
+  val showCode = pageIndex == 2u64
+
+  var fastRuntime = uiRuntimeNew(1120u32, 960u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(1120u32, 960u32, 1.0f32, ThemeMode.Light)
+  var paintSinkRuntime = uiRuntimeNew(1120u32, 960u32, 1.0f32, ThemeMode.Light)
+  var fastDesktopState = galleryDesktopAsyncStateDefault()
+  var naiveDesktopState = galleryDesktopAsyncStateDefault()
+  var paintSinkDesktopState = galleryDesktopAsyncStateDefault()
+
+  var effects = effectQueueNew()
+  val inputEvent = daMakeTick(2016u64 +% pageIndex *% 16u64)
+  var fastScene = Bytes()
+  var fastPaintSink = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  val fastResult = uiStepFast(
+    fastRuntime,
+    inputEvent,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaintSink,
+    fastCommands,
+    fastA11y
+  ) {
+    daRenderStandaloneHost(this, themeMode, compact, rtl, showCode, fastDesktopState, effects, page)
+  }
+
+  var naiveScene = Bytes()
+  var naivePaintSink = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  val naiveResult = uiStepNaive(
+    naiveRuntime,
+    inputEvent,
+    RenderMode.GpuScene.discriminant,
+    naiveScene,
+    naivePaintSink,
+    naiveCommands,
+    naiveA11y
+  ) {
+    daRenderStandaloneHost(
+      this,
+      themeMode,
+      compact,
+      rtl,
+      showCode,
+      naiveDesktopState,
+      effects,
+      page
+    )
+  }
+
+  if (fastResult.header.quadCount == 0u32) { return 81u32 +% pageIndex.truncU32() }
+  if (
+    fastResult.header.quadCount != naiveResult.header.quadCount ||
+      fastResult.header.clearColorRgba8 != naiveResult.header.clearColorRgba8 ||
+      fastResult.header.nextFrameDelayMs != naiveResult.header.nextFrameDelayMs
+  ) {
+    return 90u32 +% pageIndex.truncU32()
+  }
+  if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) {
+    return 100u32 +% pageIndex.truncU32()
+  }
+  if (fastCommands != naiveCommands) { return 120u32 +% pageIndex.truncU32() }
+  if (fastA11y != naiveA11y) { return 130u32 +% pageIndex.truncU32() }
+
+  var paintScene = Bytes()
+  var paintSink = Bytes()
+  var paintCommands = Bytes()
+  var paintA11y = Bytes()
+  val _ = uiStepFast(
+    paintSinkRuntime,
+    inputEvent,
+    RenderMode.PaintSink.discriminant,
+    paintScene,
+    paintSink,
+    paintCommands,
+    paintA11y
+  ) {
+    daRenderStandaloneHost(
+      this,
+      themeMode,
+      compact,
+      rtl,
+      showCode,
+      paintSinkDesktopState,
+      effects,
+      page
+    )
+  }
+  if (!daCheckPaintSinkBalanced(paintSink)) { return 140u32 +% pageIndex.truncU32() }
+  0u32
+}
+
+private fun daSmokeParityAllPages(): U32 {
+  for (i in 0u64 until 3u64) {
+    val resultCode = daSmokeParityOne(i)
+    if (resultCode != 0u32) { return resultCode }
+  }
+  0u32
+}
+
+export fun desktopAsyncPagesSmoke(): U32 {
+  val codecCode = daSmokeCodec()
+  if (codecCode != 0u32) { return codecCode }
+  val filePickersCode = daSmokeFilePickers()
+  if (filePickersCode != 0u32) { return filePickersCode }
+  val dragDropCode = daSmokeDragDrop()
+  if (dragDropCode != 0u32) { return dragDropCode }
+  val notificationsCode = daSmokeNotifications()
+  if (notificationsCode != 0u32) { return notificationsCode }
+  val parityCode = daSmokeParityAllPages()
+  if (parityCode != 0u32) { return parityCode }
+  1u32
+}

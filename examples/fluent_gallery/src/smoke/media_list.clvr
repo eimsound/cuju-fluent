@@ -1,0 +1,337 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.model.*
+import self.pages.*
+import self.pages.collections.*
+import self.pages.media.*
+
+// Smoke: List and Images entry point, harness and codec.
+
+private fun mlPaintOpDepthTag(operation: &PaintOp): I32 = when (operation) {
+  is PaintOp.BeginNode -> 1i32
+  is PaintOp.EndNode -> -1i32
+  is PaintOp.PushClip -> 2i32
+  is PaintOp.PopClip -> -2i32
+  is PaintOp.PushLayer -> 3i32
+  is PaintOp.PopLayer -> -3i32
+  is PaintOp.PushTransform -> 4i32
+  is PaintOp.PopTransform -> -4i32
+  else -> 0i32
+}
+
+internal fun mlCheckPaintSinkBalanced(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var layerDepth = 0i32
+  var transformDepth = 0i32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val tag = mlPaintOpDepthTag(decoded.operation)
+    if (tag == 1i32) {
+      nodeDepth = nodeDepth +% 1i32
+    } else if (tag == -1i32) {
+      nodeDepth = nodeDepth -% 1i32
+      if (nodeDepth < 0i32) { return false }
+    } else if (tag == 2i32) {
+      clipDepth = clipDepth +% 1i32
+    } else if (tag == -2i32) {
+      clipDepth = clipDepth -% 1i32
+      if (clipDepth < 0i32) { return false }
+    } else if (tag == 3i32) {
+      layerDepth = layerDepth +% 1i32
+    } else if (tag == -3i32) {
+      layerDepth = layerDepth -% 1i32
+      if (layerDepth < 0i32) { return false }
+    } else if (tag == 4i32) {
+      transformDepth = transformDepth +% 1i32
+    } else if (tag == -4i32) {
+      transformDepth = transformDepth -% 1i32
+      if (transformDepth < 0i32) { return false }
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32 && layerDepth == 0i32 && transformDepth == 0i32
+}
+
+private fun mlIsDrawImageOp(operation: &PaintOp): Bool = when (operation) {
+  is PaintOp.DrawImage -> true
+  else -> false
+}
+
+internal fun mlPaintSinkHasDrawImage(bytes: &Bytes): Bool {
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    if (mlIsDrawImageOp(decoded.operation)) { return true }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  false
+}
+
+internal fun mlSmokePageMeta(id: String): GalleryPageMeta =
+  if (galleryStrEq(id, "list")) {
+    GalleryPageMeta(
+      id = "list",
+      title = "Lazy list",
+      groupId = GalleryGroup.Collections,
+      groupTitle = "Collections",
+      description = "Virtualized 100k LazyList, HierarchyList, and GridView.",
+      keywords = "list lazy hierarchy gridview",
+      icon = fluentIconTextBulletListSquare20Regular()
+    )
+  } else {
+    GalleryPageMeta(
+      id = "images",
+      title = "Images",
+      groupId = GalleryGroup.Media,
+      groupTitle = "Media, icons and paths",
+      description = "JPEG, PNG and WebP files.",
+      keywords = "images png",
+      icon = fluentIconImage20Regular()
+    )
+  }
+
+internal fun mlSmokeRenderHost(
+  ui: &mut Ui,
+  mode: FluentThemeMode,
+  compact: Bool,
+  rtl: Bool,
+  showCode: Bool,
+  mediaListState: &mut GalleryMediaListState,
+  page: &GalleryPageMeta
+) {
+  ui.setFluentTheme(
+    FluentThemeConfig(
+      mode = mode,
+      useCustomAccent = true,
+      customAccentRgba8 = ACCENT_RGBA_BLUE,
+      material = FluentMaterialKind.Mica,
+      compactDensity = compact
+    )
+  )
+  val viewportWidth = f32Max(640.0f32, ui.availableWidth())
+  val viewportHeight = f32Max(480.0f32, ui.availableHeight())
+  ui.withDirection(rtl) {
+    fluentSurface(
+      "ml.smoke.root",
+      variant = FluentSurfaceKind.Base,
+      width = viewportWidth,
+      height = viewportHeight
+    ) {
+      column(Style(id = "ml.smoke.col", gap = 16.0f32, pad = 20.0f32, width = viewportWidth)) {
+        renderMediaListPage(this, compact, showCode, mediaListState, page)
+      }
+    }
+  }
+}
+
+internal fun mlSmokeStepPair(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  events: &Bytes,
+  mode: FluentThemeMode,
+  compact: Bool,
+  rtl: Bool,
+  showCode: Bool,
+  fastMediaListState: &mut GalleryMediaListState,
+  naiveMediaListState: &mut GalleryMediaListState,
+  page: &GalleryPageMeta
+): U32 {
+  var fastScene = Bytes()
+  var fastPaintSink = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  val fastResult = uiStepFast(
+    fastRuntime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    fastScene,
+    fastPaintSink,
+    fastCommands,
+    fastA11y
+  ) {
+    mlSmokeRenderHost(this, mode, compact, rtl, showCode, fastMediaListState, page)
+  }
+
+  var naiveScene = Bytes()
+  var naivePaintSink = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  val naiveResult = uiStepNaive(
+    naiveRuntime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    naiveScene,
+    naivePaintSink,
+    naiveCommands,
+    naiveA11y
+  ) {
+    mlSmokeRenderHost(this, mode, compact, rtl, showCode, naiveMediaListState, page)
+  }
+
+  if (fastResult.header.quadCount == 0u32) { return 100u32 }
+  if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) { return 101u32 }
+  if (fastResult.header.clearColorRgba8 != naiveResult.header.clearColorRgba8) { return 102u32 }
+  0u32
+}
+
+private fun mlSmokeCodec(): U32 {
+  val roundtrip = mlSmokeCodecRoundtrip()
+  if (roundtrip != 0u32) { return roundtrip }
+  mlSmokeCodecRejections()
+}
+
+private fun mlSmokeCodecRoundtrip(): U32 {
+  // 2. Lossless codec roundtrip + corrupt/truncated rejection
+  var state = galleryMediaListStateDefault()
+  var customLazyList = mlShareLazy(state.lazyState)
+  val _ = lazyListRecordHeight(customLazyList, 50_000u32, 92.0f32)
+  lazyListScrollToIndex(customLazyList, 50_000u32, Some(ScrollAlignment.Center))
+  var hierarchyNodes = state.hierarchyNodes.share()
+  mlSetAllHierarchyExpanded(hierarchyNodes, true)
+  var gridSelection = selectionModelNew(SelectionMode.Multi, ML_GRID_ITEM_COUNT)
+  selectionModelSelectIndex(gridSelection, 2u32, true, false)
+  selectionModelSelectIndex(gridSelection, 7u32, true, false)
+  state = state.copy(
+    imageCornerRadius = 24.0f32,
+    imageCircular = true,
+    imageOpacity = 65.0f32,
+    lazyState = customLazyList,
+    lazyItemCount = 100_002u32,
+    lazyInsertedAbove = 3u32,
+    lazyRemovedAbove = 1u32,
+    lazyScrollAlignment = ScrollAlignment.End,
+    hierarchyNodes = hierarchyNodes,
+    hierarchyState = HierarchyListState(4u32, 6u32, 48.0f32),
+    gridSelection = gridSelection,
+    gridLastInvoked = 7u32
+  )
+  var encoded = Bytes()
+  galleryEncodeMediaListState(encoded, state)
+  var cursor = 0u64
+  val decoded = galleryDecodeMediaListState(encoded, cursor) ?: return 20u32
+  if (cursor != encoded.len) { return 21u32 }
+  var reencoded = Bytes()
+  galleryEncodeMediaListState(reencoded, decoded)
+  if (reencoded != encoded) { return 22u32 }
+  var oldVersion = encoded.share()
+  oldVersion[4u64] = 1u8
+  var oldCursor = 0u64
+  if (galleryDecodeMediaListState(oldVersion, oldCursor) != null) { return 11u32 }
+  var badCursor = 0u64
+  if (galleryDecodeMediaListState(b"BAD!", badCursor) != null) { return 23u32 }
+  if (encoded.len > 1u64) {
+    var truncated = Bytes.withCapacity(encoded.len -% 1u64)
+    truncated.append(encoded.sub(0u64, encoded.len -% 1u64))
+    var truncatedCursor = 0u64
+    if (galleryDecodeMediaListState(truncated, truncatedCursor) != null) { return 24u32 }
+  }
+  0u32
+}
+
+private fun mlSmokeCodecRejections(): U32 {
+  // 3. Negative codec checks: mismatched SelectionModel word count, oversized selItemCount, non-finite F32
+  val baseEmptyWords = galleryMediaListStateDefault()
+  val emptyWordsState = baseEmptyWords.copy(
+    lazyState = mlShareLazy(baseEmptyWords.lazyState),
+    gridSelection = SelectionModel(SelectionMode.Single, ML_GRID_ITEM_COUNT, 0u32, 0u32, Buf<U64>())
+  )
+  var emptyWordsBytes = Bytes()
+  galleryEncodeMediaListState(emptyWordsBytes, emptyWordsState)
+  var emptyWordsCursor = 0u64
+  if (galleryDecodeMediaListState(emptyWordsBytes, emptyWordsCursor) != null) { return 25u32 }
+
+  var extraWords = Buf<U64>()
+  extraWords.push(0u64)
+  extraWords.push(0u64)
+  val baseExtraWords = galleryMediaListStateDefault()
+  val extraWordsState = baseExtraWords.copy(
+    lazyState = mlShareLazy(baseExtraWords.lazyState),
+    gridSelection = SelectionModel(SelectionMode.Single, ML_GRID_ITEM_COUNT, 0u32, 0u32, extraWords)
+  )
+  var extraWordsBytes = Bytes()
+  galleryEncodeMediaListState(extraWordsBytes, extraWordsState)
+  var extraWordsCursor = 0u64
+  if (galleryDecodeMediaListState(extraWordsBytes, extraWordsCursor) != null) { return 26u32 }
+
+  val baseOversized = galleryMediaListStateDefault()
+  val oversizedState = baseOversized.copy(
+    lazyState = mlShareLazy(baseOversized.lazyState),
+    gridSelection = selectionModelNew(SelectionMode.Multi, 4097u32)
+  )
+  var oversizedBytes = Bytes()
+  galleryEncodeMediaListState(oversizedBytes, oversizedState)
+  var oversizedCursor = 0u64
+  if (galleryDecodeMediaListState(oversizedBytes, oversizedCursor) != null) { return 27u32 }
+
+  val baseCornerRadius = galleryMediaListStateDefault()
+  val invalidCornerRadiusState = baseCornerRadius.copy(
+    imageCornerRadius = bitsToF32(0x7fc0_0000u32),
+    lazyState = mlShareLazy(baseCornerRadius.lazyState),
+    gridSelection = mlShareSel(baseCornerRadius.gridSelection)
+  )
+  var invalidCornerRadiusBytes = Bytes()
+  galleryEncodeMediaListState(invalidCornerRadiusBytes, invalidCornerRadiusState)
+  var invalidCornerRadiusCursor = 0u64
+  if (galleryDecodeMediaListState(invalidCornerRadiusBytes, invalidCornerRadiusCursor) != null) {
+    return 28u32
+  }
+
+  val baseOpacity = galleryMediaListStateDefault()
+  val infiniteOpacityState = baseOpacity.copy(
+    imageOpacity = bitsToF32(0x7f80_0000u32),
+    lazyState = mlShareLazy(baseOpacity.lazyState),
+    gridSelection = mlShareSel(baseOpacity.gridSelection)
+  )
+  var infiniteOpacityBytes = Bytes()
+  galleryEncodeMediaListState(infiniteOpacityBytes, infiniteOpacityState)
+  var infiniteOpacityCursor = 0u64
+  if (galleryDecodeMediaListState(infiniteOpacityBytes, infiniteOpacityCursor) != null) {
+    return 29u32
+  }
+
+  val baseHierarchy = galleryMediaListStateDefault()
+  val invalidHierarchyState = baseHierarchy.copy(
+    lazyState = mlShareLazy(baseHierarchy.lazyState),
+    hierarchyState = HierarchyListState(0u32, 0u32, bitsToF32(0x7fc0_0000u32)),
+    gridSelection = mlShareSel(baseHierarchy.gridSelection)
+  )
+  var invalidHierarchyBytes = Bytes()
+  galleryEncodeMediaListState(invalidHierarchyBytes, invalidHierarchyState)
+  var invalidHierarchyCursor = 0u64
+  if (galleryDecodeMediaListState(invalidHierarchyBytes, invalidHierarchyCursor) != null) {
+    return 71u32
+  }
+
+  val baseLazyHeight = galleryMediaListStateDefault()
+  var invalidLazyList = mlShareLazy(baseLazyHeight.lazyState)
+  var invalidHeights = Buf<LazyHeightEntry>()
+  invalidHeights.push(LazyHeightEntry(0u32, 0x7f80_0000u32))
+  invalidLazyList = invalidLazyList.copy(measuredHeights = invalidHeights)
+  val invalidLazyState = baseLazyHeight.copy(
+    lazyState = invalidLazyList,
+    gridSelection = mlShareSel(baseLazyHeight.gridSelection)
+  )
+  var invalidLazyBytes = Bytes()
+  galleryEncodeMediaListState(invalidLazyBytes, invalidLazyState)
+  var invalidLazyCursor = 0u64
+  if (galleryDecodeMediaListState(invalidLazyBytes, invalidLazyCursor) != null) { return 72u32 }
+  0u32
+}
+
+fun mediaListPagesSmoke(): U32 {
+  val codecCode = mlSmokeCodec()
+  if (codecCode != 0u32) { return codecCode }
+  val imagesCode = mlSmokeImagesPage()
+  if (imagesCode != 0u32) { return imagesCode }
+  val listCode = mlSmokeListPage()
+  if (listCode != 0u32) { return listCode }
+  1u32
+}

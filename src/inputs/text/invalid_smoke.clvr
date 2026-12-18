@@ -1,0 +1,37 @@
+package cuju.fluent
+
+import cuju.*
+import self.inputs.shared.*
+
+// TextBox smoke: the border of a field whose text is not valid.
+
+private fun txtInvalidStep(runtime: &mut UiRuntime, events: &Bytes, invalid: Bool) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var text = "ada@"
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      val _ = fluentTextBox("email", text, width = 200.0f32, invalid = invalid)
+    }
+}
+
+/// An invalid field looks different until it takes focus, and again once it is no longer invalid.
+internal fun txtCheckInvalid(): I32 {
+  var plain = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var marked = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  txtInvalidStep(plain, Bytes(), false)
+  txtInvalidStep(marked, Bytes(), false)
+  txtInvalidStep(plain, Bytes(), false)
+  txtInvalidStep(marked, Bytes(), true)
+  if (scenesPrimitivesEq(plain.prevScene, marked.prevScene)) { return 90i32 }
+  txtInvalidStep(marked, Bytes(), false)
+  if (!flInpSmokeSame(plain, marked)) { return 91i32 }
+  val press = flInpSmokePress(40.0f32, 16.0f32)
+  txtInvalidStep(plain, press, false)
+  txtInvalidStep(marked, press, true)
+  if (plain.focusedId == 0u64) { return 92i32 }
+  if (!flInpSmokeSame(plain, marked)) { return 93i32 }
+  1i32
+}

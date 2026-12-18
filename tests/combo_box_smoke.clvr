@@ -1,0 +1,628 @@
+import cuju.*
+import cuju.fluent.*
+
+// ComboBox between two buttons: where the focus goes, and which keys it takes.
+
+private data Page(val runtime: UiRuntime, val choice: I32)
+
+private fun items(): Buf<String> {
+  var output = Buf<String>()
+  output.push("Banana")
+  output.push("Blueberry")
+  output.push("Cherry")
+  for (i in 3u32 until 30u32) { output.push("Item $i") }
+  output
+}
+
+private fun startPage(height: U32 = 600u32): Page {
+  var page = Page(uiRuntimeNew(500u32, height, 1.0f32, ThemeMode.Light), -1i32)
+  frames(page, Bytes())
+  page
+}
+
+/// A frame with `events` and one without.
+private fun frames(page: &mut Page, events: Bytes) {
+  var runtime = page.runtime.share()
+  var choice = page.choice
+  val labels = items()
+  for (i in 0u32 until 2u32) {
+    var scene = Bytes()
+    var paint = Bytes()
+    var commands = Bytes()
+    var a11y = Bytes()
+    val input = if (i == 0u32) { events.share() } else { Bytes() }
+    val _ =
+      uiStepFast(runtime, input, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+        column(Style(id = "root", gap = 40.0f32, pad = 20.0f32, width = 320.0f32)) {
+          { val _ = fluentButton("before", "Before") {} }
+          { val _ = fluentComboBox("combo", labels, choice, "Pick", width = 200.0f32) }
+          { val _ = fluentButton("after", "After") {} }
+        }
+      }
+  }
+  page = Page(runtime, choice)
+}
+
+private fun press(page: &mut Page, code: U32, modifiers: U32 = 0u32) {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.KeyDown(code, modifiers, 0u32))
+  frames(page, bytes)
+}
+
+private fun type(page: &mut Page, text: String) {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.KeyDown(0u32, 0u32, 0u32))
+  encodeInputEvent(bytes, InputEvent.TextInput(text.utf8))
+  frames(page, bytes)
+}
+
+/// What assistive technology asks of the node `label`.
+private fun ask(page: &mut Page, role: A11yRole, label: &String, action: A11yAction) {
+  val nodes = page.runtime.prevA11y.nodes.share()
+  var bytes = Bytes()
+  for (node in nodes) {
+    if (node.role == role && node.label == label) {
+      encodeInputEvent(bytes, InputEvent.A11yAction(node.nodeId, action, Bytes()))
+    }
+  }
+  frames(page, bytes)
+}
+
+private fun nodeRect(page: &Page, role: A11yRole, label: &String): Rect {
+  val nodes = page.runtime.prevA11y.nodes.share()
+  for (node in nodes) {
+    if (node.role == role && node.label == label) { return rectFromBits(node.boundsBits) }
+  }
+  Rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
+}
+
+private fun isOpen(page: &Page): Bool = nodeRect(page, A11yRole.List, "Pick").height > 0.0f32
+
+private fun hasRow(page: &Page, label: &String): Bool =
+  nodeRect(page, A11yRole.ListItem, label).height > 0.0f32
+
+private fun focus(page: &Page): String {
+  val nodes = page.runtime.prevA11y.nodes.share()
+  for (node in nodes) {
+    if (node.nodeId == page.runtime.focusedId) { return node.label.share() }
+  }
+  "none"
+}
+
+private fun tabbing(): I32 {
+  var page = startPage()
+  press(page, KEY_TAB)
+  press(page, KEY_TAB)
+  if (focus(page) != "Pick" || page.runtime.prevFocusOrder.len != 3u64) { return 2i32 }
+  press(page, KEY_SPACE)
+  if (!isOpen(page) || page.runtime.prevFocusOrder.len != 3u64) { return 3i32 }
+  press(page, KEY_TAB)
+  if (isOpen(page) || focus(page) != "After" || !page.runtime.focusVisible) { return 4i32 }
+  press(page, KEY_ARROW_DOWN)
+  press(page, KEY_ENTER)
+  if (isOpen(page) || page.choice != -1i32) { return 5i32 }
+  press(page, KEY_TAB, MOD_SHIFT)
+  if (focus(page) != "Pick" || isOpen(page)) { return 6i32 }
+  press(page, KEY_ENTER)
+  press(page, KEY_TAB, MOD_SHIFT)
+  if (isOpen(page) || focus(page) != "Before") { return 7i32 }
+  1i32
+}
+
+// Assistive technology opens the list without focusing the field, and focuses a row before it clicks it.
+private fun assisted(): I32 {
+  var page = startPage()
+  ask(page, A11yRole.Button, "Pick", A11yAction.Expand)
+  if (!isOpen(page) || focus(page) != "Pick") { return 2i32 }
+  type(page, "c")
+  ask(page, A11yRole.ListItem, "Blueberry", A11yAction.Focus)
+  if (!isOpen(page) || focus(page) != "Pick") { return 3i32 }
+  press(page, KEY_ARROW_DOWN)
+  press(page, KEY_ENTER)
+  if (isOpen(page) || page.choice != 2i32) { return 4i32 }
+  ask(page, A11yRole.Button, "Pick", A11yAction.Expand)
+  ask(page, A11yRole.ListItem, "Banana", A11yAction.Click)
+  if (isOpen(page) || page.choice != 0i32) { return 5i32 }
+  ask(page, A11yRole.Button, "Pick", A11yAction.Expand)
+  ask(page, A11yRole.Button, "After", A11yAction.Focus)
+  if (isOpen(page) || focus(page) != "After") { return 6i32 }
+  1i32
+}
+
+private fun keys(): I32 {
+  var page = startPage()
+  press(page, KEY_TAB)
+  press(page, KEY_TAB)
+  press(page, KEY_PAGE_DOWN)
+  if (page.choice != 10i32) { return 2i32 }
+  press(page, KEY_PAGE_DOWN)
+  press(page, KEY_PAGE_DOWN)
+  if (page.choice != 29i32) { return 3i32 }
+  press(page, KEY_PAGE_UP)
+  if (page.choice != 19i32) { return 4i32 }
+  press(page, KEY_SPACE)
+  press(page, KEY_PAGE_UP)
+  press(page, KEY_ENTER, MOD_CONTROL)
+  if (page.choice != 19i32 || !isOpen(page) || !hasRow(page, "Item 9")) { return 5i32 }
+  press(page, KEY_ENTER)
+  if (page.choice != 9i32 || isOpen(page)) { return 6i32 }
+
+  // A key ends what was typed.
+  press(page, KEY_HOME)
+  type(page, "b")
+  press(page, KEY_HOME)
+  type(page, "c")
+  if (page.choice != 2i32) { return 7i32 }
+  press(page, KEY_HOME)
+  press(page, KEY_SPACE)
+  type(page, "b")
+  press(page, KEY_HOME)
+  type(page, "c")
+  press(page, KEY_ENTER)
+  if (page.choice != 2i32) { return 8i32 }
+  1i32
+}
+
+// The list never covers its field: it shows fewer rows in a short window.
+private fun shortWindow(): I32 {
+  var page = startPage(260u32)
+  press(page, KEY_TAB)
+  press(page, KEY_TAB)
+  press(page, KEY_SPACE)
+  val field = nodeRect(page, A11yRole.Button, "Pick")
+  val list = nodeRect(page, A11yRole.List, "Pick")
+  if (!hasRow(page, "Cherry") || hasRow(page, "Item 4")) { return 2i32 }
+  if (list.y < field.y + field.height || list.y + list.height > 260.0f32) { return 3i32 }
+  press(page, KEY_END)
+  if (!hasRow(page, "Item 29") || hasRow(page, "Cherry")) { return 4i32 }
+  press(page, KEY_PAGE_UP)
+  press(page, KEY_ENTER)
+  if (page.choice != 25i32) { return 5i32 }
+  1i32
+}
+
+private data GlyphCheck(
+  val valid: Bool,
+  val count: U32,
+  val allClipped: Bool,
+  val allInBounds: Bool,
+  val sawExact: Bool,
+  val sawTruncated: Bool
+)
+
+private fun advancesWidth(advances: &Buf<F32>): F32 {
+  var width = 0.0f32
+  for (i in 0u64 until advances.len) {
+    width = width + advances[i]
+  }
+  width
+}
+
+/// Checks every `DrawGlyphSpan` whose `y` falls inside `band` against expected clip & text X bounds.
+private fun inspectGlyphBand(
+  paint: &Bytes,
+  band: Rect,
+  minClipX: F32,
+  maxClipX: F32,
+  minTextX: F32,
+  maxTextX: F32,
+  target: &Bytes
+): GlyphCheck {
+  var offset = 0u64
+  var clips = Buf<Rect>()
+  var count = 0u32
+  var allClipped = true
+  var allInBounds = true
+  var sawExact = false
+  var sawTruncated = false
+  while (offset < paint.len) decreases (paint.len -% offset) {
+    val decoded =
+      decodePaintOp(paint, offset) ?: return GlyphCheck(false, 0u32, false, false, false, false)
+    val operation = decoded.operation.share()
+    when (operation) {
+      is PaintOp.PushClip -> clips.push(operation.bounds)
+      is PaintOp.PopClip -> {
+        if (clips.len > 0u64) { val _ = clips.pop() }
+      }
+      is PaintOp.DrawGlyphSpan -> {
+        if (operation.y >= band.y && operation.y <= band.y + band.height) {
+          count = count +% 1u32
+          val spanWidth = advancesWidth(operation.advances)
+          if (clips.len == 0u64) {
+            allClipped = false
+          } else {
+            val clip = clips[clips.len -% 1u64]
+            if (clip.x < minClipX || clip.x + clip.width > maxClipX) {
+              allInBounds = false
+            }
+          }
+          if (operation.x < minTextX || operation.x + spanWidth > maxTextX) {
+            allInBounds = false
+          }
+          if (target.len > 0u64) {
+            if (operation.utf8 == target) {
+              sawExact = true
+            } else if (operation.utf8.len > 0u64) {
+              sawTruncated = true
+            }
+          }
+        }
+      }
+      else -> {}
+    }
+    offset = decoded.nextOffset
+  }
+  GlyphCheck(
+    offset == paint.len && clips.len == 0u64,
+    count,
+    allClipped,
+    allInBounds,
+    sawExact,
+    sawTruncated
+  )
+}
+
+private fun monoPresetItems(): Buf<String> {
+  var output = Buf<String>()
+  output.push("System")
+  output.push("JetBrains Mono")
+  output.push("Fira Code")
+  output.push("DejaVu Sans Mono")
+  output.push("Noto Sans Mono")
+  output
+}
+
+private fun scrollableWideItems(): Buf<String> {
+  var output = monoPresetItems()
+  for (i in 0u32 until 12u32) {
+    output.push("Option $i")
+  }
+  output
+}
+
+private fun extremeItems(): Buf<String> {
+  var output = Buf<String>()
+  output.push("Short")
+  output.push(
+    "Extraordinarily Long Monospace Font Family Name That Exceeds The Entire Viewport Width By Far"
+  )
+  output
+}
+
+private data PaintStepOut(val paint: Bytes, val measuredWidth: F32)
+
+private fun stepCustomCombo(
+  runtime: &mut UiRuntime,
+  items: &Buf<String>,
+  choice: &mut I32,
+  events: Bytes,
+  rtl: Bool,
+  paddingLeft: F32,
+  measureLabel: &String
+): PaintStepOut {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var measuredWidth = 0.0f32
+  val _ =
+    uiStepFast(runtime, events, RenderMode.PaintSink.discriminant, scene, paint, commands, a11y) {
+      withDirection(rtl) {
+        val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, false).fontSize
+        measuredWidth = measureText(measureLabel, fontSize).width
+        row(Style(id = "custom_row", pad = 0.0f32, width = viewportWidth())) {
+          if (paddingLeft > 0.0f32) {
+            val _ = allocRect(paddingLeft, 1.0f32)
+          }
+          val _ = fluentComboBox("mono", items, choice, "Custom", width = 136.0f32)
+        }
+      }
+    }
+  PaintStepOut(paint, measuredWidth)
+}
+
+private fun expandComboByA11y(
+  runtime: &mut UiRuntime,
+  items: &Buf<String>,
+  choice: &mut I32,
+  rtl: Bool,
+  paddingLeft: F32,
+  measureLabel: &String
+): PaintStepOut {
+  var events = Bytes()
+  val nodes = runtime.prevA11y.nodes.share()
+  for (node in nodes) {
+    if (node.role == A11yRole.Button && node.label == "Custom") {
+      encodeInputEvent(events, InputEvent.A11yAction(node.nodeId, A11yAction.Expand, Bytes()))
+    }
+  }
+  val _ = stepCustomCombo(runtime, items, choice, events, rtl, paddingLeft, measureLabel)
+  stepCustomCombo(runtime, items, choice, Bytes(), rtl, paddingLeft, measureLabel)
+}
+
+private fun a11yRectOf(runtime: &UiRuntime, role: A11yRole, label: &String): Rect {
+  val nodes = runtime.prevA11y.nodes.share()
+  for (node in nodes) {
+    if (node.role == role && node.label == label) { return rectFromBits(node.boundsBits) }
+  }
+  Rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
+}
+
+// Narrow 136px ComboBox with "DejaVu Sans Mono" widens its popup to fit options + padding,
+// shifts inside the viewport when near the edge (LTR & RTL), and reserves scrollbar space.
+private fun wideOptionsPopup(): I32 {
+  val labels = monoPresetItems()
+  val target = "DejaVu Sans Mono"
+
+  // LTR & RTL, anchored near the right edge of a 500px viewport (x = 360, width = 136).
+  for (directionIndex in 0u32 until 2u32) {
+    val rtl = directionIndex == 1u32
+    val leadingPadding = if (rtl) { 4.0f32 } else { 360.0f32 }
+    var runtime = uiRuntimeNew(500u32, 400u32, 1.0f32, ThemeMode.Light)
+    var choice = 0i32
+    val _ = stepCustomCombo(runtime, labels, choice, Bytes(), rtl, leadingPadding, target)
+    val stepOutput = expandComboByA11y(runtime, labels, choice, rtl, leadingPadding, target)
+    val field = a11yRectOf(runtime, A11yRole.Button, "Custom")
+    val list = a11yRectOf(runtime, A11yRole.List, "Custom")
+    if (field.width <= 0.0f32 || list.height <= 0.0f32) { return 2i32 }
+    if (list.width <= field.width) { return 3i32 }
+    if (list.width < stepOutput.measuredWidth + 31.5f32) { return 4i32 }
+    if (list.x < 0.0f32 || list.x + list.width > 500.0f32 || list.x >= field.x) { return 5i32 }
+    val minClipX = list.x + 15.5f32
+    val maxClipX = if (rtl) { list.x + list.width - 14.5f32 } else { list.x + list.width - 15.5f32 }
+    val scan = inspectGlyphBand(
+      stepOutput.paint,
+      list,
+      minClipX,
+      maxClipX,
+      list.x + 15.5f32,
+      list.x + list.width - 15.5f32,
+      b"DejaVu Sans Mono"
+    )
+    if (
+      !scan.valid || !psIsBalanced(runtime.prevPaintSink) || scan.count < 5u32 ||
+        !scan.allClipped || !scan.allInBounds || !scan.sawExact
+    ) {
+      return 6i32
+    }
+  }
+
+  // Scrollable (>10 items) LTR & RTL: reserves scrollbar width and keeps row text clear of bar.
+  val many = scrollableWideItems()
+  for (directionIndex in 0u32 until 2u32) {
+    val rtl = directionIndex == 1u32
+    var runtime = uiRuntimeNew(500u32, 500u32, 1.0f32, ThemeMode.Light)
+    var choice = 0i32
+    val _ = stepCustomCombo(runtime, many, choice, Bytes(), rtl, 20.0f32, target)
+    val stepOutput = expandComboByA11y(runtime, many, choice, rtl, 20.0f32, target)
+    val list = a11yRectOf(runtime, A11yRole.List, "Custom")
+    if (list.height <= 0.0f32 || list.width < stepOutput.measuredWidth + 43.5f32) { return 7i32 }
+    val minX = if (rtl) { list.x + 27.5f32 } else { list.x + 15.5f32 }
+    val maxTextX = if (rtl) { list.x + list.width - 15.5f32 } else { list.x + list.width - 27.5f32 }
+    val maxClipX = if (rtl) { list.x + list.width - 14.5f32 } else { list.x + list.width - 27.5f32 }
+    val scan = inspectGlyphBand(
+      stepOutput.paint,
+      list,
+      minX,
+      maxClipX,
+      minX,
+      maxTextX,
+      b"DejaVu Sans Mono"
+    )
+    if (
+      !scan.valid || !psIsBalanced(runtime.prevPaintSink) || scan.count == 0u32 ||
+        !scan.allClipped || !scan.allInBounds || !scan.sawExact
+    ) {
+      return 8i32
+    }
+  }
+  1i32
+}
+
+// Extremely long option clamps popup width within viewport bounds and clips text cleanly.
+private fun clampedExtremeOption(): I32 {
+  val labels = extremeItems()
+  val longLabel = labels[1u64].share()
+  for (directionIndex in 0u32 until 2u32) {
+    val rtl = directionIndex == 1u32
+    var runtime = uiRuntimeNew(320u32, 400u32, 1.0f32, ThemeMode.Light)
+    var choice = 0i32
+    val _ = stepCustomCombo(runtime, labels, choice, Bytes(), rtl, 20.0f32, longLabel)
+    val stepOutput = expandComboByA11y(runtime, labels, choice, rtl, 20.0f32, longLabel)
+    val list = a11yRectOf(runtime, A11yRole.List, "Custom")
+    if (list.height <= 0.0f32) { return 2i32 }
+    if (list.width > 304.5f32 || list.x < 0.0f32 || list.x + list.width > 320.0f32) { return 3i32 }
+    val minClipX = list.x + 15.5f32
+    val maxClipX = if (rtl) { list.x + list.width - 14.5f32 } else { list.x + list.width - 15.5f32 }
+    val scan = inspectGlyphBand(
+      stepOutput.paint,
+      list,
+      minClipX,
+      maxClipX,
+      list.x + 15.5f32,
+      list.x + list.width - 15.5f32,
+      longLabel.utf8
+    )
+    if (
+      !scan.valid || !psIsBalanced(runtime.prevPaintSink) || scan.count < 2u32 ||
+        !scan.allClipped || !scan.allInBounds || scan.sawExact || !scan.sawTruncated
+    ) {
+      return 4i32
+    }
+  }
+  1i32
+}
+
+// Closed narrow 136px field with "DejaVu Sans Mono" selected clips before the chevron (LTR & RTL).
+private fun closedFieldClipping(): I32 {
+  val labels = monoPresetItems()
+  val target = "DejaVu Sans Mono"
+  for (directionIndex in 0u32 until 2u32) {
+    val rtl = directionIndex == 1u32
+    var runtime = uiRuntimeNew(400u32, 300u32, 1.0f32, ThemeMode.Light)
+    var choice = 3i32
+    val stepOutput = stepCustomCombo(runtime, labels, choice, Bytes(), rtl, 20.0f32, target)
+    val field = a11yRectOf(runtime, A11yRole.Button, "Custom")
+    if (field.width <= 0.0f32) { return 2i32 }
+    val minClipX = if (rtl) { field.x + 27.5f32 } else { field.x + 11.5f32 }
+    val maxClipX =
+      if (rtl) { field.x + field.width - 10.5f32 } else { field.x + field.width - 27.5f32 }
+    val minTextX = if (rtl) { field.x + 27.5f32 } else { field.x + 11.5f32 }
+    val maxTextX =
+      if (rtl) { field.x + field.width - 11.5f32 } else { field.x + field.width - 27.5f32 }
+    val scan = inspectGlyphBand(
+      stepOutput.paint,
+      field,
+      minClipX,
+      maxClipX,
+      minTextX,
+      maxTextX,
+      b"DejaVu Sans Mono"
+    )
+    if (!scan.valid || !psIsBalanced(runtime.prevPaintSink)) { return 3i32 }
+    if (scan.count != 1u32) { return 4i32 + (directionIndex *% 10u32).truncI32() }
+    if (!scan.allClipped) { return 5i32 + (directionIndex *% 10u32).truncI32() }
+    if (!scan.allInBounds) { return 6i32 + (directionIndex *% 10u32).truncI32() }
+    if (scan.sawExact || !scan.sawTruncated) {
+      return 7i32 + (directionIndex *% 10u32).truncI32()
+    }
+  }
+  1i32
+}
+
+private fun stepAutoSuggest(
+  runtime: &mut UiRuntime,
+  suggestions: &Buf<String>,
+  query: &mut String,
+  selectedIndex: &mut I32,
+  events: Bytes,
+  measureLabel: &String
+): PaintStepOut {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var measuredWidth = 0.0f32
+  val _ =
+    uiStepFast(runtime, events, RenderMode.PaintSink.discriminant, scene, paint, commands, a11y) {
+      val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, false).fontSize
+      measuredWidth = measureText(measureLabel, fontSize).width
+      column(Style(id = "as_root", pad = 12.0f32)) {
+        val _ =
+          fluentAutoSuggestBox(
+            "font_as",
+            query,
+            suggestions,
+            selectedIndex,
+            "Search",
+            width = 136.0f32
+          )
+      }
+    }
+  PaintStepOut(paint, measuredWidth)
+}
+
+// AutoSuggestBox widens its popup for wide visible suggestions and clamps/clips extreme ones.
+private fun autoSuggestPopupWidthAndClip(): I32 {
+  var suggestions = Buf<String>()
+  suggestions.push("System")
+  suggestions.push("DejaVu Sans Mono")
+  suggestions.push(
+    "Extraordinarily Long AutoSuggest Entry Name That Exceeds The Entire Viewport Width"
+  )
+  val target = "DejaVu Sans Mono"
+
+  var runtime = uiRuntimeNew(320u32, 400u32, 1.0f32, ThemeMode.Light)
+  var query = "DejaVu"
+  var selectedIndex = -1i32
+  { val _ = stepAutoSuggest(runtime, suggestions, query, selectedIndex, Bytes(), target) }
+  val box = a11yRectOf(runtime, A11yRole.TextInput, "Search")
+  if (box.width <= 0.0f32) { return 2i32 }
+  var focusEvents = Bytes()
+  encodeInputEvent(focusEvents, InputEvent.PointerMove(box.x + 10.0f32, box.y + 10.0f32, 0u32))
+  encodeInputEvent(
+    focusEvents,
+    InputEvent.PointerDown(box.x + 10.0f32, box.y + 10.0f32, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    focusEvents,
+    InputEvent.PointerUp(box.x + 10.0f32, box.y + 10.0f32, PointerButton.Primary, 0u32)
+  )
+  { val _ = stepAutoSuggest(runtime, suggestions, query, selectedIndex, focusEvents, target) }
+  val firstOutput = stepAutoSuggest(runtime, suggestions, query, selectedIndex, Bytes(), target)
+  val firstListBounds = a11yRectOf(runtime, A11yRole.List, "Suggestions")
+  if (
+    firstListBounds.height <= 0.0f32 || firstListBounds.width <= box.width ||
+      firstListBounds.width < firstOutput.measuredWidth + 31.5f32
+  ) {
+    return 3i32
+  }
+  val firstScan = inspectGlyphBand(
+    firstOutput.paint,
+    firstListBounds,
+    firstListBounds.x + 15.5f32,
+    firstListBounds.x + firstListBounds.width - 15.5f32,
+    firstListBounds.x + 15.5f32,
+    firstListBounds.x + firstListBounds.width - 15.5f32,
+    b"DejaVu Sans Mono"
+  )
+  if (
+    !firstScan.valid || !psIsBalanced(runtime.prevPaintSink) || firstScan.count != 1u32 ||
+      !firstScan.allClipped || !firstScan.allInBounds || !firstScan.sawExact
+  ) {
+    return 4i32
+  }
+
+  // Clear filter -> extreme suggestion is visible -> popup clamps to viewport & clips text.
+  query = ""
+  { val _ = stepAutoSuggest(runtime, suggestions, query, selectedIndex, Bytes(), target) }
+  val secondOutput = stepAutoSuggest(runtime, suggestions, query, selectedIndex, Bytes(), target)
+  val secondListBounds = a11yRectOf(runtime, A11yRole.List, "Suggestions")
+  if (
+    secondListBounds.height <= 0.0f32 || secondListBounds.width > 304.5f32 ||
+      secondListBounds.x + secondListBounds.width > 320.0f32
+  ) {
+    return 5i32
+  }
+  val longSuggestion = suggestions[2u64].share()
+  val secondScan = inspectGlyphBand(
+    secondOutput.paint,
+    secondListBounds,
+    secondListBounds.x + 15.5f32,
+    secondListBounds.x + secondListBounds.width - 15.5f32,
+    secondListBounds.x + 15.5f32,
+    secondListBounds.x + secondListBounds.width - 15.5f32,
+    longSuggestion.utf8
+  )
+  if (
+    !secondScan.valid || !psIsBalanced(runtime.prevPaintSink) || secondScan.count < 3u32 ||
+      !secondScan.allClipped || !secondScan.allInBounds || secondScan.sawExact ||
+      !secondScan.sawTruncated
+  ) {
+    return 6i32
+  }
+  1i32
+}
+
+private fun failed(base: I32, result: I32): I32 =
+  if (result == 1i32) { 0i32 } else { base + result }
+
+export fun comboBoxSmoke(): I32 {
+  val tab = failed(100i32, tabbing())
+  if (tab != 0i32) { return tab }
+  val asked = failed(200i32, assisted())
+  if (asked != 0i32) { return asked }
+  val key = failed(300i32, keys())
+  if (key != 0i32) { return key }
+  val short = failed(400i32, shortWindow())
+  if (short != 0i32) { return short }
+  val wide = failed(500i32, wideOptionsPopup())
+  if (wide != 0i32) { return wide }
+  val clamp = failed(600i32, clampedExtremeOption())
+  if (clamp != 0i32) { return clamp }
+  val closed = failed(700i32, closedFieldClipping())
+  if (closed != 0i32) { return closed }
+  val autoSuggest = failed(800i32, autoSuggestPopupWidthAndClip())
+  if (autoSuggest != 0i32) { return autoSuggest }
+  1i32
+}

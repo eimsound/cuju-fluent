@@ -1,0 +1,303 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Sizing, connected-corner outlines and primary / divider / drop-down parts of split buttons.
+// Sunk into `primitives` so both `inputs/buttons/split_button.clvr` and
+// `overlays/toggle_split_button.clvr` share identical split-button chrome with zero cycle.
+
+private const FL_BTN_SPLIT_DIVIDER_PX: F32 = 1.0f32
+private const FL_BTN_SPLIT_DROP_PX: F32 = 32.0f32
+
+/// Widths of the three parts of a split button, all `height` tall.
+internal data FlBtnSplitMetrics(
+  val totalWidth: F32,
+  val primaryWidth: F32,
+  val dividerWidth: F32,
+  val dropdownWidth: F32,
+  val height: F32
+)
+
+internal fun flBtnMeasureSplit(
+  ui: &Ui,
+  label: &String,
+  properties: &FlBtnProps,
+  theme: &FluentTheme
+): FlBtnSplitMetrics {
+  val metrics = flBtnMeasure(ui, label, properties, theme)
+  val dropdownWidth = FL_BTN_SPLIT_DROP_PX
+  val dividerWidth = FL_BTN_SPLIT_DIVIDER_PX
+  val naturalTotalWidth = f32Max(44.0f32, metrics.contentWidth) + dividerWidth + dropdownWidth
+  val totalWidth = flBtnResolveWidth(properties, naturalTotalWidth)
+  FlBtnSplitMetrics(
+    totalWidth = totalWidth,
+    primaryWidth = f32Max(32.0f32, totalWidth - dropdownWidth - dividerWidth),
+    dividerWidth = dividerWidth,
+    dropdownWidth = dropdownWidth,
+    height = metrics.height
+  )
+}
+
+internal fun flBtnSplitStartRadii(radius: F32, rtl: Bool): CornerRadii =
+  if (rtl) {
+    CornerRadii(0.0f32, radius, radius, 0.0f32)
+  } else {
+    CornerRadii(radius, 0.0f32, 0.0f32, radius)
+  }
+
+internal fun flBtnSplitEndRadii(radius: F32, rtl: Bool): CornerRadii =
+  if (rtl) {
+    CornerRadii(radius, 0.0f32, 0.0f32, radius)
+  } else {
+    CornerRadii(0.0f32, radius, radius, 0.0f32)
+  }
+
+internal fun flBtnSplitStartEdges(borderWidth: F32, rtl: Bool): Edges =
+  if (rtl) {
+    Edges(0.0f32, borderWidth, borderWidth, borderWidth)
+  } else {
+    Edges(borderWidth, borderWidth, 0.0f32, borderWidth)
+  }
+
+internal fun flBtnSplitEndEdges(borderWidth: F32, rtl: Bool): Edges =
+  if (rtl) {
+    Edges(borderWidth, borderWidth, 0.0f32, borderWidth)
+  } else {
+    Edges(0.0f32, borderWidth, borderWidth, borderWidth)
+  }
+
+/// Resolves the 1px divider strip backdrop for an Accent split button so it blends seamlessly
+/// with whichever half is currently hovered, pressed, animating, or disabled.
+@noabort
+internal fun flBtnSplitDividerUnderBg(
+  colors: &FluentColors,
+  kind: FluentButtonKind,
+  enabled: Bool,
+  primaryBackground: U32,
+  dropdownBackground: U32
+): U32 {
+  if (kind != FluentButtonKind.Accent) { return 0u32 }
+  val restBackground = if (enabled) { colors.brandFillDefault } else { colors.accentFillDisabled }
+  if (dropdownBackground != restBackground && primaryBackground == restBackground) {
+    dropdownBackground
+  } else {
+    primaryBackground
+  }
+}
+
+/// Reserved divider arena node created in `primary -> divider -> dropdown` order before
+/// the drop-down half is prepared, then painted once both halves' fills are resolved.
+internal data FlBtnSplitDivider(
+  val nodeId: U64,
+  val arenaIndex: U32,
+  val bounds: Rect
+)
+
+/// Pushes the divider arena node in exact `primary -> divider -> dropdown` order.
+internal fun flBtnReserveSplitDivider(
+  ui: &mut Ui,
+  dividerBounds: Rect,
+  kind: FluentButtonKind,
+  enabled: Bool
+): FlBtnSplitDivider {
+  val dividerId = ui.childId("divider")
+  val initialPropertiesHash =
+    flHash2(dividerId, flBtnKindCode(kind) | (if (enabled) { 16u64 } else { 0u64 }))
+  val dividerArenaIndex = ui.pushArenaNode(
+    dividerId,
+    NodeKind.Box,
+    NODE_FLAG_VISIBLE,
+    initialPropertiesHash,
+    0u64,
+    dividerBounds,
+    NODE_NONE
+  )
+  FlBtnSplitDivider(dividerId, dividerArenaIndex, dividerBounds)
+}
+
+internal fun flBtnPaintSplitDivider(
+  ui: &mut Ui,
+  divider: FlBtnSplitDivider,
+  kind: FluentButtonKind,
+  enabled: Bool,
+  underBackground: U32,
+  colors: &FluentColors
+) {
+  val isAccent = kind == FluentButtonKind.Accent
+  val dividerColor = if (isAccent) {
+    colors.controlStrokeOnAccentDefault
+  } else {
+    colors.controlStrokeDefault
+  }
+  val dividerPropertiesHash = flHash2(
+    flHash2(divider.nodeId, flBtnKindCode(kind) | (if (enabled) { 16u64 } else { 0u64 })),
+    underBackground.toU64()
+  )
+  val dividerAppearanceHash =
+    flHashU32x4(FNV1A_OFFSET_64, underBackground, dividerColor, 0u32, 0u32)
+  val leaf = FluentLeaf(
+    divider.nodeId,
+    dividerPropertiesHash,
+    dividerAppearanceHash,
+    divider.bounds
+  )
+  val dividerSpan = fluentPaintLeaf(ui, leaf, b"divider") {
+    if (rgbaA(underBackground) != 0u8) {
+      val _ = paintQuad(divider.bounds, underBackground, 0u32, 0.0f32, 0.0f32)
+    }
+    val _ = paintQuad(divider.bounds, dividerColor, 0u32, 0.0f32, 0.0f32)
+  }
+  ui.setArenaNodeHashes(divider.arenaIndex, dividerPropertiesHash, dividerAppearanceHash)
+  ui.recordChildMeta(divider.arenaIndex, dividerSpan)
+}
+
+/// Primary half: connected start corners, no border on the inner seam. Returns its animated fill.
+internal fun flBtnPaintSplitPrimary(
+  ui: &mut Ui,
+  target: FlBtnTarget,
+  label: &String,
+  kind: FluentButtonKind,
+  properties: &FlBtnProps,
+  theme: &FluentTheme,
+  extraFlags: U64
+): U32 {
+  val rtl = ui.isRtl()
+  val face = flBtnResolveFace(ui, target, "primary", kind, properties, theme)
+  val shape = FlBtnShape(
+    radii = flBtnSplitStartRadii(FLUENT_RADIUS_CONTROL, rtl),
+    borderWidths = flBtnSplitStartEdges(face.visual.borderWidth, rtl),
+    showChevron = false,
+    extraFlags = extraFlags
+  )
+  val testIdBytes = fluentTestIdBytes("primary", properties.testId)
+  flBtnPaintStandardSurface(ui, target, label, testIdBytes, face, shape, theme.colors)
+  face.visual.background
+}
+
+/// Prepared drop-down half whose animated fill is known before the divider is painted.
+internal data FlBtnSplitDropDown(
+  val target: FlBtnTarget,
+  val visual: FlBtnVisual,
+  val focusVisible: Bool,
+  val interactive: Bool
+)
+
+/// Runs interaction & color animation for the drop-down half so the divider can match its fill.
+internal fun flBtnPrepareSplitDropDown(
+  ui: &mut Ui,
+  bounds: Rect,
+  isOpen: &mut Bool,
+  canOpen: Bool,
+  kind: FluentButtonKind,
+  properties: &FlBtnProps,
+  theme: &FluentTheme
+): FlBtnSplitDropDown {
+  val interactive = flBtnInteractive(properties)
+  val clickable =
+    ui.headlessClickable("dropdown", bounds, !interactive, A11yRole.Button, "More options")
+  val target = flBtnClickTarget(ui, clickable, bounds)
+  if ((clickable.clicked || fluentA11yToggles(ui, clickable.nodeId, isOpen)) && canOpen) {
+    isOpen = !isOpen
+    ui.markChanged()
+  }
+  val visualState =
+    flBtnResolveVisualState(clickable.state, properties.enabled, properties.loading)
+  val visual =
+    flBtnResolveVisual(theme.colors, kind, visualState, theme.isDark, theme.highContrast)
+  val animatedBackground =
+    ui.useAnimatedColor("dropdown.bg", visual.background, 83u32, EaseCurve.Linear)
+  val focusVisible = interactive && ui.isFocusVisible(clickable.nodeId)
+  flBtnMaybeLoadingCursor(ui, bounds, properties.loading)
+  FlBtnSplitDropDown(
+    target,
+    visual.copy(background = animatedBackground),
+    focusVisible,
+    interactive
+  )
+}
+
+/// Paints the prepared drop-down half and pushes its accessibility node (after the divider).
+internal fun flBtnFinishSplitDropDown(
+  ui: &mut Ui,
+  dropdown: FlBtnSplitDropDown,
+  isOpen: Bool,
+  kind: FluentButtonKind,
+  colors: &FluentColors
+) {
+  flBtnPaintSplitDropDown(
+    ui,
+    dropdown.target,
+    dropdown.visual,
+    colors,
+    kind,
+    isOpen,
+    dropdown.focusVisible
+  )
+  var a11yFlags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (!dropdown.interactive) { a11yFlags = a11yFlags | A11Y_FLAG_DISABLED }
+  if (isOpen) { a11yFlags = a11yFlags | A11Y_FLAG_EXPANDED }
+  ui.pushA11yNode(
+    dropdown.target.nodeId,
+    A11yRole.Button,
+    a11yFlags,
+    dropdown.target.bounds,
+    "More options",
+    if (isOpen) { "expanded" } else { "collapsed" }
+  )
+}
+
+private fun flBtnPaintSplitDropDown(
+  ui: &mut Ui,
+  target: FlBtnTarget,
+  visual: FlBtnVisual,
+  colors: &FluentColors,
+  kind: FluentButtonKind,
+  isOpen: Bool,
+  focusVisible: Bool
+) {
+  val bounds = target.bounds
+  val rtl = ui.isRtl()
+  val radii = flBtnSplitEndRadii(FLUENT_RADIUS_CONTROL, rtl)
+  val borderWidths = flBtnSplitEndEdges(visual.borderWidth, rtl)
+  val flags = flBtnKindCode(kind) | (if (focusVisible) { 8u64 } else { 0u64 }) |
+    (if (isOpen) { 32u64 } else { 0u64 }) | (if (rtl) { 64u64 } else { 0u64 }) |
+    (fluentStrokeEdgeCode(visual.edge) << 7u64) |
+    (if (visual.insideBorder) { 512u64 } else { 0u64 })
+  val propertiesHash = flBtnHashOutline(
+    flHash2(flHash2(target.nodeId, flags), visual.background.toU64()),
+    radii,
+    borderWidths
+  )
+  val appearanceHash = flHashU32x4(
+    FNV1A_OFFSET_64,
+    visual.background,
+    visual.border,
+    visual.edgeStroke,
+    visual.foreground
+  )
+  val leaf = FluentLeaf(target.nodeId, propertiesHash, appearanceHash, bounds)
+  val span = fluentPaintLeaf(ui, leaf, b"dropdown") {
+    val _ = fluentPaintElevationSurfaceEdges(
+      this,
+      bounds,
+      visual.background,
+      visual.border,
+      visual.edgeStroke,
+      visual.edge,
+      borderWidths,
+      radii,
+      visual.insideBorder
+    )
+    if (focusVisible) {
+      fluentPaintFocusRing(this, colors, bounds, FLUENT_RADIUS_CONTROL)
+    }
+    flBtnPaintChevronAt(
+      this,
+      bounds,
+      bounds.x + (bounds.width - FL_BTN_CHEVRON_PX) * 0.5f32,
+      visual.foreground
+    )
+  }
+  ui.recordChildMeta(target.arenaIndex, span)
+}

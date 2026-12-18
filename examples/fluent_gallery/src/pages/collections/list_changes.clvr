@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: prepend/remove-while-scrolled and 1,000,000 fixed-height rows card titles,
+// descriptions, and button/row labels are adapted from `ListPage` (`Messages`, `FixedRows`) in
+// `samples/Gallery/Gallery/Pages/Collections/ListPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+
+// List page: "Items added and removed while scrolled" (Fuju `ListPage.Messages`) and
+// "Rows of one height" (Fuju `ListPage.FixedRows`) cards.
+// Both keep their state in remembered slots, like Fuju's component-local state.
+
+private const ML_MSG_INITIAL: U32 = 40u32
+private const ML_FIXED_ROWS: U32 = 1_000_000u32
+private const ML_FIXED_EXTENT: F32 = 28.0f32
+
+// --- LazyListState <-> slot bytes ---
+
+private fun mlLazyEncode(output: &mut Buf<U8>, state: &LazyListState) {
+  writeU32Le(output, state.anchorIndex)
+  writeF32Bits(output, state.anchorOffset)
+  writeF32Bits(output, state.scrollY)
+  writeF32Bits(output, state.estimatedHeight)
+  writeF32Bits(output, state.gap)
+  writeU32Le(output, state.measuredHeights.len.truncU32())
+  for (i in 0u64 until state.measuredHeights.len) {
+    val entry = state.measuredHeights[i]
+    writeU32Le(output, entry.index)
+    writeU32Le(output, entry.heightBits)
+  }
+  writeU32Le(output, state.measuredCount)
+  writeF32Bits(output, state.measuredSum)
+  writeU32Le(output, state.pendingScrollTo)
+  writeU8(output, state.pendingScrollAlignment.discriminant)
+  writeU32Le(output, state.lastItemCount)
+}
+
+private fun mlTakeU32At(bytes: &Bytes, cursor: &mut U64): U32? {
+  val value = readU32Le(bytes, cursor) ?: return null
+  cursor = cursor +% 4u64
+  Some(value)
+}
+
+private fun mlTakeF32At(bytes: &Bytes, cursor: &mut U64): F32? {
+  val value = readF32Bits(bytes, cursor) ?: return null
+  cursor = cursor +% 4u64
+  if (!f32IsFinite(value)) { return null }
+  Some(value)
+}
+
+private fun mlLazyDecode(bytes: &Bytes, cursor: &mut U64): LazyListState? {
+  val anchor = mlTakeU32At(bytes, cursor) ?: return null
+  val anchorOffset = mlTakeF32At(bytes, cursor) ?: return null
+  val scrollY = mlTakeF32At(bytes, cursor) ?: return null
+  val estimatedHeight = mlTakeF32At(bytes, cursor) ?: return null
+  val gap = mlTakeF32At(bytes, cursor) ?: return null
+  val measuredHeightsCount = (mlTakeU32At(bytes, cursor) ?: return null).toU64()
+  if (cursor > bytes.len || measuredHeightsCount > ((bytes.len -% cursor) >> 3u64)) { return null }
+  var heights = Buf<LazyHeightEntry>.withCapacity(measuredHeightsCount)
+  for (_ in 0u64 until measuredHeightsCount) {
+    val index = mlTakeU32At(bytes, cursor) ?: return null
+    val bits = mlTakeU32At(bytes, cursor) ?: return null
+    heights.push(LazyHeightEntry(index, bits))
+  }
+  val measuredCount = mlTakeU32At(bytes, cursor) ?: return null
+  val measuredSum = mlTakeF32At(bytes, cursor) ?: return null
+  val pending = mlTakeU32At(bytes, cursor) ?: return null
+  val alignmentTag = readU8(bytes, cursor) ?: return null
+  cursor = cursor +% 1u64
+  val alignment = ScrollAlignment.fromDiscriminant(alignmentTag) ?: return null
+  val lastCount = mlTakeU32At(bytes, cursor) ?: return null
+  Some(
+    LazyListState(
+      anchorIndex = anchor,
+      anchorOffset = anchorOffset,
+      scrollY = scrollY,
+      estimatedHeight = estimatedHeight,
+      gap = gap,
+      measuredHeights = heights,
+      measuredCount = measuredCount,
+      measuredSum = measuredSum,
+      pendingScrollTo = pending,
+      pendingScrollAlignment = alignment,
+      lastItemCount = lastCount
+    )
+  )
+}
+
+// --- Messages ---
+
+/// A message is `number * 2 + 1` when added with "Add at the top", else `number * 2`.
+private fun mlMsgText(value: U32): String =
+  if ((value & 1u32) == 1u32) {
+    "New message ${value >> 1u32}"
+  } else {
+    "Message ${value >> 1u32}"
+  }
+
+private fun mlMsgEncode(next: U32, items: &Buf<U32>, lazyList: &LazyListState): Bytes {
+  var output = Bytes()
+  writeU32Le(output, next)
+  writeU32Le(output, items.len.truncU32())
+  for (value in items) { writeU32Le(output, value) }
+  mlLazyEncode(output, lazyList)
+  output
+}
+
+private fun mlMsgDefaultBytes(): Bytes {
+  var items = Buf<U32>.withCapacity(ML_MSG_INITIAL.toU64())
+  for (i in 1u32 until ML_MSG_INITIAL +% 1u32) { items.push(i * 2u32) }
+  mlMsgEncode(1u32, items, lazyListStateNew(32.0f32, 2.0f32))
+}
+
+private fun mlMsgDecode(
+  bytes: &Bytes,
+  next: &mut U32,
+  items: &mut Buf<U32>,
+  lazyList: &mut LazyListState
+): Bool {
+  var cursor = 0u64
+  val nextValue = mlTakeU32At(bytes, cursor) ?: return false
+  val count = (mlTakeU32At(bytes, cursor) ?: return false).toU64()
+  if (cursor > bytes.len || count > ((bytes.len -% cursor) >> 2u64)) { return false }
+  var decodedItems = Buf<U32>.withCapacity(count)
+  for (_ in 0u64 until count) {
+    decodedItems.push(mlTakeU32At(bytes, cursor) ?: return false)
+  }
+  val decodedLazyList = mlLazyDecode(bytes, cursor) ?: return false
+  next = nextValue
+  items = decodedItems
+  lazyList = decodedLazyList
+  true
+}
+
+internal fun renderListChangesCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  innerWidth: F32
+) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val bodyTypography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity || compact)
+  val codeMessages =
+    "column(Style(id = \"lc.demo\", gap = 12.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var nextId = rememberI32(\"lc.next\", 1i32)\n  var initialRaw = Bytes()\n  for (i in 1u32 until 41u32) { writeU32Le(initialRaw, i * 2u32) }\n  val raw = rememberBytes(\"lc.items\", initialRaw)\n  var ids = Buf<U32>()\n  for (i in 0u64 until raw.len / 4u64) { ids.push(readU32Le(raw, i *% 4u64) ?: 0u32) }\n  var lazyList = lazyListStateNew(32.0f32, 2.0f32).copy(\n    anchorIndex = rememberI32(\"lc.anchor\", 0i32).truncU32(),\n    anchorOffset = rememberF32(\"lc.aoff\", 0.0f32),\n    scrollY = rememberF32(\"lc.scroll\", 0.0f32)\n  )\n  wrap(Style(id = \"lc.bar\", gap = 8.0f32, rowGap = 8.0f32, width = width, align = Align.Center)) {\n    {\n      val _ = fluentButton(\"lc.add\", \"Add at the top\") {\n        var grown = Buf<U32>()\n        grown.push(nextId.truncU32() * 2u32 + 1u32)\n        for (value in ids) { grown.push(value) }\n        ids = grown\n        nextId = nextId +% 1i32\n        lazyListSplice(lazyList, 0u32, 0u32, 1u32)\n      }\n    }\n    {\n      val _ = fluentButton(\"lc.rem\", \"Remove the first\", enabled = ids.len > 0u64) {\n        var rest = Buf<U32>()\n        for (i in 1u64 until ids.len) { rest.push(ids[i]) }\n        ids = rest\n        lazyListSplice(lazyList, 0u32, 1u32, 0u32)\n      }\n    }\n    fluentTextBlock(\"lc.count\", \"\${ids.len} messages\", FluentTypeRamp.Body)\n  }\n  val snapshot = ids.share()\n  val _ = fluentLazyList(\"lc.msgs\", snapshot.len.truncU32(), width, 200.0f32, lazyList, gap = 2.0f32, bordered = true) { i ->\n    val value = snapshot[i.toU64()]\n    val label = if ((value & 1u32) == 1u32) { \"New message \${value >> 1u32}\" } else { \"Message \${value >> 1u32}\" }\n    box(\"lc.r.\${value}\", Style(width = width, height = 32.0f32, clip = true)) {\n      val rectangle = allocRect(width, 32.0f32)\n      paintTextClipped(rectangle.x + 12.0f32, rectangle.y + 6.0f32, f32Max(40.0f32, width - 24.0f32), 20.0f32, label, 14.0f32, colors.textPrimary, false)\n    }\n  }\n  var output = Bytes()\n  for (value in ids) { writeU32Le(output, value) }\n  saveBytes(\"lc.items\", output)\n  saveI32(\"lc.next\", nextId)\n  saveI32(\"lc.anchor\", lazyList.anchorIndex.truncI32())\n  saveF32(\"lc.aoff\", lazyList.anchorOffset)\n  saveF32(\"lc.scroll\", lazyList.scrollY)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "list-changes",
+    "Items added and removed while scrolled",
+    "Adding at the top keeps what you are reading in place.",
+    codeMessages,
+    showCodeByDefault
+  ) {
+    val raw = rememberBytes("lc.state", mlMsgDefaultBytes())
+    var next = 1u32
+    var items = Buf<U32>()
+    var lazyList = lazyListStateNew(32.0f32, 2.0f32)
+    if (!mlMsgDecode(raw, next, items, lazyList)) {
+      val _ = mlMsgDecode(mlMsgDefaultBytes(), next, items, lazyList)
+    }
+    val countBefore = items.len
+    column(Style(id = "lc.col", gap = 12.0f32, width = innerWidth)) {
+      var shouldAdd = false
+      var shouldRemove = false
+      wrap(
+        Style(
+          id = "lc.bar",
+          gap = 8.0f32,
+          rowGap = 8.0f32,
+          width = innerWidth,
+          align = Align.Center
+        )
+      ) {
+        {
+          val _ =
+            fluentButton("lc.add", "Add at the top", compact = compact, testId = "list-add-top") {
+              shouldAdd = true
+            }
+        }
+        {
+          val _ = fluentButton(
+            "lc.rem",
+            "Remove the first",
+            enabled = countBefore > 0u64,
+            compact = compact,
+            testId = "list-remove-first"
+          ) {
+            shouldRemove = true
+          }
+        }
+        fluentTextBlock("lc.count", "${countBefore} messages", FluentTypeRamp.Body, false)
+      }
+      if (shouldAdd) {
+        var nextItems = Buf<U32>.withCapacity(items.len +% 1u64)
+        nextItems.push(next * 2u32 + 1u32)
+        for (value in items) { nextItems.push(value) }
+        items = nextItems
+        next = next +% 1u32
+        lazyListSplice(lazyList, 0u32, 0u32, 1u32)
+      } else if (shouldRemove && items.len > 0u64) {
+        var nextItems = Buf<U32>.withCapacity(items.len)
+        for (i in 1u64 until items.len) { nextItems.push(items[i]) }
+        items = nextItems
+        lazyListSplice(lazyList, 0u32, 1u32, 0u32)
+      }
+      val snapshot = items.share()
+      val listWidth = innerWidth
+      box("list-messages", Style(width = listWidth)) {
+        val _ = fluentLazyList(
+          "lc.list",
+          snapshot.len.truncU32(),
+          listWidth,
+          200.0f32,
+          lazyList,
+          gap = 2.0f32,
+          bordered = true
+        ) { index ->
+            val value = snapshot.get(index.toU64()) ?: 0u32
+          val rowHeight = bodyTypography.lineHeight + 12.0f32
+          box("lc.r.${value}", Style(width = listWidth, height = rowHeight, clip = true)) {
+            val rectangle = allocRect(listWidth, rowHeight)
+            paintTextClipped(
+              rectangle.x + 12.0f32,
+              rectangle.y + 6.0f32,
+              f32Max(40.0f32, listWidth - 24.0f32),
+              bodyTypography.lineHeight,
+              mlMsgText(value),
+              bodyTypography.fontSize,
+              colors.textPrimary,
+              false
+            )
+            markFullRebuild()
+          }
+        }
+      }
+    }
+    saveBytes("lc.state", mlMsgEncode(next, items, lazyList))
+  }
+}
+
+// --- Fixed rows ---
+
+private fun mlFixedJumpButtons(
+  ui: &mut Ui,
+  lazyList: &mut LazyListState,
+  compact: Bool,
+  innerWidth: F32
+) {
+  val middle = ML_FIXED_ROWS / 2u32 -% 1u32
+  ui.wrap(Style(id = "lf.bar", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+    {
+      val _ = fluentButton("lf.first", "First row", compact = compact) {
+        lazyListScrollToIndex(lazyList, 0u32)
+      }
+    }
+    {
+      val _ = fluentButton("lf.middle", "Row 500,000", compact = compact) {
+        lazyListScrollToIndex(lazyList, middle)
+      }
+    }
+    {
+      val _ = fluentButton("lf.last", "Last row", compact = compact) {
+        lazyListScrollToIndex(lazyList, ML_FIXED_ROWS -% 1u32, Some(ScrollAlignment.End))
+      }
+    }
+  }
+}
+
+internal fun renderListFixedCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  innerWidth: F32
+) {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val bodyTypography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity || compact)
+  val codeFixed =
+    "column(Style(id = \"lf.demo\", gap = 12.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var lazyList = lazyListStateNew(28.0f32).copy(\n    anchorIndex = rememberI32(\"lf.anchor\", 0i32).truncU32(),\n    anchorOffset = rememberF32(\"lf.aoff\", 0.0f32),\n    scrollY = rememberF32(\"lf.scroll\", 0.0f32)\n  )\n  wrap(Style(id = \"lf.bar\", gap = 8.0f32, rowGap = 8.0f32, width = width)) {\n    { val _ = fluentButton(\"lf.first\", \"First row\") { lazyListScrollToIndex(lazyList, 0u32) } }\n    { val _ = fluentButton(\"lf.mid\", \"Row 500,000\") { lazyListScrollToIndex(lazyList, 499_999u32) } }\n    {\n      val _ = fluentButton(\"lf.last\", \"Last row\") {\n        lazyListScrollToIndex(lazyList, 999_999u32, Some(ScrollAlignment.End))\n      }\n    }\n  }\n  val _ = fluentLazyList(\"lf.rows\", 1_000_000u32, width, 200.0f32, lazyList) { i ->\n    box(\"lf.r.\${i}\", Style(width = width, height = 28.0f32, clip = true)) {\n      val rectangle = allocRect(width, 28.0f32)\n      paintText(rectangle.x + 12.0f32, rectangle.y + 4.0f32, \"Row \${i +% 1u32}\", 14.0f32, colors.textPrimary)\n    }\n  }\n  saveI32(\"lf.anchor\", lazyList.anchorIndex.truncI32())\n  saveF32(\"lf.aoff\", lazyList.anchorOffset)\n  saveF32(\"lf.scroll\", lazyList.scrollY)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "list-fixed",
+    "Rows of one height",
+    "One million rows of 28 px. The list starts from the real height, so a jump lands exactly.",
+    codeFixed,
+    showCodeByDefault
+  ) {
+    var initialBytes = Bytes()
+    mlLazyEncode(initialBytes, lazyListStateNew(ML_FIXED_EXTENT, 0.0f32))
+    val raw = rememberBytes("lf.state", initialBytes)
+    var cursor = 0u64
+    var lazyList = mlLazyDecode(raw, cursor) ?: lazyListStateNew(ML_FIXED_EXTENT, 0.0f32)
+    val rtl = isRtl()
+    column(Style(id = "lf.col", gap = 12.0f32, width = innerWidth)) {
+      mlFixedJumpButtons(this, lazyList, compact, innerWidth)
+      val _ = fluentLazyList("lf.list", ML_FIXED_ROWS, innerWidth, 200.0f32, lazyList) { index ->
+          box("lf.r.${index}", Style(width = innerWidth, height = ML_FIXED_EXTENT, clip = true)) {
+            val rectangle = allocRect(innerWidth, ML_FIXED_EXTENT)
+            val label = "Row ${mlFormatCommaU32(index +% 1u32)}"
+            val x = if (rtl) {
+              rectangle.x + rectangle.width - 12.0f32 -
+                measureText(label, bodyTypography.fontSize).width
+            } else {
+              rectangle.x + 12.0f32
+            }
+            val y = rectangle.y + (ML_FIXED_EXTENT - bodyTypography.lineHeight) * 0.5f32
+            paintText(x, y, label, bodyTypography.fontSize, colors.textPrimary, false)
+            markFullRebuild()
+          }
+      }
+    }
+    var output = Bytes()
+    mlLazyEncode(output, lazyList)
+    saveBytes("lf.state", output)
+  }
+}

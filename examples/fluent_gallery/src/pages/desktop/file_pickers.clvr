@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: file-picker card titles/descriptions, dialog/button labels, and test IDs are
+// adapted from `FilePickersPage` in `samples/Gallery/Gallery/Pages/Desktop/FilePickersPage.cs` of
+// Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// File pickers page: each card asks for a system dialog. The answer is in `ui.input` of a later frame,
+// maybe of another page, so `galleryTakeFileDialogs` takes it.
+
+private const FILE_PICKER_OPEN: U32 = 0u32
+private const FILE_PICKER_FOLDER: U32 = 2u32
+private const FILE_PICKER_SAVE: U32 = 3u32
+
+internal fun renderFilePickersPage(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  filePickers: &mut DaFilePickersState,
+  effects: &mut EffectQueue,
+  page: &GalleryPageMeta
+) {
+  galleryPageHeader(ui, page)
+  val innerWidth = daInnerWidth(ui)
+  filePickersOpenCard(ui, compact, showCodeByDefault, innerWidth, filePickers)
+  filePickersSaveCard(ui, compact, showCodeByDefault, innerWidth, filePickers, effects)
+  filePickersFolderCard(ui, compact, showCodeByDefault, innerWidth, filePickers)
+}
+
+/// Asks for a dialog, and returns the id that its answer will carry.
+private fun filePickersAsk(
+  ui: &mut Ui,
+  filePickers: &mut DaFilePickersState,
+  mode: U32,
+  title: &String
+): U32 {
+  val requestId = filePickers.nextRequestId
+  ui.emitPlatformCmd(PlatformCmd.OpenFileDialog(requestId, mode, title.utf8))
+  val following = if (requestId == 0xffff_ffffu32) { 1u32 } else { requestId +% 1u32 }
+  filePickers = filePickers.copy(nextRequestId = following)
+  requestId
+}
+
+private fun filePickersOpenCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  innerWidth: F32,
+  filePickers: &mut DaFilePickersState
+) {
+  val code =
+    "column(Style(id = \"fp.open.col\", gap = 8.0f32)) {\n  var effects = effectQueueNew() // Host parameter: use the &mut EffectQueue passed by the host to view\n  var task = TASK_ID_INVALID // App state: persist across frames so onEffect can match event.taskId == task\n  val width = f32Max(200.0f32, availableWidth())\n  var status = String.fromUtf8(rememberBytes(\"fp.open.st\", \"No file opened\".utf8)) ?: \"\"\n  // Mode 0 opens one file\n  var clicked = false\n  val _ = fluentButton(\"open\", \"Open a file…\") { clicked = true }\n  if (clicked) {\n    emitPlatformCmd(PlatformCmd.OpenFileDialog(1u32, 0u32, b\"Open a file\"))\n  }\n  val picked = this.input.fileDialogResults.share()\n  for (i in 0u64 until picked.len) {\n    val item = picked.get(i)\n    if (item != null && item.requestId == 1u32 && item.accepted) {\n      val path = String.fromUtf8(item.path.share()) ?: \"\"\n      task = queueReadFile(effects, path.share())\n      status = \"Reading \${path}\"\n    }\n  }\n  // In onEffect, match event.taskId == task && event.kind == EffectEventKind.FileData\n  fluentTextBlock(\"fp.open.status\", status.share(), muted = true, width = width, wrap = true)\n  saveBytes(\"fp.open.st\", status.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "file-pickers-open",
+    "Open a file",
+    "The system's dialog picks a file; the gallery reads it and shows its size.",
+    code,
+    showCodeByDefault
+  ) {
+    var clicked = false
+    val _ = fluentButton(
+      "fp.open",
+      "Open a file…",
+      enabled = filePickers.openTask == TASK_ID_INVALID,
+      compact = compact,
+      testId = "file-pickers-open-one"
+    ) {
+      clicked = true
+    }
+    if (clicked) {
+      val requestId = filePickersAsk(this, filePickers, FILE_PICKER_OPEN, "Open a file")
+      filePickers = filePickers.copy(openRequest = requestId)
+    }
+    daEffectStatus(
+      this,
+      "fp.open.status",
+      filePickers.openStatus,
+      filePickers.openFailed,
+      innerWidth
+    )
+  }
+}
+
+private fun filePickersSaveCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  innerWidth: F32,
+  filePickers: &mut DaFilePickersState,
+  effects: &mut EffectQueue
+) {
+  val code =
+    "column(Style(id = \"fp.save.col\", gap = 8.0f32)) {\n  var effects = effectQueueNew() // Host parameter: use the &mut EffectQueue passed by the host to view\n  var task = TASK_ID_INVALID // App state: persist across frames so onEffect can match event.taskId == task\n  val width = f32Max(200.0f32, availableWidth())\n  var notes = String.fromUtf8(rememberBytes(\"fp.notes.v\", \"Notes...\".utf8)) ?: \"\"\n  var savePath = String.fromUtf8(rememberBytes(\"fp.save.path\", b\"\")) ?: \"\"\n  var status = String.fromUtf8(rememberBytes(\"fp.save.st\", \"Ready\".utf8)) ?: \"\"\n  val _ = fluentTextArea(\"notes\", notes, width = f32Min(width, 420.0f32))\n  // Mode 3 picks a file to write\n  var ask = false\n  var saveNow = false\n  wrap(Style(id = \"fp.save.row\", gap = 8.0f32, rowGap = 8.0f32, width = width)) {\n    { val _ = fluentButton(\"save-as\", \"Save as…\") { ask = true } }\n    { val _ = fluentButton(\"save\", \"Save\", enabled = savePath.len > 0u64) { saveNow = true } }\n  }\n  if (saveNow) {\n    task = queueWriteFile(effects, savePath.share(), notes.utf8)\n    status = \"Saving to \${savePath}\"\n  }\n  if (ask) {\n    emitPlatformCmd(PlatformCmd.OpenFileDialog(2u32, 3u32, b\"Save the notes\"))\n  }\n  val picked = this.input.fileDialogResults.share()\n  for (i in 0u64 until picked.len) {\n    val item = picked.get(i)\n    if (item != null && item.requestId == 2u32 && item.accepted) {\n      savePath = String.fromUtf8(item.path.share()) ?: \"\"\n      task = queueWriteFile(effects, savePath.share(), notes.utf8)\n      status = \"Saving to \${savePath}\"\n    }\n  }\n  // In onEffect, check event.taskId == task && event.kind == EffectEventKind.TaskOk\n  fluentTextBlock(\"fp.save.status\", status.share(), muted = true, width = width, wrap = true)\n  saveBytes(\"fp.notes.v\", notes.utf8)\n  saveBytes(\"fp.save.path\", savePath.utf8)\n  saveBytes(\"fp.save.st\", status.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "file-pickers-save",
+    "Save a file",
+    "Save as… asks where to put the text; Save then writes to that file again.",
+    code,
+    showCodeByDefault
+  ) {
+    var notes = filePickers.notes.share()
+    if (fluentTextArea(
+      "fp.notes",
+      notes,
+      width = f32Min(innerWidth, 420.0f32),
+      compact = compact
+    )) {
+      filePickers = filePickers.copy(notes = notes)
+    }
+    val idle = filePickers.saveTask == TASK_ID_INVALID
+    var ask = false
+    wrap(Style(id = "fp.save.row", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      {
+        val _ = fluentButton(
+          "fp.save.as",
+          "Save as…",
+          enabled = idle,
+          compact = compact,
+          testId = "file-pickers-save-as"
+        ) {
+          ask = true
+        }
+      }
+      {
+        val _ = fluentButton(
+          "fp.save",
+          "Save",
+          enabled = idle && filePickers.savePath.len > 0u64,
+          compact = compact,
+          testId = "file-pickers-save-again"
+        ) {
+          daSaveNotes(filePickers, effects)
+        }
+      }
+    }
+    if (ask) {
+      val requestId = filePickersAsk(this, filePickers, FILE_PICKER_SAVE, "Save the notes")
+      filePickers = filePickers.copy(saveRequest = requestId)
+    }
+    daEffectStatus(
+      this,
+      "fp.save.status",
+      filePickers.saveStatus,
+      filePickers.saveFailed,
+      innerWidth
+    )
+  }
+}
+
+private fun filePickersFolderCard(
+  ui: &mut Ui,
+  compact: Bool,
+  showCodeByDefault: Bool,
+  innerWidth: F32,
+  filePickers: &mut DaFilePickersState
+) {
+  val code =
+    "column(Style(id = \"fp.folder.col\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var folder = String.fromUtf8(rememberBytes(\"fp.folder.v\", \"No folder chosen\".utf8)) ?: \"\"\n  // Mode 2 picks a folder\n  var clicked = false\n  val _ = fluentButton(\"folder\", \"Choose a folder…\") { clicked = true }\n  if (clicked) {\n    emitPlatformCmd(PlatformCmd.OpenFileDialog(3u32, 2u32, b\"Choose a folder\"))\n  }\n  val picked = this.input.fileDialogResults.share()\n  for (i in 0u64 until picked.len) {\n    val item = picked.get(i)\n    if (item != null && item.requestId == 3u32 && item.accepted) {\n      folder = String.fromUtf8(item.path.share()) ?: \"\"\n    }\n  }\n  fluentTextBlock(\"fp.folder.status\", folder.share(), muted = true, width = width, wrap = true)\n  saveBytes(\"fp.folder.v\", folder.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "file-pickers-folder",
+    "Choose a folder",
+    "The dialog gives the folder's path.",
+    code,
+    showCodeByDefault
+  ) {
+    var clicked = false
+    val _ = fluentButton(
+      "fp.folder",
+      "Choose a folder…",
+      compact = compact,
+      testId = "file-pickers-folder-choose"
+    ) {
+      clicked = true
+    }
+    if (clicked) {
+      val requestId = filePickersAsk(this, filePickers, FILE_PICKER_FOLDER, "Choose a folder")
+      filePickers = filePickers.copy(folderRequest = requestId)
+    }
+    daEffectStatus(this, "fp.folder.status", filePickers.folderStatus, false, innerWidth)
+  }
+}

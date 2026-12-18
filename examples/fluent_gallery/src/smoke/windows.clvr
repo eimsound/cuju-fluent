@@ -1,0 +1,233 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+import self.pages.windows.*
+import self.shell.*
+
+// Smoke: Windows group pages through the gallery shell.
+
+private fun gClickRectInput(bounds: Rect, timestampMilliseconds: U64): Bytes {
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.Tick(timestampMilliseconds))
+  val centerX = bounds.x + bounds.width * 0.5f32
+  val centerY = bounds.y + bounds.height * 0.5f32
+  encodeInputEvent(events, InputEvent.PointerMove(centerX, centerY, 0u32))
+  encodeInputEvent(
+    events,
+    InputEvent.PointerDown(centerX, centerY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(events, InputEvent.PointerUp(centerX, centerY, PointerButton.Primary, 0u32))
+  events
+}
+
+private fun gCmdMatchesWindowAction(command: &PlatformCmd, expectedAction: U32): Bool =
+  when (command) {
+    is PlatformCmd.WindowAction -> command.action == expectedAction
+    else -> false
+  }
+
+private fun gCmdMatchesSetTitle(command: &PlatformCmd, expectedUtf8: &Bytes): Bool =
+  when (command) {
+    is PlatformCmd.SetTitle -> command.utf8 == expectedUtf8
+    else -> false
+  }
+
+private fun gCmdHasWindowAction(bytes: &Bytes, expectedAction: U32): Bool {
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePlatformCmd(bytes, offset) ?: return false
+    if (gCmdMatchesWindowAction(decoded.command, expectedAction)) { return true }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  false
+}
+
+private fun gCmdHasSetTitle(bytes: &Bytes, expectedUtf8: &Bytes): Bool {
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePlatformCmd(bytes, offset) ?: return false
+    if (gCmdMatchesSetTitle(decoded.command, expectedUtf8)) { return true }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  false
+}
+
+private fun gStepPageSink(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  state: &mut GalleryState,
+  scene: &mut Buf<U8>,
+  paintSink: &mut Buf<U8>,
+  commands: &mut Buf<U8>,
+  a11y: &mut Buf<U8>
+) {
+  val _ = uiStepFast(
+    runtime,
+    events,
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    gRenderPageOnly(this, state)
+  }
+}
+
+private fun gWindowsPageState(pageId: String): GalleryState = galleryStateInit().copy(
+  currentPage = pageId,
+  paneOpen = false,
+  showExampleCodeByDefault = false
+)
+
+/// The caption buttons of the page's title bar act on the gallery's window, in both directions.
+private fun gSmokeTitleBarPage(rtl: Bool): U32 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var runtime = uiRuntimeNew(1280u32, 1200u32, 1.0f32, ThemeMode.Light)
+  var state = gWindowsPageState("title-bar").copy(rtl = rtl)
+  gStepPageSink(runtime, gMakeTickInput(1000u64), state, scene, paintSink, commands, a11y)
+  if (!gCheckPaintSinkBalanced(paintSink)) { return 230u32 }
+  val bar = gFindPaintNodeRect(paintSink, b"title-bar-example") ?: return 231u32
+  val step = if (rtl) { -46.0f32 } else { 46.0f32 }
+  val firstX = if (rtl) { bar.x + 92.0f32 } else { bar.x + bar.width - 138.0f32 }
+  val minimize = Rect(firstX, bar.y, 46.0f32, bar.height)
+  val maximize = Rect(firstX + step, bar.y, 46.0f32, bar.height)
+  val middle = Rect(bar.x + bar.width * 0.5f32, bar.y, 1.0f32, bar.height)
+  gStepPageSink(
+    runtime,
+    gClickRectInput(minimize, 1100u64),
+    state,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (!gCmdHasWindowAction(commands, WindowActionKind.Minimize.discriminant)) { return 232u32 }
+  gStepPageSink(
+    runtime,
+    gClickRectInput(maximize, 1200u64),
+    state,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (!gCmdHasWindowAction(commands, WindowActionKind.Maximize.discriminant)) { return 233u32 }
+  gStepPageSink(runtime, gClickRectInput(middle, 2000u64), state, scene, paintSink, commands, a11y)
+  if (!gCmdHasWindowAction(commands, WindowActionKind.BeginDrag.discriminant)) { return 234u32 }
+  0u32
+}
+
+private fun gSmokeWindowsPage(): U32 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var runtime = uiRuntimeNew(1280u32, 1200u32, 1.0f32, ThemeMode.Light)
+  var state = gWindowsPageState("windows")
+  gStepPageSink(runtime, gMakeTickInput(3000u64), state, scene, paintSink, commands, a11y)
+  if (!gCheckPaintSinkBalanced(paintSink)) { return 250u32 }
+  val minimize = gFindPaintNodeRect(paintSink, b"windows-minimize") ?: return 251u32
+  val maximize = gFindPaintNodeRect(paintSink, b"windows-maximize") ?: return 252u32
+  val fullScreen = gFindPaintNodeRect(paintSink, b"windows-full-screen") ?: return 253u32
+  val restore = gFindPaintNodeRect(paintSink, b"windows-restore") ?: return 254u32
+  val titleBox = gFindPaintNodeRect(paintSink, b"windows-title-box") ?: return 255u32
+  val apply = gFindPaintNodeRect(paintSink, b"windows-apply-title") ?: return 256u32
+
+  gStepPageSink(
+    runtime,
+    gClickRectInput(minimize, 3100u64),
+    state,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (!gCmdHasWindowAction(commands, WindowActionKind.Minimize.discriminant)) { return 257u32 }
+  gStepPageSink(
+    runtime,
+    gClickRectInput(maximize, 3200u64),
+    state,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (!gCmdHasWindowAction(commands, WindowActionKind.Maximize.discriminant)) { return 258u32 }
+  gStepPageSink(
+    runtime,
+    gClickRectInput(fullScreen, 3300u64),
+    state,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (!gCmdHasWindowAction(commands, WindowActionKind.SetFullscreen.discriminant)) { return 259u32 }
+  gStepPageSink(runtime, gClickRectInput(restore, 3400u64), state, scene, paintSink, commands, a11y)
+  if (!gCmdHasWindowAction(commands, WindowActionKind.Restore.discriminant)) { return 260u32 }
+
+  gStepPageSink(
+    runtime,
+    gClickRectInput(titleBox, 3500u64),
+    state,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  var typed = Bytes()
+  encodeInputEvent(typed, InputEvent.Tick(3600u64))
+  encodeInputEvent(typed, InputEvent.TextInput(b"!"))
+  gStepPageSink(runtime, typed, state, scene, paintSink, commands, a11y)
+  val title = galleryWindowsStateOrDefault(state.windowsState).windowTitle.share()
+  if (title == galleryWindowTitleDefault()) { return 261u32 }
+  gStepPageSink(runtime, gClickRectInput(apply, 3700u64), state, scene, paintSink, commands, a11y)
+  if (!gCmdHasSetTitle(commands, title.utf8)) { return 262u32 }
+
+  var saved = Bytes()
+  appEncodeState(AppModel(state), saved)
+  val restored = appDecodeState(saved.sub(0u64, saved.len)) ?: return 263u32
+  var again = Bytes()
+  appEncodeState(restored, again)
+  if (again != saved) { return 264u32 }
+  0u32
+}
+
+/// A state saved before the second version, or cut short, gives way to the defaults.
+private fun gSmokeWindowsCodec(): U32 {
+  val saved = galleryWindowsStateToBytes(
+    GalleryWindowsState(FluentMaterialKind.Acrylic, "Studio")
+  )
+  val back = galleryWindowsStateFromBytes(saved) ?: return 270u32
+  if (back.backdropMaterial != FluentMaterialKind.Acrylic || back.windowTitle != "Studio") {
+    return 271u32
+  }
+  for (length in 0u64 until saved.len) {
+    if (galleryWindowsStateFromBytes(saved.sub(0u64, length)) != null) { return 272u32 }
+  }
+  var old = Bytes()
+  writeU8(old, fluentMaterialKindCode(FluentMaterialKind.Mica))
+  writeBytesPrefixed(old, b"My Cuju App")
+  if (galleryWindowsStateFromBytes(old) != null) { return 273u32 }
+  0u32
+}
+
+export fun windowsPagesSmoke(): U32 {
+  val titleBar = gSmokeTitleBarPage(false)
+  if (titleBar != 0u32) { return titleBar }
+  val mirrored = gSmokeTitleBarPage(true)
+  if (mirrored != 0u32) { return mirrored +% 10u32 }
+  val windows = gSmokeWindowsPage()
+  if (windows != 0u32) { return windows }
+  val codec = gSmokeWindowsCodec()
+  if (codec != 0u32) { return codec }
+  1u32
+}

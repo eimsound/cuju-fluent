@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: wrapping tags, justified lines, and line-gap card titles, descriptions, and sample
+// tag list are adapted from `WrapPage` in `samples/Gallery/Gallery/Pages/Layout/WrapPage.cs` of
+// Fuju (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the
+// Apache License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under
+// the MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Wrap page.
+
+private fun wrapTagWords(): Buf<String> {
+  var words = Buf<String>()
+  words.push("Fluent")
+  words.push("Native")
+  words.push("GPU")
+  words.push("Layout")
+  words.push("Scrolling")
+  words.push("Themes")
+  words.push("Animation")
+  words.push("Accessibility")
+  words.push("Text")
+  words.push("Images")
+  words.push("Icons")
+  words.push("Popups")
+  words.push("Windows")
+  words.push("Colour")
+  words
+}
+
+internal fun renderWrapPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(240.0f32, contentWidth - 32.0f32)
+  val words = wrapTagWords()
+
+  galleryPageHeader(ui, page)
+
+  wrapTagsCard(ui, state, innerWidth, words)
+  wrapJustifyCard(ui, state, innerWidth, words)
+  wrapLineGapCard(ui, state, innerWidth)
+}
+
+// Example 1: Tags
+private fun wrapTagsCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  words: &Buf<String>
+) {
+  val code =
+    "column(Style(id = \"wr.tags.root\", gap = 10.0f32)) {\n  val colors = readFluentColors()\n  var width = clampF32(rememberF32(\"wr.w\", 360.0f32), 160.0f32, 640.0f32)\n  val _ = fluentSlider(\"w\", width, 160.0f32, 640.0f32, width = 240.0f32)\n  saveF32(\"wr.w\", width)\n  var words = Buf<String>()\n  words.push(\"Fluent\")\n  words.push(\"Native\")\n  words.push(\"GPU\")\n  words.push(\"Layout\")\n  words.push(\"Scrolling\")\n  words.push(\"Themes\")\n  box(\"area\", Style(width = width, pad = 10.0f32, bg = colors.cardBackgroundSecondary,\n    border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n    wrap(Style(id = \"wr.flow\", gap = 8.0f32, rowGap = 8.0f32, width = availableWidth())) {\n      for (i in 0u64 until words.len) {\n        box(\"t.\${i}\", Style(pad = 6.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n          fluentTextBlock(\"tl.\${i}\", words.get(i) ?: \"\")\n        }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "wrap-tags",
+    "Tags",
+    "Change the width: the tags flow onto as many lines as they need.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var widthValue = clampF32(state.wrapWidth, 160.0f32, 640.0f32)
+    val _ = fluentSlider(
+      "wr.sl",
+      widthValue,
+      160.0f32,
+      640.0f32,
+      1.0f32,
+      width = 240.0f32,
+      testId = "wrap-width"
+    )
+    if (widthValue != state.wrapWidth) { state = state.copy(wrapWidth = widthValue) }
+
+    val areaWidth = f32Min(innerWidth, clampF32(state.wrapWidth, 160.0f32, 640.0f32))
+    box("wr.area", mlsmAreaStyle(this, width = areaWidth)) {
+      wrap(Style(
+        id = "wr.flow",
+        width = availableWidth(),
+        gap = 8.0f32,
+        rowGap = 8.0f32
+      )) {
+        for (i in 0u64 until words.len) {
+          mlsmSwatch(this, "wr.t.${i}", words.get(i) ?: "")
+        }
+      }
+    }
+  }
+}
+
+private fun wrapJustifyRow(
+  ui: &mut Ui,
+  id: String,
+  areaWidth: F32,
+  words: &Buf<String>,
+  justify: Justify
+) {
+  ui.box("${id}.area", mlsmAreaStyle(ui, width = areaWidth)) {
+    wrap(Style(
+      id = "${id}.w",
+      width = availableWidth(),
+      gap = 8.0f32,
+      rowGap = 8.0f32,
+      justify = justify
+    )) {
+      for (i in 0u64 until 7u64) {
+        mlsmSwatch(this, "${id}.${i}", words.get(i) ?: "")
+      }
+    }
+  }
+}
+
+// Example 2: Justified lines
+private fun wrapJustifyCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  words: &Buf<String>
+) {
+  val code =
+    "column(Style(id = \"wr.just.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val justifiedWidth = f32Min(360.0f32, availableWidth())\n  var words = Buf<String>()\n  words.push(\"Fluent\")\n  words.push(\"Native\")\n  words.push(\"GPU\")\n  words.push(\"Layout\")\n  words.push(\"Scrolling\")\n  words.push(\"Themes\")\n  words.push(\"Animation\")\n  for (j in 0u32 until 3u32) {\n    val justify = if (j == 0u32) { Justify.Start } else if (j == 1u32) { Justify.Center } else { Justify.SpaceBetween }\n    val sharedWords = words.share()\n    box(\"area.\${j}\", Style(width = justifiedWidth, pad = 10.0f32, bg = colors.cardBackgroundSecondary,\n      border = colors.cardStrokeDefault, borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n      wrap(Style(id = \"wr.j.\${j}\", width = availableWidth(), gap = 8.0f32, rowGap = 8.0f32, justify = justify)) {\n        for (i in 0u64 until sharedWords.len) {\n          box(\"j.\${j}.\${i}\", Style(pad = 6.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)) {\n            fluentTextBlock(\"jl.\${j}.\${i}\", sharedWords.get(i) ?: \"\")\n          }\n        }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "wrap-justify",
+    "Justified lines",
+    "Each line's spare space goes to the end, to both sides or between the items.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val justifiedWidth = f32Min(360.0f32, innerWidth)
+    column(Style(id = "wr.j.col", gap = 8.0f32, width = justifiedWidth)) {
+      wrapJustifyRow(this, "wr.j0", justifiedWidth, words, Justify.Start)
+      wrapJustifyRow(this, "wr.j1", justifiedWidth, words, Justify.Center)
+      wrapJustifyRow(this, "wr.j2", justifiedWidth, words, Justify.SpaceBetween)
+    }
+  }
+}
+
+// Example 3: Gaps between lines
+private fun wrapLineGapCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"wr.gap.root\", gap = 8.0f32)) {\n  val colors = readFluentColors()\n  val chip = Style(pad = 6.0f32, bg = colors.accentFillDefault, radius = FLUENT_RADIUS_CONTROL)\n  box(\"area\", Style(width = f32Min(260.0f32, availableWidth()), pad = 10.0f32,\n    bg = colors.cardBackgroundSecondary, border = colors.cardStrokeDefault,\n    borderWidth = 1.0f32, radius = FLUENT_RADIUS_CONTROL)) {\n    wrap(Style(id = \"wr.lg\", width = availableWidth(), gap = 4.0f32, rowGap = 20.0f32)) {\n      box(\"w1\", chip.share()) { fluentTextBlock(\"w1.t\", \"One\") }\n      box(\"w2\", chip.share()) { fluentTextBlock(\"w2.t\", \"Two\") }\n      box(\"w3\", chip.share()) { fluentTextBlock(\"w3.t\", \"Three\") }\n      box(\"w4\", chip.share()) { fluentTextBlock(\"w4.t\", \"Four\") }\n      box(\"w5\", chip.share()) { fluentTextBlock(\"w5.t\", \"Five\") }\n      box(\"w6\", chip.share()) { fluentTextBlock(\"w6.t\", \"Six\") }\n      box(\"w7\", chip.share()) { fluentTextBlock(\"w7.t\", \"Seven\") }\n      box(\"w8\", chip) { fluentTextBlock(\"w8.t\", \"Eight\") }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "wrap-line-gap",
+    "Gaps between lines",
+    "rowGap spaces the lines apart independently of the gap between items.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    box("wr.lg.b", mlsmAreaStyle(this, width = f32Min(260.0f32, innerWidth))) {
+      wrap(Style(
+        id = "wr.lg.w",
+        width = availableWidth(),
+        gap = 4.0f32,
+        rowGap = 20.0f32
+      )) {
+        mlsmSwatch(this, "wr.lg.1", "One")
+        mlsmSwatch(this, "wr.lg.2", "Two")
+        mlsmSwatch(this, "wr.lg.3", "Three")
+        mlsmSwatch(this, "wr.lg.4", "Four")
+        mlsmSwatch(this, "wr.lg.5", "Five")
+        mlsmSwatch(this, "wr.lg.6", "Six")
+        mlsmSwatch(this, "wr.lg.7", "Seven")
+        mlsmSwatch(this, "wr.lg.8", "Eight")
+      }
+    }
+  }
+}

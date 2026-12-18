@@ -1,0 +1,159 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+import self.pages.accessibility.*
+import self.pages.basic_input.*
+import self.pages.desktop.*
+import self.pages.media.*
+import self.pages.navigation.*
+import self.pages.text.*
+import self.pages.windows.*
+
+// Top-level page dispatch by navigation group.
+
+private fun galleryIsTextAdvancedPage(id: &String): Bool =
+  galleryStrEq(id, "text-area") ||
+  galleryStrEq(id, "selection-area") ||
+  galleryStrEq(id, "inline-content") ||
+  galleryStrEq(id, "emoji") ||
+  galleryStrEq(id, "streaming-text") ||
+  galleryStrEq(id, "text-reveal")
+
+private fun galleryIsMediaListPage(id: &String): Bool =
+  galleryStrEq(id, "list") ||
+  galleryStrEq(id, "images")
+
+private fun galleryDispatchTextAdvanced(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  page: &GalleryPageMeta
+) {
+  var textAdvancedState = galleryTextAdvStateOrDefault(state.textAdvancedState)
+  renderTextAdvancedPage(
+    ui,
+    state.compact,
+    state.showExampleCodeByDefault,
+    textAdvancedState,
+    page
+  )
+  state = state.copy(textAdvancedState = galleryTextAdvStateToBytes(textAdvancedState))
+}
+
+private fun galleryDispatchMediaList(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  page: &GalleryPageMeta
+) {
+  var mediaListState = galleryMediaListStateOrDefault(state.mediaListState)
+  renderMediaListPage(ui, state.compact, state.showExampleCodeByDefault, mediaListState, page)
+  state = state.copy(mediaListState = galleryMediaListStateToBytes(mediaListState))
+}
+
+private fun galleryDispatchDesktopAsync(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  effectQueue: &mut EffectQueue,
+  page: &GalleryPageMeta
+) {
+  var desktopAsynchronousState = galleryDesktopAsyncStateOrDefault(state.desktopAsynchronousState)
+  renderDesktopAsyncPage(
+    ui,
+    state.compact,
+    state.showExampleCodeByDefault,
+    desktopAsynchronousState,
+    effectQueue,
+    page
+  )
+  state = state.copy(
+    desktopAsynchronousState = galleryDesktopAsyncStateToBytes(desktopAsynchronousState)
+  )
+}
+
+private fun galleryDispatchAccessibility(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  page: &GalleryPageMeta
+) {
+  var accessibilityState = galleryA11yStateOrDefault(state.a11yState)
+  renderAccessibilityPage(
+    ui,
+    state.compact,
+    state.showExampleCodeByDefault,
+    accessibilityState,
+    page
+  )
+  state = state.copy(a11yState = galleryA11yStateToBytes(accessibilityState))
+}
+
+/// Hands the result of an effect to the page that started it, shown or not.
+fun galleryOnEffect(state: &mut GalleryState, event: &EffectEvent, effectQueue: &mut EffectQueue) {
+  val desktopAsynchronousState = galleryDesktopAsyncStateOrDefault(state.desktopAsynchronousState)
+  var filePickersState = desktopAsynchronousState.filePickers.share()
+  filePickersPageOnEffect(filePickersState, event)
+  var notificationsState = desktopAsynchronousState.notifications.share()
+  notificationsPageOnEffect(notificationsState, event)
+  val nextState = GalleryDesktopAsyncState(
+    filePickersState,
+    desktopAsynchronousState.dragDrop.share(),
+    notificationsState
+  )
+  state = state.copy(desktopAsynchronousState = galleryDesktopAsyncStateToBytes(nextState))
+}
+
+/// Hands the answers of file dialogs to the page that asked, shown or not: the dialogs do not stop
+/// the user from going to another page.
+fun galleryTakeFileDialogs(ui: &Ui, state: &mut GalleryState, effectQueue: &mut EffectQueue) {
+  if (ui.input.fileDialogResults.len == 0u64) { return }
+  var desktopAsynchronousState = galleryDesktopAsyncStateOrDefault(state.desktopAsynchronousState)
+  filePickersTakeDialogs(ui, desktopAsynchronousState, effectQueue)
+  state = state.copy(
+    desktopAsynchronousState = galleryDesktopAsyncStateToBytes(desktopAsynchronousState)
+  )
+}
+
+/// Works around clever 0.2.3, which lists the places that a function changes once for every call
+/// path below it, taking over 8 GB for the whole gallery. It lists nothing for a function that
+/// reaches recursion, as `galleryDispatchPage` does through this one.
+private fun galleryStopCallPaths(count: U32): U32 decreases (count) =
+  if (count == 0u32) { count } else { galleryStopCallPaths(count -% 1u32) }
+
+internal fun galleryDispatchPage(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  effectQueue: &mut EffectQueue,
+  page: &GalleryPageMeta
+) {
+  val _ = galleryStopCallPaths(0u32)
+  val group = page.groupId
+  when (group) {
+    GalleryGroup.Overview -> renderHomePage(ui, state, page)
+    GalleryGroup.BasicInput -> renderBasicInputPage(ui, state, page)
+    GalleryGroup.Text -> if (galleryIsTextAdvancedPage(page.id)) {
+      galleryDispatchTextAdvanced(ui, state, page)
+    } else {
+      renderTextCollectionsPage(ui, state, page)
+    }
+    GalleryGroup.Collections -> if (galleryStrEq(page.id, "list")) {
+      galleryDispatchMediaList(ui, state, page)
+    } else {
+      renderTextCollectionsPage(ui, state, page)
+    }
+    GalleryGroup.Navigation -> renderNavigationPage(ui, state, page)
+    GalleryGroup.Status -> renderStatusOverlaysPage(ui, state, page)
+    GalleryGroup.Overlays -> renderStatusOverlaysPage(ui, state, page)
+    GalleryGroup.Media -> if (galleryIsMediaListPage(page.id)) {
+      galleryDispatchMediaList(ui, state, page)
+    } else {
+      renderMediaLayoutStylingMotionPage(ui, state, page)
+    }
+    GalleryGroup.Layout -> renderMediaLayoutStylingMotionPage(ui, state, page)
+    GalleryGroup.Styling -> renderMediaLayoutStylingMotionPage(ui, state, page)
+    GalleryGroup.Motion -> renderMediaLayoutStylingMotionPage(ui, state, page)
+    GalleryGroup.Windows -> renderWindowsGroupPage(ui, state, page)
+    GalleryGroup.Desktop -> galleryDispatchDesktopAsync(ui, state, effectQueue, page)
+    GalleryGroup.Accessibility -> galleryDispatchAccessibility(ui, state, page)
+    GalleryGroup.Settings -> renderSettingsPage(ui, state, page)
+  }
+}

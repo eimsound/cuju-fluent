@@ -1,0 +1,41 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Scroll state and scrollbar styling shared by the collection views.
+
+internal const COL_MAX_SCROLL: F32 = 1_000_000_000.0f32
+
+internal fun colReadScroll(ui: &mut Ui, slotId: U64): F32 = flRememberScroll(ui, slotId)
+
+internal fun colWriteScroll(ui: &mut Ui, slotId: U64, scrollY: F32, totalHeight: F32) {
+  val _ = totalHeight
+  flSaveScroll(ui, slotId, scrollY)
+}
+
+internal fun colScrollHitRect(ui: &Ui, nodeId: U64, fallback: Rect): Rect =
+  flResolvePrevRect(ui, nodeId, fallback)
+
+internal fun colEnsureRowVisible(
+  scrollY: F32,
+  rowIndex: U32,
+  rowHeight: F32,
+  viewHeight: F32,
+  maxScroll: F32
+): F32 {
+  val top = colFiniteClamp(rowIndex.toF32() * rowHeight, 0.0f32, 0.0f32, COL_MAX_SCROLL)
+  val bottom = colFiniteClamp(top + rowHeight, top, 0.0f32, COL_MAX_SCROLL)
+  var next = scrollY
+  if (top < next) {
+    next = top
+  } else if (bottom > next + viewHeight) {
+    next = bottom - viewHeight
+  }
+  colFiniteClamp(next, 0.0f32, 0.0f32, maxScroll)
+}
+
+internal fun colScrollbarStyle(
+  theme: &FluentTheme,
+  modeOverride: ScrollBarMode? = null
+): ScrollbarStyle = flScrollbarStyle(theme, modeOverride)

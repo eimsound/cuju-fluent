@@ -1,0 +1,129 @@
+package cuju.fluent
+
+import cuju.core.*
+import cuju.headless.*
+
+// Theme configuration, its binary codec, and resolution against the host `SystemEnv`.
+
+@derive(Eq)
+data FluentThemeConfig(
+  val mode: FluentThemeMode,
+  val useCustomAccent: Bool,
+  val customAccentRgba8: U32,
+  val material: FluentMaterialKind,
+  val compactDensity: Bool
+)
+
+data FluentTheme(
+  val mode: ThemeMode,
+  val isDark: Bool,
+  val highContrast: Bool,
+  val compactDensity: Bool,
+  val material: FluentMaterialKind,
+  val accentPalette: AccentPalette,
+  val colors: FluentColors
+)
+
+fun fluentThemeConfigDefault(): FluentThemeConfig = FluentThemeConfig(
+  mode = FluentThemeMode.System,
+  useCustomAccent = false,
+  customAccentRgba8 = 0u32,
+  material = FluentMaterialKind.Mica,
+  compactDensity = false
+)
+
+fun normalizeFluentThemeConfig(configuration: &FluentThemeConfig): FluentThemeConfig =
+  FluentThemeConfig(
+    mode = configuration.mode,
+    useCustomAccent = configuration.useCustomAccent,
+    customAccentRgba8 = if (configuration.useCustomAccent) {
+  configuration.customAccentRgba8
+} else {
+  0u32
+},
+    material = configuration.material,
+    compactDensity = configuration.compactDensity
+  )
+
+fun fluentThemeConfigEq(first: &FluentThemeConfig, second: &FluentThemeConfig): Bool =
+  first.mode == second.mode &&
+  first.useCustomAccent == second.useCustomAccent &&
+  first.customAccentRgba8 == second.customAccentRgba8 &&
+  first.material == second.material &&
+  first.compactDensity == second.compactDensity
+
+fun encodeFluentThemeConfig(output: &mut Buf<U8>, configuration: &FluentThemeConfig) {
+  val normalized = normalizeFluentThemeConfig(configuration)
+  val flags = packFluentConfigFlags(normalized.useCustomAccent, normalized.compactDensity)
+  writeU32Le(output, FLUENT_THEME_CONFIG_MAGIC)
+  writeU32Le(output, FLUENT_THEME_CONFIG_VERSION)
+  writeU8(output, normalized.mode.discriminant.truncU8())
+  writeU8(output, flags)
+  writeU8(output, fluentMaterialKindCode(normalized.material))
+  writeU32Le(output, normalized.customAccentRgba8)
+}
+
+fun decodeFluentThemeConfig(bytes: &Bytes, offset: U64 = 0u64): FluentThemeConfig? {
+  if (offset > bytes.len || bytes.len -% offset != FLUENT_THEME_CONFIG_WIRE_LEN) { return null }
+  val magic = readU32Le(bytes, offset) ?: return null
+  if (magic != FLUENT_THEME_CONFIG_MAGIC) { return null }
+  val version = readU32Le(bytes, offset +% 4u64) ?: return null
+  if (version != FLUENT_THEME_CONFIG_VERSION) { return null }
+  val modeByte = readU8(bytes, offset +% 8u64) ?: return null
+  val mode = FluentThemeMode.fromDiscriminant(modeByte.toU32()) ?: return null
+  val flags = readU8(bytes, offset +% 9u64) ?: return null
+  if (!isValidFluentConfigFlags(flags)) { return null }
+  val materialByte = readU8(bytes, offset +% 10u64) ?: return null
+  val material = fluentMaterialKindFromCode(materialByte) ?: return null
+  val customAccent = readU32Le(bytes, offset +% 11u64) ?: return null
+  val useCustomAccent = unpackFluentUseCustomAccent(flags)
+  if (!useCustomAccent && customAccent != 0u32) { return null }
+  val compactDensity = unpackFluentCompactDensity(flags)
+  Some(
+    FluentThemeConfig(
+      mode = mode,
+      useCustomAccent = useCustomAccent,
+      customAccentRgba8 = customAccent,
+      material = material,
+      compactDensity = compactDensity
+    )
+  )
+}
+
+fun resolveFluentMode(environment: &SystemEnv, configuration: &FluentThemeConfig): ThemeMode =
+  when (configuration.mode) {
+    FluentThemeMode.System -> normalizeThemeMode(environment.themeMode, environment.highContrast)
+    FluentThemeMode.Light -> ThemeMode.Light
+    FluentThemeMode.Dark -> ThemeMode.Dark
+    FluentThemeMode.HighContrast -> ThemeMode.HighContrast
+  }
+
+fun resolveFluentTheme(environment: &SystemEnv, configuration: &FluentThemeConfig): FluentTheme {
+  val effectiveMode = resolveFluentMode(environment, configuration)
+  val highContrast = effectiveMode == ThemeMode.HighContrast
+  val isDark = highContrast || effectiveMode == ThemeMode.Dark
+  val baseAccent = if (
+    configuration.useCustomAccent && rgbaA(configuration.customAccentRgba8) != 0u8
+  ) {
+    configuration.customAccentRgba8
+  } else {
+    environment.accentColorRgba8
+  }
+  val palette = deriveAccentPalette(baseAccent)
+  val colors = if (highContrast) {
+    fluentColorsHighContrast()
+  } else if (isDark) {
+    fluentColorsDark(palette)
+  } else {
+    fluentColorsLight(palette)
+  }
+  FluentTheme(
+    mode = effectiveMode,
+    isDark = isDark,
+    highContrast = highContrast,
+    compactDensity = configuration.compactDensity,
+    material = configuration.material,
+    accentPalette = palette,
+    colors = colors
+  )
+}

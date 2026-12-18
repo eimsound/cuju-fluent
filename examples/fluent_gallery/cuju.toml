@@ -1,0 +1,26 @@
+[app]
+name = "fluent_gallery"
+app_id = "dev.cuju.fluent_gallery"
+version = "0.1.0"
+title = "Cuju Gallery"
+title_bar = "custom"
+entry = "src/main.clvr"
+width = 1280
+height = 840
+min_width = 640
+min_height = 480
+
+[assets]
+dir = "assets"
+embed = true
+
+[i18n]
+enabled = false
+locales_dir = "locales"
+out_dir = "src/i18n"
+default_locale = "en"
+
+[permissions]
+network = false
+filesystem = false
+open_url = true

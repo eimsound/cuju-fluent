@@ -1,0 +1,61 @@
+package cuju.fluent
+
+import cuju.*
+import self.inputs.*
+import self.overlays.*
+
+// Thin composite convenience binding `fluentToggleSplitButtonWithMenu` to `fluentMenuFlyout`,
+// keeping `inputs` free of `overlays` imports while preserving the `cuju.fluent` facade API.
+
+impl Ui {
+  /// Fluent 2 ToggleSplitButton (WinUI 3 / Fuju `SplitButton.cs`):
+  /// Primary portion toggles `checked` (Accent/Checked curved elevation styling when
+  /// checked, Standard when unchecked); secondary chevron portion opens a `MenuFlyout`
+  /// via `beginOverlay`/`endOverlay` + light-dismiss.
+  fun fluentToggleSplitButton(
+    &mut this,
+    id: String,
+    label: String,
+    checked: Bool,
+    items: &Buf<FluentMenuItem>,
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    loading: Bool = false
+  ): FluentToggleSplitButtonResult {
+    var selectedIndex: I32 = -1i32
+    val menuId = "${id}.menu"
+    val base = fluentToggleSplitButtonWithMenu(
+      id,
+      label,
+      checked,
+      hasMenu = items.len > 0u64,
+      enabled = enabled,
+      width = width,
+      minWidth = minWidth,
+      height = height,
+      compact = compact,
+      testId = testId,
+      loading = loading
+    ) { anchorBounds, isOpen ->
+        fluentMenuFlyout(
+          menuId.share(),
+          anchorBounds,
+          items,
+          isOpen,
+          selectedIndex,
+          compact = compact
+        )
+    }
+    val selectedItemId =
+      if (selectedIndex >= 0i32 && selectedIndex.truncU32().toU64() < items.len) {
+        items[selectedIndex.truncU32().toU64()].id.share()
+      } else {
+        ""
+      }
+    base.copy(selectedIndex = selectedIndex, selectedItemId = selectedItemId)
+  }
+}

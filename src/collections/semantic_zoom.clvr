@@ -1,0 +1,456 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// WinUI 3 `SemanticZoom`: zoomed-in / zoomed-out presenter, toggle button and zoom shortcuts.
+
+private const SZ_TOGGLE_SIZE: F32 = 32.0f32
+private const SZ_TOGGLE_INSET: F32 = 12.0f32
+private const SZ_ZOOMED_OUT_SCALE: F32 = 0.92f32
+private const SZ_ZOOMED_IN_SCALE: F32 = 1.08f32
+private const SEM_SZ_PATH_ID_ZOOM_OUT: U32 = 0x4653_5a01u32
+private const SEM_SZ_PATH_ID_ZOOM_IN: U32 = 0x4653_5a02u32
+
+// Virtual key codes for '-', '+', '=' across Wayland XKB (ASCII), DOM/Win32 OEM, and Numpad
+private const SEM_KEY_ASCII_MINUS: U32 = 45u32
+private const SEM_KEY_ASCII_PLUS: U32 = 43u32
+private const SEM_KEY_ASCII_EQUAL: U32 = 61u32
+private const SEM_KEY_OEM_MINUS: U32 = 189u32
+private const SEM_KEY_OEM_PLUS: U32 = 187u32
+private const SEM_KEY_NP_SUBTRACT: U32 = 109u32
+private const SEM_KEY_NP_ADD: U32 = 107u32
+
+@derive(Eq)
+data FluentSemanticZoomResult(
+  val isZoomedIn: Bool,
+  val toggled: Bool,
+  val selectedGroupIndex: I32,
+  val selectedGroupId: String
+)
+
+private fun semColScaleAlpha(rgba8: U32, factor: F32): U32 {
+  if (rgbaA(rgba8) == 0u8) { return 0u32 }
+  val clampedFactor = clampF32(factor, 0.0f32, 1.0f32)
+  if (clampedFactor >= 0.999f32) { return rgba8 }
+  val originalAlpha = rgbaA(rgba8).toF32()
+  val newAlpha =
+    clampF32(f32Round(originalAlpha * clampedFactor), 0.0f32, 255.0f32).truncU32().truncU8()
+  rgbaWithAlpha(rgba8, newAlpha)
+}
+
+private fun semColSubtreeHasFocus(ui: &Ui, rootNodeId: U64, extraNodeId: U64): Bool =
+  ui.isFocused(rootNodeId) ||
+  (extraNodeId != 0u64 && ui.isFocused(extraNodeId)) ||
+  ui.isPrevFocusWithin(rootNodeId)
+
+/// Renders the 16x16 magnifying-glass zoom-out (minus) or zoom-in (plus)
+/// Fluent 2 vector glyph across both GPU Scene and PaintSink modes.
+private fun semSzEmitZoomGlyph(
+  ui: &mut Ui,
+  zoomOutGlyph: Bool,
+  bounds: Rect,
+  colorRgba8: U32
+) {
+  if (rgbaA(colorRgba8) == 0u8) { return }
+  val size = f32Max(1.0f32, f32Min(bounds.width, bounds.height))
+  val strokeWidth = f32Max(1.1f32, size * 0.09f32)
+  val pathId = if (zoomOutGlyph) { SEM_SZ_PATH_ID_ZOOM_OUT } else { SEM_SZ_PATH_ID_ZOOM_IN }
+  val svg = if (zoomOutGlyph) {
+    "M6.5 2.2 A4.3 4.3 0 1 0 6.5 10.8 A4.3 4.3 0 1 0 6.5 2.2 M4.5 6.5 H8.5 M9.8 9.8 L13.8 13.8"
+  } else {
+    "M6.5 2.2 A4.3 4.3 0 1 0 6.5 10.8 A4.3 4.3 0 1 0 6.5 2.2 M4.5 6.5 H8.5 M6.5 4.5 V8.5 M9.8 9.8 L13.8 13.8"
+  }
+  val viewbox = Rect(0.0f32, 0.0f32, 16.0f32, 16.0f32)
+  val targetBounds = Rect(
+    bounds.x + (bounds.width - size) * 0.5f32,
+    bounds.y + (bounds.height - size) * 0.5f32,
+    size,
+    size
+  )
+  ui.paintSvgStroke(
+    pathId,
+    svg,
+    targetBounds,
+    strokeWidth,
+    colorRgba8,
+    viewbox = Some(viewbox),
+    lineCap = Some(LineCap.Round),
+    lineJoin = Some(LineJoin.Round),
+    miterLimit = 4.0f32
+  )
+}
+
+/// Requested view; `toggled` is set once it differs from the caller's.
+private data SzZoom(val zoomedIn: Bool, val toggled: Bool)
+
+/// Escape zooms in, Ctrl+- zooms out, Ctrl++ / Ctrl+= zooms in. Needs focus inside, or the pointer
+/// over the control while nothing is focused.
+private fun szStepKeys(
+  ui: &mut Ui,
+  nodeId: U64,
+  toggleNodeId: U64,
+  hitBounds: Rect,
+  zoom: &mut SzZoom
+) {
+  if (!ui.input.keyDown || ui.keyConsumed() || ui.openPopupId() != 0u64) { return }
+  val hoveredFallback =
+    ui.focusedId() == 0u64 && rectContains(hitBounds, ui.pointerX(), ui.pointerY())
+  if (!semColSubtreeHasFocus(ui, nodeId, toggleNodeId) && !hoveredFallback) { return }
+  val keyCode = ui.input.keyDownCode
+  val modifiers = ui.input.keyDownModifiers
+  val noModifiers = (modifiers & (MOD_CONTROL | MOD_ALT | MOD_META)) == 0u32
+  val hasControlOrMeta =
+    (modifiers & (MOD_CONTROL | MOD_META)) != 0u32 && (modifiers & MOD_ALT) == 0u32
+  val isMinus =
+    keyCode == SEM_KEY_ASCII_MINUS || keyCode == SEM_KEY_OEM_MINUS || keyCode == SEM_KEY_NP_SUBTRACT
+  val isPlus =
+    keyCode == SEM_KEY_ASCII_PLUS || keyCode == SEM_KEY_ASCII_EQUAL ||
+    keyCode == SEM_KEY_OEM_PLUS ||
+    keyCode == SEM_KEY_NP_ADD
+  if (!zoom.zoomedIn && keyCode == KEY_ESCAPE && noModifiers) {
+    szRequest(zoom, true)
+    ui.markKeyConsumed()
+  } else if (hasControlOrMeta && (isMinus || isPlus)) {
+    szRequest(zoom, isPlus)
+    ui.markKeyConsumed()
+  }
+}
+
+private fun szRequest(zoom: &mut SzZoom, zoomedIn: Bool) {
+  if (zoom.zoomedIn != zoomedIn) {
+    zoom = SzZoom(zoomedIn, true)
+  }
+}
+
+/// Ctrl / Meta + wheel: up zooms in, down zooms out.
+private fun szStepWheel(ui: &mut Ui, hitBounds: Rect, zoom: &mut SzZoom) {
+  if (
+    zoom.toggled || !ui.input.hasScroll || ui.scrollConsumed() ||
+      !rectContains(hitBounds, ui.input.scrollX, ui.input.scrollY) ||
+      !f32IsFinite(ui.input.scrollDeltaY) || ui.input.scrollDeltaY == 0.0f32
+  ) {
+    return
+  }
+  val modifiers = ui.input.pointerModifiers
+  if ((modifiers & (MOD_CONTROL | MOD_META)) != 0u32 && (modifiers & MOD_ALT) == 0u32) {
+    szRequest(zoom, ui.input.scrollDeltaY < 0.0f32)
+    ui.markScrollConsumed()
+  }
+}
+
+private fun szAllocRect(ui: &mut Ui, width: F32, height: F32): Rect {
+  val autoWidth = semColFiniteClamp(ui.availableWidth(), 320.0f32, 120.0f32, ASB_MAX_DIM)
+  val resolvedWidth = semColFiniteClamp(
+    fluentResolveWidth(width, 0.0f32, autoWidth),
+    320.0f32,
+    120.0f32,
+    ASB_MAX_DIM
+  )
+  val resolvedHeight = semColFiniteClamp(
+    if (f32IsFinite(height) && height > 0.0f32) { height } else { 360.0f32 },
+    360.0f32,
+    80.0f32,
+    ASB_MAX_DIM
+  )
+  ui.allocRect(resolvedWidth, resolvedHeight)
+}
+
+private fun szOpen(
+  ui: &mut Ui,
+  id: &String,
+  nodeId: U64,
+  bounds: Rect,
+  zoomedIn: Bool,
+  testIdBytes: &Bytes,
+  theme: &FluentTheme
+): FluentNodeScope {
+  val opened = ui.beginPaintNode(nodeId, bounds, testIdBytes)
+  val _ = ui.paintQuad(
+    bounds,
+    theme.colors.layerFillDefault,
+    theme.colors.cardStrokeDefault,
+    fluentStrokeWidth(theme.highContrast),
+    FLUENT_RADIUS_CARD
+  )
+  val arenaIndex = ui.pushArenaNode(
+    nodeId,
+    NodeKind.Container,
+    NODE_FLAG_VISIBLE,
+    nodeId,
+    if (zoomedIn) { 1u64 } else { 0u64 },
+    bounds,
+    NODE_NONE
+  )
+  ui.pushA11yNode(nodeId, A11yRole.Group, 0u32, bounds, id.share(), "semantic zoom")
+  fluentEnterNodeScope(ui, nodeId, arenaIndex, bounds, opened)
+}
+
+private fun szToggleRect(ui: &Ui, bounds: Rect): Rect {
+  val x = if (ui.isRtl()) {
+    bounds.x + SZ_TOGGLE_INSET
+  } else {
+    f32Max(bounds.x, bounds.x + bounds.width - SZ_TOGGLE_SIZE - SZ_TOGGLE_INSET)
+  }
+  val y = f32Max(bounds.y, bounds.y + bounds.height - SZ_TOGGLE_SIZE - SZ_TOGGLE_INSET)
+  fluentSnapRect(ui, Rect(x, y, SZ_TOGGLE_SIZE, SZ_TOGGLE_SIZE))
+}
+
+private fun szStepToggle(
+  ui: &mut Ui,
+  key: String,
+  bounds: Rect,
+  isZoomedIn: Bool,
+  zoom: &mut SzZoom
+): HeadlessClickableOut {
+  val label = if (zoom.zoomedIn) { "Zoom out" } else { "Zoom in" }
+  val click = ui.headlessClickable(key, bounds, false, A11yRole.Button, label)
+  if (click.clicked) {
+    val next = !zoom.zoomedIn
+    zoom = SzZoom(next, next != isZoomedIn)
+    ui.requestFocus(click.nodeId)
+  }
+  click
+}
+
+/// Entrance progress of the active view, from 0 right after a switch to 1.
+private fun szEntranceProgress(ui: &mut Ui, id: &String, zoomedIn: Bool): F32 {
+  val t = ui.useAnimatedF32(
+    "${id}.zoomProg",
+    if (zoomedIn) { 1.0f32 } else { 0.0f32 },
+    FLUENT_DURATION_FAST_MS,
+    EaseCurve.FastOutSlowIn
+  )
+  clampF32(if (zoomedIn) { t } else { 1.0f32 - t }, 0.0f32, 1.0f32)
+}
+
+/// View bounds scaled about the center from the entrance scale to 1.
+private fun szContentRect(ui: &Ui, bounds: Rect, zoomedIn: Bool, progress: F32): Rect {
+  val startScale = if (zoomedIn) { SZ_ZOOMED_IN_SCALE } else { SZ_ZOOMED_OUT_SCALE }
+  val scale = startScale + (1.0f32 - startScale) * progress
+  val scaledWidth = f32Max(1.0f32, bounds.width * scale)
+  val scaledHeight = f32Max(1.0f32, bounds.height * scale)
+  fluentSnapRect(
+    ui,
+    Rect(
+      bounds.x + (bounds.width - scaledWidth) * 0.5f32,
+      bounds.y + (bounds.height - scaledHeight) * 0.5f32,
+      scaledWidth,
+      scaledHeight
+    )
+  )
+}
+
+/// Background-colored veil that fades out while the view enters.
+private fun szPaintVeil(ui: &mut Ui, bounds: Rect, progress: F32, colors: &FluentColors) {
+  if (!(progress < 0.999f32)) { return }
+  val alpha = clampF32((1.0f32 - progress) * 0.45f32, 0.0f32, 0.45f32)
+  val color = semColScaleAlpha(colors.solidBackgroundBase, alpha)
+  if (rgbaA(color) != 0u8) {
+    val _ = ui.paintQuad(bounds, color, 0u32, 0.0f32, FLUENT_RADIUS_CARD)
+  }
+}
+
+private fun szPaintToggleSurface(
+  ui: &mut Ui,
+  bounds: Rect,
+  state: InteractionState,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val background = when (state) {
+    InteractionState.Pressed -> if (theme.highContrast) {
+      colors.accentFillDefault
+    } else {
+      colors.controlFillTertiary
+    }
+    InteractionState.Hovered -> if (theme.highContrast) {
+      colors.accentFillDefault
+    } else {
+      colors.controlFillSecondary
+    }
+    else -> colors.controlFillDefault
+  }
+  val border = if (theme.highContrast && state == InteractionState.Hovered) {
+    colors.accentFillDefault
+  } else {
+    colors.controlStrokeDefault
+  }
+  val edge = if (theme.highContrast || state == InteractionState.Pressed) {
+    FluentStrokeEdge.None
+  } else if (theme.isDark) {
+    FluentStrokeEdge.Top
+  } else {
+    FluentStrokeEdge.Bottom
+  }
+  fluentPaintElevationShadow(
+    ui,
+    FluentElevation.Card,
+    bounds,
+    FLUENT_RADIUS_CONTROL,
+    theme.isDark,
+    theme.highContrast
+  )
+  val _ = fluentPaintElevationSurface(
+    ui,
+    bounds,
+    background,
+    border,
+    if (edge == FluentStrokeEdge.None) { 0u32 } else { colors.controlStrokeSecondary },
+    edge,
+    borderWidth,
+    borderWidth,
+    cornerRadiiUniform(FLUENT_RADIUS_CONTROL),
+    true
+  )
+}
+
+private fun szPaintToggle(
+  ui: &mut Ui,
+  bounds: Rect,
+  click: HeadlessClickableOut,
+  zoomedIn: Bool,
+  theme: &FluentTheme
+) {
+  val colors = theme.colors
+  szPaintToggleSurface(ui, bounds, click.state, theme)
+  val isPressed = click.state == InteractionState.Pressed
+  val foreground =
+    if (theme.highContrast && (click.state == InteractionState.Hovered || isPressed)) {
+      colors.textOnAccentPrimary
+    } else if (isPressed) {
+      colors.textSecondary
+    } else {
+      colors.textPrimary
+    }
+  val glyphBounds = Rect(
+    bounds.x + (bounds.width - 16.0f32) * 0.5f32,
+    bounds.y + (bounds.height - 16.0f32) * 0.5f32,
+    16.0f32,
+    16.0f32
+  )
+  semSzEmitZoomGlyph(ui, zoomedIn, glyphBounds, foreground)
+  if (ui.isFocusVisible(click.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+impl Ui {
+  /// WinUI 3 / Fuju `SemanticZoom`: switches between a detailed zoomed-in view
+  /// and a zoomed-out overview inside a clipped Fluent 2 container with smooth
+  /// `useAnimatedF32` entrance transitions (`0.92` / `1.08` over `ControlNormal`
+  /// ~167ms), a floating `32x32` bottom-end toggle button (RTL-aware, curved
+  /// elevation chrome + magnifying-glass minus/plus vector glyph), and keyboard
+  /// shortcuts (`Ctrl+-`, `Ctrl++`/`Ctrl+=`, `Escape` when zoomed out) + `Ctrl+Wheel`.
+  fun fluentSemanticZoom(
+    &mut this,
+    id: String,
+    isZoomedIn: Bool,
+    width: F32 = 0.0f32,
+    height: F32 = 360.0f32,
+    showToggleButton: Bool = true,
+    tileColumns: U32 = 3u32,
+    tileHeight: F32 = 72.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    zoomedInBody: once(&mut Ui).() -> Unit,
+    zoomedOutBody: once(&mut Ui).() -> Unit
+  ): FluentSemanticZoomResult {
+    { val _ = tileColumns }
+    { val _ = tileHeight }
+    { val _ = compact }
+    val theme = readFluentTheme()
+    val bounds = szAllocRect(this, width, height)
+    val nodeId = childId(id)
+    val toggleKey = "${id}.toggle"
+    val hitBounds = semColResolveHitRect(this, nodeId, bounds)
+    var zoom = SzZoom(isZoomedIn, false)
+    szStepKeys(this, nodeId, childId(toggleKey), hitBounds, zoom)
+    szStepWheel(this, hitBounds, zoom)
+
+    val spanStart = beginSpan()
+    val testIdBytes = fluentTestIdBytes(id, testId)
+    val scope = szOpen(this, id, nodeId, bounds, zoom.zoomedIn, testIdBytes, theme)
+    // The floating button is hit-tested before the view below it and painted after.
+    val toggleBounds = szToggleRect(this, bounds)
+    var toggle: HeadlessClickableOut? = null
+    if (showToggleButton) {
+      toggle = Some(szStepToggle(this, toggleKey, toggleBounds, isZoomedIn, zoom))
+    }
+    val progress = szEntranceProgress(this, id, zoom.zoomedIn)
+    val slotBounds = szContentRect(this, bounds, zoom.zoomedIn, progress)
+    val slotStyle = Style(
+      width = f32Max(1.0f32, slotBounds.width),
+      height = f32Max(1.0f32, slotBounds.height),
+      clip = false
+    )
+    val clip = fluentPushClip(this, bounds, FLUENT_RADIUS_CARD)
+    if (zoom.zoomedIn) {
+      fluentRunInSlot(this, scope.arenaIndex, "${id}.in", slotBounds, slotStyle, zoomedInBody)
+    } else {
+      fluentRunInSlot(this, scope.arenaIndex, "${id}.out", slotBounds, slotStyle, zoomedOutBody)
+    }
+    szPaintVeil(this, bounds, progress, theme.colors)
+    val toggleOutput = toggle
+    if (toggleOutput != null) {
+      szPaintToggle(this, toggleBounds, toggleOutput, zoom.zoomedIn, theme)
+    }
+    fluentPopClip(this, clip)
+    fluentCloseInlineNode(this, scope, spanStart)
+    if (zoom.toggled) { markChanged() }
+    FluentSemanticZoomResult(zoom.zoomedIn, zoom.toggled, -1i32, "")
+  }
+
+  /// High-level `SemanticZoom` combining a custom zoomed-in view with the
+  /// built-in zoomed-out group tile grid and floating toggle button: clicking
+  /// any enabled tile automatically zooms back in (`isZoomedIn = true`,
+  /// `toggled = true`) and reports `(selectedGroupIndex, selectedGroupId)`.
+  fun fluentSemanticZoomWithGroups(
+    &mut this,
+    id: String,
+    groups: &Buf<FluentSemanticZoomGroup>,
+    isZoomedIn: Bool,
+    activeGroupIndex: I32 = -1i32,
+    width: F32 = 0.0f32,
+    height: F32 = 360.0f32,
+    showToggleButton: Bool = true,
+    tileColumns: U32 = 3u32,
+    tileHeight: F32 = 72.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    zoomedInBody: once(&mut Ui).() -> Unit
+  ): FluentSemanticZoomResult {
+    var pickedIndex = -1i32
+    val tilesId = "${id}.tiles"
+    val result = fluentSemanticZoom(
+      id,
+      isZoomedIn,
+      width,
+      height,
+      showToggleButton,
+      tileColumns,
+      tileHeight,
+      compact,
+      testId,
+      zoomedInBody,
+      {
+      pickedIndex = fluentSemanticZoomGroupTiles(
+        tilesId,
+        groups,
+        activeGroupIndex,
+        tileColumns,
+        tileHeight,
+        0.0f32
+      )
+    }
+    )
+    if (pickedIndex >= 0i32 && pickedIndex.truncU32().toU64() < groups.len) {
+      val groupOption = groups.get(pickedIndex.truncU32().toU64())
+      if (groupOption != null && groupOption.enabled) {
+        return FluentSemanticZoomResult(true, true, pickedIndex, groupOption.id.share())
+      }
+    }
+    result
+  }
+}

@@ -1,0 +1,242 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Measuring and placement of an open menu and its submenus.
+
+internal data OvMenuMetrics(
+  val width: F32,
+  val height: F32,
+  val rowHeight: F32,
+  val separatorHeight: F32,
+  val hasGutter: Bool
+)
+
+/// One popup of an open menu in viewport coordinates.
+internal data OvMenuPanel(
+  val parent: I32,
+  val rows: Buf<U32>,
+  val metrics: OvMenuMetrics,
+  val bounds: Rect,
+  val compact: Bool
+)
+
+/// What all popups of one menu share.
+internal data OvMenuFrame(
+  val anchor: Rect,
+  val viewport: Size,
+  val compact: Bool,
+  val size: FluentLayoutProps
+)
+
+private const OV_MENU_PAD: F32 = 4.0f32
+
+internal fun ovMenuFrame(
+  ui: &Ui,
+  anchorBounds: Rect,
+  size: FluentLayoutProps,
+  compact: Bool
+): OvMenuFrame =
+  OvMenuFrame(
+    anchor = ovSanitizeAnchor(anchorBounds),
+    viewport = Size(
+      ovFiniteClamp(ui.viewportWidth(), 800.0f32, 1.0f32, OV_MAX_COORD),
+      ovFiniteClamp(ui.viewportHeight(), 600.0f32, 1.0f32, OV_MAX_COORD)
+    ),
+    compact = compact,
+    size = size
+  )
+
+internal fun ovMenuEntryHeight(metrics: &OvMenuMetrics, item: &FluentMenuItem): F32 =
+  if (item.kind == FluentMenuItemKind.Separator) {
+    metrics.separatorHeight
+  } else {
+    metrics.rowHeight
+  }
+
+private fun ovMeasureRow(ui: &Ui, item: &FluentMenuItem, gutterWidth: F32, compact: Bool): F32 {
+  val body = fluentTypographyStyle(FluentTypeRamp.Body, compact).fontSize
+  val caption = fluentTypographyStyle(FluentTypeRamp.Caption, compact).fontSize
+  if (item.kind == FluentMenuItemKind.Header) {
+    return 28.0f32 + ui.measureText(item.label, caption).width
+  }
+  val trailing = if (item.kind == FluentMenuItemKind.Submenu) {
+    28.0f32
+  } else if (item.shortcutText.len > 0u64) {
+    20.0f32 + ui.measureText(item.shortcutText, caption).width
+  } else {
+    0.0f32
+  }
+  28.0f32 + gutterWidth + ui.measureText(item.label, body).width + trailing
+}
+
+internal fun ovMeasureMenu(
+  ui: &Ui,
+  items: &Buf<FluentMenuItem>,
+  rows: &Buf<U32>,
+  viewport: Size,
+  compact: Bool
+): OvMenuMetrics {
+  var hasGutter = false
+  for (k in 0u64 until rows.len) {
+    val item = items[rows[k].toU64()].share()
+    val marked =
+      item.kind == FluentMenuItemKind.Check || item.kind == FluentMenuItemKind.Radio
+    if (marked || item.icon.share() != null) { hasGutter = true }
+  }
+  val gutterWidth = if (hasGutter) { 24.0f32 } else { 0.0f32 }
+  val rowHeight = if (compact) { 28.0f32 } else { 32.0f32 }
+  var metrics = OvMenuMetrics(160.0f32, OV_MENU_PAD * 2.0f32, rowHeight, 9.0f32, hasGutter)
+  for (k in 0u64 until rows.len) {
+    val item = items[rows[k].toU64()].share()
+    metrics = metrics.copy(
+      width = f32Max(metrics.width, ovMeasureRow(ui, item, gutterWidth, compact)),
+      height = metrics.height + ovMenuEntryHeight(metrics, item)
+    )
+  }
+  val maxWidth = f32Max(160.0f32, f32Min(320.0f32, viewport.width - 16.0f32))
+  val maxHeight = f32Max(36.0f32, viewport.height - 16.0f32)
+  metrics.copy(
+    width = f32Min(metrics.width, maxWidth),
+    height = clampF32(metrics.height, 36.0f32, maxHeight)
+  )
+}
+
+private fun ovMenuPanel(
+  frame: &OvMenuFrame,
+  parent: I32,
+  rows: Buf<U32>,
+  metrics: OvMenuMetrics,
+  bounds: Rect
+): OvMenuPanel =
+  OvMenuPanel(
+    parent = parent,
+    rows = rows,
+    metrics = metrics,
+    bounds = bounds,
+    compact = frame.compact
+  )
+
+private fun ovPlaceRootMenu(
+  ui: &Ui,
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>,
+  frame: &OvMenuFrame
+): OvMenuPanel {
+  val rows = ovMenuSiblings(parents, -1i32)
+  val metrics = ovMeasureMenu(ui, items, rows, frame.viewport, frame.compact)
+  val width = f32Min(
+    frame.viewport.width,
+    fluentResolveWidth(frame.size.width, frame.size.minWidth, metrics.width)
+  )
+  val height = f32Min(
+    frame.viewport.height,
+    fluentResolveHeight(
+      frame.size.height,
+      metrics.height,
+      metrics.height,
+      frame.compact,
+      36.0f32
+    )
+  )
+  val bounds = ovComputeRect(ui, frame.anchor, width, height, OverlaySide.Bottom)
+  ovMenuPanel(frame, -1i32, rows, metrics, bounds)
+}
+
+/// Side a submenu of `panels` opens to: the way the cascade already runs, at first the reading direction.
+private fun ovSubmenuSide(ui: &Ui, panels: &Buf<OvMenuPanel>): OverlaySide {
+  var toLeft = ui.isRtl()
+  if (panels.len >= 2u64) {
+    val inner = panels[panels.len -% 1u64].bounds
+    val outer = panels[panels.len -% 2u64].bounds
+    toLeft = inner.x < outer.x
+  }
+  if (toLeft) { OverlaySide.Left } else { OverlaySide.Right }
+}
+
+private fun ovPlaceSubmenu(
+  ui: &Ui,
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>,
+  frame: &OvMenuFrame,
+  parent: I32,
+  panels: &Buf<OvMenuPanel>
+): OvMenuPanel {
+  val outer = panels[panels.len -% 1u64].share()
+  val rows = ovMenuSiblings(parents, parent)
+  val metrics = ovMeasureMenu(ui, items, rows, frame.viewport, frame.compact)
+  val anchor = Rect(
+    outer.bounds.x + OV_MENU_PAD,
+    outer.bounds.y + ovMenuRowTop(items, outer, parent) - OV_MENU_PAD,
+    f32Max(0.0f32, outer.bounds.width - OV_MENU_PAD * 2.0f32),
+    metrics.rowHeight
+  )
+  val width = f32Min(frame.viewport.width, metrics.width)
+  val height = f32Min(frame.viewport.height, metrics.height)
+  val bounds = ovComputeRect(ui, anchor, width, height, ovSubmenuSide(ui, panels))
+  ovMenuPanel(frame, parent, rows, metrics, bounds)
+}
+
+/// Popups of the menu from the root to the innermost open submenu.
+internal fun ovPlaceMenu(
+  ui: &Ui,
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>,
+  open: I32,
+  frame: &OvMenuFrame
+): Buf<OvMenuPanel> {
+  var panels = Buf<OvMenuPanel>()
+  panels.push(ovPlaceRootMenu(ui, items, parents, frame))
+  for (i in 0u32 until items.len.truncU32()) {
+    val index = i.truncI32()
+    if (ovMenuShows(parents, open, index)) {
+      val submenu = ovPlaceSubmenu(ui, items, parents, frame, index, panels)
+      panels.push(submenu)
+    }
+  }
+  panels
+}
+
+/// Top of item `index` from the top of `panel`.
+private fun ovMenuRowTop(items: &Buf<FluentMenuItem>, panel: &OvMenuPanel, index: I32): F32 {
+  var y = OV_MENU_PAD
+  for (k in 0u64 until panel.rows.len) {
+    val row = panel.rows[k]
+    if (row.truncI32() == index) { return y }
+    y = y + ovMenuEntryHeight(panel.metrics, items[row.toU64()])
+  }
+  y
+}
+
+/// Innermost popup under the point, or `-1`.
+internal fun ovMenuPanelAt(panels: &Buf<OvMenuPanel>, x: F32, y: F32): I32 {
+  var hit = -1i32
+  for (k in 0u32 until panels.len.truncU32()) {
+    if (rectContains(panels[k.toU64()].bounds, x, y)) { hit = k.truncI32() }
+  }
+  hit
+}
+
+/// Item under the point in the innermost popup there, separators included, or `-1`.
+internal fun ovMenuRowAt(
+  items: &Buf<FluentMenuItem>,
+  panels: &Buf<OvMenuPanel>,
+  x: F32,
+  y: F32
+): I32 {
+  val panelIndex = ovMenuPanelAt(panels, x, y)
+  if (panelIndex < 0i32) { return -1i32 }
+  val panel = panels[panelIndex.truncU32().toU64()].share()
+  var top = panel.bounds.y + OV_MENU_PAD
+  for (k in 0u64 until panel.rows.len) {
+    val row = panel.rows[k]
+    val bottom = top + ovMenuEntryHeight(panel.metrics, items[row.toU64()])
+    if (y >= top && y < bottom) { return row.truncI32() }
+    top = bottom
+  }
+  -1i32
+}
+
+internal fun ovShiftRect(bounds: Rect, dx: F32, dy: F32): Rect =
+  Rect(bounds.x + dx, bounds.y + dy, bounds.width, bounds.height)

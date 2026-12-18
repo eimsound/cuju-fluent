@@ -1,0 +1,372 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Overlays smoke: what happens around a menu: closing it, moving between its levels, and disabled submenus.
+
+// Choosing an item, by key or pointer, asks for the frame that takes the menu away.
+private fun ovCheckMenuCloses(): I32 {
+  val anchor = ovProbeAnchor(OV_PROBE_ANCHOR_X)
+  var probe = ovProbeNew()
+  ovProbeStep(probe, Bytes(), anchor)
+  ovProbeStep(probe, ovKey(KEY_ENTER), anchor)
+  if (probe.open || probe.clicked != 0i32 || probe.delayMilliseconds != 0u64) { return 300i32 }
+  ovProbeStep(probe, Bytes(), anchor)
+  if (ovRowShows(probe, 0i32)) { return 301i32 }
+  ovProbeStep(probe, Bytes(), anchor)
+  if (probe.delayMilliseconds != CUJU_NO_NEXT_FRAME) { return 302i32 }
+
+  ovProbeReopen(probe)
+  ovProbeStep(probe, Bytes(), anchor)
+  val exit = ovRowCenter(probe, 11i32) ?: return 303i32
+  var pick = Bytes()
+  ovEncodeClick(pick, exit)
+  ovProbeStep(probe, pick, anchor)
+  if (probe.open || probe.clicked != 11i32 || probe.delayMilliseconds != 0u64) { return 304i32 }
+  1i32
+}
+
+// Typing starts over after the menu closes and on entering or leaving a submenu.
+private fun ovCheckMenuTypingReset(): I32 {
+  val anchor = ovProbeAnchor(OV_PROBE_ANCHOR_X)
+  var probe = ovProbeNew()
+  ovProbeStep(probe, Bytes(), anchor)
+  ovProbeStep(probe, ovTyped("s"), anchor)
+  ovProbeStep(probe, ovKey(KEY_ESCAPE), anchor)
+  ovProbeReopen(probe)
+  ovProbeStep(probe, Bytes(), anchor)
+  ovProbeStep(probe, ovTyped("m"), anchor)
+  if (!ovOnRow(probe, 0i32)) { return 310i32 }
+
+  ovProbeStep(probe, ovTyped("s"), anchor, milliseconds = 1500u64)
+  ovProbeStep(probe, ovKey(KEY_ARROW_RIGHT), anchor)
+  if (!ovOnRow(probe, 2i32)) { return 311i32 }
+  ovProbeStep(probe, ovTyped("n"), anchor)
+  if (!ovOnRow(probe, 3i32)) { return 312i32 }
+  ovProbeStep(probe, ovKey(KEY_ARROW_LEFT), anchor)
+  ovProbeStep(probe, ovTyped("o"), anchor)
+  if (!ovOnRow(probe, 0i32)) { return 313i32 }
+  1i32
+}
+
+// Typing starts over in the next menu of a menu bar.
+private fun ovCheckMenuBarTypingReset(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var titles = Buf<String>()
+  titles.push("File")
+  titles.push("Edit")
+  var menus = Buf<Buf<FluentMenuItem>>()
+  menus.push(ovCascadeItems())
+  menus.push(ovMakeSampleMenu())
+  var steps = Buf<Bytes>()
+  steps.push(Bytes())
+  steps.push(ovTyped("s"))
+  steps.push(ovKey(KEY_ARROW_LEFT))
+  steps.push(ovTyped("r"))
+  var open = 0i32
+  var clickedMenu = -1i32
+  var clickedItem = -1i32
+  var popupId = 0u64
+  for (i in 0u64 until steps.len) {
+    var scene = Bytes()
+    var paintSink = Bytes()
+    var commands = Bytes()
+    var a11y = Bytes()
+    val _ = uiStepFast(
+      runtime,
+      steps[i],
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      popupId = childId("mb.popup")
+      fluentMenuBar("mb", titles, menus, open, clickedMenu, clickedItem)
+    }
+  }
+  if (open != 1i32) { return 320i32 }
+  if (runtime.focusedId != ovMenuRowId(popupId, 4i32)) { return 321i32 }
+  1i32
+}
+
+// Resting on a submenu item closes the submenus deeper than its own.
+private fun ovCheckHoverClosesDeeper(): I32 {
+  val anchor = ovProbeAnchor(OV_PROBE_ANCHOR_X)
+  var probe = ovProbeNew()
+  ovProbeStep(probe, Bytes(), anchor)
+  val share = ovRowCenter(probe, 1i32) ?: return 330i32
+  ovProbeStep(probe, ovMoveTo(share), anchor)
+  ovProbeStep(probe, Bytes(), anchor, milliseconds = 300u64)
+  val nearby = ovRowCenter(probe, 3i32) ?: return 331i32
+  ovProbeStep(probe, ovMoveTo(nearby), anchor)
+  ovProbeStep(probe, Bytes(), anchor, milliseconds = 300u64)
+  if (!ovRowShows(probe, 4i32)) { return 332i32 }
+  ovProbeStep(probe, ovMoveTo(share), anchor)
+  if (!ovRowShows(probe, 4i32)) { return 333i32 }
+  ovProbeStep(probe, Bytes(), anchor, milliseconds = 300u64)
+  if (ovRowShows(probe, 4i32) || !ovRowShows(probe, 2i32)) { return 334i32 }
+  1i32
+}
+
+// 0 Open | 1 More (disabled) > (2 Inner) | 3 Exit
+private fun ovDisabledSubmenu(): Buf<FluentMenuItem> {
+  var inner = Buf<FluentMenuItem>()
+  inner.push(fluentMenuItem("inner", "Inner"))
+  var items = Buf<FluentMenuItem>()
+  items.push(fluentMenuItem("open", "Open"))
+  fluentMenuAddSubmenu(items, "more", "More", inner, enabled = false)
+  items.push(fluentMenuItem("exit", "Exit"))
+  items
+}
+
+private fun ovA11yFlags(runtime: &UiRuntime, nodeId: U64): U32 {
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.nodeId == nodeId) { return node.flags }
+  }
+  0u32
+}
+
+// A disabled submenu item opens by no means, and says that it is disabled.
+private fun ovCheckDisabledSubmenu(): I32 {
+  val anchor = ovProbeAnchor(OV_PROBE_ANCHOR_X)
+  val items = ovDisabledSubmenu()
+  var probe = ovProbeNew()
+  ovProbeStep(probe, Bytes(), anchor, menu = Some(items.share()))
+  val moreId = ovMenuRowId(probe.overlayId, 1i32)
+  val flags = ovA11yFlags(probe.runtime, moreId)
+  if ((flags & A11Y_FLAG_DISABLED) == 0u32 || (flags & A11Y_FLAG_EXPANDED) != 0u32) { return 340i32 }
+
+  val more = ovRowCenter(probe, 1i32) ?: return 341i32
+  ovProbeStep(probe, ovMoveTo(more), anchor, menu = Some(items.share()))
+  ovProbeStep(probe, Bytes(), anchor, milliseconds = 400u64, menu = Some(items.share()))
+  if (ovRowShows(probe, 2i32) || !ovOnRow(probe, 0i32)) { return 342i32 }
+  ovProbeStep(probe, ovKey(KEY_ARROW_RIGHT), anchor, menu = Some(items.share()))
+  if (ovRowShows(probe, 2i32)) { return 343i32 }
+
+  var press = Bytes()
+  ovEncodeClick(press, more)
+  ovProbeStep(probe, press, anchor, menu = Some(items.share()))
+  ovProbeStep(probe, Bytes(), anchor, menu = Some(items.share()))
+  if (!probe.open || probe.clicked != -1i32 || ovRowShows(probe, 2i32)) { return 344i32 }
+
+  var expand = Bytes()
+  val noValue = Bytes()
+  encodeInputEvent(expand, InputEvent.A11yAction(moreId, A11yAction.Expand, noValue))
+  ovProbeStep(probe, expand, anchor, menu = Some(items.share()))
+  ovProbeStep(probe, Bytes(), anchor, menu = Some(items.share()))
+  if (ovRowShows(probe, 2i32)) { return 345i32 }
+
+  var keys = ovProbeNew()
+  ovProbeStep(keys, Bytes(), anchor, menu = Some(items.share()))
+  ovProbeStep(keys, ovKey(KEY_ARROW_DOWN), anchor, menu = Some(items.share()))
+  if (!ovOnRow(keys, 3i32)) { return 346i32 }
+  1i32
+}
+
+// The Menu key and assistive technology open the menu; closing it gives the focus back.
+private fun ovCheckContextFocus(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var picked = -1i32
+  val menuId = ovContextStep(runtime, Bytes(), picked)
+  { val _ = ovContextStep(runtime, ovKey(KEY_TAB), picked) }
+  val inside = runtime.focusedId
+  if (inside == 0u64) { return 350i32 }
+  { val _ = ovContextStep(runtime, ovKey(KEY_CONTEXT_MENU), picked) }
+  if (ovContextMenuRect(runtime, menuId) == null || runtime.focusedId == inside) { return 351i32 }
+  { val _ = ovContextStep(runtime, ovKey(KEY_ESCAPE), picked) }
+  if (ovContextMenuRect(runtime, menuId) != null || runtime.focusedId != inside) { return 352i32 }
+
+  var ask = Bytes()
+  val noValue = Bytes()
+  encodeInputEvent(ask, InputEvent.A11yAction(inside, A11yAction.ShowContextMenu, noValue))
+  { val _ = ovContextStep(runtime, ask, picked) }
+  if (ovContextMenuRect(runtime, menuId) == null || runtime.focusedId == inside) { return 353i32 }
+  { val _ = ovContextStep(runtime, ovKey(KEY_ENTER), picked) }
+  if (picked != 0i32) { return 354i32 }
+  { val _ = ovContextStep(runtime, Bytes(), picked) }
+  if (ovContextMenuRect(runtime, menuId) != null || runtime.focusedId != inside) { return 355i32 }
+  1i32
+}
+
+private data OvCommandFrame(val flyoutId: U64, val clicked: I32, val delayMilliseconds: U64)
+
+private fun ovCommandFlyoutStep(runtime: &mut UiRuntime, events: &Bytes): OvCommandFrame {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var id = 0u64
+  var clicked = -1i32
+  val items = ovToggleCommands()
+  val frame =
+    uiStepFast(
+      runtime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "area", width = 700.0f32, pad = 200.0f32)) {
+        val _ = fluentButton("inside", "Inside") {}
+      }
+      id = childId("cbf")
+      fluentCommandBarFlyoutFor("cbf", childId("area"), items, clicked, expanded = false)
+    }
+  OvCommandFrame(id, clicked, frame.header.nextFrameDelayMs)
+}
+
+private fun ovRightPress(x: F32, y: F32): Bytes {
+  var output = Bytes()
+  encodeInputEvent(output, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(output, InputEvent.PointerDown(x, y, PointerButton.Secondary, 1u32, 0u32))
+  output
+}
+
+// A right click elsewhere moves the open flyout, which then has the focus; a toggle asks for another frame.
+private fun ovCheckCommandFlyoutMoves(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  { val _ = ovCommandFlyoutStep(runtime, Bytes()) }
+  val id = ovCommandFlyoutStep(runtime, ovRightPress(30.0f32, 30.0f32)).flyoutId
+  val surface = widgetIdMixTag(id, "cbf")
+  val first = ovNodeRect(runtime, surface) ?: return 360i32
+  { val _ = ovCommandFlyoutStep(runtime, Bytes()) }
+  { val _ = ovCommandFlyoutStep(runtime, ovKey(KEY_ARROW_DOWN)) }
+  { val _ = ovCommandFlyoutStep(runtime, Bytes()) }
+  if (ovNodeRect(runtime, ovMenuRowId(id, 0i32)) == null) { return 361i32 }
+  { val _ = ovCommandFlyoutStep(runtime, ovRightPress(400.0f32, 300.0f32)) }
+  val second = ovNodeRect(runtime, surface) ?: return 362i32
+  if (first.x > 60.0f32 || second.x < 390.0f32) { return 363i32 }
+  if (runtime.focusedId != widgetIdMixTag(id, "prim.0")) { return 364i32 }
+  if (ovNodeRect(runtime, ovMenuRowId(id, 0i32)) != null) { return 365i32 }
+  val toggled = ovCommandFlyoutStep(runtime, ovKey(KEY_ENTER))
+  if (toggled.clicked != 0i32 || toggled.delayMilliseconds != 0u64) { return 366i32 }
+  if (ovNodeRect(runtime, surface) == null) { return 367i32 }
+  1i32
+}
+
+// Typing starts over when the arrows leave the secondary commands for the strip and come right back.
+private fun ovCheckCommandFlyoutTyping(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  { val _ = ovCommandFlyoutStep(runtime, Bytes()) }
+  val id = ovCommandFlyoutStep(runtime, ovRightPress(30.0f32, 30.0f32)).flyoutId
+  { val _ = ovCommandFlyoutStep(runtime, ovKey(KEY_ARROW_DOWN)) }
+  { val _ = ovCommandFlyoutStep(runtime, Bytes()) }
+  { val _ = ovCommandFlyoutStep(runtime, ovTyped("p")) }
+  { val _ = ovCommandFlyoutStep(runtime, ovKey(KEY_ARROW_UP)) }
+  if (runtime.focusedId != widgetIdMixTag(id, "prim.0")) { return 380i32 }
+  { val _ = ovCommandFlyoutStep(runtime, ovKey(KEY_ARROW_DOWN)) }
+  { val _ = ovCommandFlyoutStep(runtime, ovTyped("r")) }
+  if (runtime.focusedId != ovMenuRowId(id, 1i32)) { return 381i32 }
+  1i32
+}
+
+// A menu bar whose open menu changed asks for the frame that paints the titles right.
+private fun ovCheckMenuBarSwitch(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var titles = Buf<String>()
+  titles.push("File")
+  titles.push("Edit")
+  var menus = Buf<Buf<FluentMenuItem>>()
+  menus.push(ovMakeSampleMenu())
+  menus.push(ovMakeSampleMenu())
+  var open = 0i32
+  var clickedMenu = -1i32
+  var clickedItem = -1i32
+  var delayMilliseconds = CUJU_NO_NEXT_FRAME
+  for (frame in 0u32 until 7u32) {
+    var scene = Bytes()
+    var paintSink = Bytes()
+    var commands = Bytes()
+    var a11y = Bytes()
+    var events = Bytes()
+    if (frame == 4u32) {
+      events = ovMoveTo(ovClickCenter(runtime, ovEditTitle(runtime)) ?: return 390i32)
+    }
+    val step = uiStepFast(
+      runtime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      fluentMenuBar("mb", titles, menus, open, clickedMenu, clickedItem)
+    }
+    delayMilliseconds = step.header.nextFrameDelayMs
+    if (frame == 4u32 && (open != 1i32 || delayMilliseconds != 0u64)) { return 391i32 }
+  }
+  if (delayMilliseconds != CUJU_NO_NEXT_FRAME) { return 392i32 }
+  1i32
+}
+
+private fun ovEditTitle(runtime: &UiRuntime): U64 {
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == A11yRole.MenuItem && node.label.utf8 == b"Edit") { return node.nodeId }
+  }
+  0u64
+}
+
+// A command bar is painted before its toggle can change, so it asks for another frame.
+private fun ovCheckCommandBarFrame(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val items = ovToggleCommands()
+  var clicked = -1i32
+  var boldId = 0u64
+  var delayMilliseconds = CUJU_NO_NEXT_FRAME
+  for (frame in 0u32 until 2u32) {
+    var scene = Bytes()
+    var paintSink = Bytes()
+    var commands = Bytes()
+    var a11y = Bytes()
+    var events = Bytes()
+    if (frame == 1u32) {
+      ovEncodeClick(events, ovClickCenter(runtime, boldId) ?: return 370i32)
+    }
+    val step = uiStepFast(
+      runtime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      boldId = childId("cb.cmd.0")
+      fluentCommandBar("cb", items, clicked)
+    }
+    delayMilliseconds = step.header.nextFrameDelayMs
+  }
+  if (clicked != 0i32 || delayMilliseconds != 0u64) { return 371i32 }
+  1i32
+}
+
+internal fun ovCheckMenuFlow(): I32 {
+  val closes = ovCheckMenuCloses()
+  if (closes != 1i32) { return closes }
+  val typing = ovCheckMenuTypingReset()
+  if (typing != 1i32) { return typing }
+  val bar = ovCheckMenuBarTypingReset()
+  if (bar != 1i32) { return bar }
+  val switched = ovCheckMenuBarSwitch()
+  if (switched != 1i32) { return switched }
+  val deeper = ovCheckHoverClosesDeeper()
+  if (deeper != 1i32) { return deeper }
+  val disabled = ovCheckDisabledSubmenu()
+  if (disabled != 1i32) { return disabled }
+  ovCheckContextFocus()
+}
+
+internal fun ovCheckCommandFlow(): I32 {
+  val moves = ovCheckCommandFlyoutMoves()
+  if (moves != 1i32) { return moves }
+  val retyped = ovCheckCommandFlyoutTyping()
+  if (retyped != 1i32) { return retyped }
+  ovCheckCommandBarFrame()
+}

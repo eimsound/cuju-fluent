@@ -1,0 +1,49 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Horizontal / vertical separator line.
+
+impl Ui {
+  /// Fluent 2 1px `dividerStrokeDefault` horizontal or vertical separator rule.
+  fun fluentSeparator(
+    &mut this,
+    id: String,
+    vertical: Bool = false,
+    width: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    testId: String = ""
+  ) {
+    val colors = readFluentColors()
+    val defaultWidth = if (vertical) { 1.0f32 } else { f32Max(1.0f32, availableWidth()) }
+    var defaultHeight = 1.0f32
+    if (vertical) {
+      defaultHeight =
+        if (hasExplicitParentHeight()) { f32Max(16.0f32, availableHeight()) } else { 24.0f32 }
+    }
+    val resolvedWidth = fluentResolveWidth(width, 0.0f32, defaultWidth)
+    val resolvedHeight = fluentResolveHeight(height, defaultHeight, defaultHeight, false, 1.0f32)
+    val bounds = allocRect(resolvedWidth, resolvedHeight)
+    val nodeId = childId(id)
+    val spanStart = beginSpan()
+    val opened = beginPaintNode(nodeId, bounds, fluentTestIdBytes(id, testId))
+
+    val _ = paintQuad(bounds, colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32)
+
+    if (opened) { endPaintNode() }
+    val finalSpan = endSpan(spanStart)
+    markFullRebuild()
+    val arenaIndex = pushArenaNode(
+      nodeId,
+      NodeKind.Box,
+      NODE_FLAG_VISIBLE,
+      nodeId,
+      colors.dividerStrokeDefault.toU64(),
+      bounds,
+      NODE_NONE
+    )
+    recordChildMeta(arenaIndex, finalSpan)
+    pushA11yNode(nodeId, A11yRole.Generic, 0u32, bounds, "", "")
+  }
+}

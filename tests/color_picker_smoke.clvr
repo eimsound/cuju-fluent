@@ -1,0 +1,584 @@
+import cuju.*
+import cuju.fluent.*
+
+// ColorPicker: sliders, channel steppers, hex input, spectrum drag and overlay occlusion.
+
+private fun tsClick(
+  runtime: &mut UiRuntime,
+  x: F32,
+  y: F32,
+  build: (&mut Ui) -> Unit
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var pointerDownEvents = Bytes()
+  encodeInputEvent(pointerDownEvents, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(
+    pointerDownEvents,
+    InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      runtime,
+      pointerDownEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      build(this)
+    }
+  }
+  var pointerUpEvents = Bytes()
+  encodeInputEvent(pointerUpEvents, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+  {
+    val _ = uiStepFast(
+      runtime,
+      pointerUpEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      build(this)
+    }
+  }
+}
+
+private fun tsSingleFrameClick(
+  runtime: &mut UiRuntime,
+  x: F32,
+  y: F32,
+  build: (&mut Ui) -> Unit
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(events, InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32))
+  encodeInputEvent(events, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      build(this)
+    }
+}
+
+private fun tsKeyDown(
+  runtime: &mut UiRuntime,
+  keyCode: U32,
+  modifiers: U32,
+  build: (&mut Ui) -> Unit
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.KeyDown(keyCode, modifiers, 0u32))
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      build(this)
+    }
+}
+
+private fun tsTextInput(
+  runtime: &mut UiRuntime,
+  text: Bytes,
+  build: (&mut Ui) -> Unit
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.TextInput(text))
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      build(this)
+    }
+}
+
+private fun tsFindFocusOrderIdx(order: &Buf<U64>, nodeId: U64): I32 {
+  for (i in 0u64 until order.len) {
+    if (order[i] == nodeId) { return i.truncI32() }
+  }
+  -1i32
+}
+
+private fun tsFindA11yLast(tree: &A11yTree, nodeId: U64): A11yNode? {
+  var found: A11yNode? = null
+  for (i in 0u64 until tree.nodes.len) {
+    val node = tree.nodes[i].share()
+    if (node.nodeId == nodeId) {
+      found = Some(node)
+    }
+  }
+  found
+}
+
+// ColorPicker: Hue & Alpha drag, single-frame click, R stepper bidirectional sync,
+//    centered-container drag coordinate accuracy, and disabled node flags
+private fun testColorPickerSlidersAndChannels(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var pickerRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var color = 0xff00_00ffu32
+  {
+    val _ = uiStepFast(
+      pickerRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      color = fluentColorPicker("cp2", color)
+    }
+  }
+  // Single-frame click on Hue slider (y = 192, x = 105 -> ~120deg Green)
+  tsSingleFrameClick(pickerRuntime, 105.0f32, 192.0f32) { ui ->
+      color = ui.fluentColorPicker("cp2", color)
+  }
+  if (rgbaG(color) < 200u8 || rgbaR(color) > 30u8 || pickerRuntime.focusVisible) { return 122u32 }
+
+  // Drag Alpha slider (y = 222) to midpoint (~128) -> x = 148
+  tsClick(pickerRuntime, 148.0f32, 222.0f32) { ui ->
+      color = ui.fluentColorPicker("cp2", color)
+  }
+  if (rgbaA(color) < 110u8 || rgbaA(color) > 145u8) { return 123u32 }
+
+  // Click R channel '+' button to verify RGB -> HSV bidirectional update
+  val previousRed = rgbaR(color)
+  tsClick(pickerRuntime, 66.0f32, 343.0f32) { ui ->
+      color = ui.fluentColorPicker("cp2", color)
+  }
+  if (rgbaR(color) != previousRed +% 1u8) { return 124u32 }
+
+  // Centered-container ColorPicker drag: verify shifted screen bounds work accurately
+  var alignedPickerRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var alignedColor = 0xff00_00ffu32
+  var hueId = 0u64
+  {
+    val _ = uiStepFast(
+      alignedPickerRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "cp.center", width = 800.0f32, align = Align.Center)) {
+        hueId = childId("cpA.hue")
+        alignedColor = fluentColorPicker("cpA", alignedColor)
+      }
+    }
+  }
+  val hueIndex = arenaFindByNodeId(alignedPickerRuntime.prevArena, hueId)
+  if (hueIndex == NODE_NONE) { return 125u32 }
+  val hueNode = alignedPickerRuntime.prevArena.nodes.get(hueIndex.toU64()) ?: return 126u32
+  val hueBounds = rectFromBits(hueNode.boundsBits)
+  // Click ~2/3 across the shifted Hue bar (240deg = Blue)
+  val blueX = hueBounds.x + 8.0f32 + (hueBounds.width - 16.0f32) * 0.667f32
+  val blueY = hueBounds.y + hueBounds.height * 0.5f32
+  tsClick(alignedPickerRuntime, blueX, blueY) { ui ->
+      ui.column(Style(id = "cp.center", width = 800.0f32, align = Align.Center)) {
+        alignedColor = fluentColorPicker("cpA", alignedColor)
+      }
+  }
+  if (rgbaB(alignedColor) < 200u8 || rgbaR(alignedColor) > 30u8) { return 127u32 }
+
+  // Disabled ColorPicker must set NODE_FLAG_DISABLED and omit NODE_FLAG_FOCUSABLE on sliders
+  var disabledPickerRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var disabledSpectrumId = 0u64
+  var disabledColor = 0x0078_d4ffu32
+  {
+    val _ = uiStepFast(
+      disabledPickerRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      disabledSpectrumId = childId("cpD.spec")
+      disabledColor = fluentColorPicker("cpD", disabledColor, enabled = false)
+    }
+  }
+  val disabledIndex = arenaFindByNodeId(disabledPickerRuntime.prevArena, disabledSpectrumId)
+  if (disabledIndex == NODE_NONE) { return 128u32 }
+  val disabledNode =
+    disabledPickerRuntime.prevArena.nodes.get(disabledIndex.toU64()) ?: return 129u32
+  if (
+    (disabledNode.flags & NODE_FLAG_DISABLED) == 0u32 ||
+      (disabledNode.flags & NODE_FLAG_FOCUSABLE) != 0u32
+  ) {
+    return 130u32
+  }
+
+  1u32
+}
+
+// ColorPicker interactive Hex input:
+//    - Tab order (Hex before R/G/B/A) and vertical order (hexY < chanY)
+//    - Valid #RRGGBBAA + Enter commit (isAlphaEnabled = true)
+//    - Invalid input revert on Enter, Escape revert
+//    - Valid #RRGGBB + Tab blur commit moving focus directly to R channel stepper
+//    - isAlphaEnabled = false forces alpha to 255u8 and normalizes to #RRGGBB
+//    - Modifier guard on Hue/Spectrum keyboard handlers (Ctrl+ArrowRight ignored)
+private fun testColorPickerHexInput(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var hexRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var hexColor = 0x0078_d4ffu32
+  var swatch7Id = 0u64
+  var hexId = 0u64
+  var redDecrementId = 0u64
+  var redIncrementId = 0u64
+  var hueKeyboardId = 0u64
+  {
+    val _ = uiStepFast(
+      hexRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      swatch7Id = childId("cpH.sw.7")
+      hexId = childId("cpH.hex")
+      redDecrementId = childId("cpH.r.dec")
+      redIncrementId = childId("cpH.r.inc")
+      hueKeyboardId = childId("cpH.hue")
+      hexColor = fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+    }
+  }
+  val swatch7Order = tsFindFocusOrderIdx(hexRuntime.prevFocusOrder, swatch7Id)
+  val hexOrder = tsFindFocusOrderIdx(hexRuntime.prevFocusOrder, hexId)
+  val redIncrementOrder = tsFindFocusOrderIdx(hexRuntime.prevFocusOrder, redIncrementId)
+  if (swatch7Order < 0i32 || hexOrder < 0i32 || redIncrementOrder < 0i32) { return 135u32 }
+  if (!(swatch7Order < hexOrder && hexOrder < redIncrementOrder)) { return 136u32 }
+  val hexArenaIndex = arenaFindByNodeId(hexRuntime.prevArena, hexId)
+  val redIncrementArenaIndex = arenaFindByNodeId(hexRuntime.prevArena, redIncrementId)
+  if (hexArenaIndex == NODE_NONE || redIncrementArenaIndex == NODE_NONE) { return 137u32 }
+  val hexBounds = rectFromBits(
+    (hexRuntime.prevArena.nodes.get(hexArenaIndex.toU64()) ?: return 195u32).boundsBits
+  )
+  val redIncrementBounds = rectFromBits(
+    (hexRuntime.prevArena.nodes.get(redIncrementArenaIndex.toU64()) ?: return 196u32).boundsBits
+  )
+  if (!(hexBounds.y < redIncrementBounds.y)) { return 138u32 }
+
+  // Click Hex box to focus, select all, type valid #11223380, verify uncommitted before Enter
+  tsClick(hexRuntime, hexBounds.x + 20.0f32, hexBounds.y + hexBounds.height * 0.5f32) { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  if (hexRuntime.focusedId != hexId) { return 139u32 }
+  tsKeyDown(hexRuntime, KEY_A, MOD_CONTROL) { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  tsTextInput(hexRuntime, b"#11223380") { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  if (hexColor != 0x0078_d4ffu32) { return 140u32 }
+  // Enter commits #11223380
+  tsKeyDown(hexRuntime, KEY_ENTER, 0u32) { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  if (hexColor != 0x1122_3380u32) { return 141u32 }
+  val hexA11yAfterCommit = tsFindA11yLast(hexRuntime.prevA11y, hexId) ?: return 142u32
+  if (hexA11yAfterCommit.value != "#11223380") { return 143u32 }
+
+  // Invalid input + Enter reverts to #11223380
+  tsKeyDown(hexRuntime, KEY_A, MOD_CONTROL) { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  tsTextInput(hexRuntime, b"#ZZZZZZ") { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  tsKeyDown(hexRuntime, KEY_ENTER, 0u32) { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  if (hexColor != 0x1122_3380u32) { return 144u32 }
+  val hexA11yAfterInvalid = tsFindA11yLast(hexRuntime.prevA11y, hexId) ?: return 145u32
+  if (hexA11yAfterInvalid.value != "#11223380") { return 146u32 }
+
+  // Escape reverts without mutating color
+  tsKeyDown(hexRuntime, KEY_A, MOD_CONTROL) { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  tsTextInput(hexRuntime, b"#AABBCCDD") { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  tsKeyDown(hexRuntime, KEY_ESCAPE, 0u32) { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  if (hexColor != 0x1122_3380u32) { return 147u32 }
+  val hexA11yAfterEscape = tsFindA11yLast(hexRuntime.prevA11y, hexId) ?: return 148u32
+  if (hexA11yAfterEscape.value != "#11223380") { return 149u32 }
+
+  // Valid #445566 + Tab commits on blur and advances focus directly to R channel stepper (r.dec)
+  tsKeyDown(hexRuntime, KEY_A, MOD_CONTROL) { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  tsTextInput(hexRuntime, b"#445566") { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  tsKeyDown(hexRuntime, KEY_TAB, 0u32) { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  if (hexColor != 0x4455_66ffu32 || hexRuntime.focusedId != redDecrementId) { return 150u32 }
+
+  // ColorPicker modifier guard: Ctrl+ArrowRight on Hue slider must be ignored
+  val hueKeyboardIndex = arenaFindByNodeId(hexRuntime.prevArena, hueKeyboardId)
+  if (hueKeyboardIndex == NODE_NONE) { return 151u32 }
+  val hueKeyboardBounds = rectFromBits(
+    (hexRuntime.prevArena.nodes.get(hueKeyboardIndex.toU64()) ?: return 197u32).boundsBits
+  )
+  tsClick(
+    hexRuntime,
+    hueKeyboardBounds.x + hueKeyboardBounds.width * 0.5f32,
+    hueKeyboardBounds.y + hueKeyboardBounds.height * 0.5f32
+  ) { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  val colorBeforeControlHue = hexColor
+  tsKeyDown(hexRuntime, KEY_ARROW_RIGHT, MOD_CONTROL) { ui ->
+      hexColor = ui.fluentColorPicker("cpH", hexColor, isAlphaEnabled = true)
+  }
+  if (hexColor != colorBeforeControlHue) { return 152u32 }
+
+  // isAlphaEnabled = false: typing #12345678 + Enter forces alpha to 255u8 and normalizes to #123456
+  var hexNoAlphaRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var colorNoAlpha = 0x1020_30ffu32
+  var hexNoAlphaId = 0u64
+  {
+    val _ = uiStepFast(
+      hexNoAlphaRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      hexNoAlphaId = childId("cpNA.hex")
+      colorNoAlpha = fluentColorPicker("cpNA", colorNoAlpha, isAlphaEnabled = false)
+    }
+  }
+  val hexNoAlphaIndex = arenaFindByNodeId(hexNoAlphaRuntime.prevArena, hexNoAlphaId)
+  if (hexNoAlphaIndex == NODE_NONE) { return 153u32 }
+  val hexNoAlphaBounds = rectFromBits(
+    (hexNoAlphaRuntime.prevArena.nodes.get(hexNoAlphaIndex.toU64()) ?: return 198u32).boundsBits
+  )
+  tsClick(
+    hexNoAlphaRuntime,
+    hexNoAlphaBounds.x + 20.0f32,
+    hexNoAlphaBounds.y + hexNoAlphaBounds.height * 0.5f32
+  ) { ui ->
+      colorNoAlpha = ui.fluentColorPicker("cpNA", colorNoAlpha, isAlphaEnabled = false)
+  }
+  tsKeyDown(hexNoAlphaRuntime, KEY_A, MOD_CONTROL) { ui ->
+      colorNoAlpha = ui.fluentColorPicker("cpNA", colorNoAlpha, isAlphaEnabled = false)
+  }
+  tsTextInput(hexNoAlphaRuntime, b"#12345678") { ui ->
+      colorNoAlpha = ui.fluentColorPicker("cpNA", colorNoAlpha, isAlphaEnabled = false)
+  }
+  tsKeyDown(hexNoAlphaRuntime, KEY_ENTER, 0u32) { ui ->
+      colorNoAlpha = ui.fluentColorPicker("cpNA", colorNoAlpha, isAlphaEnabled = false)
+  }
+  if (colorNoAlpha != 0x1234_56ffu32) { return 154u32 }
+  val hexNoAlphaA11y = tsFindA11yLast(hexNoAlphaRuntime.prevA11y, hexNoAlphaId) ?: return 155u32
+  if (hexNoAlphaA11y.value != "#123456") { return 156u32 }
+
+  1u32
+}
+
+// Multi-frame Spectrum drag (PointerDown -> PointerMove -> PointerUp) and overlay occlusion
+private fun testSpectrumDragAndOverlayOcclusion(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var dragRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var dragColor = 0xff00_00ffu32
+  var dragSpectrumId = 0u64
+  {
+    val _ = uiStepFast(
+      dragRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      dragSpectrumId = childId("cpDr.spec")
+      dragColor = fluentColorPicker("cpDr", dragColor)
+    }
+  }
+  val dragSpectrumIndex = arenaFindByNodeId(dragRuntime.prevArena, dragSpectrumId)
+  if (dragSpectrumIndex == NODE_NONE) { return 188u32 }
+  val spectrumBounds = rectFromBits(
+    (dragRuntime.prevArena.nodes.get(dragSpectrumIndex.toU64()) ?: return 199u32).boundsBits
+  )
+  // Frame 1: PointerDown near top-left (low S, high V -> near white)
+  var firstDragEvents = Bytes()
+  val firstDragX = spectrumBounds.x + spectrumBounds.width * 0.02f32
+  val firstDragY = spectrumBounds.y + spectrumBounds.height * 0.02f32
+  encodeInputEvent(firstDragEvents, InputEvent.PointerMove(firstDragX, firstDragY, 0u32))
+  encodeInputEvent(
+    firstDragEvents,
+    InputEvent.PointerDown(firstDragX, firstDragY, PointerButton.Primary, 1u32, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      dragRuntime,
+      firstDragEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      dragColor = fluentColorPicker("cpDr", dragColor)
+    }
+  }
+  if (rgbaR(dragColor) < 220u8 || rgbaG(dragColor) < 210u8 || rgbaB(dragColor) < 210u8) {
+    return 189u32
+  }
+  // Frame 2: PointerMove only (still dragging) to bottom-right (low V -> near black)
+  var secondDragEvents = Bytes()
+  val secondDragX = spectrumBounds.x + spectrumBounds.width * 0.98f32
+  val secondDragY = spectrumBounds.y + spectrumBounds.height * 0.98f32
+  encodeInputEvent(secondDragEvents, InputEvent.PointerMove(secondDragX, secondDragY, 0u32))
+  {
+    val _ = uiStepFast(
+      dragRuntime,
+      secondDragEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      dragColor = fluentColorPicker("cpDr", dragColor)
+    }
+  }
+  if (rgbaR(dragColor) > 40u8 || rgbaG(dragColor) > 40u8 || rgbaB(dragColor) > 40u8) {
+    return 190u32
+  }
+  // Frame 3: PointerMove + PointerUp at top-right (high S, high V -> bright red)
+  var thirdDragEvents = Bytes()
+  val thirdDragX = spectrumBounds.x + spectrumBounds.width * 0.98f32
+  val thirdDragY = spectrumBounds.y + spectrumBounds.height * 0.02f32
+  encodeInputEvent(thirdDragEvents, InputEvent.PointerMove(thirdDragX, thirdDragY, 0u32))
+  encodeInputEvent(
+    thirdDragEvents,
+    InputEvent.PointerUp(thirdDragX, thirdDragY, PointerButton.Primary, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      dragRuntime,
+      thirdDragEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      dragColor = fluentColorPicker("cpDr", dragColor)
+    }
+  }
+  if (rgbaR(dragColor) < 230u8 || rgbaG(dragColor) > 30u8 || rgbaB(dragColor) > 30u8) {
+    return 191u32
+  }
+  // Frame 4: PointerMove after PointerUp MUST NOT keep dragging
+  val colorAfterUp = dragColor
+  var fourthDragEvents = Bytes()
+  encodeInputEvent(fourthDragEvents, InputEvent.PointerMove(secondDragX, secondDragY, 0u32))
+  {
+    val _ = uiStepFast(
+      dragRuntime,
+      fourthDragEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      dragColor = fluentColorPicker("cpDr", dragColor)
+    }
+  }
+  if (dragColor != colorAfterUp) { return 192u32 }
+
+  // Overlay occlusion: open DatePicker flyout over ColorPicker spectrum, click inside overlay
+  // above spectrum -> ColorPicker MUST NOT mutate
+  var occlusionRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var occlusionDate = FluentDate(2026i32, 6i32, 15i32)
+  var occlusionColor = 0x0078_d4ffu32
+  {
+    val _ = uiStepFast(
+      occlusionRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "occ.root", gap = 8.0f32)) {
+        occlusionDate = fluentDatePicker("occ.dp", occlusionDate)
+        occlusionColor = fluentColorPicker("occ.cp", occlusionColor)
+      }
+    }
+  }
+  // Open DatePicker flyout (trigger at y=0..32) -> flyout covers y=32..313, x=0..240
+  // directly over ColorPicker spectrum (y=52..212, x=12..230)
+  tsClick(occlusionRuntime, 100.0f32, 16.0f32) { ui ->
+      ui.column(Style(id = "occ.root", gap = 8.0f32)) {
+        occlusionDate = fluentDatePicker("occ.dp", occlusionDate)
+        occlusionColor = fluentColorPicker("occ.cp", occlusionColor)
+      }
+  }
+  if (occlusionRuntime.openPopupId == 0u64) { return 193u32 }
+  val colorBeforeOcclusionClick = occlusionColor
+  // Click at (120, 120) inside the open DatePicker flyout overlapping the ColorPicker spectrum
+  tsClick(occlusionRuntime, 120.0f32, 120.0f32) { ui ->
+      ui.column(Style(id = "occ.root", gap = 8.0f32)) {
+        occlusionDate = fluentDatePicker("occ.dp", occlusionDate)
+        occlusionColor = fluentColorPicker("occ.cp", occlusionColor)
+      }
+  }
+  if (occlusionColor != colorBeforeOcclusionClick || occlusionRuntime.openPopupId == 0u64) {
+    return 194u32
+  }
+
+  1u32
+}
+
+export fun colorPickerSmoke(): U32 {
+  val slidersResult = testColorPickerSlidersAndChannels()
+  if (slidersResult != 1u32) { return slidersResult }
+  val hexResult = testColorPickerHexInput()
+  if (hexResult != 1u32) { return hexResult }
+  val spectrumResult = testSpectrumDragAndOverlayOcclusion()
+  if (spectrumResult != 1u32) { return spectrumResult }
+  1u32
+}

@@ -1,0 +1,175 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.navigation.shared.*
+import cuju.icons.fluent.*
+
+// WinUI 3 `BreadcrumbBar`.
+
+impl Ui {
+  /// WinUI 3 `BreadcrumbBar`: chevron-separated path segments (`ChevronRight` in LTR,
+  /// `ChevronLeft` in RTL), clickable ancestors (`clickedIndex` set or `-1i32`), bold current item.
+  fun fluentBreadcrumbBar(
+    &mut this,
+    id: String,
+    items: &Buf<String>,
+    clickedIndex: &mut I32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ) {
+    clickedIndex = -1i32
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val rtl = this.isRtl()
+    val effectiveCompact = theme.compactDensity || compact
+    val count = items.len.truncU32()
+
+    val bodyStyle = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact)
+    val barHeight = fluentResolveHeight(height, 32.0f32, 28.0f32, effectiveCompact, 22.0f32)
+    val totalWidth = fluentResolveWidth(width, minWidth, f32Max(120.0f32, availableWidth()))
+    val bounds = allocRect(totalWidth, barHeight)
+    val nodeId = childId(id)
+    val spanStart = beginSpan()
+    val opened = beginPaintNode(nodeId, bounds, fluentTestIdBytes(id, testId))
+
+    val arenaIndex = pushArenaNode(
+      nodeId,
+      NodeKind.Container,
+      NODE_FLAG_VISIBLE,
+      nodeId,
+      count.toU64(),
+      bounds,
+      NODE_NONE
+    )
+    pushA11yNode(nodeId, A11yRole.Group, 0u32, bounds, id.share(), "")
+    val savedA11yDepth = pushA11yParent(nodeId)
+    val savedContainerDepth = pushArenaParent(arenaIndex, bounds)
+
+    val chevronIcon = if (rtl) {
+      fluentIconChevronLeft12Regular()
+    } else {
+      fluentIconChevronRight12Regular()
+    }
+    var naturalWidths = Buf<F32>.withCapacity(count.toU64())
+    var naturalSum = 0.0f32
+    for (i in 0u32 until count) {
+      val labelOption = items.get(i.toU64())
+      val segmentWidth = if (labelOption != null) {
+        val isLast = i +% 1u32 == count
+        measureText(labelOption, bodyStyle.fontSize, bold = isLast).width + 12.0f32
+      } else {
+        12.0f32
+      }
+      naturalWidths.push(segmentWidth)
+      naturalSum = naturalSum + segmentWidth
+    }
+    val chevronCount = if (count > 1u32) { (count -% 1u32).toF32() } else { 0.0f32 }
+    val chevronGap =
+      if (count > 1u32 && bounds.width < 8.0f32 + chevronCount * 20.0f32 + count.toF32() * 12.0f32) {
+        1.0f32
+      } else {
+        4.0f32
+      }
+    val chevronStep = 12.0f32 + chevronGap * 2.0f32
+    val availableSegmentWidth = f32Max(1.0f32, bounds.width - 8.0f32 - chevronCount * chevronStep)
+    val compress = count > 0u32 && naturalSum > availableSegmentWidth
+    val segmentScale =
+      if (compress && naturalSum > 0.0f32) { availableSegmentWidth / naturalSum } else { 1.0f32 }
+    val scaledSize = scaledFontSize(bodyStyle.fontSize)
+
+    val clip = fluentPushClip(this, bounds, 0.0f32)
+    var currentX = if (rtl) { bounds.x + bounds.width - 4.0f32 } else { bounds.x + 4.0f32 }
+
+    for (i in 0u32 until count) {
+      val labelOption = items.get(i.toU64())
+      if (labelOption != null) {
+        val label = labelOption
+        val isLast = i +% 1u32 == count
+        val naturalWidth = naturalWidths.get(i.toU64()) ?: 12.0f32
+        val segmentWidth =
+          if (compress) { f32Max(1.0f32, naturalWidth * segmentScale) } else { naturalWidth }
+        val segmentX = if (rtl) { currentX - segmentWidth } else { currentX }
+        val segmentBounds =
+          fluentSnapRect(this, Rect(segmentX, bounds.y + 2.0f32, segmentWidth, barHeight - 4.0f32))
+        val textY = segmentBounds.y + f32Max(0.0f32, (segmentBounds.height - scaledSize) * 0.5f32)
+        val textMaximumHeight = f32Max(1.0f32, segmentBounds.y + segmentBounds.height - textY)
+        val leadingPadding =
+          if (segmentBounds.width >= 12.0f32) { 6.0f32 } else { segmentBounds.width * 0.25f32 }
+        val trailingPadding = if (segmentBounds.width >= 12.0f32) { 4.0f32 } else { leadingPadding }
+        val textX =
+          if (rtl) { segmentBounds.x + trailingPadding } else { segmentBounds.x + leadingPadding }
+        val textMaximumWidth =
+          f32Max(1.0f32, segmentBounds.width - leadingPadding - trailingPadding)
+
+        if (!isLast) {
+          val segmentKey = navIndexedId(id, ".seg.", i)
+          val click =
+            headlessClickable(segmentKey, segmentBounds, false, A11yRole.Button, label.share())
+          if (click.clicked) {
+            clickedIndex = i.truncI32()
+          }
+          val fill = navSubtleFill(colors, click.state, false, theme.highContrast)
+          if (fill != 0u32) {
+            val _ = paintQuad(segmentBounds, fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+          }
+          val foreground =
+            if (click.state == InteractionState.Hovered || click.state == InteractionState.Pressed) {
+              colors.textPrimary
+            } else {
+              colors.textSecondary
+            }
+          navPaintClippedText(
+            this,
+            textX,
+            textY,
+            textMaximumWidth,
+            textMaximumHeight,
+            label,
+            bodyStyle.fontSize,
+            foreground,
+            false,
+            rtl
+          )
+          if (isFocusVisible(click.nodeId)) {
+            fluentPaintFocusRing(this, colors, segmentBounds, FLUENT_RADIUS_CONTROL)
+          }
+
+          currentX =
+            if (rtl) { segmentX - chevronGap } else { segmentX + segmentWidth + chevronGap }
+          val chevronX = if (rtl) { currentX - 12.0f32 } else { currentX }
+          val chevronBounds =
+            Rect(chevronX, bounds.y + (barHeight - 12.0f32) * 0.5f32, 12.0f32, 12.0f32)
+          fluentSystemIconPaintAt(this, chevronIcon, chevronBounds, colors.textSecondary)
+          currentX = if (rtl) { chevronX - chevronGap } else { chevronX + 12.0f32 + chevronGap }
+        } else {
+          val currentId = childId(navIndexedId(id, ".cur.", i))
+          pushA11yNode(currentId, A11yRole.Label, 0u32, segmentBounds, label.share(), "")
+          navPaintClippedText(
+            this,
+            textX,
+            textY,
+            textMaximumWidth,
+            textMaximumHeight,
+            label,
+            bodyStyle.fontSize,
+            colors.textPrimary,
+            true,
+            rtl
+          )
+        }
+      }
+    }
+    fluentPopClip(this, clip)
+
+    popArenaParent(savedContainerDepth)
+    popA11yParent(savedA11yDepth)
+    if (opened) { endPaintNode() }
+    val finalSpan = endSpan(spanStart)
+    markFullRebuild()
+    recordChildMeta(arenaIndex, finalSpan)
+  }
+}

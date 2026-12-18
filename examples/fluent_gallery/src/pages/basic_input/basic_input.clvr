@@ -1,0 +1,23 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Basic input group dispatch.
+
+fun renderBasicInputPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  if (galleryStrEq(page.id, "buttons")) {
+    renderButtonsPage(ui, state, page)
+  } else if (galleryStrEq(page.id, "check-box")) {
+    renderCheckBoxPage(ui, state, page)
+  } else if (galleryStrEq(page.id, "radio")) {
+    renderRadioPage(ui, state, page)
+  } else if (galleryStrEq(page.id, "toggle-switch")) {
+    renderToggleSwitchPage(ui, state, page)
+  } else if (galleryStrEq(page.id, "slider")) {
+    renderSliderPage(ui, state, page)
+  } else {
+    renderPickersPage(ui, state, page)
+  }
+}

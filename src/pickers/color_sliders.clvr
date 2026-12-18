@@ -1,0 +1,416 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// ColorPicker drag surfaces: saturation / value spectrum, hue slider and opacity slider.
+
+private const PK_TRACK_BAR_H: F32 = 14.0f32
+private const PK_TRACK_THUMB_R: F32 = 8.0f32
+
+/// Starts, continues or ends a captured drag on `nodeId`. Returns whether it is dragged this frame.
+private fun pkTrackColorDrag(
+  ui: &mut Ui,
+  nodeId: U64,
+  slotSalt: U64,
+  hitBounds: Rect,
+  enabled: Bool
+): Bool {
+  ui.registerFocusable(nodeId, !enabled)
+  val dragSlot = widgetIdMixU64(nodeId, slotSalt)
+  val hasPrevious = ui.hasPrevNode(nodeId)
+  val hovered = enabled && (
+    ui.isHovered(nodeId) ||
+      (!hasPrevious && ui.openPopupId() == 0u64 && rectContains(
+        hitBounds,
+        ui.pointerX(),
+        ui.pointerY()
+      ))
+  )
+  val wasDragging = ui.rememberBoolById(dragSlot, false)
+  val pressed = ui.input.pointerDown && !ui.pointerConsumed() &&
+    ui.input.pointerButton == PointerButton.Primary
+  val released = ui.input.pointerUp && ui.input.pointerButton == PointerButton.Primary
+  val started = enabled && hovered && pressed && !ui.input.pointerCancel
+  if (started) {
+    ui.requestFocus(nodeId)
+    ui.markPointerConsumed()
+  }
+  val dragging = enabled && !ui.input.pointerCancel && (started || wasDragging)
+  ui.saveBoolById(dragSlot, dragging && !released)
+  dragging
+}
+
+/// Whether `nodeId` is focused and an unmodified (Shift aside) key press is still unhandled.
+private fun pkColorKeyPending(ui: &Ui, nodeId: U64, enabled: Bool): Bool =
+  enabled && ui.isFocused(nodeId) && ui.input.keyDown && !ui.keyConsumed() &&
+  (ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META)) == 0u32
+
+private fun pkPushColorSliderNode(
+  ui: &mut Ui,
+  nodeId: U64,
+  payload: U64,
+  bounds: Rect,
+  label: String,
+  value: String,
+  enabled: Bool
+) {
+  val nodeFlags = if (enabled) {
+    NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE | NODE_FLAG_FOCUSABLE
+  } else {
+    NODE_FLAG_VISIBLE | NODE_FLAG_DISABLED
+  }
+  val a11yFlags = if (enabled) { A11Y_FLAG_FOCUSABLE } else { A11Y_FLAG_DISABLED }
+  val _ =
+    ui.pushArenaNode(nodeId, NodeKind.Custom, nodeFlags, nodeId, payload, bounds, NODE_NONE)
+  ui.pushA11yNode(nodeId, A11yRole.Slider, a11yFlags, bounds, label, value)
+}
+
+private fun pkSpectrumHandleKeys(ui: &mut Ui, nodeId: U64, edit: &mut PkColorEdit, enabled: Bool) {
+  if (!pkColorKeyPending(ui, nodeId, enabled)) { return }
+  val step = if ((ui.input.keyDownModifiers & MOD_SHIFT) != 0u32) { 0.1f32 } else { 0.02f32 }
+  val keyCode = ui.input.keyDownCode
+  if (keyCode == KEY_ARROW_LEFT) {
+    edit =
+      edit.copy(saturation = clampF32(edit.saturation - step, 0.0f32, 1.0f32), hsvEdited = true)
+  } else if (keyCode == KEY_ARROW_RIGHT) {
+    edit =
+      edit.copy(saturation = clampF32(edit.saturation + step, 0.0f32, 1.0f32), hsvEdited = true)
+  } else if (keyCode == KEY_ARROW_UP) {
+    edit = edit.copy(value = clampF32(edit.value + step, 0.0f32, 1.0f32), hsvEdited = true)
+  } else if (keyCode == KEY_ARROW_DOWN) {
+    edit = edit.copy(value = clampF32(edit.value - step, 0.0f32, 1.0f32), hsvEdited = true)
+  } else {
+    return
+  }
+  ui.markKeyConsumed()
+  ui.markChanged()
+}
+
+/// Increment / Decrement step the saturation, SetValue takes a hex color.
+private fun pkSpectrumHandleA11y(ui: &mut Ui, nodeId: U64, edit: &mut PkColorEdit, enabled: Bool) {
+  val step = fluentA11yStep(ui, nodeId)
+  if (!enabled) { return }
+  if (step != 0i32) {
+    val saturation = clampF32(edit.saturation + step.toF32() * 0.02f32, 0.0f32, 1.0f32)
+    edit = edit.copy(saturation = saturation, hsvEdited = true)
+    ui.markChanged()
+  } else if (fluentHasA11yAction(ui, nodeId, A11yAction.SetValue)) {
+    val text = String.fromUtf8(ui.input.a11yValue.share()) ?: return
+    val rgba8 = fluentHexToRgba8(text) ?: return
+    pkAdoptRgba8(edit, withAlphaRgba8(rgba8, edit.alpha))
+    ui.markChanged()
+  }
+}
+
+/// Width of one strip of a gradient: two pixels or more, and whole pixels of the screen, so that
+/// translucent strips meet without a seam.
+private fun pkStripWidth(ui: &Ui): F32 {
+  val scale = if (ui.isGpuMode()) { f32Max(ui.currentScale(), 0.5f32) } else { 1.0f32 }
+  f32Ceil(2.0f32 * scale) / scale
+}
+
+/// The saturation / value plane at `hue`: white to the hue across, under transparent to black down.
+private fun pkPaintSpectrum(ui: &mut Ui, bounds: Rect, hue: F32) {
+  if (!(bounds.width > 0.0f32 && bounds.height > 0.0f32)) { return }
+  val stripWidth = pkStripWidth(ui)
+  val columnCount = f32Ceil(bounds.width / stripWidth).truncU32()
+  for (columnIndex in 0u32 until columnCount) {
+    val offsetX = columnIndex.toF32() * stripWidth
+    val saturation = clampF32((offsetX + stripWidth * 0.5f32) / bounds.width, 0.0f32, 1.0f32)
+    val columnColor = fluentHsvToRgba8(hue, saturation, 1.0f32, 255u8)
+    val _ = ui.paintQuad(
+      Rect(bounds.x + offsetX, bounds.y, stripWidth, bounds.height),
+      columnColor,
+      0u32,
+      0.0f32,
+      0.0f32
+    )
+  }
+  val rowCount = f32Ceil(bounds.height / stripWidth).truncU32()
+  for (rowIndex in 0u32 until rowCount) {
+    val offsetY = rowIndex.toF32() * stripWidth
+    val shade = pkUnitToByte((offsetY + stripWidth * 0.5f32) / bounds.height)
+    val blackOverlay = withAlphaRgba8(0x0000_00ffu32, shade)
+    val _ = ui.paintQuad(
+      Rect(bounds.x, bounds.y + offsetY, bounds.width, stripWidth),
+      blackOverlay,
+      0u32,
+      0.0f32,
+      0.0f32
+    )
+  }
+}
+
+/// Dark outer ring and white inner ring around the current saturation / value.
+private fun pkPaintSpectrumReticle(ui: &mut Ui, bounds: Rect, edit: PkColorEdit) {
+  val reticleX = bounds.x + edit.saturation * bounds.width
+  val reticleY = bounds.y + (1.0f32 - edit.value) * bounds.height
+  val outerRadius = 7.0f32
+  val innerRadius = 6.0f32
+  {
+    val _ = ui.paintQuad(
+      Rect(
+        reticleX - outerRadius,
+        reticleY - outerRadius,
+        outerRadius * 2.0f32,
+        outerRadius * 2.0f32
+      ),
+      0u32,
+      0x0000_00aau32,
+      1.5f32,
+      outerRadius
+    )
+  }
+  {
+    val _ = ui.paintQuad(
+      Rect(
+        reticleX - innerRadius,
+        reticleY - innerRadius,
+        innerRadius * 2.0f32,
+        innerRadius * 2.0f32
+      ),
+      0u32,
+      0xffff_ffffu32,
+      2.0f32,
+      innerRadius
+    )
+  }
+}
+
+/// 2D saturation (x) / value (y) canvas.
+internal fun pkColorSpectrum(
+  ui: &mut Ui,
+  id: &String,
+  bounds: Rect,
+  edit: &mut PkColorEdit,
+  enabled: Bool,
+  theme: &FluentTheme
+) {
+  val nodeId = ui.childId("${id}.spec")
+  val hitBounds = pkResolvePrevRect(ui, nodeId, bounds)
+  val dragging = pkTrackColorDrag(ui, nodeId, FL_SALT_PK_COLOR_DRAG_SPEC, hitBounds, enabled)
+  if (dragging && hitBounds.width > 0.0f32 && hitBounds.height > 0.0f32) {
+    edit = edit.copy(
+      saturation = clampF32((ui.pointerX() - hitBounds.x) / hitBounds.width, 0.0f32, 1.0f32),
+      value = clampF32(1.0f32 - (ui.pointerY() - hitBounds.y) / hitBounds.height, 0.0f32, 1.0f32),
+      hsvEdited = true
+    )
+    ui.markChanged()
+  }
+  pkSpectrumHandleKeys(ui, nodeId, edit, enabled)
+  pkSpectrumHandleA11y(ui, nodeId, edit, enabled)
+  val hex = fluentRgba8ToHex(edit.rgba8, false)
+  pkPushColorSliderNode(ui, nodeId, 0u64, bounds, "Color spectrum", hex, enabled)
+
+  val clip = fluentPushClip(ui, bounds, FLUENT_RADIUS_CONTROL)
+  pkPaintSpectrum(ui, bounds, edit.hue)
+  fluentPopClip(ui, clip)
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val _ =
+    ui.paintQuad(bounds, 0u32, theme.colors.cardStrokeDefault, borderWidth, FLUENT_RADIUS_CONTROL)
+  pkPaintSpectrumReticle(ui, bounds, edit)
+  if (enabled && ui.isFocusVisible(nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+/// Pointer position along a slider track, `0..1` from its leading end.
+private fun pkTrackPointerFrac(ui: &Ui, hitBounds: Rect): F32 {
+  val travelWidth = f32Max(1.0f32, hitBounds.width - PK_TRACK_THUMB_R * 2.0f32)
+  val rawX = if (ui.isRtl()) {
+    hitBounds.x + hitBounds.width - PK_TRACK_THUMB_R - ui.pointerX()
+  } else {
+    ui.pointerX() - (hitBounds.x + PK_TRACK_THUMB_R)
+  }
+  clampF32(rawX / travelWidth, 0.0f32, 1.0f32)
+}
+
+private fun pkTrackBarRect(ui: &Ui, rowBounds: Rect): Rect = fluentSnapRect(
+  ui,
+  Rect(
+    rowBounds.x,
+    rowBounds.y + (PK_COLOR_SLIDER_H - PK_TRACK_BAR_H) * 0.5f32,
+    rowBounds.width,
+    PK_TRACK_BAR_H
+  )
+)
+
+/// Track border, thumb at `fraction` from the leading end and focus ring.
+private fun pkPaintTrackChrome(
+  ui: &mut Ui,
+  nodeId: U64,
+  rowBounds: Rect,
+  barBounds: Rect,
+  fraction: F32,
+  dotRgba8: U32,
+  enabled: Bool,
+  theme: &FluentTheme
+) {
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val barRadius = PK_TRACK_BAR_H * 0.5f32
+  val _ = ui.paintQuad(barBounds, 0u32, theme.colors.cardStrokeDefault, borderWidth, barRadius)
+  val travelWidth = f32Max(1.0f32, rowBounds.width - PK_TRACK_THUMB_R * 2.0f32)
+  val thumbX = if (ui.isRtl()) {
+    rowBounds.x + rowBounds.width - PK_TRACK_THUMB_R - fraction * travelWidth
+  } else {
+    rowBounds.x + PK_TRACK_THUMB_R + fraction * travelWidth
+  }
+  val thumbY = rowBounds.y + PK_COLOR_SLIDER_H * 0.5f32
+  pkPaintSliderThumb(ui, thumbX, thumbY, dotRgba8, theme, enabled)
+  if (enabled && ui.isFocusVisible(nodeId)) {
+    fluentPaintFocusRing(ui, theme.colors, rowBounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+private fun pkHueHandleKeys(ui: &mut Ui, nodeId: U64, edit: &mut PkColorEdit, enabled: Bool) {
+  if (!pkColorKeyPending(ui, nodeId, enabled)) { return }
+  val step = if ((ui.input.keyDownModifiers & MOD_SHIFT) != 0u32) { 10.0f32 } else { 1.0f32 }
+  val keyCode = ui.input.keyDownCode
+  val direction = if (ui.isRtl()) { -1.0f32 } else { 1.0f32 }
+  if (keyCode == KEY_ARROW_LEFT) {
+    edit =
+      edit.copy(hue = clampF32(edit.hue - step * direction, 0.0f32, 360.0f32), hsvEdited = true)
+  } else if (keyCode == KEY_ARROW_RIGHT) {
+    edit =
+      edit.copy(hue = clampF32(edit.hue + step * direction, 0.0f32, 360.0f32), hsvEdited = true)
+  } else if (keyCode == KEY_HOME) {
+    edit = edit.copy(hue = 0.0f32, hsvEdited = true)
+  } else if (keyCode == KEY_END) {
+    edit = edit.copy(hue = 360.0f32, hsvEdited = true)
+  } else {
+    return
+  }
+  ui.markKeyConsumed()
+  ui.markChanged()
+}
+
+private fun pkHueHandleA11y(ui: &mut Ui, nodeId: U64, edit: &mut PkColorEdit, enabled: Bool) {
+  val stepped = edit.hue + fluentA11yStep(ui, nodeId).toF32()
+  val hue = clampF32(fluentA11yNumber(ui, nodeId) ?: stepped, 0.0f32, 360.0f32)
+  if (!enabled || hue == edit.hue) { return }
+  edit = edit.copy(hue = hue, hsvEdited = true)
+  ui.markChanged()
+}
+
+private fun pkPaintHueBar(ui: &mut Ui, barBounds: Rect) {
+  if (!(barBounds.width > 0.0f32 && barBounds.height > 0.0f32)) { return }
+  val clip = fluentPushClip(ui, barBounds, PK_TRACK_BAR_H * 0.5f32)
+  val stripWidth = pkStripWidth(ui)
+  val segmentCount = f32Ceil(barBounds.width / stripWidth).truncU32()
+  for (segmentIndex in 0u32 until segmentCount) {
+    val offsetX = segmentIndex.toF32() * stripWidth
+    val fraction = clampF32((offsetX + stripWidth * 0.5f32) / barBounds.width, 0.0f32, 1.0f32)
+    val segmentHue = (if (ui.isRtl()) { 1.0f32 - fraction } else { fraction }) * 360.0f32
+    val segmentBounds = Rect(barBounds.x + offsetX, barBounds.y, stripWidth, barBounds.height)
+    val segmentColor = fluentHsvToRgba8(segmentHue, 1.0f32, 1.0f32, 255u8)
+    val _ = ui.paintQuad(segmentBounds, segmentColor, 0u32, 0.0f32, 0.0f32)
+  }
+  fluentPopClip(ui, clip)
+}
+
+/// Rainbow slider over `0..360` degrees.
+internal fun pkHueSlider(
+  ui: &mut Ui,
+  id: &String,
+  rowBounds: Rect,
+  edit: &mut PkColorEdit,
+  enabled: Bool,
+  theme: &FluentTheme
+) {
+  val nodeId = ui.childId("${id}.hue")
+  val hitBounds = pkResolvePrevRect(ui, nodeId, rowBounds)
+  if (pkTrackColorDrag(ui, nodeId, FL_SALT_PK_COLOR_DRAG_HUE, hitBounds, enabled)) {
+    edit = edit.copy(hue = pkTrackPointerFrac(ui, hitBounds) * 360.0f32, hsvEdited = true)
+    ui.markChanged()
+  }
+  pkHueHandleKeys(ui, nodeId, edit, enabled)
+  pkHueHandleA11y(ui, nodeId, edit, enabled)
+  val payload = f32Round(edit.hue).truncU32().toU64()
+  val degrees = pkI32ToString(f32Round(edit.hue).truncI32())
+  pkPushColorSliderNode(ui, nodeId, payload, rowBounds, "Hue", degrees, enabled)
+
+  val barBounds = pkTrackBarRect(ui, rowBounds)
+  pkPaintHueBar(ui, barBounds)
+  val fraction = clampF32(edit.hue / 360.0f32, 0.0f32, 1.0f32)
+  val dot = fluentHsvToRgba8(edit.hue, 1.0f32, 1.0f32, 255u8)
+  pkPaintTrackChrome(ui, nodeId, rowBounds, barBounds, fraction, dot, enabled, theme)
+}
+
+private fun pkSetEditAlpha(ui: &mut Ui, edit: &mut PkColorEdit, alpha: U8) {
+  edit = edit.copy(alpha = alpha, rgba8 = withAlphaRgba8(edit.rgba8, alpha))
+  ui.markChanged()
+}
+
+private fun pkAlphaHandleKeys(ui: &mut Ui, nodeId: U64, edit: &mut PkColorEdit, enabled: Bool) {
+  if (!pkColorKeyPending(ui, nodeId, enabled)) { return }
+  val step = if ((ui.input.keyDownModifiers & MOD_SHIFT) != 0u32) { 16i32 } else { 1i32 }
+  val keyCode = ui.input.keyDownCode
+  val direction = if (ui.isRtl()) { -1i32 } else { 1i32 }
+  var next = edit.alpha
+  if (keyCode == KEY_ARROW_LEFT) {
+    next = clampI32(edit.alpha.toI32() -% step *% direction, 0i32, 255i32).truncU8()
+  } else if (keyCode == KEY_ARROW_RIGHT) {
+    next = clampI32(edit.alpha.toI32() +% step *% direction, 0i32, 255i32).truncU8()
+  } else if (keyCode == KEY_HOME) {
+    next = 0u8
+  } else if (keyCode == KEY_END) {
+    next = 255u8
+  } else {
+    return
+  }
+  ui.markKeyConsumed()
+  pkSetEditAlpha(ui, edit, next)
+}
+
+private fun pkAlphaHandleA11y(ui: &mut Ui, nodeId: U64, edit: &mut PkColorEdit, enabled: Bool) {
+  val stepped = edit.alpha.toF32() + fluentA11yStep(ui, nodeId).toF32()
+  val next = clampF32(f32Round(fluentA11yNumber(ui, nodeId) ?: stepped), 0.0f32, 255.0f32)
+    .truncU32().truncU8()
+  if (enabled && next != edit.alpha) { pkSetEditAlpha(ui, edit, next) }
+}
+
+private fun pkUnitToByte(t: F32): U8 =
+  clampF32(f32Round(t * 255.0f32), 0.0f32, 255.0f32).truncU32().truncU8()
+
+private fun pkPaintAlphaBar(ui: &mut Ui, barBounds: Rect, rgba8: U32, theme: &FluentTheme) {
+  if (!(barBounds.width > 0.0f32 && barBounds.height > 0.0f32)) { return }
+  val clip = fluentPushClip(ui, barBounds, PK_TRACK_BAR_H * 0.5f32)
+  pkPaintCheckerboard(ui, barBounds, 5.0f32, theme)
+  val stripWidth = pkStripWidth(ui)
+  val segmentCount = f32Ceil(barBounds.width / stripWidth).truncU32()
+  for (segmentIndex in 0u32 until segmentCount) {
+    val offsetX = segmentIndex.toF32() * stripWidth
+    val fraction = clampF32((offsetX + stripWidth * 0.5f32) / barBounds.width, 0.0f32, 1.0f32)
+    val segmentAlpha = pkUnitToByte(if (ui.isRtl()) { 1.0f32 - fraction } else { fraction })
+    val segmentBounds = Rect(barBounds.x + offsetX, barBounds.y, stripWidth, barBounds.height)
+    val _ = ui.paintQuad(segmentBounds, withAlphaRgba8(rgba8, segmentAlpha), 0u32, 0.0f32, 0.0f32)
+  }
+  fluentPopClip(ui, clip)
+}
+
+/// Opacity slider over a checkerboard.
+internal fun pkAlphaSlider(
+  ui: &mut Ui,
+  id: &String,
+  rowBounds: Rect,
+  edit: &mut PkColorEdit,
+  enabled: Bool,
+  theme: &FluentTheme
+) {
+  val nodeId = ui.childId("${id}.alpha")
+  val hitBounds = pkResolvePrevRect(ui, nodeId, rowBounds)
+  if (pkTrackColorDrag(ui, nodeId, FL_SALT_PK_COLOR_DRAG_ALPHA, hitBounds, enabled)) {
+    pkSetEditAlpha(ui, edit, pkUnitToByte(pkTrackPointerFrac(ui, hitBounds)))
+  }
+  pkAlphaHandleKeys(ui, nodeId, edit, enabled)
+  pkAlphaHandleA11y(ui, nodeId, edit, enabled)
+  val alphaText = pkI32ToString(edit.alpha.toI32())
+  pkPushColorSliderNode(ui, nodeId, edit.alpha.toU64(), rowBounds, "Opacity", alphaText, enabled)
+
+  val barBounds = pkTrackBarRect(ui, rowBounds)
+  pkPaintAlphaBar(ui, barBounds, edit.rgba8, theme)
+  val fraction = edit.alpha.toF32() / 255.0f32
+  val dot = withAlphaRgba8(edit.rgba8, 255u8)
+  pkPaintTrackChrome(ui, nodeId, rowBounds, barBounds, fraction, dot, enabled, theme)
+}

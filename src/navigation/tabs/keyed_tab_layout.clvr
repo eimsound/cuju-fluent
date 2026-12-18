@@ -1,0 +1,216 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Keyed TabView geometry: overflow buttons, tab viewport, add button and per-tab rects.
+
+private const KTV_BTN_W: F32 = 32.0f32
+private const KTV_BTN_H: F32 = 24.0f32
+private const KTV_STRIP_MARGIN: F32 = 4.0f32
+private const KTV_SCROLL_GAP: F32 = 4.0f32
+private const KTV_ADD_GAP: F32 = 3.0f32
+
+/// Strip geometry of this frame; `backBounds` / `forwardBounds` are empty unless the tabs overflow.
+internal data KtvLayout(
+  val stripBounds: Rect,
+  val viewportBounds: Rect,
+  val backBounds: Rect,
+  val forwardBounds: Rect,
+  val addBounds: Rect,
+  val tabY: F32,
+  val tabWidth: F32,
+  val tabHeight: F32,
+  val count: U32,
+  val hasOverflow: Bool,
+  val maxScroll: F32
+)
+
+private data KtvSlots(val back: Rect, val viewport: Rect, val forward: Rect, val add: Rect)
+
+private fun ktvButtonRect(ui: &Ui, x: F32, y: F32): Rect =
+  fluentSnapRect(ui, Rect(x, y, KTV_BTN_W, KTV_BTN_H))
+
+/// Back button, viewport of `viewportWidth`, forward button and add button from the leading edge.
+private fun ktvPlaceOverflowing(
+  ui: &Ui,
+  stripX: F32,
+  stripWidth: F32,
+  viewportWidth: F32,
+  tabY: F32,
+  tabHeight: F32,
+  buttonY: F32
+): KtvSlots {
+  if (ui.isRtl()) {
+    val back = ktvButtonRect(ui, stripX + stripWidth - KTV_STRIP_MARGIN - KTV_BTN_W, buttonY)
+    val viewportX = back.x - KTV_SCROLL_GAP - viewportWidth
+    val forward = ktvButtonRect(ui, viewportX - KTV_SCROLL_GAP - KTV_BTN_W, buttonY)
+    return KtvSlots(
+      back,
+      fluentSnapRect(ui, Rect(viewportX, tabY, viewportWidth, tabHeight)),
+      forward,
+      ktvButtonRect(ui, forward.x - KTV_ADD_GAP - KTV_BTN_W, buttonY)
+    )
+  }
+  val back = ktvButtonRect(ui, stripX + KTV_STRIP_MARGIN, buttonY)
+  val viewportX = back.x + KTV_BTN_W + KTV_SCROLL_GAP
+  val forward = ktvButtonRect(ui, viewportX + viewportWidth + KTV_SCROLL_GAP, buttonY)
+  KtvSlots(
+    back,
+    fluentSnapRect(ui, Rect(viewportX, tabY, viewportWidth, tabHeight)),
+    forward,
+    ktvButtonRect(ui, forward.x + KTV_BTN_W + KTV_ADD_GAP, buttonY)
+  )
+}
+
+/// Viewport just wide enough for the tabs, with the add button right after it.
+private fun ktvPlaceFitting(
+  ui: &Ui,
+  stripX: F32,
+  stripWidth: F32,
+  tabsWidth: F32,
+  tabY: F32,
+  tabHeight: F32,
+  buttonY: F32
+): KtvSlots {
+  val rtl = ui.isRtl()
+  val viewportX =
+    if (rtl) { stripX + stripWidth - KTV_STRIP_MARGIN - tabsWidth } else { stripX + KTV_STRIP_MARGIN }
+  val addX =
+    if (rtl) { viewportX - KTV_ADD_GAP - KTV_BTN_W } else { viewportX + tabsWidth + KTV_ADD_GAP }
+  KtvSlots(
+    rectZero(),
+    fluentSnapRect(ui, Rect(viewportX, tabY, tabsWidth, tabHeight)),
+    rectZero(),
+    ktvButtonRect(ui, addX, buttonY)
+  )
+}
+
+internal fun ktvAllocLayout(
+  ui: &mut Ui,
+  options: &KtvOpts,
+  count: U32,
+  compact: Bool
+): KtvLayout {
+  val stripWidth = fluentResolveWidth(options.width, 0.0f32, f32Max(160.0f32, ui.availableWidth()))
+  val stripHeight = if (compact) { 36.0f32 } else { 40.0f32 }
+  val tabHeight = if (compact) { 28.0f32 } else { 32.0f32 }
+  val stripBounds = ui.allocRect(stripWidth, stripHeight)
+  val tabY = stripBounds.y + (stripHeight - tabHeight)
+  val buttonY = stripBounds.y + stripHeight - 3.0f32 - KTV_BTN_H
+  val tabWidth = clampF32(
+    if (f32IsFinite(options.tabWidth) && options.tabWidth > 0.0f32) {
+    options.tabWidth
+  } else {
+    160.0f32
+  },
+    84.0f32,
+    320.0f32
+  )
+  val addReserve = if (options.showAddButton) { KTV_ADD_GAP + KTV_BTN_W + 4.0f32 } else { 0.0f32 }
+  val availableWidth = f32Max(32.0f32, stripWidth - KTV_STRIP_MARGIN * 2.0f32 - addReserve)
+  val tabsWidth = count.toF32() * tabWidth
+  val hasOverflow = count > 0u32 && tabsWidth > availableWidth + 0.5f32
+  val slots = if (hasOverflow) {
+    val viewportWidth = f32Max(32.0f32, availableWidth - (KTV_BTN_W + KTV_SCROLL_GAP) * 2.0f32)
+    ktvPlaceOverflowing(ui, stripBounds.x, stripWidth, viewportWidth, tabY, tabHeight, buttonY)
+  } else {
+    ktvPlaceFitting(
+      ui,
+      stripBounds.x,
+      stripWidth,
+      f32Min(availableWidth, tabsWidth),
+      tabY,
+      tabHeight,
+      buttonY
+    )
+  }
+  KtvLayout(
+    stripBounds = stripBounds,
+    viewportBounds = slots.viewport,
+    backBounds = slots.back,
+    forwardBounds = slots.forward,
+    addBounds = slots.add,
+    tabY = tabY,
+    tabWidth = tabWidth,
+    tabHeight = tabHeight,
+    count = count,
+    hasOverflow = hasOverflow,
+    maxScroll =
+      if (hasOverflow) { f32Max(0.0f32, tabsWidth - slots.viewport.width) } else { 0.0f32 }
+  )
+}
+
+internal data KtvTabGeom(
+  val baseBounds: Rect,
+  val closeBounds: Rect,
+  val closeHitBounds: Rect,
+  val tabHitBounds: Rect,
+  val visible: Bool,
+  val closeVisible: Bool
+)
+
+internal fun ktvComputeTabGeom(
+  ui: &Ui,
+  layout: KtvLayout,
+  scrollX: F32,
+  index: U32,
+  closable: Bool
+): KtvTabGeom {
+  val rtl = ui.isRtl()
+  val viewportBounds = layout.viewportBounds
+  val tabY = layout.tabY
+  val baseTabWidth = layout.tabWidth
+  val tabHeight = layout.tabHeight
+  val baseX = if (rtl) {
+    viewportBounds.x + viewportBounds.width - (index +% 1u32).toF32() * baseTabWidth + scrollX
+  } else {
+    viewportBounds.x + index.toF32() * baseTabWidth - scrollX
+  }
+  val baseBounds = fluentSnapRect(ui, Rect(baseX, tabY, baseTabWidth, tabHeight))
+  val clippedTab = ktvClipHorizontal(baseBounds, viewportBounds)
+  val tabVisible = clippedTab.width > 0.5f32
+
+  var closeBounds = rectZero()
+  var closeHitBounds = rectZero()
+  var closeVisible = false
+  var tabHitBounds = clippedTab
+  if (closable) {
+    val closeSize = 16.0f32
+    val closeX =
+      if (rtl) { baseBounds.x + 6.0f32 } else { baseBounds.x + baseBounds.width - 22.0f32 }
+    val closeY = baseBounds.y + (baseBounds.height - closeSize) * 0.5f32
+    closeBounds = fluentSnapRect(ui, Rect(closeX, closeY, closeSize, closeSize))
+    closeHitBounds = ktvClipHorizontal(closeBounds, viewportBounds)
+    closeVisible = closeHitBounds.width > 0.5f32
+    if (tabVisible && closeVisible) {
+      if (rtl) {
+        val startX = closeHitBounds.x + closeHitBounds.width
+        val remainingWidth = clippedTab.x + clippedTab.width - startX
+        tabHitBounds = if (remainingWidth > 0.5f32) {
+          Rect(startX, clippedTab.y, remainingWidth, clippedTab.height)
+        } else {
+          rectZero()
+        }
+      } else {
+        val remainingWidth = closeHitBounds.x - clippedTab.x
+        tabHitBounds = if (remainingWidth > 0.5f32) {
+          Rect(clippedTab.x, clippedTab.y, remainingWidth, clippedTab.height)
+        } else {
+          rectZero()
+        }
+      }
+    }
+  }
+  KtvTabGeom(baseBounds, closeBounds, closeHitBounds, tabHitBounds, tabVisible, closeVisible)
+}
+
+private fun ktvClipHorizontal(bounds: Rect, clipBounds: Rect): Rect {
+  val left = f32Max(bounds.x, clipBounds.x)
+  val right = f32Min(bounds.x + bounds.width, clipBounds.x + clipBounds.width)
+  if (right > left) {
+    Rect(left, bounds.y, right - left, bounds.height)
+  } else {
+    Rect(bounds.x, bounds.y, 0.0f32, 0.0f32)
+  }
+}

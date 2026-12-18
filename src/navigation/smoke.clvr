@@ -1,0 +1,681 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.navigation.containers.*
+import self.navigation.tabs.*
+
+// Navigation smoke entry: parity, per-control interactions, keyboard roving and centered hit-testing.
+
+internal fun navCmdWindowActionCode(command: &PlatformCmd): I32 = when (command) {
+  is PlatformCmd.WindowAction -> command.action.truncI32()
+  else -> -1i32
+}
+
+internal fun navFindClickCenter(runtime: &UiRuntime, nodeId: U64): Point? {
+  val index = arenaFindByNodeId(runtime.prevArena, nodeId)
+  if (index == NODE_NONE) { return null }
+  val nodeOption = runtime.prevArena.nodes.get(index.toU64()) ?: return null
+  val bounds = rectFromBits(nodeOption.boundsBits)
+  Some(Point(bounds.x + bounds.width * 0.5f32, bounds.y + bounds.height * 0.5f32))
+}
+
+internal fun navEncodeClick(output: &mut Buf<U8>, point: Point) {
+  encodeInputEvent(output, InputEvent.PointerMove(point.x, point.y, 0u32))
+  encodeInputEvent(
+    output,
+    InputEvent.PointerDown(point.x, point.y, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(output, InputEvent.PointerUp(point.x, point.y, PointerButton.Primary, 0u32))
+}
+
+private fun navBuildParityScene(
+  ui: &mut Ui,
+  navigationItems: &Buf<FluentNavItem>,
+  tabs: &Buf<String>,
+  breadcrumbs: &Buf<String>,
+  segments: &Buf<String>,
+  navigationSelection: &mut U32,
+  paneOpen: &mut Bool,
+  paneMode: FluentNavPaneMode,
+  tabIndex: &mut U32,
+  closedTab: &mut I32,
+  breadcrumbClick: &mut I32,
+  segmentIndex: &mut U32,
+  selectorBarIndex: &mut U32,
+  backHits: &mut U32
+) {
+  ui.column(Style(id = "nav.root", pad = 8.0f32, gap = 6.0f32, width = 760.0f32)) {
+    fluentTitleBar("tb", "Fluent App", "Workspace", true) {
+      backHits = backHits +% 1u32
+    }
+    fluentBreadcrumbBar("bc", breadcrumbs, breadcrumbClick)
+    fluentSegmented("seg", segments, segmentIndex)
+    fluentSelectorBar("sb", segments, selectorBarIndex)
+    fluentTabView("tv", tabs, tabIndex, closedTab, closable = true) {
+      text("Tab body")
+    }
+    box("nv.wrap", Style(width = 740.0f32, height = 220.0f32)) {
+      fluentNavigationView("nv", navigationItems, navigationSelection, paneOpen, paneMode) {
+        text("Nav content")
+      }
+    }
+  }
+}
+
+private fun navCheckThemeParity(): I32 {
+  var navigationItems = Buf<FluentNavItem>()
+  navigationItems.push(fluentNavItem("home", "Home", fluentIconHome20Regular(), 0u32))
+  navigationItems.push(fluentNavItem("inbox", "Inbox", fluentIconMail20Regular(), 12u32))
+  navigationItems.push(fluentNavItem("cfg", "Settings", fluentIconSettings20Regular(), 120u32))
+
+  var tabs = Buf<String>()
+  tabs.push("Overview")
+  tabs.push("Details")
+  tabs.push("Logs")
+
+  var breadcrumbs = Buf<String>()
+  breadcrumbs.push("Root")
+  breadcrumbs.push("Projects")
+  breadcrumbs.push("Fluent")
+
+  var segments = Buf<String>()
+  segments.push("Day")
+  segments.push("Week")
+  segments.push("Month")
+
+  // 1. Parity across Light, Dark, HighContrast, RTL, and all 3 NavigationPaneModes
+  var fastRuntime = uiRuntimeNew(800u32, 720u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(800u32, 720u32, 1.0f32, ThemeMode.Light)
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+
+  var fastNavigationSelection = 0u32
+  var naiveNavigationSelection = 0u32
+  var fastPaneOpen = true
+  var naivePaneOpen = true
+  var fastTabIndex = 0u32
+  var naiveTabIndex = 0u32
+  var fastClosed = -1i32
+  var naiveClosed = -1i32
+  var fastBreadcrumb = -1i32
+  var naiveBreadcrumb = -1i32
+  var fastSegment = 0u32
+  var naiveSegment = 0u32
+  var fastSelectorBar = 1u32
+  var naiveSelectorBar = 1u32
+  var fastBack = 0u32
+  var naiveBack = 0u32
+
+  for (step in 0u32 until 4u32) {
+    val mode = if (step == 0u32) {
+      FluentThemeMode.Light
+    } else if (step == 1u32) {
+      FluentThemeMode.Dark
+    } else if (step == 2u32) {
+      FluentThemeMode.HighContrast
+    } else {
+      FluentThemeMode.Light
+    }
+    val rtl = step == 3u32
+    val paneMode = if (step == 0u32) {
+      FluentNavPaneMode.Left
+    } else if (step == 1u32) {
+      FluentNavPaneMode.LeftCompact
+    } else {
+      FluentNavPaneMode.Top
+    }
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaint,
+        fastCommands,
+        fastA11y
+      ) {
+        setRtl(rtl)
+        withFluentMode(mode) {
+          navBuildParityScene(
+            this,
+            navigationItems,
+            tabs,
+            breadcrumbs,
+            segments,
+            fastNavigationSelection,
+            fastPaneOpen,
+            paneMode,
+            fastTabIndex,
+            fastClosed,
+            fastBreadcrumb,
+            fastSegment,
+            fastSelectorBar,
+            fastBack
+          )
+        }
+      }
+    }
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaint,
+        naiveCommands,
+        naiveA11y
+      ) {
+        setRtl(rtl)
+        withFluentMode(mode) {
+          navBuildParityScene(
+            this,
+            navigationItems,
+            tabs,
+            breadcrumbs,
+            segments,
+            naiveNavigationSelection,
+            naivePaneOpen,
+            paneMode,
+            naiveTabIndex,
+            naiveClosed,
+            naiveBreadcrumb,
+            naiveSegment,
+            naiveSelectorBar,
+            naiveBack
+          )
+        }
+      }
+    }
+    if (
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene) ||
+        !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena)
+    ) {
+      return 10i32 +% step.truncI32()
+    }
+  }
+
+  1i32
+}
+
+/// Item lists shared by the interaction and layout smokes.
+internal data NavSampleLists(
+  val navigationItems: Buf<FluentNavItem>,
+  val tabs: Buf<String>,
+  val breadcrumbs: Buf<String>,
+  val segments: Buf<String>
+)
+
+internal fun navSampleLists(): NavSampleLists {
+  var navigationItems = Buf<FluentNavItem>()
+  navigationItems.push(fluentNavItem("home", "Home", fluentIconHome20Regular(), 0u32))
+  navigationItems.push(fluentNavItem("inbox", "Inbox", fluentIconMail20Regular(), 12u32))
+  navigationItems.push(fluentNavItem("cfg", "Settings", fluentIconSettings20Regular(), 120u32))
+  var tabs = Buf<String>()
+  tabs.push("Overview")
+  tabs.push("Details")
+  tabs.push("Logs")
+  var breadcrumbs = Buf<String>()
+  breadcrumbs.push("Root")
+  breadcrumbs.push("Projects")
+  breadcrumbs.push("Fluent")
+  var segments = Buf<String>()
+  segments.push("Day")
+  segments.push("Week")
+  segments.push("Month")
+  NavSampleLists(navigationItems, tabs, breadcrumbs, segments)
+}
+
+/// Values bound to the controls of the interaction page.
+private data NavIxModel(
+  val navigationSelection: U32 = 0u32,
+  val paneOpen: Bool = true,
+  val tabIndex: U32 = 0u32,
+  val closedTab: I32 = -1i32,
+  val breadcrumbClick: I32 = -1i32,
+  val segmentIndex: U32 = 0u32,
+  val selectorBarIndex: U32 = 0u32,
+  val backHits: U32 = 0u32
+)
+
+/// Node ids of the click targets on the interaction page.
+private data NavIxIds(
+  val navigationItem1: U64 = 0u64,
+  val navigationToggle: U64 = 0u64,
+  val tab1: U64 = 0u64,
+  val tabClose2: U64 = 0u64,
+  val breadcrumb0: U64 = 0u64,
+  val segment2: U64 = 0u64,
+  val selectorBar1: U64 = 0u64,
+  val back: U64 = 0u64,
+  val minimize: U64 = 0u64,
+  val maximize: U64 = 0u64,
+  val close: U64 = 0u64
+)
+
+private fun navIxPage(
+  ui: &mut Ui,
+  lists: &NavSampleLists,
+  model: &mut NavIxModel,
+  ids: &mut NavIxIds
+) {
+  var navigationSelection = model.navigationSelection
+  var paneOpen = model.paneOpen
+  var tabIndex = model.tabIndex
+  var closedTab = model.closedTab
+  var breadcrumbClick = model.breadcrumbClick
+  var segmentIndex = model.segmentIndex
+  var selectorBarIndex = model.selectorBarIndex
+  var backHits = model.backHits
+  ui.column(Style(id = "int.root", pad = 8.0f32, gap = 6.0f32, width = 760.0f32)) {
+    ids = ids.copy(
+      back = childId("tb.back"),
+      minimize = childId("tb.min"),
+      maximize = childId("tb.max"),
+      close = childId("tb.close"),
+      breadcrumb0 = childId("bc.seg.0"),
+      segment2 = childId("seg.seg.2"),
+      selectorBar1 = childId("sb.sel.1"),
+      tab1 = childId("tv.tab.1"),
+      tabClose2 = childId("tv.close.2")
+    )
+    fluentTitleBar("tb", "Fluent App", "Workspace", true) { backHits = backHits +% 1u32 }
+    fluentBreadcrumbBar("bc", lists.breadcrumbs, breadcrumbClick)
+    fluentSegmented("seg", lists.segments, segmentIndex)
+    fluentSelectorBar("sb", lists.segments, selectorBarIndex)
+    fluentTabView("tv", lists.tabs, tabIndex, closedTab, closable = true) { text("Tab body") }
+    box("nv.wrap", Style(width = 740.0f32, height = 220.0f32)) {
+      ids =
+        ids.copy(navigationToggle = childId("nv.toggle"), navigationItem1 = childId("nv.item.1"))
+      fluentNavigationView(
+        "nv",
+        lists.navigationItems,
+        navigationSelection,
+        paneOpen,
+        FluentNavPaneMode.Left
+      ) {
+        text("Nav content")
+      }
+    }
+  }
+  model = NavIxModel(
+    navigationSelection,
+    paneOpen,
+    tabIndex,
+    closedTab,
+    breadcrumbClick,
+    segmentIndex,
+    selectorBarIndex,
+    backHits
+  )
+}
+
+private fun navIxStep(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  lists: &NavSampleLists,
+  model: &mut NavIxModel,
+  ids: &mut NavIxIds
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      navIxPage(this, lists, model, ids)
+    }
+}
+
+private fun navIxClickAt(
+  runtime: &mut UiRuntime,
+  point: Point,
+  lists: &NavSampleLists,
+  model: &mut NavIxModel,
+  ids: &mut NavIxIds
+) {
+  var events = Bytes()
+  navEncodeClick(events, point)
+  navIxStep(runtime, events, lists, model, ids)
+}
+
+/// Clicks `point` on a page that shows only the title bar, returning the platform commands.
+private fun navIxTitleBarClick(runtime: &mut UiRuntime, point: Point, backHits: &mut U32): Bytes {
+  var events = Bytes()
+  navEncodeClick(events, point)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      column(Style(id = "int.root", pad = 8.0f32, gap = 6.0f32, width = 760.0f32)) {
+        fluentTitleBar("tb", "Fluent App", "Workspace", true) { backHits = backHits +% 1u32 }
+      }
+    }
+  commands
+}
+
+/// NavigationView item and hamburger, then TabView switch and close.
+private fun navIxCheckPaneAndTabs(
+  runtime: &mut UiRuntime,
+  lists: &NavSampleLists,
+  model: &mut NavIxModel,
+  ids: &mut NavIxIds
+): I32 {
+  val navigationItem1Point = navFindClickCenter(runtime, ids.navigationItem1) ?: return 20i32
+  navIxClickAt(runtime, navigationItem1Point, lists, model, ids)
+  if (model.navigationSelection != 1u32) { return 21i32 }
+
+  val togglePoint = navFindClickCenter(runtime, ids.navigationToggle) ?: return 22i32
+  navIxClickAt(runtime, togglePoint, lists, model, ids)
+  if (model.paneOpen) { return 23i32 }
+
+  val tab1Point = navFindClickCenter(runtime, ids.tab1) ?: return 24i32
+  navIxClickAt(runtime, tab1Point, lists, model, ids)
+  if (model.tabIndex != 1u32 || model.closedTab != -1i32) { return 25i32 }
+
+  val close2Point = navFindClickCenter(runtime, ids.tabClose2) ?: return 26i32
+  navIxClickAt(runtime, close2Point, lists, model, ids)
+  if (model.closedTab != 2i32 || model.tabIndex != 1u32) { return 27i32 }
+  1i32
+}
+
+/// Breadcrumb 0, Segmented 2 and SelectorBar 1.
+private fun navIxCheckSelectors(
+  runtime: &mut UiRuntime,
+  lists: &NavSampleLists,
+  model: &mut NavIxModel,
+  ids: &mut NavIxIds
+): I32 {
+  val breadcrumb0Point = navFindClickCenter(runtime, ids.breadcrumb0) ?: return 28i32
+  navIxClickAt(runtime, breadcrumb0Point, lists, model, ids)
+  if (model.breadcrumbClick != 0i32) { return 29i32 }
+
+  val segment2Point = navFindClickCenter(runtime, ids.segment2) ?: return 30i32
+  navIxClickAt(runtime, segment2Point, lists, model, ids)
+  if (model.segmentIndex != 2u32) { return 31i32 }
+
+  val selectorBar1Point = navFindClickCenter(runtime, ids.selectorBar1) ?: return 32i32
+  navIxClickAt(runtime, selectorBar1Point, lists, model, ids)
+  if (model.selectorBarIndex != 1u32) { return 33i32 }
+  1i32
+}
+
+/// TitleBar Back, then Minimize, Maximize and Close emitting PlatformCmd.WindowAction.
+private fun navIxCheckTitleBar(runtime: &mut UiRuntime, ids: &NavIxIds, initialBackHits: U32): I32 {
+  var backHits = initialBackHits
+  val backPoint = navFindClickCenter(runtime, ids.back) ?: return 34i32
+  val _ = navIxTitleBarClick(runtime, backPoint, backHits)
+  if (backHits != 1u32) { return 35i32 }
+
+  val minimizePoint = navFindClickCenter(runtime, ids.minimize) ?: return 36i32
+  val minimizeCommands = navIxTitleBarClick(runtime, minimizePoint, backHits)
+  val decodedMinimize = decodePlatformCmd(minimizeCommands, 0u64) ?: return 37i32
+  if (navCmdWindowActionCode(decodedMinimize.command) != WindowActionKind.Minimize.discriminant.truncI32()) {
+    return 38i32
+  }
+
+  val maximizePoint = navFindClickCenter(runtime, ids.maximize) ?: return 39i32
+  val maximizeCommands = navIxTitleBarClick(runtime, maximizePoint, backHits)
+  val decodedMaximize = decodePlatformCmd(maximizeCommands, 0u64) ?: return 40i32
+  if (navCmdWindowActionCode(decodedMaximize.command) != WindowActionKind.Maximize.discriminant.truncI32()) {
+    return 41i32
+  }
+
+  val closePoint = navFindClickCenter(runtime, ids.close) ?: return 42i32
+  val closeCommands = navIxTitleBarClick(runtime, closePoint, backHits)
+  val decodedClose = decodePlatformCmd(closeCommands, 0u64) ?: return 43i32
+  if (navCmdWindowActionCode(decodedClose.command) != WindowActionKind.Close.discriminant.truncI32()) {
+    return 44i32
+  }
+  1i32
+}
+
+// Interactive transitions on one runtime: pane and tabs, then selectors, then the title bar.
+private fun navCheckInteractions(): I32 {
+  val lists = navSampleLists()
+  var runtime = uiRuntimeNew(800u32, 720u32, 1.0f32, ThemeMode.Light)
+  var model = NavIxModel()
+  var ids = NavIxIds()
+  navIxStep(runtime, Bytes(), lists, model, ids)
+  val paneAndTabsResult = navIxCheckPaneAndTabs(runtime, lists, model, ids)
+  if (paneAndTabsResult != 1i32) { return paneAndTabsResult }
+  val selectorsResult = navIxCheckSelectors(runtime, lists, model, ids)
+  if (selectorsResult != 1i32) { return selectorsResult }
+  navIxCheckTitleBar(runtime, ids, model.backHits)
+}
+
+// Multi-step keyboard roving navigation (0 -> 1 -> 2 via consecutive ArrowRight,
+// plus RTL ArrowLeft/ArrowRight reversal)
+private fun navCheckKeyboardRoving(): I32 {
+  var segments = Buf<String>()
+  segments.push("Day")
+  segments.push("Week")
+  segments.push("Month")
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+
+  var keyboardRuntime = uiRuntimeNew(800u32, 320u32, 1.0f32, ThemeMode.Light)
+  var keyboardSegmentIndex = 0u32
+  var keyboardSegment0Id = 0u64
+  var keyboardSegment1Id = 0u64
+  var keyboardSegment2Id = 0u64
+  {
+    val _ = uiStepFast(
+      keyboardRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "kb.root", pad = 8.0f32, gap = 6.0f32, width = 600.0f32)) {
+        keyboardSegment0Id = childId("kseg.seg.0")
+        keyboardSegment1Id = childId("kseg.seg.1")
+        keyboardSegment2Id = childId("kseg.seg.2")
+        fluentSegmented("kseg", segments, keyboardSegmentIndex)
+      }
+    }
+  }
+  // Focus item 0, then send first ArrowRight (0 -> 1)
+  var keyboardEvents = Bytes()
+  encodeInputEvent(
+    keyboardEvents,
+    InputEvent.A11yAction(keyboardSegment0Id, A11yAction.Focus, Bytes())
+  )
+  encodeInputEvent(keyboardEvents, InputEvent.KeyDown(KEY_ARROW_RIGHT, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      keyboardRuntime,
+      keyboardEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "kb.root", pad = 8.0f32, gap = 6.0f32, width = 600.0f32)) {
+        fluentSegmented("kseg", segments, keyboardSegmentIndex)
+      }
+    }
+  }
+  if (keyboardSegmentIndex != 1u32 || keyboardRuntime.focusedId != keyboardSegment1Id) { return 50i32 }
+
+  // Second consecutive ArrowRight without re-focusing (1 -> 2)
+  keyboardEvents = Bytes()
+  encodeInputEvent(keyboardEvents, InputEvent.KeyDown(KEY_ARROW_RIGHT, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      keyboardRuntime,
+      keyboardEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "kb.root", pad = 8.0f32, gap = 6.0f32, width = 600.0f32)) {
+        fluentSegmented("kseg", segments, keyboardSegmentIndex)
+      }
+    }
+  }
+  if (keyboardSegmentIndex != 2u32 || keyboardRuntime.focusedId != keyboardSegment2Id) { return 51i32 }
+
+  // RTL reversal: ArrowRight moves backward (2 -> 1), then ArrowLeft advances forward (1 -> 2)
+  keyboardEvents = Bytes()
+  encodeInputEvent(keyboardEvents, InputEvent.KeyDown(KEY_ARROW_RIGHT, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      keyboardRuntime,
+      keyboardEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      setRtl(true)
+      column(Style(id = "kb.root", pad = 8.0f32, gap = 6.0f32, width = 600.0f32)) {
+        fluentSegmented("kseg", segments, keyboardSegmentIndex)
+      }
+    }
+  }
+  if (keyboardSegmentIndex != 1u32 || keyboardRuntime.focusedId != keyboardSegment1Id) { return 52i32 }
+
+  keyboardEvents = Bytes()
+  encodeInputEvent(keyboardEvents, InputEvent.KeyDown(KEY_ARROW_LEFT, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      keyboardRuntime,
+      keyboardEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      setRtl(true)
+      column(Style(id = "kb.root", pad = 8.0f32, gap = 6.0f32, width = 600.0f32)) {
+        fluentSegmented("kseg", segments, keyboardSegmentIndex)
+      }
+    }
+  }
+  if (keyboardSegmentIndex != 2u32 || keyboardRuntime.focusedId != keyboardSegment2Id) { return 53i32 }
+
+  1i32
+}
+
+// Centered composite control hit-test regression (`Align.Center` shifts arena + hit-box)
+// + unified vertical TabView wrapper (strip bottom == panel top inside `gap = 16`)
+private fun navCheckCenteredHitTest(): I32 {
+  var tabs = Buf<String>()
+  tabs.push("Overview")
+  tabs.push("Details")
+  tabs.push("Logs")
+  var segments = Buf<String>()
+  segments.push("Day")
+  segments.push("Week")
+  segments.push("Month")
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+
+  var centeredRuntime = uiRuntimeNew(700u32, 400u32, 1.0f32, ThemeMode.Light)
+  var centeredSegmentIndex = 0u32
+  var centeredTabIndex = 0u32
+  var centeredClosed = -1i32
+  var centeredSegment2Id = 0u64
+  var tabViewStripId = 0u64
+  var tabViewPanelId = 0u64
+  {
+    val _ = uiStepFast(
+      centeredRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "ctr.root", width = 600.0f32, gap = 16.0f32, align = Align.Center)) {
+        centeredSegment2Id = childId("cseg.seg.2")
+        fluentSegmented("cseg", segments, centeredSegmentIndex)
+        tabViewStripId = childId("ctv.strip")
+        tabViewPanelId = childId("ctv.panel")
+        fluentTabView("ctv", tabs, centeredTabIndex, centeredClosed) {
+          text("Unified tab content")
+        }
+      }
+    }
+  }
+  val centeredSegment2Point =
+    navFindClickCenter(centeredRuntime, centeredSegment2Id) ?: return 54i32
+  // Narrow segmented (~200px wide) centered in 600px column shifts segment 2 well past x = 280
+  if (centeredSegment2Point.x < 280.0f32) { return 55i32 }
+  var centeredEvents = Bytes()
+  navEncodeClick(centeredEvents, centeredSegment2Point)
+  {
+    val _ = uiStepFast(
+      centeredRuntime,
+      centeredEvents,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "ctr.root", width = 600.0f32, gap = 16.0f32, align = Align.Center)) {
+        fluentSegmented("cseg", segments, centeredSegmentIndex)
+        fluentTabView("ctv", tabs, centeredTabIndex, centeredClosed) {
+          text("Unified tab content")
+        }
+      }
+    }
+  }
+  if (centeredSegmentIndex != 2u32) { return 56i32 }
+
+  // Verify TabView strip and panel stay flush (no 16px parent gap split)
+  val stripIndex = arenaFindByNodeId(centeredRuntime.prevArena, tabViewStripId)
+  val panelIndex = arenaFindByNodeId(centeredRuntime.prevArena, tabViewPanelId)
+  if (stripIndex == NODE_NONE || panelIndex == NODE_NONE) { return 57i32 }
+  val stripNode = centeredRuntime.prevArena.nodes.get(stripIndex.toU64()) ?: return 58i32
+  val panelNode = centeredRuntime.prevArena.nodes.get(panelIndex.toU64()) ?: return 59i32
+  val stripBounds = rectFromBits(stripNode.boundsBits)
+  val panelBounds = rectFromBits(panelNode.boundsBits)
+  if ((stripBounds.y + stripBounds.height - panelBounds.y).abs() > 1.0f32) { return 60i32 }
+
+  1i32
+}
+
+export fun navigationSmoke(): I32 {
+  val parityResult = navCheckThemeParity()
+  if (parityResult != 1i32) { return parityResult }
+  val interactionsResult = navCheckInteractions()
+  if (interactionsResult != 1i32) { return interactionsResult }
+  val rovingResult = navCheckKeyboardRoving()
+  if (rovingResult != 1i32) { return rovingResult }
+  val centeredResult = navCheckCenteredHitTest()
+  if (centeredResult != 1i32) { return centeredResult }
+  val overridesResult = navCheckLayoutOverrides()
+  if (overridesResult != 1i32) { return overridesResult }
+  val shellResult = navCheckShell()
+  if (shellResult != 1i32) { return shellResult }
+  val paneWheelResult = navCheckPaneWheel()
+  if (paneWheelResult != 1i32) { return paneWheelResult }
+  // Also run structural containers smoke verification
+  val containersResult = containersSmoke()
+  if (containersResult != 1i32) { return 100i32 +% containersResult }
+  1i32
+}

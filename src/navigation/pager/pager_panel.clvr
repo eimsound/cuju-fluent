@@ -1,0 +1,73 @@
+package cuju.fluent
+
+import cuju.*
+
+// PagerControl display-mode resolution and the numbered button panel layout.
+
+@derive(Eq, Show)
+enum FluentPagerControlDisplayMode: U8 {
+  Auto = 0,
+  ButtonPanel = 1,
+  ComboBox = 2,
+  NumberBox = 3,
+}
+
+@derive(Eq, Show)
+enum FluentPagerControlButtonVisibility: U8 {
+  Visible = 0,
+  HiddenOnEdge = 1,
+  Hidden = 2,
+}
+
+/// Resolves `FluentPagerControlDisplayMode.Auto` against the WinUI 3 / Fuju
+/// threshold (`<= 10` pages -> `ComboBox`, `> 10` pages -> `NumberBox`).
+@noabort
+fun fluentPagerResolveDisplayMode(
+  mode: FluentPagerControlDisplayMode,
+  pageCount: U32
+): FluentPagerControlDisplayMode = if (mode == FluentPagerControlDisplayMode.Auto) {
+  if (pageCount <= 10u32) {
+    FluentPagerControlDisplayMode.ComboBox
+  } else {
+    FluentPagerControlDisplayMode.NumberBox
+  }
+} else {
+  mode
+}
+
+/// Builds the 1-based page entries for `PagerControl` `ButtonPanel` mode
+/// (at most 7 entries; `0i32` represents an ellipsis `"…"`).
+fun fluentPagerBuildButtonPanel(pageCount: U32, selectedIndex: U32): Buf<I32> {
+  var output = Buf<I32>()
+  if (pageCount == 0u32) { return output }
+  if (pageCount <= 7u32) {
+    for (page in 1u32 until pageCount +% 1u32) {
+      output.push(page.truncI32())
+    }
+    return output
+  }
+  val selected = minU32(selectedIndex, pageCount -% 1u32)
+  val current = selected +% 1u32
+  if (current <= 4u32) {
+    for (page in 1u32 until 6u32) {
+      output.push(page.truncI32())
+    }
+    output.push(0i32)
+    output.push(pageCount.truncI32())
+  } else if (current >= pageCount -% 3u32) {
+    output.push(1i32)
+    output.push(0i32)
+    for (page in pageCount -% 4u32 until pageCount +% 1u32) {
+      output.push(page.truncI32())
+    }
+  } else {
+    output.push(1i32)
+    output.push(0i32)
+    output.push((current -% 1u32).truncI32())
+    output.push(current.truncI32())
+    output.push((current +% 1u32).truncI32())
+    output.push(0i32)
+    output.push(pageCount.truncI32())
+  }
+  output
+}

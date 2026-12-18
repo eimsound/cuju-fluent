@@ -1,0 +1,596 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: folder tree sample structure, static/bound/async-load card titles, descriptions,
+// and status strings are adapted from `TreeViewPage` in
+// `samples/Gallery/Gallery/Pages/Collections/TreeViewPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// TreeView page.
+// Mirrors Fuju `TreeViewPage.cs`: a folder tree, expansion as application state,
+// and children loaded when an item first opens.
+
+private fun tvPush(
+  nodes: &mut Buf<TreeNode>,
+  label: String,
+  parentIndex: U32?,
+  depth: U32,
+  folder: Bool
+) {
+  val id = nodes.len +% 1u64
+  nodes.push(treeNode(id, label, parentIndex, depth, folder))
+}
+
+/// A small source tree (node id = index + 1; `src` is id 1).
+private fun tvFolderNodes(): Buf<TreeNode> {
+  var nodes = Buf<TreeNode>()
+  tvPush(nodes, "src", null, 0u32, true) // 0
+  tvPush(nodes, "cuju", Some(0u32), 1u32, true) // 1
+  tvPush(nodes, "controls", Some(1u32), 2u32, true) // 2
+  tvPush(nodes, "button.clvr", Some(2u32), 3u32, false)
+  tvPush(nodes, "slider.clvr", Some(2u32), 3u32, false)
+  tvPush(nodes, "table_view.clvr", Some(2u32), 3u32, false)
+  tvPush(nodes, "tree_view.clvr", Some(2u32), 3u32, false)
+  tvPush(nodes, "layout", Some(1u32), 2u32, true) // 7
+  tvPush(nodes, "grid.clvr", Some(7u32), 3u32, false)
+  tvPush(nodes, "scroll_view.clvr", Some(7u32), 3u32, false)
+  tvPush(nodes, "wrap.clvr", Some(7u32), 3u32, false)
+  tvPush(nodes, "ui.clvr", Some(1u32), 2u32, false)
+  tvPush(nodes, "macos", Some(0u32), 1u32, true) // 12
+  tvPush(nodes, "window.clvr", Some(12u32), 2u32, false)
+  tvPush(nodes, "metal.clvr", Some(12u32), 2u32, false)
+  tvPush(nodes, "windows", Some(0u32), 1u32, true) // 15
+  tvPush(nodes, "win32.clvr", Some(15u32), 2u32, false)
+  tvPush(nodes, "d3d11.clvr", Some(15u32), 2u32, false)
+  tvPush(nodes, "linux", Some(0u32), 1u32, true) // 18
+  tvPush(nodes, "wayland.clvr", Some(18u32), 2u32, false)
+  tvPush(nodes, "wgpu.clvr", Some(18u32), 2u32, false)
+  tvPush(nodes, "samples", null, 0u32, true) // 21
+  tvPush(nodes, "gallery", Some(21u32), 1u32, true) // 22
+  tvPush(nodes, "main.clvr", Some(22u32), 2u32, false)
+  tvPush(nodes, "counter", Some(21u32), 1u32, true) // 24
+  tvPush(nodes, "counter.clvr", Some(24u32), 2u32, false)
+  tvPush(nodes, "README.md", null, 0u32, false)
+  nodes
+}
+
+private fun tcAllTreeFolderIds(nodes: &Buf<TreeNode>): Buf<U64> {
+  var ids = Buf<U64>()
+  for (i in 0u64 until nodes.len) {
+    val nodeOption = nodes.get(i)
+    if (nodeOption != null && nodeOption.hasChildren) {
+      ids.push(nodeOption.id)
+    }
+  }
+  ids
+}
+
+private fun tvIdsToBytes(ids: &Buf<U64>): Bytes {
+  var bytes = Bytes()
+  for (i in 0u64 until ids.len) {
+    writeU64Le(bytes, ids[i])
+  }
+  bytes
+}
+
+private fun tvBytesToIds(bytes: &Bytes): Buf<U64> {
+  var ids = Buf<U64>()
+  val count = bytes.len / 8u64
+  for (i in 0u64 until count) {
+    val value = readU64Le(bytes, i *% 8u64)
+    if (value != null) { ids.push(value) }
+  }
+  ids
+}
+
+private fun tvContains(ids: &Buf<U64>, id: U64): Bool {
+  for (i in 0u64 until ids.len) {
+    if (ids[i] == id) { return true }
+  }
+  false
+}
+
+/// Index of the node `id`, or `INDEX_NONE`.
+private fun tvIndexOf(nodes: &Buf<TreeNode>, id: U64): U32 {
+  for (i in 0u64 until nodes.len) {
+    val nodeOption = nodes.get(i)
+    if (nodeOption != null && nodeOption.id == id) { return i.truncU32() }
+  }
+  INDEX_NONE
+}
+
+/// What the user did to a tree this frame. `activatedIndex` is the item opened with a click, Enter or Space.
+private data TvEvent(val selectedIndex: U32, val toggled: Bool, val activatedIndex: U32)
+
+/// A tree on `fluentHierarchyList`: rows with folder/document icons, or plain "Item" rows whose
+/// "Loading…" placeholder is a progress ring. With `multipleSelection`, `selected` (node indices) is painted
+/// and `selectedIndex` is only set on the frame a row is picked.
+private fun tvTree(
+  ui: &mut Ui,
+  id: String,
+  testId: String,
+  nodes: &Buf<TreeNode>,
+  expanded: &mut Buf<U64>,
+  innerWidth: F32,
+  viewportHeight: F32,
+  icons: Bool,
+  multipleSelection: Bool,
+  selected: &SelectionModel
+): TvEvent {
+  val colors = ui.readFluentTheme().colors
+  var specifications = Buf<TreeNodeSpec>()
+  var labels = Buf<String>()
+  for (i in 0u64 until nodes.len) {
+    val nodeOption = nodes.get(i)
+    if (nodeOption != null) {
+      val open = nodeOption.hasChildren && tvContains(expanded, nodeOption.id)
+      specifications.push(
+        TreeNodeSpec(
+          nodeOption.id,
+          nodeOption.parentIndex ?: INDEX_NONE,
+          nodeOption.depth,
+          nodeOption.hasChildren,
+          open
+        )
+      )
+      labels.push(nodeOption.label.share())
+    }
+  }
+
+  // Slot: selected node id (u64), active row (u32), scroll offset (f32).
+  val slotId = ui.childId("${id}.list.state")
+  val slot = ui.rememberBytesById(slotId, Bytes())
+  val selectedId = readU64Le(slot, 0u64) ?: 0u64
+  val before = if (multipleSelection) { INDEX_NONE } else { tvIndexOf(nodes, selectedId) }
+  var hierarchyState = HierarchyListState(
+    activeRow = readU32Le(slot, 8u64) ?: 0u32,
+    selectedNodeIndex = before,
+    scrollY = readF32Bits(slot, 12u64) ?: 0.0f32
+  )
+  var selectedIndex = before
+  var toggled = false
+  var activated = INDEX_NONE
+  ui.box(testId, Style(width = innerWidth)) {
+    val result = fluentHierarchyList(
+      id,
+      specifications,
+      innerWidth,
+      viewportHeight,
+      hierarchyState,
+      bordered = true,
+      nodeLabels = Some(labels)
+    ) { entry, contentRectangle ->
+        tvRow(
+          this,
+          nodes,
+          selected,
+          entry,
+          contentRectangle,
+          innerWidth,
+          colors,
+          icons,
+          multipleSelection
+        )
+    }
+    selectedIndex = result.selectedNodeIndex
+    toggled = result.toggledNodeIndex != INDEX_NONE
+    activated = result.activatedNodeIndex
+  }
+
+  if (toggled) {
+    var open = Buf<U64>()
+    for (i in 0u64 until specifications.len) {
+      val specification = specifications[i]
+      if (specification.hasChildren && specification.expanded) { open.push(specification.id) }
+    }
+    expanded = open
+  }
+  var output = Bytes()
+  val selectedNode = nodes.get(selectedIndex.toU64())
+  writeU64Le(output, if (selectedNode != null) { selectedNode.id } else { 0u64 })
+  writeU32Le(output, hierarchyState.activeRow)
+  writeF32Bits(output, hierarchyState.scrollY)
+  ui.saveBytesById(slotId, output)
+  // The chevron only expands: it neither opens nor selects.
+  TvEvent(if (!toggled) { selectedIndex } else { INDEX_NONE }, toggled, activated)
+}
+
+private fun tvRow(
+  ui: &mut Ui,
+  nodes: &Buf<TreeNode>,
+  selected: &SelectionModel,
+  entry: HierarchyRowEntry,
+  contentRectangle: Rect,
+  innerWidth: F32,
+  colors: &FluentColors,
+  icons: Bool,
+  multipleSelection: Bool
+) {
+  val node = nodes.get(entry.nodeIndex.toU64()) ?: return
+  val origin = ui.peekNextOriginForWidth(innerWidth)
+  if (multipleSelection && selectionModelIsSelected(selected, entry.nodeIndex)) {
+    {
+      val _ = ui.paintQuad(
+        Rect(origin.x, contentRectangle.y, innerWidth, contentRectangle.height),
+        colors.subtleFillSecondary,
+        0u32,
+        0.0f32,
+        FLUENT_RADIUS_CONTROL
+      )
+    }
+    val pillX = if (ui.isRtl()) { origin.x + innerWidth - 3.0f32 } else { origin.x }
+    {
+      val _ = ui.paintQuad(
+        Rect(
+          pillX,
+          contentRectangle.y + (contentRectangle.height - 16.0f32) * 0.5f32,
+          3.0f32,
+          16.0f32
+        ),
+        colors.accentFillDefault,
+        0u32,
+        0.0f32,
+        1.5f32
+      )
+    }
+  }
+  if (!icons && node.id % 8u64 == 0u64) {
+    // Loading: the ring stands where the children will appear.
+    ui.row(Style(id = "tv.load", height = contentRectangle.height, align = Align.Center)) {
+      val lead = if (isRtl()) {
+        origin.x + innerWidth - (contentRectangle.x + contentRectangle.width)
+      } else {
+        contentRectangle.x - origin.x
+      }
+      box("tv.load.pad", Style(width = f32Max(1.0f32, lead), height = 1.0f32)) {}
+      fluentProgressRing("tv.load.ring", 0.0f32, 16.0f32, true)
+    }
+    return
+  }
+  val lead = if (icons) { 24.0f32 } else { 0.0f32 }
+  val rtl = ui.isRtl()
+  if (icons) {
+    val iconX =
+      if (rtl) { contentRectangle.x + contentRectangle.width - 16.0f32 } else { contentRectangle.x }
+    val iconRectangle = Rect(
+      iconX,
+      contentRectangle.y + (contentRectangle.height - 16.0f32) * 0.5f32,
+      16.0f32,
+      16.0f32
+    )
+    if (node.hasChildren) {
+      ui.fluentSystemIconDrawAt(fluentIconFolder16Regular(), iconRectangle, colors.textPrimary)
+    } else {
+      ui.fluentSystemIconDrawAt(fluentIconDocument16Regular(), iconRectangle, colors.textPrimary)
+    }
+  }
+  val maxWidth = f32Max(1.0f32, contentRectangle.width - lead)
+  val textWidth = f32Min(maxWidth, ui.measureText(node.label, 14.0f32).width)
+  val textX =
+    if (rtl) { contentRectangle.x + contentRectangle.width - lead - textWidth } else { contentRectangle.x + lead }
+  ui.paintTextClipped(
+    textX,
+    contentRectangle.y + (contentRectangle.height - 14.0f32) * 0.5f32,
+    maxWidth,
+    contentRectangle.height,
+    node.label,
+    14.0f32,
+    colors.textPrimary
+  )
+}
+
+internal fun renderTreeViewPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+
+  treeStaticCard(ui, state.showExampleCodeByDefault)
+  treeExpansionCard(ui, state)
+  treeAsyncCard(ui, state.showExampleCodeByDefault)
+}
+
+// Example 1: A folder tree
+private fun treeStaticCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  val codeStatic =
+    "column(Style(id = \"tv.static.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var names = Buf<String>()\n  names.push(\"src\")\n  names.push(\"main.clvr\")\n  names.push(\"README.md\")\n  var specifications = Buf<TreeNodeSpec>()\n  specifications.push(TreeNodeSpec(1u64, INDEX_NONE, 0u32, true, rememberBool(\"tv.s.open\", true)))\n  specifications.push(TreeNodeSpec(2u64, 0u32, 1u32, false, false))\n  specifications.push(TreeNodeSpec(3u64, INDEX_NONE, 0u32, false, false))\n  var state = HierarchyListState(\n    activeRow = rememberI32(\"tv.s.row\", 0i32).truncU32(),\n    selectedNodeIndex = rememberI32(\"tv.s.sel\", -1i32).truncU32(),\n    scrollY = rememberF32(\"tv.s.scroll\", 0.0f32)\n  )\n  var openedIndex = rememberI32(\"tv.s.opened\", -1i32)\n  val result = fluentHierarchyList(\n    \"tv.folders\", specifications, width, 300.0f32, state,\n    bordered = true, nodeLabels = Some(names.share())\n  ) { entry, contentRectangle ->\n    val icon = if (entry.hasChildren) { fluentIconFolder16Regular() } else { fluentIconDocument16Regular() }\n    fluentSystemIconDrawAt(icon, Rect(contentRectangle.x, contentRectangle.y + (contentRectangle.height - 16.0f32) * 0.5f32, 16.0f32, 16.0f32), colors.textPrimary)\n    paintTextClipped(contentRectangle.x + 24.0f32, contentRectangle.y + (contentRectangle.height - 14.0f32) * 0.5f32, f32Max(1.0f32, contentRectangle.width - 24.0f32), contentRectangle.height, names[entry.nodeIndex.toU64()], 14.0f32, colors.textPrimary)\n  }\n  if (result.toggledNodeIndex == 0u32) { saveBool(\"tv.s.open\", specifications[0u64].expanded) }\n  saveI32(\"tv.s.row\", state.activeRow.truncI32())\n  saveI32(\"tv.s.sel\", state.selectedNodeIndex.truncI32())\n  saveF32(\"tv.s.scroll\", state.scrollY)\n  if (result.activatedNodeIndex != INDEX_NONE) {\n    openedIndex = result.activatedNodeIndex.truncI32()\n    saveI32(\"tv.s.opened\", openedIndex)\n  }\n  val opened = if (openedIndex >= 0i32 && openedIndex.truncU32().toU64() < names.len) {\n    \"Opened \${names[openedIndex.truncU32().toU64()]}\"\n  } else {\n    \"Nothing opened yet.\"\n  }\n  fluentTextBlock(\"tv.opened\", opened, FluentTypeRamp.Body, width = width, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "tree-static",
+    "A folder tree",
+    "Click the chevron, or press Right and Left, to expand and collapse. Type a name to jump to it. A click or Enter opens a file.",
+    codeStatic,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val nodes = tvFolderNodes()
+    var expanded = tvBytesToIds(rememberBytes("tv.static.exp", Bytes()))
+    var openedBytes = rememberBytes("tv.static.opened", Bytes())
+    val none = selectionModelNew(SelectionMode.Single, 0u32)
+    val event =
+      tvTree(
+        this,
+        "tv.folders",
+        "tree-folders",
+        nodes,
+        expanded,
+        innerWidth,
+        300.0f32,
+        true,
+        false,
+        none
+      )
+    if (event.toggled) {
+      saveBytes("tv.static.exp", tvIdsToBytes(expanded))
+    }
+    val openedNode = nodes.get(event.activatedIndex.toU64())
+    if (openedNode != null) {
+      var bytes = Bytes()
+      val openedText = "Opened ${openedNode.label}"
+      bytes.append(openedText.utf8)
+      saveBytes("tv.static.opened", bytes)
+      openedBytes = bytes
+    }
+    val opened = if (openedBytes.len == 0u64) {
+      "Nothing opened yet."
+    } else {
+      String.fromUtf8(openedBytes) ?: "Nothing opened yet."
+    }
+    fluentTextBlock(
+      "tv.opened",
+      opened,
+      FluentTypeRamp.Body,
+      false,
+      width = innerWidth,
+      testId = "tree-opened",
+      wrap = true
+    )
+  }
+}
+
+// Example 2: Expansion and selection as application state
+private fun treeExpansionCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeBound =
+    "column(Style(id = \"tv.bound.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  var firstOpen = rememberBool(\"tv.b.open0\", true)\n  var secondOpen = rememberBool(\"tv.b.open1\", true)\n  wrap(Style(id = \"tv.b.ctrl\", gap = 8.0f32, rowGap = 8.0f32, width = width)) {\n    {\n      val _ = fluentButton(\"tv.exp.all\", \"Expand all\") {\n        firstOpen = true\n        secondOpen = true\n      }\n    }\n    {\n      val _ = fluentButton(\"tv.col.all\", \"Collapse all\") {\n        firstOpen = false\n        secondOpen = false\n      }\n    }\n  }\n  var names = Buf<String>()\n  names.push(\"src\")\n  names.push(\"controls\")\n  names.push(\"button.clvr\")\n  var specifications = Buf<TreeNodeSpec>()\n  specifications.push(TreeNodeSpec(1u64, INDEX_NONE, 0u32, true, firstOpen))\n  specifications.push(TreeNodeSpec(2u64, 0u32, 1u32, true, secondOpen))\n  specifications.push(TreeNodeSpec(3u64, 1u32, 2u32, false, false))\n  var state = HierarchyListState(\n    activeRow = rememberI32(\"tv.b.row\", 0i32).truncU32(),\n    selectedNodeIndex = INDEX_NONE,\n    scrollY = rememberF32(\"tv.b.scroll\", 0.0f32)\n  )\n  val selectionActive = rememberI32(\"tv.b.sel.active\", 0i32).truncU32()\n  val selectionAnchor = rememberI32(\"tv.b.sel.anchor\", 0i32).truncU32()\n  val selectionRaw = rememberBytes(\"tv.b.sel.words\", Bytes())\n  var selection = selectionModelNew(SelectionMode.Extended, names.len.truncU32())\n  if (selectionRaw.len == selection.selectedWords.len *% 8u64) {\n    var words = Buf<U64>()\n    for (i in 0u64 until selection.selectedWords.len) { words.push(readU64Le(selectionRaw, i *% 8u64) ?: 0u64) }\n    selection = selection.copy(activeIndex = selectionActive, anchorIndex = selectionAnchor, selectedWords = words)\n  }\n  val selectionSnapshot = SelectionModel(selection.mode, selection.itemCount, selection.activeIndex, selection.anchorIndex, selection.selectedWords.share())\n  val result = fluentHierarchyList(\n    \"tv.bound\", specifications, width, 240.0f32, state,\n    bordered = true, nodeLabels = Some(names.share())\n  ) { entry, contentRectangle ->\n    if (selectionModelIsSelected(selectionSnapshot, entry.nodeIndex)) {\n      val origin = peekNextOriginForWidth(width)\n      { val _ = paintQuad(Rect(origin.x, contentRectangle.y, width, contentRectangle.height), colors.subtleFillSecondary, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL) }\n      val pillX = if (this.st.isRtl) { origin.x + width - 3.0f32 } else { origin.x }\n      { val _ = paintQuad(Rect(pillX, contentRectangle.y + (contentRectangle.height - 16.0f32) * 0.5f32, 3.0f32, 16.0f32), colors.accentFillDefault, 0u32, 0.0f32, 1.5f32) }\n    }\n    val icon = if (entry.hasChildren) { fluentIconFolder16Regular() } else { fluentIconDocument16Regular() }\n    fluentSystemIconDrawAt(icon, Rect(contentRectangle.x, contentRectangle.y + (contentRectangle.height - 16.0f32) * 0.5f32, 16.0f32, 16.0f32), colors.textPrimary)\n    paintTextClipped(contentRectangle.x + 24.0f32, contentRectangle.y + (contentRectangle.height - 14.0f32) * 0.5f32, f32Max(1.0f32, contentRectangle.width - 24.0f32), contentRectangle.height, names[entry.nodeIndex.toU64()], 14.0f32, colors.textPrimary)\n  }\n  if (result.toggledNodeIndex != INDEX_NONE) {\n    firstOpen = specifications[0u64].expanded\n    secondOpen = specifications[1u64].expanded\n  }\n  if (result.selectedNodeIndex != INDEX_NONE && result.toggledNodeIndex == INDEX_NONE) {\n    val modifiers = if (this.input.pointerDown) { this.input.pointerModifiers } else { 0u32 }\n    selectionModelSelectIndex(selection, result.selectedNodeIndex, (modifiers & (MOD_CONTROL | MOD_META)) != 0u32, (modifiers & MOD_SHIFT) != 0u32)\n  }\n  saveBool(\"tv.b.open0\", firstOpen)\n  saveBool(\"tv.b.open1\", secondOpen)\n  saveI32(\"tv.b.row\", state.activeRow.truncI32())\n  saveF32(\"tv.b.scroll\", state.scrollY)\n  var selectionOutput = Bytes()\n  for (i in 0u64 until selection.selectedWords.len) { writeU64Le(selectionOutput, selection.selectedWords[i]) }\n  saveBytes(\"tv.b.sel.words\", selectionOutput)\n  saveI32(\"tv.b.sel.active\", selection.activeIndex.truncI32())\n  saveI32(\"tv.b.sel.anchor\", selection.anchorIndex.truncI32())\n  val openCount = (if (firstOpen) { 1u32 } else { 0u32 }) +% (if (secondOpen) { 1u32 } else { 0u32 })\n  var selectionText = \"\"\n  for (i in 0u64 until names.len) {\n    if (selectionModelIsSelected(selection, i.truncU32())) {\n      selectionText = if (selectionText.len == 0u64) { names[i].share() } else { \"\${selectionText}, \${names[i]}\" }\n    }\n  }\n  if (selectionText.len == 0u64) { selectionText = \"none\" }\n  fluentTextBlock(\"tv.bound.state\", \"Open folders: \${openCount}; selected: \${selectionText}\",\n    FluentTypeRamp.Body, width = width, wrap = true)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "tree-expansion",
+    "Expansion and selection as application state",
+    "Several items can be selected (Ctrl or Cmd+click, Shift+click); the buttons expand and collapse through the same state the tree reads.",
+    codeBound,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val nodes = tvFolderNodes()
+
+    wrap(Style(id = "tv.ctrl.row", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      {
+        val _ = fluentButton("tv.exp.all", "Expand all", testId = "tree-expand-all") {
+          state = state.copy(treeExpandedIds = tcAllTreeFolderIds(nodes))
+        }
+      }
+      {
+        val _ = fluentButton("tv.col.all", "Collapse all", testId = "tree-collapse-all") {
+          state = state.copy(treeExpandedIds = Buf<U64>())
+        }
+      }
+    }
+
+    var expanded = state.treeExpandedIds.share()
+    val count = nodes.len.truncU32()
+    // Slot: anchor (u64), then the selection words.
+    val saved = tvBytesToIds(rememberBytes("tv.bound.sel", Bytes()))
+    var selection = selectionModelNew(SelectionMode.Extended, count)
+    if (saved.len == selection.selectedWords.len +% 1u64) {
+      var words = Buf<U64>()
+      for (i in 1u64 until saved.len) { words.push(saved[i]) }
+      val anchor = saved[0u64].truncU32()
+      selection = SelectionModel(SelectionMode.Extended, count, anchor, anchor, words)
+    }
+    val event = tvTree(
+      this,
+      "tv.workspace",
+      "tree-bound",
+      nodes,
+      expanded,
+      innerWidth,
+      300.0f32,
+      true,
+      true,
+      selection
+    )
+    if (event.toggled) {
+      state = state.copy(treeExpandedIds = expanded)
+    }
+    val picked = nodes.get(event.selectedIndex.toU64())
+    if (picked != null) {
+      val modifiers = if (this.input.pointerDown) { this.input.pointerModifiers } else { 0u32 }
+      selectionModelSelectIndex(
+        selection,
+        event.selectedIndex,
+        (modifiers & (MOD_CONTROL | MOD_META)) != 0u32,
+        (modifiers & MOD_SHIFT) != 0u32
+      )
+      var ids = Buf<U64>()
+      ids.push(selection.anchorIndex.toU64())
+      for (i in 0u64 until selection.selectedWords.len) { ids.push(selection.selectedWords[i]) }
+      saveBytes("tv.bound.sel", tvIdsToBytes(ids))
+      state = state.copy(treeSelectedId = picked.id)
+      requestNextFrame(0u64)
+    }
+
+    var selectionText = ""
+    for (i in 0u64 until nodes.len) {
+      val nodeOption = nodes.get(i)
+      if (nodeOption != null && selectionModelIsSelected(selection, i.truncU32())) {
+        selectionText = if (selectionText.len == 0u64) {
+          nodeOption.label.share()
+        } else {
+          "${selectionText}, ${nodeOption.label}"
+        }
+      }
+    }
+    if (selectionText.len == 0u64) { selectionText = "none" }
+    fluentTextBlock(
+      "tv.bound.state",
+      "Open folders: ${state.treeExpandedIds.len}; selected: ${selectionText}",
+      FluentTypeRamp.Body,
+      false,
+      width = innerWidth,
+      testId = "tree-bound-state",
+      wrap = true
+    )
+  }
+}
+
+// Example 3: Children loaded when an item first opens.
+// Node ids encode the path in base 8 (roots 1..3, child n of id p is p * 8 + n);
+// id p * 8 is the "Loading…" placeholder shown while p's children load.
+
+private const TV_ASYNC_DELAY_MS: U64 = 500u64
+private const TV_ASYNC_MAX_DEPTH: U32 = 4u32
+
+private fun tvAsyncDepth(id: U64): U32 {
+  var depth = 0u32
+  var current = id
+  while (current >= 8u64) decreases (current) {
+    current = current / 8u64
+    depth = depth +% 1u32
+  }
+  depth
+}
+
+private fun tvAsyncPath(id: U64): String {
+  var digits = Buf<U64>()
+  var current = id
+  while (current > 0u64) decreases (current) {
+    digits.push(current % 8u64)
+    current = current / 8u64
+  }
+  var path = ""
+  var i = digits.len
+  while (i > 0u64) decreases (i) {
+    i = i -% 1u64
+    path = if (path.len == 0u64) { "${digits[i]}" } else { "${path}.${digits[i]}" }
+  }
+  path
+}
+
+private data TvAsyncFrame(val id: U64, val parentIndex: U32?)
+
+/// Pre-order projection of the loaded part of the endless tree.
+private fun tvAsyncNodes(loaded: &Buf<U64>, pending: &Buf<U64>): Buf<TreeNode> {
+  var output = Buf<TreeNode>()
+  var stack = Buf<TvAsyncFrame>()
+  var top = 0u64
+  for (rootIndex in 0u64 until 3u64) {
+    stack.push(TvAsyncFrame(3u64 -% rootIndex, null))
+    top = top +% 1u64
+  }
+  for (_ in 0u32 until 4096u32) {
+    if (top == 0u64) { break }
+    top = top -% 1u64
+    val frame = stack[top]
+    val id = frame.id
+    val depth = tvAsyncDepth(id)
+    val myIndex = output.len.truncU32()
+    if (id % 8u64 == 0u64) {
+      output.push(treeNode(id, "Loading…", frame.parentIndex, depth, false))
+    } else {
+      val folder = depth < TV_ASYNC_MAX_DEPTH
+      output.push(treeNode(id, "Item ${tvAsyncPath(id)}", frame.parentIndex, depth, folder))
+      if (folder && tvContains(loaded, id)) {
+        for (k in 0u64 until 5u64) {
+          val child = TvAsyncFrame(id *% 8u64 +% (5u64 -% k), Some(myIndex))
+          if (top < stack.len) { stack[top] = child } else { stack.push(child) }
+          top = top +% 1u64
+        }
+      } else if (folder && tvContains(pending, id)) {
+        val placeholder = TvAsyncFrame(id *% 8u64, Some(myIndex))
+        if (top < stack.len) { stack[top] = placeholder } else { stack.push(placeholder) }
+        top = top +% 1u64
+      }
+    }
+  }
+  output
+}
+
+private fun treeAsyncCard(ui: &mut Ui, showCodeByDefault: Bool) {
+  val codeAsynchronous =
+    "column(Style(id = \"tv.async.demo\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val colors = readFluentTheme().colors\n  val now = timestampMs()\n  var open = rememberBool(\"tv.a.open\", false)\n  var loaded = rememberBool(\"tv.a.loaded\", false)\n  var startMilliseconds = readU64Le(rememberBytes(\"tv.a.start\", Bytes()), 0u64) ?: 0u64\n  if (open && !loaded) {\n    val elapsed = if (now >= startMilliseconds) { now -% startMilliseconds } else { 0u64 }\n    if (elapsed >= 500u64) {\n      loaded = true\n    } else {\n      requestNextFrame(500u64 -% elapsed)\n    }\n  }\n  var names = Buf<String>()\n  names.push(\"Item 1\")\n  var specifications = Buf<TreeNodeSpec>()\n  specifications.push(TreeNodeSpec(1u64, INDEX_NONE, 0u32, true, open))\n  if (loaded) {\n    names.push(\"Item 1.1\")\n    specifications.push(TreeNodeSpec(9u64, 0u32, 1u32, false, false))\n  } else if (open) {\n    names.push(\"Loading…\")\n    specifications.push(TreeNodeSpec(8u64, 0u32, 1u32, false, false))\n  }\n  var state = HierarchyListState(\n    activeRow = rememberI32(\"tv.a.row\", 0i32).truncU32(),\n    selectedNodeIndex = rememberI32(\"tv.a.sel\", -1i32).truncU32(),\n    scrollY = rememberF32(\"tv.a.scroll\", 0.0f32)\n  )\n  val result = fluentHierarchyList(\n    \"tv.async\", specifications, width, 240.0f32, state,\n    bordered = true, nodeLabels = Some(names.share())\n  ) { entry, contentRectangle ->\n    if (entry.nodeId == 8u64) {\n      val origin = peekNextOriginForWidth(width)\n      row(Style(id = \"tv.a.load\", height = contentRectangle.height, align = Align.Center)) {\n        val lead = if (isRtl()) { origin.x + width - (contentRectangle.x + contentRectangle.width) } else { contentRectangle.x - origin.x }\n        box(\"tv.a.pad\", Style(width = f32Max(1.0f32, lead), height = 1.0f32)) {}\n        fluentProgressRing(\"tv.a.ring\", 0.0f32, 16.0f32, true)\n      }\n    } else {\n      paintTextClipped(contentRectangle.x, contentRectangle.y + (contentRectangle.height - 14.0f32) * 0.5f32, contentRectangle.width, contentRectangle.height, names[entry.nodeIndex.toU64()], 14.0f32, colors.textPrimary)\n    }\n  }\n  if (result.toggledNodeIndex == 0u32) {\n    open = specifications[0u64].expanded\n    if (open && !loaded) {\n      startMilliseconds = now\n      requestNextFrame(0u64)\n    }\n  }\n  saveBool(\"tv.a.open\", open)\n  saveBool(\"tv.a.loaded\", loaded)\n  var startOutput = Bytes()\n  writeU64Le(startOutput, startMilliseconds)\n  saveBytes(\"tv.a.start\", startOutput)\n  saveI32(\"tv.a.row\", state.activeRow.truncI32())\n  saveI32(\"tv.a.sel\", state.selectedNodeIndex.truncI32())\n  saveF32(\"tv.a.scroll\", state.scrollY)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "tree-async",
+    "Children loaded when an item first opens",
+    "Each level takes half a second to load; a progress ring stands in its place meanwhile.",
+    codeAsynchronous,
+    showCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    val now = timestampMs()
+    var expanded = tvBytesToIds(rememberBytes("tv.async.exp", Bytes()))
+    var loaded = tvBytesToIds(rememberBytes("tv.async.loaded", Bytes()))
+    // Pairs of (id, start ms).
+    val pendingRaw = tvBytesToIds(rememberBytes("tv.async.pending", Bytes()))
+    var pendingIds = Buf<U64>()
+    var pendingStarts = Buf<U64>()
+    var stateChanged = false
+    for (i in 0u64 until pendingRaw.len / 2u64) {
+      val pendingId = pendingRaw[i *% 2u64]
+      val startTime = pendingRaw[i *% 2u64 +% 1u64]
+      val elapsed = if (now >= startTime) { now -% startTime } else { 0u64 }
+      if (elapsed >= TV_ASYNC_DELAY_MS) {
+        loaded.push(pendingId)
+        stateChanged = true
+      } else {
+        pendingIds.push(pendingId)
+        pendingStarts.push(startTime)
+        requestNextFrame(TV_ASYNC_DELAY_MS -% elapsed)
+      }
+    }
+
+    val nodes = tvAsyncNodes(loaded, pendingIds)
+    val none = selectionModelNew(SelectionMode.Single, 0u32)
+    val event = tvTree(
+      this,
+      "tv.async",
+      "tree-async-tree",
+      nodes,
+      expanded,
+      innerWidth,
+      280.0f32,
+      false,
+      false,
+      none
+    )
+    if (event.toggled) {
+      saveBytes("tv.async.exp", tvIdsToBytes(expanded))
+    }
+    for (i in 0u64 until expanded.len) {
+      val expandedId = expanded[i]
+      if (!tvContains(loaded, expandedId) && !tvContains(pendingIds, expandedId)) {
+        pendingIds.push(expandedId)
+        pendingStarts.push(now)
+        stateChanged = true
+        requestNextFrame(0u64)
+      }
+    }
+    if (stateChanged) {
+      saveBytes("tv.async.loaded", tvIdsToBytes(loaded))
+    }
+    var pendingOutput = Buf<U64>()
+    for (i in 0u64 until pendingIds.len) {
+      pendingOutput.push(pendingIds[i])
+      pendingOutput.push(pendingStarts[i])
+    }
+    saveBytes("tv.async.pending", tvIdsToBytes(pendingOutput))
+
+  }
+}

@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: toggle-switch card titles, descriptions, Wi-Fi and dark-preview labels, and
+// disabled examples are adapted from `ToggleSwitchPage` in
+// `samples/Gallery/Gallery/Pages/BasicInput/ToggleSwitchPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// ToggleSwitch page.
+
+internal fun renderToggleSwitchPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+
+  toggleSwitchBasicCard(ui, state)
+  toggleSwitchLabelsCard(ui, state)
+  toggleSwitchDisabledCard(ui, state)
+}
+
+// Card 1: A toggle switch without a header
+private fun toggleSwitchBasicCard(ui: &mut Ui, state: &mut GalleryState) {
+  val codeToggleBasic =
+    "column(Style(id = \"tsw.basic.col\", gap = 4.0f32)) {\n  var wifi = rememberBool(\"tsw.wifi\", true)\n  // No header: the id names it for assistive technology\n  fluentToggleSwitch(\"Wi-Fi\", \"\", wifi)\n  fluentTextBlock(\"tsw.wifi.state\",\n    if (wifi) { \"Wi-Fi is on\" } else { \"Wi-Fi is off\" })\n  saveBool(\"tsw.wifi\", wifi)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "toggle-switch-basic",
+    "A toggle switch",
+    "Click it, or Tab to it and press Space.",
+    codeToggleBasic,
+    state.showExampleCodeByDefault
+  ) {
+    var wifi = state.toggleWifi
+    column(Style(id = "tsw.basic.col", gap = 4.0f32)) {
+      // With no label, the switch's id is its accessible name.
+      val _ = fluentToggleSwitch("Wi-Fi", "", wifi, testId = "toggle-wifi")
+      fluentTextBlock(
+        "tsw.wifi.state",
+        if (wifi) { "Wi-Fi is on" } else { "Wi-Fi is off" },
+        testId = "toggle-wifi-state"
+      )
+    }
+    if (wifi != state.toggleWifi) {
+      state = state.copy(toggleWifi = wifi)
+    }
+  }
+}
+
+// Card 2: A header and On/Off labels of its own, driving a themed preview
+private fun toggleSwitchLabelsCard(ui: &mut Ui, state: &GalleryState) {
+  val codeToggleLabels =
+    "column(Style(id = \"tsw.labels.col\", gap = 8.0f32)) {\n  val previewWidth = f32Min(availableWidth(), 280.0f32)\n  var dark = rememberBool(\"tsw.dark\", false)\n  fluentToggleSwitch(\"tsw.dark.sw\", \"Dark preview\", dark,\n    onText = \"Dark\", offText = \"Light\")\n  val mode = if (dark) { FluentThemeMode.Dark } else { FluentThemeMode.Light }\n  withFluentTheme(fluentThemeConfigDefault().copy(mode = mode)) {\n    val colors = readFluentColors()\n    box(\"tsw.preview\",\n      Style(bg = colors.solidBackgroundBase, pad = 12.0f32, width = previewWidth)) {\n      fluentTextBlock(\"tsw.preview.t\", \"This box follows the switch\", wrap = true)\n    }\n  }\n  saveBool(\"tsw.dark\", dark)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "toggle-switch-labels",
+    "A header and labels of its own",
+    "",
+    codeToggleLabels,
+    state.showExampleCodeByDefault
+  ) {
+    val previewWidth = f32Min(availableWidth(), 280.0f32)
+    var dark = rememberBool("tsw.dark", false)
+    val _ = fluentToggleSwitch(
+      "tsw.dark.sw",
+      "Dark preview",
+      dark,
+      onText = "Dark",
+      offText = "Light",
+      testId = "toggle-custom"
+    )
+    val mode = if (dark) { FluentThemeMode.Dark } else { FluentThemeMode.Light }
+    withFluentTheme(fluentThemeConfigDefault().copy(mode = mode)) {
+      val colors = readFluentColors()
+      box(
+        "tsw.preview",
+        Style(bg = colors.solidBackgroundBase, pad = 12.0f32, width = previewWidth)
+      ) {
+        fluentTextBlock("tsw.preview.t", "This box follows the switch", wrap = true)
+      }
+    }
+    saveBool("tsw.dark", dark)
+  }
+}
+
+// Card 3: Disabled Off and On
+private fun toggleSwitchDisabledCard(ui: &mut Ui, state: &GalleryState) {
+  val codeToggleDisabled =
+    "val innerWidth = f32Max(200.0f32, availableWidth())\nwrap(Style(id = \"tsw.dis.wrap\", gap = 24.0f32, rowGap = 12.0f32, width = innerWidth)) {\n  var offValue = false\n  fluentToggleSwitch(\"tsw.off\", \"Off and disabled\", offValue, enabled = false)\n  var onValue = true\n  fluentToggleSwitch(\"tsw.on\", \"On and disabled\", onValue, enabled = false)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "toggle-switch-disabled",
+    "Disabled, off and on",
+    "",
+    codeToggleDisabled,
+    state.showExampleCodeByDefault
+  ) {
+    val innerWidth = f32Max(200.0f32, availableWidth())
+    wrap(Style(id = "tsw.dis.wrap", gap = 24.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      var offValue = false
+      {
+        val _ = fluentToggleSwitch(
+          "tsw.dis.off",
+          "Off and disabled",
+          offValue,
+          enabled = false
+        )
+      }
+      var onValue = true
+      {
+        val _ = fluentToggleSwitch(
+          "tsw.dis.on",
+          "On and disabled",
+          onValue,
+          enabled = false
+        )
+      }
+    }
+  }
+}

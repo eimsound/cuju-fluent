@@ -1,0 +1,156 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+// Text counting, clipping, preview and clipboard functions shared by the text pages.
+
+internal fun taCountLines(text: &String): U64 {
+  val bytes = text.utf8
+  var lines = 1u64
+  var i = 0u64
+  while (i < bytes.len) decreases (bytes.len -% i) {
+    if ((bytes.get(i) ?: 0u8) == 10u8) {
+      lines = lines +% 1u64
+    }
+    i = i +% 1u64
+  }
+  lines
+}
+
+/// Length in UTF-16 code units.
+internal fun taUtf16Len(text: &String): U64 {
+  val bytes = text.utf8
+  var count = 0u64
+  for (i in 0u64 until bytes.len) {
+    val byte = bytes.get(i) ?: 0u8
+    if (byte >= 0xf0u8) {
+      count = count +% 2u64
+    } else if (byte < 0x80u8 || byte >= 0xc0u8) {
+      count = count +% 1u64
+    }
+  }
+  count
+}
+
+internal fun taGraphemeCount(text: &String): U64 {
+  val boundaries = graphemeFindBoundaries(text.utf8)
+  if (boundaries.len >= 2u64) { boundaries.len -% 1u64 } else { 0u64 }
+}
+
+internal fun taCopyToClipboard(ui: &mut Ui, text: &String) {
+  var clipboardBytes = Bytes.withCapacity(text.utf8.len)
+  if (text.utf8.len > 0u64) {
+    clipboardBytes.append(text.utf8)
+  }
+  ui.emitPlatformCmd(PlatformCmd.SetClipboard(clipboardBytes))
+  ui.setClipboard(text.share())
+}
+
+internal fun taFormatPercent(value: F32): String {
+  val clamped = clampF32(if (f32IsFinite(value)) { value } else { 0.0f32 }, 0.0f32, 1.0f32)
+  val percent = f32Round(clamped * 100.0f32).truncU32()
+  "${percent}%"
+}
+
+internal fun taScaleRgbaAlpha(rgba8: U32, factor: F32): U32 {
+  val baseAlpha = rgbaA(rgba8).toF32()
+  val effectiveFactor =
+    clampF32(if (f32IsFinite(factor)) { factor } else { 1.0f32 }, 0.0f32, 1.0f32)
+  val nextAlpha =
+    clampF32(f32Round(baseAlpha * effectiveFactor), 0.0f32, 255.0f32).truncU32().truncU8()
+  val output = withAlphaRgba8(rgba8, nextAlpha)
+  if (output == 0u32) { 0x0101_0100u32 } else { output }
+}
+
+internal fun taStrConcat(left: &String, right: &String): String {
+  var output = Bytes.withCapacity(left.utf8.len +% right.utf8.len)
+  output.append(left.utf8)
+  output.append(right.utf8)
+  String.fromUtf8(output) ?: left.share()
+}
+
+internal fun taAppendPresentation(base: &String, selectorByte3: U8): String {
+  var output = Bytes.withCapacity(base.utf8.len +% 3u64)
+  output.append(base.utf8)
+  // U+FE0F = EF B8 8F, U+FE0E = EF B8 8E
+  output.push(0xefu8)
+  output.push(0xb8u8)
+  output.push(selectorByte3)
+  String.fromUtf8(output) ?: base.share()
+}
+
+internal fun taTruncateGraphemeEllipsis(
+  ui: &Ui,
+  text: &String,
+  fontSize: F32,
+  maxWidth: F32
+): String {
+  if (!(maxWidth > 0.0f32)) { return "" }
+  val resolvedFontSize = if (fontSize > 0.0f32) { fontSize } else { 14.0f32 }
+  if (ui.measureText(text, resolvedFontSize).width <= maxWidth) { return text.share() }
+  val ellipsis = "..."
+  if (ui.measureText(ellipsis, resolvedFontSize).width > maxWidth) { return "" }
+  val bytes = text.utf8
+  val boundaries = graphemeFindBoundaries(bytes)
+  var bestEnd = 0u64
+  for (i in 1u64 until boundaries.len) {
+    val candidateEnd = boundaries[i]
+    if (candidateEnd >= bytes.len) { break }
+    var candidateBytes = Bytes.withCapacity(candidateEnd +% 3u64)
+    if (candidateEnd > 0u64) {
+      candidateBytes.append(sliceBytes(bytes, ByteSpan(0u64, candidateEnd)))
+    }
+    candidateBytes.append(b"...")
+    val candidateText = String.fromUtf8(candidateBytes) ?: break
+    if (ui.measureText(candidateText, resolvedFontSize).width <= maxWidth) {
+      bestEnd = candidateEnd
+    } else {
+      break
+    }
+  }
+  var output = Bytes.withCapacity(bestEnd +% 3u64)
+  if (bestEnd > 0u64) {
+    output.append(sliceBytes(bytes, ByteSpan(0u64, bestEnd)))
+  }
+  output.append(b"...")
+  String.fromUtf8(output) ?: "..."
+}
+
+internal fun taPreviewSingleLine(text: &String, maxBytes: U64): String {
+  if (text.len == 0u64) { return "(none)" }
+  val bytes = text.utf8
+  val boundaries = graphemeFindBoundaries(bytes)
+  var output = Bytes.withCapacity(if (bytes.len < maxBytes) { bytes.len } else { maxBytes +% 3u64 })
+  var position = 0u64
+  var truncated = false
+  for (i in 1u64 until boundaries.len) {
+    val next = boundaries[i]
+    if (next <= position || next > bytes.len) { break }
+    val step = next -% position
+    val byte = bytes.get(position) ?: 0u8
+    if (byte == 10u8 || byte == 13u8) {
+      if (output.len +% 3u64 > maxBytes) {
+        truncated = true
+        break
+      }
+      output.push(32u8)
+      output.push(124u8)
+      output.push(32u8)
+      position = next
+    } else {
+      if (output.len +% step > maxBytes) {
+        truncated = true
+        break
+      }
+      for (k in 0u64 until step) {
+        output.push(bytes.get(position +% k) ?: 0u8)
+      }
+      position = next
+    }
+  }
+  if (truncated || position < bytes.len) {
+    output.append(b"...")
+  }
+  String.fromUtf8(output) ?: "(none)"
+}

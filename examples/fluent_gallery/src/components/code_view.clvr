@@ -1,0 +1,577 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+
+// Horizontally scrollable, selectable, syntax-highlighted monospace code view.
+
+private const CODE_LINE_HEIGHT: F32 = 18.0f32
+
+private const CODE_SCROLL_SLOT_SALT: U64 = 0x434f_5358u64
+
+private const CODE_SEL_SLOT_SALT: U64 = 0x434f_5345u64
+
+private fun gcLineHeight(ui: &Ui): F32 = CODE_LINE_HEIGHT * ui.fontScale()
+
+private fun gcRememberScrollX(ui: &mut Ui, slotId: U64): F32 {
+  val offset = ui.rememberF32ById(slotId, 0.0f32)
+  if (f32IsFinite(offset)) { offset } else { 0.0f32 }
+}
+
+private fun gcSaveScrollX(ui: &mut Ui, slotId: U64, scrollX: F32) {
+  val safeScrollX = if (f32IsFinite(scrollX)) { scrollX } else { 0.0f32 }
+  ui.saveF32ById(slotId, safeScrollX)
+}
+
+/// Offset after a sideways wheel over last frame's code view, which takes it unless it is at its edge.
+private fun gcApplyWheelScrollX(ui: &mut Ui, nodeId: U64, current: F32, maxScrollX: F32): F32 {
+  var scrollX = current
+  if (ui.input.hasScroll && !ui.scrollConsumed()) {
+    val previousBounds = ui.prevNodeBounds(nodeId)
+    if (previousBounds != null && rectContains(
+      previousBounds,
+      ui.input.scrollX,
+      ui.input.scrollY
+    )) {
+      scrollX = clampF32(current + ui.wheelDelta().x, 0.0f32, maxScrollX)
+      if (scrollX != current) { ui.markScrollConsumed() }
+    }
+  }
+  scrollX
+}
+
+private data GcSelectionState(
+  val anchor: U64,
+  val cursor: U64,
+  val dragging: Bool,
+  val granularity: DragGranularity,
+  val dragAnchorLow: U64,
+  val dragAnchorHigh: U64,
+  val contentHash: U64,
+  val focused: Bool
+)
+
+private fun gcEmptySelection(contentHash: U64): GcSelectionState =
+  GcSelectionState(0u64, 0u64, false, DragGranularity.Char, 0u64, 0u64, contentHash, false)
+
+private fun gcReadSelState(
+  ui: &Ui,
+  slotId: U64,
+  raw: &Bytes,
+  contentHash: U64
+): GcSelectionState {
+  var result = gcEmptySelection(contentHash)
+  val _ = ui.withSlotBytes(slotId) { payload ->
+      if (payload.len == 43u64) {
+        val storedHash = readU64Le(payload, 32u64) ?: 0u64
+        if (storedHash == contentHash) {
+          val anchor = utf8ClampBoundary(raw, readU64Le(payload, 0u64) ?: 0u64)
+          val cursor = utf8ClampBoundary(raw, readU64Le(payload, 8u64) ?: 0u64)
+          val dragLow = utf8ClampBoundary(raw, readU64Le(payload, 16u64) ?: 0u64)
+          val dragHigh = utf8ClampBoundary(raw, readU64Le(payload, 24u64) ?: 0u64)
+          val dragging = (readU8(payload, 40u64) ?: 0u8) != 0u8
+          val granularityRaw = readU8(payload, 41u64) ?: 0u8
+          val granularity = DragGranularity.fromDiscriminant(granularityRaw) ?: DragGranularity.Char
+          val focused = (readU8(payload, 42u64) ?: 0u8) != 0u8
+          result = GcSelectionState(
+            anchor,
+            cursor,
+            dragging,
+            granularity,
+            dragLow,
+            dragHigh,
+            contentHash,
+            focused
+          )
+        }
+      }
+  }
+  result
+}
+
+private fun gcWriteSelState(ui: &mut Ui, slotId: U64, selection: &GcSelectionState) {
+  var payload = Bytes.withCapacity(43u64)
+  writeU64Le(payload, selection.anchor)
+  writeU64Le(payload, selection.cursor)
+  writeU64Le(payload, selection.dragAnchorLow)
+  writeU64Le(payload, selection.dragAnchorHigh)
+  writeU64Le(payload, selection.contentHash)
+  writeU8(payload, if (selection.dragging) { 1u8 } else { 0u8 })
+  writeU8(payload, selection.granularity.discriminant)
+  writeU8(payload, if (selection.focused) { 1u8 } else { 0u8 })
+  var unchanged = false
+  val _ = ui.withSlotBytes(slotId) { existing ->
+      unchanged = existing == payload
+  }
+  if (unchanged) {
+    ui.touchSlot(slotId)
+    return
+  }
+  ui.saveBytesById(slotId, payload)
+}
+
+private fun gcHitTestCodeOffset(
+  ui: &Ui,
+  raw: &Bytes,
+  lineStarts: &Buf<U64>,
+  lineEnds: &Buf<U64>,
+  localX: F32,
+  localY: F32,
+  lineHeight: F32
+): U64 {
+  if (lineStarts.len == 0u64) { return 0u64 }
+  val maxLineIndex = lineStarts.len -% 1u64
+  val lineIndex =
+    if (!f32IsFinite(localY) || localY <= 0.0f32 || !(lineHeight > 0.0f32)) {
+      0u64
+    } else {
+      val maxLineFloat = maxLineIndex.toF32()
+      val rawRow = f32Floor(localY / lineHeight)
+      if (rawRow >= maxLineFloat) {
+        maxLineIndex
+      } else if (rawRow <= 0.0f32) {
+        0u64
+      } else {
+        rawRow.truncU64()
+      }
+    }
+  val lineStart = lineStarts.get(lineIndex) ?: 0u64
+  val lineEnd = lineEnds.get(lineIndex) ?: lineStart
+  val limit = if (lineEnd <= raw.len) { lineEnd } else { raw.len }
+  if (lineStart >= limit || !f32IsFinite(localX) || localX <= 0.0f32) {
+    return lineStart
+  }
+  var position = lineStart
+  var accumulatedX = 0.0f32
+  while (position < limit) decreases (limit -% position) {
+    val decoded = unicodeDecodeUtf8At(raw, position)
+    val nextPosition = if (decoded.nextPosition > position && decoded.nextPosition <= limit) {
+      decoded.nextPosition
+    } else {
+      position +% 1u64
+    }
+    val advance = gcCodepointWidth(ui, decoded.codepoint)
+    if (localX < accumulatedX + advance * 0.5f32) {
+      return position
+    }
+    accumulatedX = accumulatedX + advance
+    position = nextPosition
+  }
+  limit
+}
+
+private fun gcLineIndexForOffset(
+  lineStarts: &Buf<U64>,
+  lineEnds: &Buf<U64>,
+  offset: U64
+): U64 {
+  if (lineStarts.len == 0u64) { return 0u64 }
+  for (lineIndex in 0u64 until lineStarts.len) {
+    val lineEnd = lineEnds.get(lineIndex) ?: 0u64
+    if (offset <= lineEnd) { return lineIndex }
+  }
+  lineStarts.len -% 1u64
+}
+
+private fun gcLineRangeAt(
+  lineStarts: &Buf<U64>,
+  lineEnds: &Buf<U64>,
+  offset: U64
+): ByteSpan {
+  if (lineStarts.len == 0u64) { return ByteSpan(0u64, 0u64) }
+  val lineIndex = gcLineIndexForOffset(lineStarts, lineEnds, offset)
+  val start = lineStarts.get(lineIndex) ?: 0u64
+  val end = lineEnds.get(lineIndex) ?: start
+  ByteSpan(start, if (end >= start) { end -% start } else { 0u64 })
+}
+
+private fun gcWordRangeAt(
+  raw: &Bytes,
+  lineStarts: &Buf<U64>,
+  lineEnds: &Buf<U64>,
+  offset: U64
+): ByteSpan {
+  val lineRange = gcLineRangeAt(lineStarts, lineEnds, offset)
+  if (lineRange.length == 0u64) { return lineRange }
+  val lineBytes = sliceBytes(raw, lineRange)
+  val column = if (offset >= lineRange.offset) {
+    val relativeOffset = offset -% lineRange.offset
+    if (relativeOffset <= lineRange.length) { relativeOffset } else { lineRange.length }
+  } else {
+    0u64
+  }
+  val wordRange = textDocWordRangeAt(lineBytes, column)
+  ByteSpan(lineRange.offset +% wordRange.offset, wordRange.length)
+}
+
+private fun gcSelectUnit(
+  selection: &mut GcSelectionState,
+  span: ByteSpan,
+  granularity: DragGranularity
+) {
+  val low = span.offset
+  val high = span.offset +% span.length
+  selection = selection.copy(
+    anchor = low,
+    cursor = high,
+    granularity = granularity,
+    dragAnchorLow = low,
+    dragAnchorHigh = high
+  )
+}
+
+private fun gcExtendToUnit(selection: &mut GcSelectionState, unit: ByteSpan) {
+  if (unit.offset < selection.dragAnchorLow) {
+    selection = selection.copy(anchor = selection.dragAnchorHigh, cursor = unit.offset)
+  } else {
+    selection = selection.copy(
+      anchor = selection.dragAnchorLow,
+      cursor = unit.offset +% unit.length
+    )
+  }
+}
+
+private fun gcHandlePointerSelection(
+  ui: &mut Ui,
+  selectionNodeId: U64,
+  raw: &Bytes,
+  lineStarts: &Buf<U64>,
+  lineEnds: &Buf<U64>,
+  innerBounds: Rect,
+  scrollX: F32,
+  paddingTop: F32,
+  lineHeight: F32,
+  selection: &mut GcSelectionState
+) {
+  val hoverInside =
+    !ui.pointerConsumed() && rectContains(innerBounds, ui.pointerX(), ui.pointerY())
+  if (hoverInside || selection.dragging) {
+    ui.emitPlatformCmd(PlatformCmd.SetCursor(CursorShape.Text))
+  }
+
+  val wasFocused = selection.focused
+  val primaryDownInside =
+    ui.input.pointerDown && !ui.pointerConsumed() &&
+    ui.input.pointerButton == PointerButton.Primary &&
+    rectContains(innerBounds, ui.input.pointerX, ui.input.pointerY)
+
+  if (primaryDownInside) {
+    ui.requestFocus(selectionNodeId)
+    ui.markPointerConsumed()
+    val localX = (ui.input.pointerX - innerBounds.x) + scrollX
+    val localY = ui.input.pointerY - (innerBounds.y + paddingTop)
+    val hitOffset =
+      gcHitTestCodeOffset(ui, raw, lineStarts, lineEnds, localX, localY, lineHeight)
+    val clicks = ui.input.pointerClickCount
+    if (clicks >= 3u32) {
+      gcSelectUnit(selection, gcLineRangeAt(lineStarts, lineEnds, hitOffset), DragGranularity.Line)
+    } else if (clicks == 2u32) {
+      gcSelectUnit(
+        selection,
+        gcWordRangeAt(raw, lineStarts, lineEnds, hitOffset),
+        DragGranularity.Word
+      )
+    } else if ((ui.input.pointerModifiers & MOD_SHIFT) != 0u32 && wasFocused) {
+      selection = selection.copy(cursor = hitOffset, granularity = DragGranularity.Char)
+    } else {
+      gcSelectUnit(selection, ByteSpan(hitOffset, 0u64), DragGranularity.Char)
+    }
+    selection = selection.copy(dragging = !ui.input.pointerUp)
+    ui.markChanged()
+  } else if (
+    selection.dragging && !ui.input.pointerDown &&
+      (ui.input.pointerMoved || ui.input.pointerUp) && !ui.input.pointerCancel &&
+      ui.isFocused(selectionNodeId) && ui.windowFocused()
+  ) {
+    val localX = (ui.input.pointerX - innerBounds.x) + scrollX
+    val localY = ui.input.pointerY - (innerBounds.y + paddingTop)
+    val hitOffset =
+      gcHitTestCodeOffset(ui, raw, lineStarts, lineEnds, localX, localY, lineHeight)
+    when (selection.granularity) {
+      DragGranularity.Line -> gcExtendToUnit(
+        selection,
+        gcLineRangeAt(lineStarts, lineEnds, hitOffset)
+      )
+      DragGranularity.Word -> gcExtendToUnit(
+        selection,
+        gcWordRangeAt(raw, lineStarts, lineEnds, hitOffset)
+      )
+      DragGranularity.Char -> {
+        selection = selection.copy(cursor = hitOffset)
+      }
+    }
+    if (ui.input.pointerUp && ui.input.pointerButton == PointerButton.Primary) {
+      selection = selection.copy(dragging = false)
+    }
+    ui.markChanged()
+  } else if (
+    selection.dragging &&
+      (ui.input.pointerCancel || !ui.isFocused(selectionNodeId) || !ui.windowFocused())
+  ) {
+    selection = selection.copy(dragging = false)
+    ui.markChanged()
+  }
+}
+
+private fun gcHandleKeyboardSelection(
+  ui: &mut Ui,
+  selectionNodeId: U64,
+  raw: &Bytes,
+  selection: &mut GcSelectionState
+) {
+  if (!ui.isFocused(selectionNodeId) || !ui.input.keyDown || ui.keyConsumed()) { return }
+  val keyCode = ui.input.keyDownCode
+  val controlPressed = (ui.input.keyDownModifiers & (MOD_CONTROL | MOD_META)) != 0u32
+  if (controlPressed && keyCode == KEY_A) {
+    selection = selection.copy(anchor = 0u64, cursor = raw.len, dragging = false)
+    ui.markKeyConsumed()
+    ui.markChanged()
+  } else if (controlPressed && keyCode == KEY_C) {
+    if (selection.anchor != selection.cursor) {
+      val selectionLow =
+        if (selection.anchor < selection.cursor) { selection.anchor } else { selection.cursor }
+      val selectionHigh =
+        if (selection.anchor < selection.cursor) { selection.cursor } else { selection.anchor }
+      val selected = gcRangeToString(raw, selectionLow, selectionHigh)
+      var clipboardBytes = Bytes.withCapacity(selected.utf8.len)
+      clipboardBytes.append(selected.utf8)
+      ui.emitPlatformCmd(PlatformCmd.SetClipboard(clipboardBytes))
+      ui.setClipboard(selected)
+      ui.markKeyConsumed()
+    }
+  } else if (keyCode == KEY_ESCAPE) {
+    selection = selection.copy(anchor = selection.cursor, dragging = false)
+    ui.markKeyConsumed()
+    ui.markChanged()
+  }
+}
+
+private fun gcPaintSelection(
+  ui: &mut Ui,
+  raw: &Bytes,
+  lineStarts: &Buf<U64>,
+  lineEnds: &Buf<U64>,
+  innerBounds: Rect,
+  scrollX: F32,
+  paddingTop: F32,
+  lineHeight: F32,
+  spaceWidth: F32,
+  selectionBackground: U32,
+  selection: &GcSelectionState
+) {
+  val selectionLow =
+    if (selection.anchor < selection.cursor) { selection.anchor } else { selection.cursor }
+  val selectionHigh =
+    if (selection.anchor < selection.cursor) { selection.cursor } else { selection.anchor }
+  if (selectionHigh <= selectionLow) { return }
+  for (lineIndex in 0u64 until lineStarts.len) {
+    val start = lineStarts.get(lineIndex) ?: 0u64
+    val end = lineEnds.get(lineIndex) ?: start
+    if (
+      selectionHigh > start &&
+        (selectionLow < end || (selectionLow <= end && selectionHigh > end))
+    ) {
+      val low = if (selectionLow > start) { selectionLow } else { start }
+      val high = if (selectionHigh < end) { selectionHigh } else { end }
+      val x0 = gcMeasureSliceWidth(ui, raw, start, low)
+      val x1Base = gcMeasureSliceWidth(ui, raw, start, high)
+      val includesNewline = selectionHigh > end && lineIndex +% 1u64 < lineStarts.len
+      val extraWidth =
+        if (includesNewline) { f32Max(4.0f32, spaceWidth * 0.5f32) } else { 0.0f32 }
+      val rawWidth = (x1Base - x0) + extraWidth
+      if (rawWidth > 0.0f32) {
+        val lineTopY = innerBounds.y + paddingTop + lineIndex.toF32() * lineHeight
+        val quadBounds = Rect(innerBounds.x - scrollX + x0, lineTopY, rawWidth, lineHeight)
+        val _ = ui.paintQuad(quadBounds, selectionBackground, 0u32, 0.0f32, 2.0f32)
+      }
+    }
+  }
+}
+
+/// Fuju-parity syntax-highlighted Clever code block (`CodeView.cs`):
+/// renders left-to-right with Visual Studio Light / Dark / High Contrast tokens,
+/// system monospace metrics, mouse & keyboard text selection, and horizontal scrolling.
+fun galleryCodeView(ui: &mut Ui, id: String, code: &String, width: F32) {
+  val theme = ui.readFluentTheme()
+  val rawHash = widgetIdMixBytes(code.utf8.len, code.utf8)
+  val themeFlags =
+    (if (theme.isDark) { 1u64 } else { 0u64 }) |
+    (if (theme.highContrast) { 2u64 } else { 0u64 }) |
+    (if (theme.compactDensity) { 4u64 } else { 0u64 })
+  var memoHash = widgetIdMixU64(rawHash, f32ToBits(width).toU64() | (themeFlags << 32u64))
+  memoHash = widgetIdMixU64(
+    memoHash,
+    theme.colors.textPrimary.toU64() |
+      (theme.colors.accentFillSelectedTextBackground.toU64() << 32u64)
+  )
+  memoHash = widgetIdMixU64(
+    memoHash,
+    f32ToBits(ui.fontScale()).toU64() | (theme.colors.controlStrongStrokeDefault.toU64() << 32u64)
+  )
+  val codeCopy = code.share()
+  ui.memo("${id}.memo", true, memoHash) {
+    galleryCodeViewBody(this, id.share(), codeCopy, width, theme, rawHash)
+  }
+}
+
+private fun galleryCodeViewBody(
+  ui: &mut Ui,
+  id: String,
+  code: &String,
+  width: F32,
+  theme: &FluentTheme,
+  contentHash: U64
+) {
+  val colors = theme.colors
+  val palette = galleryCodePalette(theme)
+  val raw = code.utf8
+  val lineHeight = gcLineHeight(ui)
+  val effectiveFontSize = ui.scaledFontSize(CODE_FONT_SIZE)
+  val spaceWidth = gcCodeSpaceWidth(ui)
+
+  var lineStarts = Buf<U64>()
+  var lineEnds = Buf<U64>()
+  var position = 0u64
+  while (position <= raw.len) decreases (raw.len -% position +% 1u64) {
+    val start = position
+    while (position < raw.len && (raw.get(position) ?: 0u8) != 10u8)
+      decreases (raw.len -% position)
+    {
+      position = position +% 1u64
+    }
+    var end = position
+    if (end > start && (raw.get(end -% 1u64) ?: 0u8) == 13u8) {
+      end = end -% 1u64
+    }
+    lineStarts.push(start)
+    lineEnds.push(end)
+    if (position >= raw.len) { break }
+    position = position +% 1u64
+  }
+
+  val paddingX = 16.0f32
+  val paddingTop = 4.0f32
+  val paddingBottom = 14.0f32
+  val viewWidth = f32Max(120.0f32, width)
+  val innerWidth = f32Max(40.0f32, viewWidth - paddingX * 2.0f32)
+  var maxLineWidth = 0.0f32
+  for (lineIndex in 0u64 until lineStarts.len) {
+    val start = lineStarts.get(lineIndex) ?: 0u64
+    val end = lineEnds.get(lineIndex) ?: 0u64
+    val lineWidth = gcMeasureSliceWidth(ui, raw, start, end)
+    if (lineWidth > maxLineWidth) { maxLineWidth = lineWidth }
+  }
+  val hasHorizontalScroll = maxLineWidth > innerWidth + 1.0f32
+  val extraBottom = if (hasHorizontalScroll) { 8.0f32 } else { 0.0f32 }
+  val codeHeight = f32Max(lineHeight, lineStarts.len.toF32() * lineHeight)
+  val totalHeight = paddingTop + codeHeight + paddingBottom + extraBottom
+
+  val nodeId = ui.childId(id)
+  val scrollSlot = widgetIdMixU64(nodeId, CODE_SCROLL_SLOT_SALT)
+  val selectionSlot = widgetIdMixU64(nodeId, CODE_SEL_SLOT_SALT)
+  val maxScrollX = f32Max(0.0f32, maxLineWidth - innerWidth)
+  val storedScrollX = gcRememberScrollX(ui, scrollSlot)
+  var scrollX = clampF32(storedScrollX, 0.0f32, maxScrollX)
+
+  if (hasHorizontalScroll) {
+    scrollX = gcApplyWheelScrollX(ui, nodeId, scrollX, maxScrollX)
+  }
+  if (f32ToBits(scrollX) != f32ToBits(storedScrollX)) {
+    gcSaveScrollX(ui, scrollSlot, scrollX)
+  }
+
+  val selectionBackground =
+    withAlphaRgba8(
+      colors.accentFillSelectedTextBackground,
+      if (theme.highContrast) { 0x99u8 } else { 0x66u8 }
+    )
+  val rowId = id.share()
+  ui.withDirection(false) {
+    row(Style(id = rowId, width = viewWidth, height = totalHeight)) {
+      box("${id}.padL", Style(width = paddingX, height = 1.0f32)) {}
+      box("${id}.clip", Style(width = innerWidth, height = totalHeight, clip = true)) {
+        val innerBounds = allocRect(innerWidth, totalHeight)
+        val selectionNodeId = childId("${id}.text")
+        registerFocusable(selectionNodeId, false)
+
+        var selection = gcReadSelState(this, selectionSlot, raw, contentHash)
+        gcHandlePointerSelection(
+          this,
+          selectionNodeId,
+          raw,
+          lineStarts,
+          lineEnds,
+          innerBounds,
+          scrollX,
+          paddingTop,
+          lineHeight,
+          selection
+        )
+        gcHandleKeyboardSelection(this, selectionNodeId, raw, selection)
+        selection = selection.copy(focused = isFocused(selectionNodeId))
+        gcWriteSelState(this, selectionSlot, selection)
+
+        val spanStart = beginSpan()
+        gcPaintSelection(
+          this,
+          raw,
+          lineStarts,
+          lineEnds,
+          innerBounds,
+          scrollX,
+          paddingTop,
+          lineHeight,
+          spaceWidth,
+          selectionBackground,
+          selection
+        )
+
+        var inBlockComment = false
+        val textOffsetY = (lineHeight - effectiveFontSize) * 0.5f32
+        for (lineIndex in 0u64 until lineStarts.len) {
+          val start = lineStarts.get(lineIndex) ?: 0u64
+          val end = lineEnds.get(lineIndex) ?: 0u64
+          val lineY = innerBounds.y + paddingTop + lineIndex.toF32() * lineHeight + textOffsetY
+          gcPaintHighlightedLine(
+            this,
+            raw,
+            start,
+            end,
+            innerBounds.x - scrollX,
+            lineY,
+            palette,
+            inBlockComment
+          )
+        }
+        if (hasHorizontalScroll && innerWidth > 24.0f32) {
+          val barHeight = 3.0f32
+          val trackWidth = innerWidth - 4.0f32
+          val thumbWidth =
+            clampF32(trackWidth * (innerWidth / f32Max(1.0f32, maxLineWidth)), 24.0f32, trackWidth)
+          val thumbX =
+            innerBounds.x + 2.0f32 +
+            (trackWidth - thumbWidth) *
+            clampF32(scrollX / f32Max(1.0f32, maxScrollX), 0.0f32, 1.0f32)
+          val thumbY = innerBounds.y + totalHeight - barHeight - 4.0f32
+          val thumbBounds = fluentSnapRect(this, Rect(thumbX, thumbY, thumbWidth, barHeight))
+          val _ = paintQuad(thumbBounds, colors.controlStrongStrokeDefault, 0u32, 0.0f32, 1.5f32)
+        }
+        val finalSpan = endSpan(spanStart)
+        val selectionFlags = NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE | NODE_FLAG_FOCUSABLE
+        val propertiesHash = contentHash ^ (selection.anchor << 16u64) ^ selection.cursor
+        val arenaIndex = pushArenaNode(
+          selectionNodeId,
+          NodeKind.Text,
+          selectionFlags,
+          propertiesHash,
+          colors.textPrimary.toU64(),
+          innerBounds,
+          finalSpan.quadStart
+        )
+        recordChildMeta(arenaIndex, finalSpan)
+        pushA11yNode(selectionNodeId, A11yRole.Label, 0u32, innerBounds, "Code", "")
+      }
+      box("${id}.padR", Style(width = paddingX, height = 1.0f32)) {}
+    }
+  }
+}

@@ -1,0 +1,106 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// What an open menu remembers between frames: active item, open submenu and the pointer's hover delay.
+
+/// How long the pointer rests on an item before submenus open and close.
+internal const OV_SUBMENU_DELAY_MS: U64 = 250u64
+
+/// `open` is the submenu item of the innermost open submenu. While `pending`, the hovered item takes effect at
+/// `dueMilliseconds`, which is `0` until a frame with a clock sets it.
+internal data OvMenuState(
+  val active: I32,
+  val open: I32,
+  val hover: I32,
+  val pending: Bool,
+  val dueMilliseconds: U64
+)
+
+internal fun ovMenuStateNew(): OvMenuState =
+  OvMenuState(-1i32, -1i32, -1i32, false, 0u64)
+
+/// Slot of the menu whose overlay scope is `overlayId`.
+internal fun ovMenuStateSlot(overlayId: U64): U64 =
+  widgetIdMixU64(overlayId, FL_SALT_MENU_STATE)
+
+private fun ovMenuStateDecode(bytes: &Bytes): OvMenuState {
+  val active = readI32Le(bytes, 0u64) ?: return ovMenuStateNew()
+  val open = readI32Le(bytes, 4u64) ?: return ovMenuStateNew()
+  val hover = readI32Le(bytes, 8u64) ?: return ovMenuStateNew()
+  val pending = readU8(bytes, 12u64) ?: return ovMenuStateNew()
+  val dueMilliseconds = readU64Le(bytes, 13u64) ?: return ovMenuStateNew()
+  OvMenuState(active, open, hover, pending != 0u8, dueMilliseconds)
+}
+
+/// The remembered state, without a submenu that no longer exists.
+internal fun ovMenuStateLoad(
+  ui: &mut Ui,
+  slot: U64,
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>
+): OvMenuState {
+  val state = ovMenuStateDecode(ui.rememberBytesById(slot, Bytes()))
+  var current = state.open
+  for (step in 0u64 until items.len) {
+    if (current < 0i32) { break }
+    if (!ovMenuOpens(items, current)) { return state.copy(open = -1i32, pending = false) }
+    current = ovMenuParent(parents, current)
+  }
+  state
+}
+
+internal fun ovMenuStateSave(ui: &mut Ui, slot: U64, state: OvMenuState) {
+  var bytes = Bytes()
+  writeI32Le(bytes, state.active)
+  writeI32Le(bytes, state.open)
+  writeI32Le(bytes, state.hover)
+  writeU8(bytes, if (state.pending) { 1u8 } else { 0u8 })
+  writeU64Le(bytes, state.dueMilliseconds)
+  ui.saveBytesById(slot, bytes)
+}
+
+/// Submenu that resting on item `row` leaves innermost: its own, else the one it is in.
+private fun ovMenuHoverOpen(items: &Buf<FluentMenuItem>, parents: &Buf<I32>, row: I32): I32 =
+  if (ovMenuOpens(items, row)) { row } else { ovMenuParent(parents, row) }
+
+private fun ovMenuHoverChanges(
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>,
+  open: I32,
+  row: I32
+): Bool = row >= 0i32 && open != ovMenuHoverOpen(items, parents, row)
+
+/// Follows the pointer, now over item `row` (`-1` for none). Submenus open and close only after a delay, so
+/// the pointer can cross other items on its way into one.
+internal fun ovMenuHover(
+  state: OvMenuState,
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>,
+  row: I32,
+  moved: Bool,
+  nowMilliseconds: U64
+): OvMenuState {
+  var next = state
+  if (moved && row != state.hover) {
+    next = state.copy(
+      hover = row,
+      pending = ovMenuHoverChanges(items, parents, state.open, row),
+      dueMilliseconds = 0u64
+    )
+  }
+  if (!next.pending || nowMilliseconds == 0u64) {
+    next
+  } else if (next.dueMilliseconds == 0u64) {
+    next.copy(dueMilliseconds = nowMilliseconds +% OV_SUBMENU_DELAY_MS)
+  } else if (nowMilliseconds < next.dueMilliseconds) {
+    next
+  } else {
+    next.copy(
+      open = ovMenuHoverOpen(items, parents, next.hover),
+      pending = false,
+      dueMilliseconds = 0u64
+    )
+  }
+}

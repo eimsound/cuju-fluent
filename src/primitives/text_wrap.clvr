@@ -1,0 +1,77 @@
+package cuju.fluent
+
+import cuju.*
+
+// Shared text wrapping and RTL-aware clipped text painting helpers.
+
+/// Lines of `text` that fit `maxWidth`, broken at spaces and newlines. `scaledSize` is the font size
+/// after the user's font scale.
+internal fun fluentWrapLines(
+  text: &String,
+  maxWidth: F32,
+  scaledSize: F32,
+  face: TextFace? = null
+): Buf<String> {
+  val bytes = text.utf8
+  var lines = Buf<String>()
+  var start = 0u64
+  for (i in 0u64 until bytes.len) {
+    if (bytes[i] == 10u8) {
+      fluentWrapParagraph(
+        lines,
+        sliceBytes(bytes, ByteSpan(start, i -% start)),
+        maxWidth,
+        scaledSize,
+        face.share()
+      )
+      start = i +% 1u64
+    }
+  }
+  val last = sliceBytes(bytes, ByteSpan(start, bytes.len -% start))
+  fluentWrapParagraph(lines, last, maxWidth, scaledSize, face)
+  lines
+}
+
+private fun fluentWrapParagraph(
+  lines: &mut Buf<String>,
+  paragraph: &Bytes,
+  maxWidth: F32,
+  scaledSize: F32,
+  face: TextFace?
+) {
+  val rows = textDocWrapLine(paragraph, maxWidth, scaledSize, face)
+  for (row in rows) {
+    var length = row.length
+    while (length > 0u64 && paragraph.get(row.offset +% length -% 1u64) == Some(32u8))
+      decreases (length) {
+        length = length -% 1u64
+      }
+    lines.push(String.fromUtf8(sliceBytes(paragraph, ByteSpan(row.offset, length))) ?: "")
+  }
+}
+
+/// Paints clipped single-line text aligned to the leading edge (left in LTR, right-truncated in RTL).
+internal fun fluentPaintClippedText(
+  ui: &mut Ui,
+  x: F32,
+  y: F32,
+  maxWidth: F32,
+  maxHeight: F32,
+  text: &String,
+  fontSize: F32,
+  colorRgba: U32,
+  bold: Bool,
+  rtl: Bool
+) {
+  if (!(maxWidth > 0.0f32) || !(maxHeight > 0.0f32)) { return }
+  if (!rtl) {
+    ui.paintTextClipped(x, y, maxWidth, maxHeight, text, fontSize, colorRgba, bold)
+  } else {
+    val truncated = ui.truncateText(text, fontSize, maxWidth, bold = bold)
+    if (truncated.len == 0u64) { return }
+    val textWidth = ui.measureText(truncated, fontSize, bold = bold).width
+    val drawX = f32Max(x, x + maxWidth - textWidth)
+    val drawWidth = f32Min(maxWidth, f32Max(1.0f32, x + maxWidth - drawX + 1.0f32))
+    ui.paintTextClipped(drawX, y, drawWidth, maxHeight, truncated, fontSize, colorRgba, bold)
+  }
+}

@@ -1,0 +1,151 @@
+package cuju.fluent
+
+import cuju.core.*
+import cuju.headless.*
+
+// Typography, elevation shadow and material recipes resolved from the active theme.
+
+data FluentTypographyStyle(
+  val fontSize: F32,
+  val lineHeight: F32,
+  val fontWeight: U32
+)
+
+data FluentShadowRecipe(
+  val offsetY: F32,
+  val blurRadius: F32,
+  val colorRgba8: U32
+)
+
+/// Single-pass compositor-blur material recipe plus explicit luminosity tint.
+/// `tintRgba8` carries the effective single-pass tint color over a bare backdrop
+/// blur (using `luminosityOpacity` for Acrylic and falling back to luminosity
+/// opacity when `tintOpacity == 0` such as Dark MicaAlt), while `luminosityRgba8`
+/// exposes the WinUI 3 luminosity blend color for two-pass composition hosts.
+data FluentMaterialRecipe(
+  val tintRgba8: U32,
+  val luminosityRgba8: U32,
+  val fallbackRgba8: U32,
+  val blurRadius: F32,
+  val useBackdropBlur: Bool
+)
+
+fun fluentTypographyStyle(
+  ramp: FluentTypeRamp,
+  compactDensity: Bool = false
+): FluentTypographyStyle {
+  val metrics = fluentTypeRampMetrics(ramp)
+  val lineHeightPixels = if (compactDensity && metrics.lineHeightPixels >= 20u16) {
+    metrics.lineHeightPixels -% 2u16
+  } else {
+    metrics.lineHeightPixels
+  }
+  FluentTypographyStyle(
+    fontSize = metrics.fontSizePixels.toF32(),
+    lineHeight = lineHeightPixels.toF32(),
+    fontWeight = metrics.fontWeight.toU32()
+  )
+}
+
+fun fluentShadowRecipe(
+  level: FluentElevation,
+  isDark: Bool,
+  highContrast: Bool
+): FluentShadowRecipe {
+  if (highContrast || level == FluentElevation.Rest) {
+    return FluentShadowRecipe(0.0f32, 0.0f32, 0u32)
+  }
+  val metrics = fluentElevationMetrics(level)
+  val alpha = if (isDark) { metrics.opacityDarkU8 } else { metrics.opacityLightU8 }
+  FluentShadowRecipe(
+    offsetY = metrics.offsetYPixels.toF32(),
+    blurRadius = metrics.blurRadiusPixels.toF32(),
+    colorRgba8 = withAlphaRgba8(FLUENT_BLACK_RGBA8, alpha)
+  )
+}
+
+/// Resolves a Fluent 2 material into a single-pass compositor-blur recipe.
+/// - `Acrylic` uses `luminosityOpacity` (`217u8` Light / `245u8` Dark) for
+///   single-pass tinting, matching WinUI 3 / Fuju single-pass blur composition.
+/// - `Mica` / `MicaAlt` use `tintOpacity` when non-zero and fall back to
+///   `luminosityOpacity` when `tintOpacity == 0` (so Dark `MicaAlt` never emits
+///   zero alpha).
+fun fluentMaterialRecipe(
+  kind: FluentMaterialKind,
+  colors: &FluentColors,
+  isDark: Bool,
+  highContrast: Bool
+): FluentMaterialRecipe {
+  if (highContrast) {
+    return FluentMaterialRecipe(
+      tintRgba8 = colors.solidBackgroundBase,
+      luminosityRgba8 = colors.solidBackgroundBase,
+      fallbackRgba8 = colors.solidBackgroundBase,
+      blurRadius = 0.0f32,
+      useBackdropBlur = false
+    )
+  }
+  val metrics = fluentMaterialMetrics(kind)
+  val tintAlpha = if (isDark) { metrics.tintOpacityDarkU8 } else { metrics.tintOpacityLightU8 }
+  val luminosityAlpha = if (isDark) {
+    metrics.luminosityOpacityDarkU8
+  } else {
+    metrics.luminosityOpacityLightU8
+  }
+  when (kind) {
+    FluentMaterialKind.Solid -> FluentMaterialRecipe(
+      tintRgba8 = colors.solidBackgroundBase,
+      luminosityRgba8 = colors.solidBackgroundBase,
+      fallbackRgba8 = colors.solidBackgroundBase,
+      blurRadius = 0.0f32,
+      useBackdropBlur = false
+    )
+    FluentMaterialKind.Mica -> {
+      val effectiveAlpha = if (tintAlpha > 0u8) { tintAlpha } else { luminosityAlpha }
+      FluentMaterialRecipe(
+        tintRgba8 = withAlphaRgba8(colors.solidBackgroundBase, effectiveAlpha),
+        luminosityRgba8 = withAlphaRgba8(colors.solidBackgroundBase, luminosityAlpha),
+        fallbackRgba8 = colors.solidBackgroundBase,
+        blurRadius = metrics.blurRadiusPixels.toF32(),
+        useBackdropBlur = true
+      )
+    }
+    FluentMaterialKind.MicaAlt -> {
+      val baseAlternative = if (isDark) {
+        argbToRgba8(0xFF0A_0A0Au32)
+      } else {
+        argbToRgba8(0xFFDA_DADAu32)
+      }
+      val effectiveAlpha = if (tintAlpha > 0u8) { tintAlpha } else { luminosityAlpha }
+      FluentMaterialRecipe(
+        tintRgba8 = withAlphaRgba8(baseAlternative, effectiveAlpha),
+        luminosityRgba8 = withAlphaRgba8(baseAlternative, luminosityAlpha),
+        fallbackRgba8 = baseAlternative,
+        blurRadius = metrics.blurRadiusPixels.toF32(),
+        useBackdropBlur = true
+      )
+    }
+    FluentMaterialKind.Acrylic -> {
+      val tintRgb = if (isDark) {
+        argbToRgba8(0xFF2C_2C2Cu32)
+      } else {
+        argbToRgba8(0xFFFC_FCFCu32)
+      }
+      val effectiveTint = withAlphaRgba8(tintRgb, luminosityAlpha)
+      FluentMaterialRecipe(
+        tintRgba8 = effectiveTint,
+        luminosityRgba8 = effectiveTint,
+        fallbackRgba8 = colors.flyoutBackground,
+        blurRadius = metrics.blurRadiusPixels.toF32(),
+        useBackdropBlur = true
+      )
+    }
+    FluentMaterialKind.Smoke -> FluentMaterialRecipe(
+      tintRgba8 = colors.smokeFillDefault,
+      luminosityRgba8 = 0u32,
+      fallbackRgba8 = colors.smokeFillDefault,
+      blurRadius = 0.0f32,
+      useBackdropBlur = false
+    )
+  }
+}

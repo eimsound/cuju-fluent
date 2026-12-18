@@ -1,0 +1,107 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Page chrome and layout metrics: scrollbar, content width, headers.
+// Styling follows Fuju `Examples.cs` and Fluent Design 2 (`FLUENT2_DESIGN_SPEC.md`).
+
+fun galleryScrollbar(ui: &Ui): ScrollbarStyle {
+  val theme = ui.fluentTheme()
+  val colors = theme.colors
+  ScrollbarStyle(
+    color = colors.controlStrongStrokeDefault,
+    width = 6.0f32,
+    radius = 3.0f32,
+    trackColor =
+      if (theme.highContrast) { colors.solidBackgroundBase } else { colors.flyoutBackground },
+    trackStrokeColor = if (theme.highContrast) { colors.controlStrokeDefault } else { 0u32 },
+    arrowColor = colors.controlStrongStrokeDefault,
+    arrowHoverColor =
+      if (theme.highContrast) { colors.accentFillDefault } else { colors.textPrimary },
+    arrowPressedColor = if (theme.highContrast) {
+    colors.accentFillDefault
+  } else {
+    colors.controlStrongStrokeDefault
+  },
+    thumbHoverColor =
+      if (theme.highContrast) { colors.accentFillDefault } else { colors.textSecondary },
+    thumbPressedColor =
+      if (theme.highContrast) { colors.accentFillDefault } else { colors.textPrimary }
+  )
+}
+
+fun galleryContentWidth(ui: &Ui): F32 =
+  f32Min(GALLERY_CONTENT_MAX_WIDTH, f32Max(240.0f32, ui.availableWidth()))
+
+/// Page header: `FluentTypeRamp.Title` (28px), muted description (`FluentTypeRamp.Body`),
+/// and a subtle 1px Fluent 2 divider.
+fun galleryPageHeader(ui: &mut Ui, page: &GalleryPageMeta) {
+  val contentWidth = galleryContentWidth(ui)
+  val theme = ui.readFluentTheme()
+  val id = page.id.share()
+  val title = page.title.share()
+  val description = page.description.share()
+  val flags =
+    (if (theme.compactDensity) { 1u64 } else { 0u64 }) |
+    (if (theme.highContrast) { 2u64 } else { 0u64 }) |
+    (if (theme.isDark) { 4u64 } else { 0u64 }) |
+    (if (ui.isRtl()) { 8u64 } else { 0u64 })
+  var hash = widgetIdMixU64(FNV1A_OFFSET_64, f32ToBits(contentWidth).toU64() | (flags << 32u64))
+  hash = widgetIdMixU64(
+    hash,
+    theme.colors.textPrimary.toU64() | (theme.colors.textSecondary.toU64() << 32u64)
+  )
+  hash = widgetIdMixU64(
+    hash,
+    theme.colors.dividerStrokeDefault.toU64() | (f32ToBits(ui.fontScale()).toU64() << 32u64)
+  )
+  hash = widgetIdMixBytes(
+    widgetIdMixBytes(widgetIdMixBytes(hash, id.utf8), title.utf8),
+    description.utf8
+  )
+  ui.memo("hdr.${id}.memo", true, hash) {
+    column(Style(id = "hdr.${id}", gap = 8.0f32, width = contentWidth)) {
+      fluentTextBlock(
+        "hdr.${id}.title",
+        title.share(),
+        FluentTypeRamp.Title,
+        false,
+        width = contentWidth,
+        testId = "page-title",
+        wrap = true
+      )
+      if (description.len > 0u64) {
+        fluentTextBlock(
+          "hdr.${id}.desc",
+          description.share(),
+          FluentTypeRamp.Body,
+          true,
+          width = contentWidth,
+          wrap = true
+        )
+      }
+      fluentSeparator("hdr.${id}.div", false, width = contentWidth)
+    }
+  }
+}
+
+/// Section heading between groups of examples (`FluentTypeRamp.Subtitle` 20px),
+/// mirroring Fuju `Examples.Section`.
+fun gallerySectionHeading(ui: &mut Ui, id: String, title: String) {
+  val contentWidth = galleryContentWidth(ui)
+  ui.column(Style(id = "${id}.sec", gap = 4.0f32, width = contentWidth)) {
+    box("${id}.sp", Style(width = 1.0f32, height = 4.0f32)) {}
+    fluentTextBlock(
+      "${id}.txt",
+      title,
+      FluentTypeRamp.Subtitle,
+      false,
+      width = contentWidth,
+      wrap = true
+    )
+  }
+}
+
+internal fun soInnerWidth(ui: &Ui): F32 = f32Max(200.0f32, galleryContentWidth(ui) - 32.0f32)

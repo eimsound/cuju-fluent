@@ -1,0 +1,125 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Windows group dispatch, and the page that controls the gallery's own window.
+
+fun renderWindowsGroupPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  if (galleryStrEq(page.id, "title-bar")) {
+    renderTitleBarPage(ui, state, page)
+  } else {
+    renderWindowsPage(ui, state, page)
+  }
+}
+
+private fun renderWindowsPage(ui: &mut Ui, state: &mut GalleryState, page: &GalleryPageMeta) {
+  galleryPageHeader(ui, page)
+  val innerWidth = f32Max(240.0f32, galleryContentWidth(ui) - 32.0f32)
+  windowsStateCard(ui, state, innerWidth)
+  windowsTitleCard(ui, state, innerWidth)
+}
+
+private fun windowsStateCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "wrap(Style(id = \"win.state.row\", gap = 8.0f32, rowGap = 8.0f32, width = availableWidth())) {\n  var action: WindowActionKind? = null\n  fluentButton(\"min\", \"Minimise\") { action = WindowActionKind.Minimize }\n  fluentButton(\"max\", \"Maximise\") { action = WindowActionKind.Maximize }\n  fluentButton(\"full\", \"Full screen\") { action = WindowActionKind.SetFullscreen }\n  fluentButton(\"restore\", \"Restore\") { action = WindowActionKind.Restore }\n  val pending = action\n  if (pending != null) { emitPlatformCmd(PlatformCmd.WindowAction(pending.discriminant, 0u8)) }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "windows-state",
+    "Window state",
+    "These act on the gallery's window. Restore leaves full screen or the maximised state; the task bar brings back a minimised window.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    var action: WindowActionKind? = null
+    wrap(Style(id = "windows.state.row", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      {
+        val _ = fluentButton(
+          "windows.minimize",
+          "Minimise",
+          compact = state.compact,
+          testId = "windows-minimize"
+        ) {
+          action = WindowActionKind.Minimize
+        }
+      }
+      {
+        val _ = fluentButton(
+          "windows.maximize",
+          "Maximise",
+          compact = state.compact,
+          testId = "windows-maximize"
+        ) {
+          action = WindowActionKind.Maximize
+        }
+      }
+      {
+        val _ = fluentButton(
+          "windows.fullscreen",
+          "Full screen",
+          compact = state.compact,
+          testId = "windows-full-screen"
+        ) {
+          action = WindowActionKind.SetFullscreen
+        }
+      }
+      {
+        val _ = fluentButton(
+          "windows.restore",
+          "Restore",
+          compact = state.compact,
+          testId = "windows-restore"
+        ) {
+          action = WindowActionKind.Restore
+        }
+      }
+    }
+    val pending = action
+    if (pending != null) {
+      emitPlatformCmd(PlatformCmd.WindowAction(pending.discriminant, 0u8))
+    }
+  }
+}
+
+private fun windowsTitleCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val code =
+    "val innerWidth = availableWidth()\nwrap(Style(id = \"win.title.row\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth, align = Align.Center)) {\n  var title = String.fromUtf8(rememberBytes(\"win.title.val\", \"My app\".utf8)) ?: \"My app\"\n  var apply = false\n  fluentTextBox(\"title\", title, \"Window title\", width = f32Min(innerWidth, 320.0f32))\n  fluentButton(\"apply\", \"Apply\") { apply = true }\n  if (apply) { emitPlatformCmd(PlatformCmd.SetTitle(title.utf8)) }\n  saveBytes(\"win.title.val\", title.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "windows-title",
+    "Window title",
+    "The system shows this name in the task bar and the window switcher. The gallery draws its own title bar, where the name stays.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val windowsState = galleryWindowsStateOrDefault(state.windowsState)
+    var title = windowsState.windowTitle.share()
+    var apply = false
+    wrap(Style(id = "windows.title.row", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      val changed = fluentTextBox(
+        "windows.title",
+        title,
+        "Window title",
+        width = f32Min(innerWidth, 320.0f32),
+        compact = state.compact,
+        testId = "windows-title-box"
+      )
+      if (changed) {
+        state = state.copy(
+          windowsState = galleryWindowsStateToBytes(windowsState.copy(windowTitle = title.share()))
+        )
+      }
+      val _ = fluentButton(
+        "windows.title.apply",
+        "Apply",
+        compact = state.compact,
+        testId = "windows-apply-title"
+      ) {
+        apply = true
+      }
+    }
+    if (apply) { emitPlatformCmd(PlatformCmd.SetTitle(title.utf8)) }
+  }
+}

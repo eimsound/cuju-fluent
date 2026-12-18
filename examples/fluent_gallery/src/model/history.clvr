@@ -1,0 +1,53 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Page navigation history.
+
+internal const GALLERY_MAX_HISTORY: U64 = 64u64
+
+fun galleryCanGoBack(state: &GalleryState): Bool = state.history.len > 0u64
+
+fun galleryNavigate(state: &mut GalleryState, targetId: String) {
+  val pageOption = galleryFindPage(targetId)
+  if (pageOption == null) { return }
+  if (targetId.utf8 == state.currentPage.utf8) { return }
+  var nextHistory = state.history.share()
+  if (nextHistory.len >= GALLERY_MAX_HISTORY) {
+    var trimmed = Buf<String>.withCapacity(GALLERY_MAX_HISTORY)
+    for (i in 1u64 until nextHistory.len) {
+      val historyOption = nextHistory.get(i)
+      if (historyOption != null) { trimmed.push(historyOption) }
+    }
+    nextHistory = trimmed
+  }
+  nextHistory.push(state.currentPage.share())
+  state = state.copy(currentPage = targetId, history = nextHistory)
+}
+
+fun galleryGoBack(state: &mut GalleryState) {
+  if (state.history.len == 0u64) { return }
+  val lastIndex = state.history.len -% 1u64
+  val previousId = state.history.get(lastIndex) ?: "home"
+  var nextHistory = Buf<String>.withCapacity(lastIndex)
+  for (i in 0u64 until lastIndex) {
+    val historyOption = state.history.get(i)
+    if (historyOption != null) { nextHistory.push(historyOption) }
+  }
+  val safePrevious = if (galleryFindPage(previousId) != null) { previousId } else { "home" }
+  state = state.copy(currentPage = safePrevious, history = nextHistory, searchQuery = "")
+}
+
+impl GalleryState {
+  fun canGoBack(&this): Bool = galleryCanGoBack(this)
+
+  fun navigate(&mut this, targetId: String) {
+    galleryNavigate(this, targetId)
+  }
+
+  fun goBack(&mut this) {
+    galleryGoBack(this)
+  }
+}

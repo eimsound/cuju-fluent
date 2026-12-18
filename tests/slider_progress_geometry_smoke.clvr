@@ -1,0 +1,197 @@
+import cuju.*
+import cuju.fluent.*
+
+// Cross-family smoke comparing `fluentSlider` track/thumb geometry against `fluentProgressBar`
+// across LTR and RTL directions with `uiStepFast == uiStepNaive` parity.
+
+private fun nearF32(first: F32, second: F32, epsilon: F32 = 0.5f32): Bool =
+  (first - second).abs() <= epsilon
+
+private fun sameParity(fastRuntime: &UiRuntime, naiveRuntime: &UiRuntime): Bool =
+  arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) &&
+  scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)
+
+private fun a11yRect(runtime: &UiRuntime, role: A11yRole, label: &Bytes): Rect {
+  var bounds = rectZero()
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.role == role && node.label.utf8 == label) {
+      bounds = rectFromBits(node.boundsBits)
+    }
+  }
+  bounds
+}
+
+private fun stepTrackPair(
+  fastRuntime: &mut UiRuntime,
+  naiveRuntime: &mut UiRuntime,
+  value: F32,
+  width: F32,
+  rtl: Bool
+) {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  val progress = clampF32(value / 100.0f32, 0.0f32, 1.0f32)
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      withFluentMode(FluentThemeMode.Light) {
+        withDirection(rtl) {
+          column(Style(id = "sl_pb_cmp", gap = 12.0f32, pad = 16.0f32)) {
+            var currentValue = value
+            val _ = fluentSlider("sl.geo", currentValue, 0.0f32, 100.0f32, 1.0f32, width = width)
+            fluentProgressBar("pb.geo", progress, false, 0u32, width = width, label = "pb.geo")
+          }
+        }
+      }
+    }
+  }
+  val _ = uiStepNaive(
+    naiveRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    naiveScene,
+    naivePaint,
+    naiveCommands,
+    naiveA11y
+  ) {
+    withFluentMode(FluentThemeMode.Light) {
+      withDirection(rtl) {
+        column(Style(id = "sl_pb_cmp", gap = 12.0f32, pad = 16.0f32)) {
+          var currentValue = value
+          val _ = fluentSlider("sl.geo", currentValue, 0.0f32, 100.0f32, 1.0f32, width = width)
+          fluentProgressBar("pb.geo", progress, false, 0u32, width = width, label = "pb.geo")
+        }
+      }
+    }
+  }
+}
+
+private fun checkSliderCase(value: F32, width: F32, rtl: Bool): I32 {
+  var fastRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  stepTrackPair(fastRuntime, naiveRuntime, value, width, rtl)
+  if (!sameParity(fastRuntime, naiveRuntime)) { return 30i32 }
+
+  val sliderBounds = a11yRect(fastRuntime, A11yRole.Slider, b"sl.geo")
+  val progressBounds = a11yRect(fastRuntime, A11yRole.ProgressIndicator, b"pb.geo")
+  if (
+    !nearF32(sliderBounds.x, progressBounds.x) || !nearF32(sliderBounds.width, width) ||
+      !nearF32(progressBounds.width, width)
+  ) {
+    return 31i32
+  }
+
+  // Find slider inactive track (4px tall, full width), progress bar track (1px tall, full width),
+  // and slider thumb (20x20).
+  var foundSliderTrack = false
+  var sliderTrackX = 0.0f32
+  var sliderTrackWidth = 0.0f32
+  var foundSliderFill = false
+  var sliderFillX = 0.0f32
+  var sliderFillWidth = 0.0f32
+  var foundProgressTrack = false
+  var progressTrackX = 0.0f32
+  var progressTrackWidth = 0.0f32
+  var foundThumb = false
+  var thumbX = 0.0f32
+  var thumbWidth = 0.0f32
+  var sliderTrackQuadCount = 0u32
+
+  for (i in 0u64 until fastRuntime.prevScene.quads.len) {
+    val quad = fastRuntime.prevScene.quads[i]
+    val quadX = bitsToF32(quad.boundsX)
+    val quadWidth = bitsToF32(quad.boundsWidth)
+    val quadHeight = bitsToF32(quad.boundsHeight)
+    if (nearF32(quadHeight, 4.0f32)) {
+      if (!foundSliderTrack) {
+        foundSliderTrack = true
+        sliderTrackX = quadX
+        sliderTrackWidth = quadWidth
+      } else {
+        foundSliderFill = true
+        sliderFillX = quadX
+        sliderFillWidth = quadWidth
+      }
+      sliderTrackQuadCount = sliderTrackQuadCount +% 1u32
+    } else if (nearF32(quadHeight, 1.0f32)) {
+      foundProgressTrack = true
+      progressTrackX = quadX
+      progressTrackWidth = quadWidth
+    } else if (nearF32(quadWidth, 20.0f32) && nearF32(quadHeight, 20.0f32)) {
+      foundThumb = true
+      thumbX = quadX
+      thumbWidth = quadWidth
+    }
+  }
+
+  if (!foundSliderTrack || !foundProgressTrack || !foundThumb) { return 32i32 }
+  if (
+    !nearF32(sliderTrackX, sliderBounds.x) || !nearF32(sliderTrackWidth, sliderBounds.width) ||
+      !nearF32(sliderTrackX, progressTrackX) || !nearF32(sliderTrackWidth, progressTrackWidth)
+  ) {
+    return 33i32
+  }
+  val expectTwoTracks = value > 0.0f32
+  if (expectTwoTracks && (sliderTrackQuadCount != 2u32 || !foundSliderFill)) { return 34i32 }
+  if (!expectTwoTracks && sliderTrackQuadCount != 1u32) { return 35i32 }
+
+  if (
+    thumbX < sliderBounds.x - 0.5f32 ||
+      thumbX + thumbWidth > sliderBounds.x + sliderBounds.width + 0.5f32
+  ) {
+    return 36i32
+  }
+  val normalized = clampF32(value / 100.0f32, 0.0f32, 1.0f32)
+  val expectedThumbX = if (rtl) {
+    sliderBounds.x + (sliderBounds.width - 20.0f32) * (1.0f32 - normalized)
+  } else {
+    sliderBounds.x + (sliderBounds.width - 20.0f32) * normalized
+  }
+  if (!nearF32(thumbX, expectedThumbX)) { return 37i32 }
+  if (expectTwoTracks) {
+    val thumbCenterX = expectedThumbX + 10.0f32
+    val expectedFillX = if (rtl) { thumbCenterX } else { sliderBounds.x }
+    val expectedFillWidth = if (rtl) {
+      sliderBounds.x + sliderBounds.width - thumbCenterX
+    } else {
+      thumbCenterX - sliderBounds.x
+    }
+    if (!nearF32(sliderFillX, expectedFillX) || !nearF32(sliderFillWidth, expectedFillWidth)) {
+      return 38i32
+    }
+  }
+  1i32
+}
+
+export fun sliderProgressGeometrySmoke(): I32 {
+  val width = 340.0f32
+  val ltrZero = checkSliderCase(0.0f32, width, false)
+  if (ltrZero != 1i32) { return ltrZero }
+  val ltrHalf = checkSliderCase(50.0f32, width, false)
+  if (ltrHalf != 1i32) { return ltrHalf }
+  val ltrFull = checkSliderCase(100.0f32, width, false)
+  if (ltrFull != 1i32) { return ltrFull }
+  val rtlZero = checkSliderCase(0.0f32, width, true)
+  if (rtlZero != 1i32) { return rtlZero }
+  val rtlHalf = checkSliderCase(50.0f32, width, true)
+  if (rtlHalf != 1i32) { return rtlHalf }
+  val rtlFull = checkSliderCase(100.0f32, width, true)
+  if (rtlFull != 1i32) { return rtlFull }
+  1i32
+}
+
+export fun main(): I32 = sliderProgressGeometrySmoke()

@@ -1,0 +1,773 @@
+import cuju.*
+import cuju.fluent.*
+
+// Date, calendar and time pickers: math, dismissal, focus, centering and PaintSink balance.
+// CalendarView keyboard and range tests live in calendar_view_smoke.clvr.
+
+private fun tsClick(
+  runtime: &mut UiRuntime,
+  x: F32,
+  y: F32,
+  build: (&mut Ui) -> Unit
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var pointerDownEvents = Bytes()
+  encodeInputEvent(pointerDownEvents, InputEvent.PointerMove(x, y, 0u32))
+  encodeInputEvent(
+    pointerDownEvents,
+    InputEvent.PointerDown(x, y, PointerButton.Primary, 1u32, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      runtime,
+      pointerDownEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      build(this)
+    }
+  }
+  var pointerUpEvents = Bytes()
+  encodeInputEvent(pointerUpEvents, InputEvent.PointerUp(x, y, PointerButton.Primary, 0u32))
+  {
+    val _ = uiStepFast(
+      runtime,
+      pointerUpEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      build(this)
+    }
+  }
+}
+
+private fun tsKeyDown(
+  runtime: &mut UiRuntime,
+  keyCode: U32,
+  modifiers: U32,
+  build: (&mut Ui) -> Unit
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var events = Bytes()
+  encodeInputEvent(events, InputEvent.KeyDown(keyCode, modifiers, 0u32))
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      build(this)
+    }
+}
+
+private fun tsPaintOpTag(operation: &PaintOp): I32 = when (operation) {
+  is PaintOp.BeginNode -> 1i32
+  is PaintOp.EndNode -> 2i32
+  is PaintOp.PushClip -> 3i32
+  is PaintOp.PopClip -> 4i32
+  is PaintOp.DrawPath -> 5i32
+  else -> 0i32
+}
+
+private fun tsVerifyPaintSinkBalance(bytes: &Bytes, requirePath: Bool): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var sawDrawPath = false
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val tag = tsPaintOpTag(decoded.operation)
+    if (tag == 1i32) {
+      nodeDepth = nodeDepth +% 1i32
+    } else if (tag == 2i32) {
+      nodeDepth = nodeDepth -% 1i32
+      if (nodeDepth < 0i32) { return false }
+    } else if (tag == 3i32) {
+      clipDepth = clipDepth +% 1i32
+    } else if (tag == 4i32) {
+      clipDepth = clipDepth -% 1i32
+      if (clipDepth < 0i32) { return false }
+    } else if (tag == 5i32) {
+      sawDrawPath = true
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32 && (!requirePath || sawDrawPath)
+}
+
+private fun tsHasOverlayNode(arena: &UiArena): Bool {
+  for (i in 0u64 until arena.nodes.len) {
+    val node = arena.nodes[i].share()
+    if ((node.flags & NODE_FLAG_OVERLAY) != 0u32 && (node.flags & NODE_FLAG_VISIBLE) != 0u32) {
+      return true
+    }
+  }
+  false
+}
+
+private fun tsCountOverlayInteractiveNodes(arena: &UiArena): U32 {
+  var count = 0u32
+  for (i in 0u64 until arena.nodes.len) {
+    val node = arena.nodes[i].share()
+    if (
+      (node.flags & NODE_FLAG_OVERLAY) != 0u32 &&
+        (node.flags & NODE_FLAG_VISIBLE) != 0u32 &&
+        (node.flags & NODE_FLAG_INTERACTIVE) != 0u32
+    ) {
+      count = count +% 1u32
+    }
+  }
+  count
+}
+
+private fun testDateTimeColorMath(): U32 {
+  // 1. Leap-year boundary clamping, date formatting, and hex edge cases
+  val februaryLeap = fluentDateClamp(
+    FluentDate(2024i32, 2i32, 30i32),
+    FluentDate(2020i32, 1i32, 1i32),
+    FluentDate(2030i32, 12i32, 31i32)
+  )
+  if (februaryLeap != FluentDate(2024i32, 2i32, 29i32)) { return 100u32 }
+  if (fluentDateFormatIso(februaryLeap) != "2024-02-29") { return 101u32 }
+  if (fluentDateFormat(februaryLeap, false) != "Feb 29, 2024") { return 102u32 }
+  val shortAlpha = fluentHexToRgba8("  #f0a8  ") ?: return 103u32
+  if (shortAlpha != 0xff00_aa88u32) { return 104u32 }
+  val hugeHue = fluentHsvToRgba8(1.0e38f32, 1.0f32, 1.0f32, 255u8)
+  if (rgbaA(hugeHue) != 255u8) { return 200u32 }
+
+  1u32
+}
+
+// DatePicker: focusVisible gating (mouse click = false, Tab = true), NODE_FLAG_OVERLAY,
+//    wheel scroll on column, Dismiss preserves date, outside click light-dismiss
+private fun testDatePickerDismissAndFocus(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var datePickerRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var selectedDate = FluentDate(2026i32, 6i32, 15i32)
+  {
+    val _ = uiStepFast(
+      datePickerRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      selectedDate =
+        fluentDatePicker("dp.cancel", selectedDate, minYear = 2020i32, maxYear = 2030i32)
+    }
+  }
+  // Open flyout via mouse click -> focusVisible MUST remain false
+  tsClick(datePickerRuntime, 100.0f32, 16.0f32) { ui ->
+      selectedDate =
+      ui.fluentDatePicker("dp.cancel", selectedDate, minYear = 2020i32, maxYear = 2030i32)
+  }
+  if (datePickerRuntime.openPopupId == 0u64) { return 105u32 }
+  if (datePickerRuntime.focusVisible) { return 106u32 }
+  if (!tsHasOverlayNode(datePickerRuntime.prevArena)) { return 107u32 }
+  if (tsCountOverlayInteractiveNodes(datePickerRuntime.prevArena) < 5u32) { return 108u32 }
+
+  // Mouse-wheel scroll down over Month column (x=60, y=140), then click Dismiss (x=180, y=293)
+  var wheelEvents = Bytes()
+  encodeInputEvent(wheelEvents, InputEvent.Scroll(60.0f32, 140.0f32, 0.0f32, 1.0f32, 0u32))
+  {
+    val _ = uiStepFast(
+      datePickerRuntime,
+      wheelEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      selectedDate =
+        fluentDatePicker("dp.cancel", selectedDate, minYear = 2020i32, maxYear = 2030i32)
+    }
+  }
+  tsClick(datePickerRuntime, 180.0f32, 293.0f32) { ui ->
+      selectedDate =
+      ui.fluentDatePicker("dp.cancel", selectedDate, minYear = 2020i32, maxYear = 2030i32)
+  }
+  {
+    val _ = uiStepFast(
+      datePickerRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      selectedDate =
+        fluentDatePicker("dp.cancel", selectedDate, minYear = 2020i32, maxYear = 2030i32)
+    }
+  }
+  if (datePickerRuntime.openPopupId != 0u64 || selectedDate != FluentDate(2026i32, 6i32, 15i32)) {
+    return 109u32
+  }
+
+  // Re-open DatePicker and verify outside-click light-dismiss
+  tsClick(datePickerRuntime, 100.0f32, 16.0f32) { ui ->
+      selectedDate =
+      ui.fluentDatePicker("dp.cancel", selectedDate, minYear = 2020i32, maxYear = 2030i32)
+  }
+  if (datePickerRuntime.openPopupId == 0u64) { return 110u32 }
+  tsClick(datePickerRuntime, 720.0f32, 520.0f32) { ui ->
+      selectedDate =
+      ui.fluentDatePicker("dp.cancel", selectedDate, minYear = 2020i32, maxYear = 2030i32)
+  }
+  if (datePickerRuntime.openPopupId != 0u64) { return 111u32 }
+
+  // Tab keyboard focus sets focusVisible == true
+  tsKeyDown(datePickerRuntime, KEY_TAB, 0u32) { ui ->
+      selectedDate =
+      ui.fluentDatePicker("dp.cancel", selectedDate, minYear = 2020i32, maxYear = 2030i32)
+  }
+  if (!datePickerRuntime.focusVisible) { return 112u32 }
+
+  1u32
+}
+
+// CalendarDatePicker: verify NODE_FLAG_OVERLAY + Escape dismiss
+private fun testCalendarDatePickerDismiss(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var calendarDatePickerRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var selectedDate = FluentDate(2026i32, 12i32, 8i32)
+  val _ = uiStepFast(
+    calendarDatePickerRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    selectedDate = fluentCalendarDatePicker("cdp.esc", selectedDate)
+  }
+  tsClick(calendarDatePickerRuntime, 80.0f32, 16.0f32) { ui ->
+      selectedDate = ui.fluentCalendarDatePicker("cdp.esc", selectedDate)
+  }
+  if (
+    calendarDatePickerRuntime.openPopupId == 0u64 || calendarDatePickerRuntime.focusVisible ||
+      !tsHasOverlayNode(calendarDatePickerRuntime.prevArena)
+  ) {
+    return 116u32
+  }
+  tsKeyDown(calendarDatePickerRuntime, KEY_ESCAPE, 0u32) { ui ->
+      selectedDate = ui.fluentCalendarDatePicker("cdp.esc", selectedDate)
+  }
+  if (
+    calendarDatePickerRuntime.openPopupId != 0u64 ||
+      selectedDate != FluentDate(2026i32, 12i32, 8i32)
+  ) {
+    return 117u32
+  }
+
+  1u32
+}
+
+// TimePicker 24h mode: NODE_FLAG_OVERLAY + step hour + accept + Escape + outside-click dismiss
+private fun testTimePicker24h(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var timePickerRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Dark)
+  var selectedTime = FluentTime(22i32, 0i32)
+  {
+    val _ = uiStepFast(
+      timePickerRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      selectedTime =
+        fluentTimePicker("tp24", selectedTime, use24HourClock = true, minuteIncrement = 10i32)
+    }
+  }
+  tsClick(timePickerRuntime, 70.0f32, 16.0f32) { ui ->
+      selectedTime =
+      ui.fluentTimePicker("tp24", selectedTime, use24HourClock = true, minuteIncrement = 10i32)
+  }
+  if (
+    timePickerRuntime.openPopupId == 0u64 || timePickerRuntime.focusVisible ||
+      !tsHasOverlayNode(timePickerRuntime.prevArena)
+  ) {
+    return 118u32
+  }
+  // 24h flyout width = 160 -> Hour col x=0..80, Down button y=257
+  tsClick(timePickerRuntime, 40.0f32, 257.0f32) { ui ->
+      selectedTime =
+      ui.fluentTimePicker("tp24", selectedTime, use24HourClock = true, minuteIncrement = 10i32)
+  }
+  // Accept button x=40, y=293
+  tsClick(timePickerRuntime, 40.0f32, 293.0f32) { ui ->
+      selectedTime =
+      ui.fluentTimePicker("tp24", selectedTime, use24HourClock = true, minuteIncrement = 10i32)
+  }
+  {
+    val _ = uiStepFast(
+      timePickerRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      selectedTime =
+        fluentTimePicker("tp24", selectedTime, use24HourClock = true, minuteIncrement = 10i32)
+    }
+  }
+  if (timePickerRuntime.openPopupId != 0u64 || selectedTime != FluentTime(23i32, 0i32)) {
+    return 119u32
+  }
+
+  // Re-open TimePicker and verify Escape light-dismiss
+  tsClick(timePickerRuntime, 70.0f32, 16.0f32) { ui ->
+      selectedTime =
+      ui.fluentTimePicker("tp24", selectedTime, use24HourClock = true, minuteIncrement = 10i32)
+  }
+  if (timePickerRuntime.openPopupId == 0u64) { return 120u32 }
+  tsKeyDown(timePickerRuntime, KEY_ESCAPE, 0u32) { ui ->
+      selectedTime =
+      ui.fluentTimePicker("tp24", selectedTime, use24HourClock = true, minuteIncrement = 10i32)
+  }
+  if (timePickerRuntime.openPopupId != 0u64) { return 121u32 }
+
+  1u32
+}
+
+// PaintSink scope balance across all 5 pickers (closed + DatePicker / CalendarDatePicker / TimePicker open)
+private fun testPickersPaintSinkBalance(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var paintSinkRuntime = uiRuntimeNew(800u32, 900u32, 1.0f32, ThemeMode.Light)
+  var calendarValue = FluentDate(2026i32, 12i32, 8i32)
+  var datePickerValue = FluentDate(2026i32, 12i32, 8i32)
+  var calendarDatePickerValue = FluentDate(2026i32, 12i32, 8i32)
+  var timePickerValue = FluentTime(14i32, 30i32)
+  var colorPickerValue = 0x0078_d4ffu32
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "pk.ps.all", pad = 8.0f32, gap = 8.0f32)) {
+        calendarValue = fluentCalendarView("ps.cal", calendarValue)
+        datePickerValue = fluentDatePicker("ps.dp", datePickerValue, header = "Date")
+        calendarDatePickerValue =
+          fluentCalendarDatePicker("ps.cdp", calendarDatePickerValue, header = "CalDate")
+        timePickerValue = fluentTimePicker("ps.tp", timePickerValue, header = "Time")
+        colorPickerValue = fluentColorPicker("ps.cp", colorPickerValue)
+      }
+    }
+  }
+  if (!tsVerifyPaintSinkBalance(paint, true)) { return 131u32 }
+
+  // PaintSink balance with DatePicker overlay open
+  var datePickerPaintSinkRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Dark)
+  var openDatePickerValue = FluentDate(2026i32, 12i32, 8i32)
+  {
+    val _ = uiStepFast(
+      datePickerPaintSinkRuntime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      openDatePickerValue = fluentDatePicker("ps.dp.open", openDatePickerValue)
+    }
+  }
+  var openPickerEvents = Bytes()
+  encodeInputEvent(openPickerEvents, InputEvent.PointerMove(80.0f32, 16.0f32, 0u32))
+  encodeInputEvent(
+    openPickerEvents,
+    InputEvent.PointerDown(80.0f32, 16.0f32, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    openPickerEvents,
+    InputEvent.PointerUp(80.0f32, 16.0f32, PointerButton.Primary, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      datePickerPaintSinkRuntime,
+      openPickerEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      openDatePickerValue = fluentDatePicker("ps.dp.open", openDatePickerValue)
+    }
+  }
+  if (datePickerPaintSinkRuntime.openPopupId == 0u64 || !tsVerifyPaintSinkBalance(paint, true)) {
+    return 132u32
+  }
+
+  // PaintSink balance with CalendarDatePicker overlay open
+  var calendarDatePaintSinkRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.HighContrast)
+  var openCalendarDateValue = FluentDate(2026i32, 12i32, 8i32)
+  {
+    val _ = uiStepFast(
+      calendarDatePaintSinkRuntime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      openCalendarDateValue = fluentCalendarDatePicker("ps.cdp.open", openCalendarDateValue)
+    }
+  }
+  {
+    val _ = uiStepFast(
+      calendarDatePaintSinkRuntime,
+      openPickerEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      openCalendarDateValue = fluentCalendarDatePicker("ps.cdp.open", openCalendarDateValue)
+    }
+  }
+  if (
+    calendarDatePaintSinkRuntime.openPopupId == 0u64 || !tsVerifyPaintSinkBalance(paint, true)
+  ) {
+    return 133u32
+  }
+
+  // PaintSink balance with TimePicker overlay open
+  var timePickerPaintSinkRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var openTimePickerValue = FluentTime(9i32, 30i32)
+  {
+    val _ = uiStepFast(
+      timePickerPaintSinkRuntime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      openTimePickerValue = fluentTimePicker("ps.tp.open", openTimePickerValue)
+    }
+  }
+  {
+    val _ = uiStepFast(
+      timePickerPaintSinkRuntime,
+      openPickerEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      openTimePickerValue = fluentTimePicker("ps.tp.open", openTimePickerValue)
+    }
+  }
+  if (timePickerPaintSinkRuntime.openPopupId == 0u64 || !tsVerifyPaintSinkBalance(paint, true)) {
+    return 134u32
+  }
+
+  1u32
+}
+
+// Header-bearing DatePicker, CalendarDatePicker, TimePicker inside Align.Center
+//    containers asserting zero vertical -hdrH drift
+private fun testHeaderPickersInCenteredContainers(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var alignedRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var alignedDate = FluentDate(2026i32, 12i32, 8i32)
+  var alignedCalendarDate = FluentDate(2026i32, 12i32, 8i32)
+  var alignedTime = FluentTime(14i32, 30i32)
+  var datePickerOuterId = 0u64
+  var datePickerButtonId = 0u64
+  var calendarDateOuterId = 0u64
+  var calendarDateButtonId = 0u64
+  var timePickerOuterId = 0u64
+  var timePickerButtonId = 0u64
+  {
+    val _ = uiStepFast(
+      alignedRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      row(Style(
+        id = "al.row",
+        width = 800.0f32,
+        height = 200.0f32,
+        align = Align.Center,
+        gap = 16.0f32
+      )) {
+        datePickerOuterId = childId("al.dp")
+        datePickerButtonId = childId("al.dp.btn")
+        alignedDate = fluentDatePicker("al.dp", alignedDate, header = "Birth date")
+        calendarDateOuterId = childId("al.cdp")
+        calendarDateButtonId = childId("al.cdp.btn")
+        alignedCalendarDate =
+          fluentCalendarDatePicker("al.cdp", alignedCalendarDate, header = "Arrival")
+        timePickerOuterId = childId("al.tp")
+        timePickerButtonId = childId("al.tp.btn")
+        alignedTime = fluentTimePicker("al.tp", alignedTime, header = "Alarm")
+      }
+    }
+  }
+  val datePickerOuterIndex = arenaFindByNodeId(alignedRuntime.prevArena, datePickerOuterId)
+  val datePickerButtonIndex = arenaFindByNodeId(alignedRuntime.prevArena, datePickerButtonId)
+  val calendarDateOuterIndex = arenaFindByNodeId(alignedRuntime.prevArena, calendarDateOuterId)
+  val calendarDateButtonIndex = arenaFindByNodeId(alignedRuntime.prevArena, calendarDateButtonId)
+  val timePickerOuterIndex = arenaFindByNodeId(alignedRuntime.prevArena, timePickerOuterId)
+  val timePickerButtonIndex = arenaFindByNodeId(alignedRuntime.prevArena, timePickerButtonId)
+  if (
+    datePickerOuterIndex == NODE_NONE || datePickerButtonIndex == NODE_NONE ||
+      calendarDateOuterIndex == NODE_NONE || calendarDateButtonIndex == NODE_NONE ||
+      timePickerOuterIndex == NODE_NONE || timePickerButtonIndex == NODE_NONE
+  ) {
+    return 157u32
+  }
+  val datePickerOuterBounds = rectFromBits(
+    (alignedRuntime.prevArena.nodes.get(datePickerOuterIndex.toU64()) ?: return 201u32).boundsBits
+  )
+  val datePickerButtonBounds = rectFromBits(
+    (alignedRuntime.prevArena.nodes.get(datePickerButtonIndex.toU64()) ?: return 202u32).boundsBits
+  )
+  val calendarDateOuterBounds = rectFromBits(
+    (alignedRuntime.prevArena.nodes.get(calendarDateOuterIndex.toU64()) ?: return 203u32).boundsBits
+  )
+  val calendarDateButtonBounds = rectFromBits(
+    (alignedRuntime.prevArena.nodes.get(calendarDateButtonIndex.toU64()) ?: return 204u32)
+      .boundsBits
+  )
+  val timePickerOuterBounds = rectFromBits(
+    (alignedRuntime.prevArena.nodes.get(timePickerOuterIndex.toU64()) ?: return 205u32).boundsBits
+  )
+  val timePickerButtonBounds = rectFromBits(
+    (alignedRuntime.prevArena.nodes.get(timePickerButtonIndex.toU64()) ?: return 206u32).boundsBits
+  )
+  // Expected: hdrH = 24, btnH = 32 -> totalH = 56; centered in height=200 -> y = 72, btnY = 96
+  if (
+    (datePickerOuterBounds.y - 72.0f32).abs() > 1.0f32 ||
+      (datePickerButtonBounds.y - 96.0f32).abs() > 1.0f32
+  ) {
+    return 158u32
+  }
+  if (
+    (calendarDateOuterBounds.y - 72.0f32).abs() > 1.0f32 ||
+      (calendarDateButtonBounds.y - 96.0f32).abs() > 1.0f32
+  ) {
+    return 159u32
+  }
+  if (
+    (timePickerOuterBounds.y - 72.0f32).abs() > 1.0f32 ||
+      (timePickerButtonBounds.y - 96.0f32).abs() > 1.0f32
+  ) {
+    return 160u32
+  }
+  if (
+    (datePickerOuterBounds.height - 56.0f32).abs() > 1.0f32 ||
+      (calendarDateOuterBounds.height - 56.0f32).abs() > 1.0f32 ||
+      (timePickerOuterBounds.height - 56.0f32).abs() > 1.0f32
+  ) {
+    return 161u32
+  }
+
+  // Also verify inside Align.Center column: zero -hdrH vertical drift between stacked pickers
+  var alignedColumnRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  {
+    val _ = uiStepFast(
+      alignedColumnRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "al.col", width = 800.0f32, align = Align.Center, gap = 12.0f32)) {
+        datePickerOuterId = childId("alc.dp")
+        datePickerButtonId = childId("alc.dp.btn")
+        alignedDate = fluentDatePicker("alc.dp", alignedDate, header = "Birth date")
+        calendarDateOuterId = childId("alc.cdp")
+        calendarDateButtonId = childId("alc.cdp.btn")
+        alignedCalendarDate =
+          fluentCalendarDatePicker("alc.cdp", alignedCalendarDate, header = "Arrival")
+        timePickerOuterId = childId("alc.tp")
+        timePickerButtonId = childId("alc.tp.btn")
+        alignedTime = fluentTimePicker("alc.tp", alignedTime, header = "Alarm")
+      }
+    }
+  }
+  val columnDatePickerIndex = arenaFindByNodeId(alignedColumnRuntime.prevArena, datePickerOuterId)
+  val columnCalendarDateIndex =
+    arenaFindByNodeId(alignedColumnRuntime.prevArena, calendarDateOuterId)
+  val columnTimePickerIndex = arenaFindByNodeId(alignedColumnRuntime.prevArena, timePickerOuterId)
+  if (
+    columnDatePickerIndex == NODE_NONE || columnCalendarDateIndex == NODE_NONE ||
+      columnTimePickerIndex == NODE_NONE
+  ) {
+    return 162u32
+  }
+  val columnDatePickerBounds = rectFromBits(
+    (alignedColumnRuntime.prevArena.nodes.get(columnDatePickerIndex.toU64()) ?: return 207u32)
+      .boundsBits
+  )
+  val columnCalendarDateBounds = rectFromBits(
+    (alignedColumnRuntime.prevArena.nodes.get(columnCalendarDateIndex.toU64()) ?: return 208u32)
+      .boundsBits
+  )
+  val columnTimePickerBounds = rectFromBits(
+    (alignedColumnRuntime.prevArena.nodes.get(columnTimePickerIndex.toU64()) ?: return 209u32)
+      .boundsBits
+  )
+  if (
+    columnDatePickerBounds.y.abs() > 1.0f32 ||
+      (columnCalendarDateBounds.y - 68.0f32).abs() > 1.0f32 ||
+      (columnTimePickerBounds.y - 136.0f32).abs() > 1.0f32
+  ) {
+    return 163u32
+  }
+
+  1u32
+}
+
+// pkFlyoutColumn out-of-range curIdx clamping end-to-end via TimePicker:
+//     open with minuteIncrement=1 at 10:45 (stores tempMinIdx=45), then shrink count to 4
+//     (minuteIncrement=15); Up button steps from clamped safeCur=3 -> 2 (:30)
+private fun testTimePickerMinuteClamp(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var clampRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var clampedTime = FluentTime(10i32, 45i32)
+  val _ = uiStepFast(
+    clampRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    clampedTime =
+      fluentTimePicker("tpCl", clampedTime, use24HourClock = true, minuteIncrement = 1i32)
+  }
+  tsClick(clampRuntime, 70.0f32, 16.0f32) { ui ->
+      clampedTime =
+      ui.fluentTimePicker("tpCl", clampedTime, use24HourClock = true, minuteIncrement = 1i32)
+  }
+  if (clampRuntime.openPopupId == 0u64) { return 186u32 }
+  // Now switch minuteIncrement to 15 (minCount=4) while flyout stays open with stored tempMinIdx=45;
+  // click Minute column Up button (24h w=160 -> Min col x=80..160, Up button y=32+15=47)
+  tsClick(clampRuntime, 120.0f32, 47.0f32) { ui ->
+      clampedTime =
+      ui.fluentTimePicker("tpCl", clampedTime, use24HourClock = true, minuteIncrement = 15i32)
+  }
+  // Accept button (x=40, y=293)
+  tsClick(clampRuntime, 40.0f32, 293.0f32) { ui ->
+      clampedTime =
+      ui.fluentTimePicker("tpCl", clampedTime, use24HourClock = true, minuteIncrement = 15i32)
+  }
+  if (clampedTime != FluentTime(10i32, 30i32)) { return 187u32 }
+
+  1u32
+}
+
+export fun runPickersSmoke(): U32 {
+  val libraryResult = pickersSmoke()
+  if (libraryResult != 1u32) { return libraryResult }
+  val mathResult = testDateTimeColorMath()
+  if (mathResult != 1u32) { return mathResult }
+  val datePickerResult = testDatePickerDismissAndFocus()
+  if (datePickerResult != 1u32) { return datePickerResult }
+  val calendarDatePickerResult = testCalendarDatePickerDismiss()
+  if (calendarDatePickerResult != 1u32) { return calendarDatePickerResult }
+  val timePickerResult = testTimePicker24h()
+  if (timePickerResult != 1u32) { return timePickerResult }
+  val paintSinkResult = testPickersPaintSinkBalance()
+  if (paintSinkResult != 1u32) { return paintSinkResult }
+  val headerPickersResult = testHeaderPickersInCenteredContainers()
+  if (headerPickersResult != 1u32) { return headerPickersResult }
+  val minuteClampResult = testTimePickerMinuteClamp()
+  if (minuteClampResult != 1u32) { return minuteClampResult }
+  1u32
+}
+
+export fun main(): U32 = runPickersSmoke()
+
+// One test per scenario: `clever test` gives each block a fixed budget of 50 million steps.
+// The sections of `pickersSmoke` have their own tests in src/pickers/smoke.clvr.
+test "fluent pickers: date, time and color math" {
+  checkEq(testDateTimeColorMath(), 1u32)
+}
+
+test "fluent pickers: date picker dismissal and focus" {
+  checkEq(testDatePickerDismissAndFocus(), 1u32)
+}
+
+test "fluent pickers: calendar date picker dismissal" {
+  checkEq(testCalendarDatePickerDismiss(), 1u32)
+}
+
+test "fluent pickers: time picker 24h" {
+  checkEq(testTimePicker24h(), 1u32)
+}
+
+test "fluent pickers: PaintSink balance" {
+  checkEq(testPickersPaintSinkBalance(), 1u32)
+}
+
+test "fluent pickers: header pickers in centered containers" {
+  checkEq(testHeaderPickersInCenteredContainers(), 1u32)
+}
+
+test "fluent pickers: time picker minute clamp" {
+  checkEq(testTimePickerMinuteClamp(), 1u32)
+}

@@ -1,0 +1,870 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Feedback smoke: severity codes, parity, dismiss transitions, ring path ids and layout overrides.
+
+private fun fbIsDrawPathOp(operation: &PaintOp): Bool = when (operation) {
+  is PaintOp.DrawPath -> true
+  else -> false
+}
+
+private fun fbDefinePathId(operation: &PaintOp): U32 = when (operation) {
+  is PaintOp.DefinePath -> operation.pathId
+  else -> 0u32
+}
+
+private fun fbBufContainsU32(buffer: &Buf<U32>, target: U32): Bool {
+  for (i in 0u64 until buffer.len) {
+    val valueOption = buffer.get(i)
+    if (valueOption != null && valueOption == target) { return true }
+  }
+  false
+}
+
+private fun fbBuildSample(
+  ui: &mut Ui,
+  infoBarOpen: &mut Bool,
+  tagClosed: &mut Bool,
+  toastVisible: &mut Bool,
+  tooltipVisible: Bool
+) {
+  ui.column(Style(id = "fb.root", pad = 8.0f32, gap = 8.0f32, width = 620.0f32)) {
+    fluentInfoBar(
+      "ib.info",
+      "Update ready",
+      infoBarOpen,
+      "Restart to apply changes",
+      FluentSeverity.Informational,
+      true
+    )
+    fluentInfoBar(
+      "ib.err",
+      "Sync failed",
+      infoBarOpen,
+      "Network offline",
+      FluentSeverity.Error,
+      false
+    )
+    row(Style(id = "fb.badges", gap = 8.0f32, align = Align.Center)) {
+      fluentInfoBadge("b.dot", 0i32, FluentSeverity.Success, true)
+      fluentInfoBadge("b.num", 7i32, FluentSeverity.Informational, false)
+      fluentInfoBadge("b.cap", 150i32, FluentSeverity.Error, false)
+      fluentInfoBadge("b.neg", -1i32, FluentSeverity.Warning, false)
+      var defaultTagClosed = false
+      fluentTag("t1", "Fluent 2", defaultTagClosed)
+      fluentTag("t.acc", "Fluent 2", tagClosed, true, true)
+    }
+    fluentProgressBar("pb.det", 0.65f32, false, 0u32)
+    fluentProgressBar("pb.ind", 0.0f32, true, 2u32)
+    row(Style(id = "fb.rings", gap = 12.0f32, align = Align.Center)) {
+      fluentProgressRing("pr.det", 0.75f32, 32.0f32, false)
+      fluentProgressRing("pr.ind", 0.0f32, 28.0f32, true)
+    }
+    fluentToast(
+      "toast1",
+      "Saved",
+      toastVisible,
+      "Document stored cleanly",
+      FluentSeverity.Success
+    )
+    fluentToolTip(
+      "tip1",
+      "Tooltip inside viewport",
+      4.0f32,
+      4.0f32,
+      80.0f32,
+      24.0f32,
+      tooltipVisible
+    )
+  }
+}
+
+// Severity code roundtrip
+private fun fbCheckSeverityCodes(): I32 {
+  if (
+    fluentSeverityFromCode(fluentSeverityCode(FluentSeverity.Informational)) !=
+      FluentSeverity.Informational ||
+      fluentSeverityFromCode(fluentSeverityCode(FluentSeverity.Success)) !=
+      FluentSeverity.Success ||
+      fluentSeverityFromCode(fluentSeverityCode(FluentSeverity.Warning)) !=
+      FluentSeverity.Warning ||
+      fluentSeverityFromCode(fluentSeverityCode(FluentSeverity.Error)) != FluentSeverity.Error
+  ) {
+    return 10i32
+  }
+  if (fbFormatBadgeValue(150i32) != "99+" || fbFormatBadgeValue(5i32) != "5") { return 11i32 }
+
+  1i32
+}
+
+// Parity across Light, Dark, HighContrast, and RTL modes
+private fun fbCheckThemeParity(): I32 {
+  var fastRuntime = uiRuntimeNew(700u32, 560u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(700u32, 560u32, 1.0f32, ThemeMode.Light)
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+
+  var fastInfoBarOpen = true
+  var naiveInfoBarOpen = true
+  var fastTagClosed = false
+  var naiveTagClosed = false
+  var fastToastVisible = true
+  var naiveToastVisible = true
+
+  for (step in 0u32 until 4u32) {
+    val mode = if (step == 0u32) {
+      FluentThemeMode.Light
+    } else if (step == 1u32) {
+      FluentThemeMode.Dark
+    } else if (step == 2u32) {
+      FluentThemeMode.HighContrast
+    } else {
+      FluentThemeMode.Light
+    }
+    val rtl = step == 3u32
+    var tickEvents = Bytes()
+    encodeInputEvent(tickEvents, InputEvent.Tick((step +% 1u32).toU64() *% 400u64))
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        tickEvents,
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaint,
+        fastCommands,
+        fastA11y
+      ) {
+        setRtl(rtl)
+        withFluentMode(mode) {
+          fbBuildSample(this, fastInfoBarOpen, fastTagClosed, fastToastVisible, true)
+        }
+      }
+    }
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        tickEvents,
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaint,
+        naiveCommands,
+        naiveA11y
+      ) {
+        setRtl(rtl)
+        withFluentMode(mode) {
+          fbBuildSample(this, naiveInfoBarOpen, naiveTagClosed, naiveToastVisible, true)
+        }
+      }
+    }
+    if (
+      !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene) ||
+        !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena)
+    ) {
+      return 20i32 +% step.truncI32()
+    }
+    if (
+      fastRuntime.prevScene.pathFills.len == 0u64 ||
+        fastRuntime.prevScene.shadows.len == 0u64 && mode != FluentThemeMode.HighContrast
+    ) {
+      return 25i32 +% step.truncI32()
+    }
+  }
+
+  1i32
+}
+
+// Interactive dismiss transitions: InfoBar close, Tag dismiss, Toast close + Tooltip viewport clamp
+private fun fbCheckDismissTransitions(): I32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var runtime = uiRuntimeNew(700u32, 560u32, 1.0f32, ThemeMode.Light)
+  var infoBarOpen = true
+  var tagClosed = false
+  var toastVisible = true
+  var infoBarCloseId = 0u64
+  var tagCloseId = 0u64
+  var toastCloseId = 0u64
+  var tooltipId = 0u64
+
+  {
+    val _ = uiStepFast(
+      runtime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "fb.root", pad = 8.0f32, gap = 8.0f32, width = 620.0f32)) {
+        infoBarCloseId = childId("ib.info.close")
+        fluentInfoBar(
+          "ib.info",
+          "Update ready",
+          infoBarOpen,
+          "Restart to apply changes",
+          FluentSeverity.Informational,
+          true
+        )
+        row(Style(id = "fb.badges", gap = 8.0f32, align = Align.Center)) {
+          fluentInfoBadge("b.dot", 0i32, FluentSeverity.Success, true)
+          tagCloseId = childId("t.acc.dismiss")
+          fluentTag("t.acc", "Fluent 2", tagClosed, true, true)
+        }
+        toastCloseId = childId("toast1.close")
+        fluentToast(
+          "toast1",
+          "Saved",
+          toastVisible,
+          "Document stored cleanly",
+          FluentSeverity.Success
+        )
+        tooltipId = childId("tip1")
+        fluentToolTip("tip1", "Tooltip inside viewport", 4.0f32, 4.0f32, 80.0f32, 24.0f32, true)
+      }
+    }
+  }
+
+  // Verify Tooltip clamped inside viewport bounds [0..700] x [0..560]
+  val tooltipIndex = arenaFindByNodeId(runtime.prevArena, tooltipId)
+  if (tooltipIndex == NODE_NONE) { return 30i32 }
+  val tooltipNode = runtime.prevArena.nodes.get(tooltipIndex.toU64()) ?: return 31i32
+  val tooltipBounds = rectFromBits(tooltipNode.boundsBits)
+  if (
+    tooltipBounds.x < 0.0f32 || tooltipBounds.y < 0.0f32 ||
+      tooltipBounds.x + tooltipBounds.width > 700.0f32 ||
+      tooltipBounds.y + tooltipBounds.height > 560.0f32
+  ) {
+    return 32i32
+  }
+
+  // Dismiss InfoBar
+  val infoBarClosePoint = fbClickCenter(runtime, infoBarCloseId) ?: return 33i32
+  var events = Bytes()
+  fbEncodeClick(events, infoBarClosePoint)
+  {
+    val _ =
+      uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+        column(Style(id = "fb.root", pad = 8.0f32, gap = 8.0f32, width = 620.0f32)) {
+          fluentInfoBar(
+            "ib.info",
+            "Update ready",
+            infoBarOpen,
+            "Restart to apply changes",
+            FluentSeverity.Informational,
+            true
+          )
+          row(Style(id = "fb.badges", gap = 8.0f32, align = Align.Center)) {
+            fluentInfoBadge("b.dot", 0i32, FluentSeverity.Success, true)
+            fluentTag("t.acc", "Fluent 2", tagClosed, true, true)
+          }
+          fluentToast(
+            "toast1",
+            "Saved",
+            toastVisible,
+            "Document stored cleanly",
+            FluentSeverity.Success
+          )
+        }
+      }
+  }
+  if (infoBarOpen) { return 34i32 }
+
+  // Dismiss Tag (re-query position after InfoBar closed)
+  val tagClosePoint = fbClickCenter(runtime, tagCloseId) ?: return 35i32
+  events = Bytes()
+  fbEncodeClick(events, tagClosePoint)
+  {
+    val _ =
+      uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+        column(Style(id = "fb.root", pad = 8.0f32, gap = 8.0f32, width = 620.0f32)) {
+          fluentInfoBar(
+            "ib.info",
+            "Update ready",
+            infoBarOpen,
+            "Restart to apply changes",
+            FluentSeverity.Informational,
+            true
+          )
+          row(Style(id = "fb.badges", gap = 8.0f32, align = Align.Center)) {
+            fluentInfoBadge("b.dot", 0i32, FluentSeverity.Success, true)
+            fluentTag("t.acc", "Fluent 2", tagClosed, true, true)
+          }
+          fluentToast(
+            "toast1",
+            "Saved",
+            toastVisible,
+            "Document stored cleanly",
+            FluentSeverity.Success
+          )
+        }
+      }
+  }
+  if (!tagClosed) { return 36i32 }
+
+  // Dismiss Toast
+  val toastClosePoint = fbClickCenter(runtime, toastCloseId) ?: return 37i32
+  events = Bytes()
+  fbEncodeClick(events, toastClosePoint)
+  {
+    val _ =
+      uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+        column(Style(id = "fb.root", pad = 8.0f32, gap = 8.0f32, width = 620.0f32)) {
+          fluentInfoBar(
+            "ib.info",
+            "Update ready",
+            infoBarOpen,
+            "Restart to apply changes",
+            FluentSeverity.Informational,
+            true
+          )
+          row(Style(id = "fb.badges", gap = 8.0f32, align = Align.Center)) {
+            fluentInfoBadge("b.dot", 0i32, FluentSeverity.Success, true)
+            fluentTag("t.acc", "Fluent 2", tagClosed, true, true)
+          }
+          fluentToast(
+            "toast1",
+            "Saved",
+            toastVisible,
+            "Document stored cleanly",
+            FluentSeverity.Success
+          )
+        }
+      }
+  }
+  if (toastVisible) { return 38i32 }
+
+  1i32
+}
+
+// Centered Tag hit-test regression (`Align.Center` shifts dismiss button arena + hit-box)
+private fun fbCheckCenteredTagHitTest(): I32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var centeredRuntime = uiRuntimeNew(700u32, 240u32, 1.0f32, ThemeMode.Light)
+  var centeredClosed = false
+  var centeredDefaultClosed = false
+  var centeredTagCloseId = 0u64
+  {
+    val _ = uiStepFast(
+      centeredRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "ctr.tag", width = 600.0f32, align = Align.Center)) {
+        fluentTag("t1", "Fluent 2", centeredDefaultClosed)
+        centeredTagCloseId = childId("t.ctr.dismiss")
+        fluentTag("t.ctr", "Centered Tag", centeredClosed, true, true)
+      }
+    }
+  }
+  val centeredTagPoint = fbClickCenter(centeredRuntime, centeredTagCloseId) ?: return 41i32
+  if (centeredTagPoint.x < 280.0f32) { return 42i32 }
+  var centeredEvents = Bytes()
+  fbEncodeClick(centeredEvents, centeredTagPoint)
+  {
+    val _ = uiStepFast(
+      centeredRuntime,
+      centeredEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "ctr.tag", width = 600.0f32, align = Align.Center)) {
+        fluentTag("t1", "Fluent 2", centeredDefaultClosed)
+        fluentTag("t.ctr", "Centered Tag", centeredClosed, true, true)
+      }
+    }
+  }
+  if (!centeredClosed) { return 43i32 }
+
+  1i32
+}
+
+// PaintSink mode check: two ProgressRings in the same frame emit distinct non-zero pathIds
+// in the high range (`>= 0x8000_0000`, disjoint from system icon pathIds in `0x4000_0000..0x7fff_ffff`)
+// and emit `DrawPath` opcodes
+private fun fbCheckRingPathIds(): I32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var paintSinkRuntime = uiRuntimeNew(700u32, 560u32, 1.0f32, ThemeMode.Light)
+  var infoBarOpen = true
+  var tagClosed = false
+  var toastVisible = true
+  val _ = uiStepFast(
+    paintSinkRuntime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    fbBuildSample(this, infoBarOpen, tagClosed, toastVisible, true)
+  }
+  var sawDrawPath = false
+  var ringPathIds = Buf<U32>()
+  var offset = 0u64
+  while (offset < paint.len) decreases (paint.len -% offset) {
+    val decoded = decodePaintOp(paint, offset) ?: break
+    if (fbIsDrawPathOp(decoded.operation)) { sawDrawPath = true }
+    val definedPathId = fbDefinePathId(decoded.operation)
+    if (definedPathId != 0u32 && definedPathId >= 0x8000_0000u32) {
+      if (fbBufContainsU32(ringPathIds, definedPathId)) { return 45i32 }
+      ringPathIds.push(definedPathId)
+    }
+    if (decoded.nextOffset <= offset) { break }
+    offset = decoded.nextOffset
+  }
+  if (!sawDrawPath) { return 40i32 }
+  // Two rings (`pr.det` + `pr.ind`) each emit a distinct track pathId and arc pathId (4 total)
+  if (ringPathIds.len < 4u64) { return 46i32 }
+
+  1i32
+}
+
+// Phase C: explicit width/minWidth/height/compact/testId overrides + PaintSink balance + parity
+private data FbLayoutIds(
+  val infoBar: U64,
+  val badge: U64,
+  val tag: U64,
+  val progressBar: U64,
+  val progressRing: U64,
+  val toast: U64,
+  val toolTip: U64
+)
+
+private fun fbLayoutIds(ui: &Ui): FbLayoutIds =
+  FbLayoutIds(
+    infoBar = ui.childId("ibL"),
+    badge = ui.childId("bdgL"),
+    tag = ui.childId("tagL"),
+    progressBar = ui.childId("pbL"),
+    progressRing = ui.childId("prL"),
+    toast = ui.childId("toastL"),
+    toolTip = ui.childId("tipL")
+  )
+
+/// Every feedback control with explicit width, height or density overrides.
+private fun fbLayoutPage(ui: &mut Ui) {
+  var infoBarOpen = true
+  var tagSelected = false
+  var toastOpen = true
+  ui.fluentInfoBar(
+    "ibL",
+    "Info",
+    infoBarOpen,
+    "Body",
+    FluentSeverity.Success,
+    width = 430.0f32,
+    compact = true,
+    testId = "tid.fb.ib"
+  )
+  ui.fluentInfoBadge(
+    "bdgL",
+    9i32,
+    FluentSeverity.Warning,
+    width = 36.0f32,
+    height = 20.0f32,
+    testId = "tid.fb.bdg"
+  )
+  ui.fluentTag(
+    "tagL",
+    "Chip",
+    tagSelected,
+    minWidth = 110.0f32,
+    compact = true,
+    testId = "tid.fb.tag"
+  )
+  ui.fluentProgressBar(
+    "pbL",
+    0.5f32,
+    width = 280.0f32,
+    height = 6.0f32,
+    testId = "tid.fb.pb"
+  )
+  ui.fluentProgressRing("prL", 0.5f32, width = 44.0f32, testId = "tid.fb.pr")
+  ui.fluentToast(
+    "toastL",
+    "Done",
+    toastOpen,
+    "Saved",
+    FluentSeverity.Informational,
+    width = 390.0f32,
+    compact = true,
+    testId = "tid.fb.toast"
+  )
+  ui.fluentToolTip(
+    "tipL",
+    "Tip",
+    20.0f32,
+    40.0f32,
+    80.0f32,
+    24.0f32,
+    width = 210.0f32,
+    height = 34.0f32,
+    testId = "tid.fb.tip"
+  )
+}
+
+/// Same controls with width overrides only.
+private fun fbLayoutWidthPage(ui: &mut Ui) {
+  var infoBarOpen = true
+  var tagSelected = false
+  var toastOpen = true
+  ui.fluentInfoBar(
+    "ibL",
+    "Info",
+    infoBarOpen,
+    "Body",
+    FluentSeverity.Success,
+    width = 430.0f32,
+    testId = "tid.fb.ib"
+  )
+  ui.fluentInfoBadge(
+    "bdgL",
+    9i32,
+    FluentSeverity.Warning,
+    width = 36.0f32,
+    testId = "tid.fb.bdg"
+  )
+  ui.fluentTag("tagL", "Chip", tagSelected, minWidth = 110.0f32, testId = "tid.fb.tag")
+  ui.fluentProgressBar("pbL", 0.5f32, width = 280.0f32, testId = "tid.fb.pb")
+  ui.fluentProgressRing("prL", 0.5f32, width = 44.0f32, testId = "tid.fb.pr")
+  ui.fluentToast(
+    "toastL",
+    "Done",
+    toastOpen,
+    "Saved",
+    FluentSeverity.Informational,
+    width = 390.0f32,
+    testId = "tid.fb.toast"
+  )
+  ui.fluentToolTip(
+    "tipL",
+    "Tip",
+    20.0f32,
+    40.0f32,
+    80.0f32,
+    24.0f32,
+    width = 210.0f32,
+    testId = "tid.fb.tip"
+  )
+}
+
+private fun fbCheckLayoutSizes(): I32 {
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+
+  var fastLayoutRuntime = uiRuntimeNew(700u32, 560u32, 1.0f32, ThemeMode.Light)
+  var naiveLayoutRuntime = uiRuntimeNew(700u32, 560u32, 1.0f32, ThemeMode.Light)
+  var ids = FbLayoutIds(0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+  {
+    val _ = uiStepFast(
+      fastLayoutRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "fb.lay", gap = 6.0f32, width = 640.0f32)) {
+        ids = fbLayoutIds(this)
+        fbLayoutPage(this)
+      }
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveLayoutRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      column(Style(id = "fb.lay", gap = 6.0f32, width = 640.0f32)) {
+        fbLayoutPage(this)
+      }
+    }
+  }
+  if (
+    !arenasLayoutEq(fastLayoutRuntime.prevArena, naiveLayoutRuntime.prevArena) ||
+      !scenesPrimitivesEq(fastLayoutRuntime.prevScene, naiveLayoutRuntime.prevScene)
+  ) {
+    return 47i32
+  }
+  val infoBarIndex = arenaFindByNodeId(fastLayoutRuntime.prevArena, ids.infoBar)
+  val badgeIndex = arenaFindByNodeId(fastLayoutRuntime.prevArena, ids.badge)
+  val tagIndex = arenaFindByNodeId(fastLayoutRuntime.prevArena, ids.tag)
+  val progressBarIndex = arenaFindByNodeId(fastLayoutRuntime.prevArena, ids.progressBar)
+  val progressRingIndex = arenaFindByNodeId(fastLayoutRuntime.prevArena, ids.progressRing)
+  val toastIndex = arenaFindByNodeId(fastLayoutRuntime.prevArena, ids.toast)
+  val tooltipIndex = arenaFindByNodeId(fastLayoutRuntime.prevArena, ids.toolTip)
+  if (
+    infoBarIndex == NODE_NONE || badgeIndex == NODE_NONE || tagIndex == NODE_NONE ||
+      progressBarIndex == NODE_NONE || progressRingIndex == NODE_NONE ||
+      toastIndex == NODE_NONE || tooltipIndex == NODE_NONE
+  ) {
+    return 48i32
+  }
+  val infoBarBounds =
+    rectFromBits(fastLayoutRuntime.prevArena.nodes[infoBarIndex.toU64()].boundsBits)
+  val badgeBounds = rectFromBits(fastLayoutRuntime.prevArena.nodes[badgeIndex.toU64()].boundsBits)
+  val tagBounds = rectFromBits(fastLayoutRuntime.prevArena.nodes[tagIndex.toU64()].boundsBits)
+  val progressBarBounds =
+    rectFromBits(fastLayoutRuntime.prevArena.nodes[progressBarIndex.toU64()].boundsBits)
+  val progressRingBounds =
+    rectFromBits(fastLayoutRuntime.prevArena.nodes[progressRingIndex.toU64()].boundsBits)
+  val toastBounds = rectFromBits(fastLayoutRuntime.prevArena.nodes[toastIndex.toU64()].boundsBits)
+  val tooltipBounds =
+    rectFromBits(fastLayoutRuntime.prevArena.nodes[tooltipIndex.toU64()].boundsBits)
+  if (
+    (infoBarBounds.width - 430.0f32).abs() > 1.0f32 ||
+      (infoBarBounds.height - 40.0f32).abs() > 1.0f32 ||
+      (badgeBounds.width - 36.0f32).abs() > 1.0f32 ||
+      (badgeBounds.height - 20.0f32).abs() > 1.0f32 ||
+      tagBounds.width < 109.5f32 || (tagBounds.height - 20.0f32).abs() > 1.0f32 ||
+      (progressBarBounds.width - 280.0f32).abs() > 1.0f32 ||
+      (progressBarBounds.height - 6.0f32).abs() > 1.0f32 ||
+      (progressRingBounds.width - 44.0f32).abs() > 1.0f32 ||
+      (progressRingBounds.height - 44.0f32).abs() > 1.0f32 ||
+      (toastBounds.width - 390.0f32).abs() > 1.0f32 ||
+      (toastBounds.height - 58.0f32).abs() > 1.0f32 ||
+      (tooltipBounds.width - 210.0f32).abs() > 1.0f32 ||
+      (tooltipBounds.height - 34.0f32).abs() > 1.0f32
+  ) {
+    return 49i32
+  }
+
+  1i32
+}
+
+private fun fbCheckLayoutTestIds(): I32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var layoutPaintSinkRuntime = uiRuntimeNew(700u32, 560u32, 1.0f32, ThemeMode.Light)
+  val _ = uiStepFast(
+    layoutPaintSinkRuntime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    column(Style(id = "fb.lay", gap = 6.0f32, width = 640.0f32)) {
+      fbLayoutWidthPage(this)
+    }
+  }
+  if (
+    !fluentPaintSinkBalanced(paint) || !fluentPaintSinkHasTestId(paint, "tid.fb.ib") ||
+      !fluentPaintSinkHasTestId(paint, "tid.fb.bdg") ||
+      !fluentPaintSinkHasTestId(paint, "tid.fb.tag") ||
+      !fluentPaintSinkHasTestId(paint, "tid.fb.pb") ||
+      !fluentPaintSinkHasTestId(paint, "tid.fb.pr") ||
+      !fluentPaintSinkHasTestId(paint, "tid.fb.toast") ||
+      !fluentPaintSinkHasTestId(paint, "tid.fb.tip")
+  ) {
+    return 50i32
+  }
+
+  1i32
+}
+
+private fun fbCheckLayoutOverrides(): I32 {
+  val sizes = fbCheckLayoutSizes()
+  if (sizes != 1i32) { return sizes }
+  fbCheckLayoutTestIds()
+}
+
+private fun fbCheckLeafMemoParity(): I32 {
+  var fastRuntime = uiRuntimeNew(640u32, 320u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(640u32, 320u32, 1.0f32, ThemeMode.Light)
+  for (step in 0u32 until 2u32) {
+    var fastScene = Bytes()
+    var fastPaint = Bytes()
+    var fastCommands = Bytes()
+    var fastA11y = Bytes()
+    var fastTagClosed = false
+    val fastResult = uiStepFast(
+      fastRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      column(Style(id = "fb.leaf", gap = 6.0f32, width = 320.0f32)) {
+        fluentInfoBadge("b.dot", isDot = true)
+        fluentInfoBadge("b.num", value = 12i32, severity = FluentSeverity.Success)
+        fluentTag("t.chip", "Stable", fastTagClosed, accent = true)
+        fluentProgressBar("p.bar", progress = 0.6f32, width = 200.0f32)
+      }
+    }
+    var naiveScene = Bytes()
+    var naivePaint = Bytes()
+    var naiveCommands = Bytes()
+    var naiveA11y = Bytes()
+    var naiveTagClosed = false
+    val _ = uiStepNaive(
+      naiveRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      column(Style(id = "fb.leaf", gap = 6.0f32, width = 320.0f32)) {
+        fluentInfoBadge("b.dot", isDot = true)
+        fluentInfoBadge("b.num", value = 12i32, severity = FluentSeverity.Success)
+        fluentTag("t.chip", "Stable", naiveTagClosed, accent = true)
+        fluentProgressBar("p.bar", progress = 0.6f32, width = 200.0f32)
+      }
+    }
+    if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) {
+      return 60i32 +% step.truncI32()
+    }
+    if (step == 1u32 && (fastResult.memoHits < 4u32 || fastResult.fullRebuilds != 0u32)) {
+      return 62i32
+    }
+  }
+  1i32
+}
+
+private fun fbCheckProgressRingCompactExplicitSize(): I32 {
+  var runtime = uiRuntimeNew(320u32, 200u32, 1.0f32, ThemeMode.Light)
+  var defaultCompactId = 0u64
+  var explicitCompactId = 0u64
+  var defaultRegularId = 0u64
+  val _ = fbSmokeFrame(runtime, Bytes(), RenderMode.GpuScene) {
+    column(Style(id = "fb.ring.sz", gap = 8.0f32, width = 200.0f32)) {
+      defaultCompactId = childId("pr.dc")
+      fluentProgressRing("pr.dc", 0.5f32, compact = true)
+      explicitCompactId = childId("pr.ec")
+      fluentProgressRing("pr.ec", 0.5f32, sizePixels = 32.0f32, compact = true)
+      defaultRegularId = childId("pr.dr")
+      fluentProgressRing("pr.dr", 0.5f32)
+    }
+  }
+  val defaultCompactBounds = fbNodeRect(runtime, defaultCompactId) ?: return 63i32
+  val explicitCompactBounds = fbNodeRect(runtime, explicitCompactId) ?: return 64i32
+  val defaultRegularBounds = fbNodeRect(runtime, defaultRegularId) ?: return 65i32
+  if (
+    (defaultCompactBounds.width - 24.0f32).abs() > 0.5f32 ||
+      (defaultCompactBounds.height - 24.0f32).abs() > 0.5f32
+  ) {
+    return 66i32
+  }
+  if (
+    (explicitCompactBounds.width - 32.0f32).abs() > 0.5f32 ||
+      (explicitCompactBounds.height - 32.0f32).abs() > 0.5f32
+  ) {
+    return 67i32
+  }
+  if (
+    (defaultRegularBounds.width - 32.0f32).abs() > 0.5f32 ||
+      (defaultRegularBounds.height - 32.0f32).abs() > 0.5f32
+  ) {
+    return 68i32
+  }
+  1i32
+}
+
+private fun fbCheckLargeFontBadgeAndTag(): I32 {
+  var runtime = uiRuntimeNew(320u32, 200u32, 1.0f32, ThemeMode.Light)
+  var autoBadgeId = 0u64
+  var fixedBadgeId = 0u64
+  var autoTagId = 0u64
+  var fixedTagId = 0u64
+  var closedAuto = false
+  var closedFixed = false
+  val _ = fbSmokeFrame(runtime, Bytes(), RenderMode.GpuScene) {
+    setFontConfig(fontScale = 1.5f32)
+    column(Style(id = "fb.large.font", gap = 8.0f32, width = 260.0f32)) {
+      autoBadgeId = childId("b.auto")
+      fluentInfoBadge("b.auto", 7i32)
+      fixedBadgeId = childId("b.fixed")
+      fluentInfoBadge("b.fixed", 7i32, height = 16.0f32)
+      autoTagId = childId("t.auto")
+      fluentTag("t.auto", "Fluent 2", closedAuto)
+      fixedTagId = childId("t.fixed")
+      fluentTag("t.fixed", "Fluent 2", closedFixed, height = 24.0f32)
+    }
+  }
+  val autoBadgeBounds = fbNodeRect(runtime, autoBadgeId) ?: return 69i32
+  val fixedBadgeBounds = fbNodeRect(runtime, fixedBadgeId) ?: return 70i32
+  val autoTagBounds = fbNodeRect(runtime, autoTagId) ?: return 71i32
+  val fixedTagBounds = fbNodeRect(runtime, fixedTagId) ?: return 72i32
+  if (autoBadgeBounds.width < 23.5f32 || autoBadgeBounds.height < 21.0f32) { return 73i32 }
+  if ((fixedBadgeBounds.height - 16.0f32).abs() > 0.5f32) { return 74i32 }
+  if (autoTagBounds.height < 25.5f32) { return 75i32 }
+  if ((fixedTagBounds.height - 24.0f32).abs() > 0.5f32) { return 76i32 }
+  1i32
+}
+
+export fun feedbackSmoke(): I32 {
+  val severityResult = fbCheckSeverityCodes()
+  if (severityResult != 1i32) { return severityResult }
+  val themeParityResult = fbCheckThemeParity()
+  if (themeParityResult != 1i32) { return themeParityResult }
+  val dismissResult = fbCheckDismissTransitions()
+  if (dismissResult != 1i32) { return dismissResult }
+  val centeredTagResult = fbCheckCenteredTagHitTest()
+  if (centeredTagResult != 1i32) { return centeredTagResult }
+  val ringPathIdsResult = fbCheckRingPathIds()
+  if (ringPathIdsResult != 1i32) { return ringPathIdsResult }
+  val layoutOverridesResult = fbCheckLayoutOverrides()
+  if (layoutOverridesResult != 1i32) { return layoutOverridesResult }
+  val infoBarResult = infoBarSmoke()
+  if (infoBarResult != 1i32) { return infoBarResult }
+  val toastResult = toastSmoke()
+  if (toastResult != 1i32) { return toastResult }
+  val progressResult = progressSmoke()
+  if (progressResult != 1i32) { return progressResult }
+  val liveNodesResult = fbCheckLiveNodes()
+  if (liveNodesResult != 1i32) { return liveNodesResult }
+  val leafMemoResult = fbCheckLeafMemoParity()
+  if (leafMemoResult != 1i32) { return leafMemoResult }
+  val ringSizeResult = fbCheckProgressRingCompactExplicitSize()
+  if (ringSizeResult != 1i32) { return ringSizeResult }
+  val largeFontResult = fbCheckLargeFontBadgeAndTag()
+  if (largeFontResult != 1i32) { return largeFontResult }
+  1i32
+}

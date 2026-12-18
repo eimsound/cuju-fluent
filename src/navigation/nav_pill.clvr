@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: the stretch-then-shrink navigation selection pill motion (`NAV_PILL_LEAD_MS`,
+// `NAV_PILL_TRAIL_MS`, `navPillEvalLead`, `navPillEvalTrail`, the motion state fields of
+// `NavPillState`, `navPillEvalLiveRange`, `navPillDeparture`, `navPillDepart`, and `navStepPill`)
+// is ported from `NavigationViewNode` (`LeadingMotion`, `TrailingMotion`, `SyncPillAfterLayout`,
+// `TryGetLivePillRange`, `DrawPill`) in `src/Fuju.Fluent/Controls/NavigationView.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"),
+// modified (translated from C# to Clever and adapted to Cuju's immediate-mode slot state by the
+// cuju-fluent contributors) and remaining under the Apache License, Version 2.0
+// (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the MIT License. See
+// `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// NavigationView selection pill: persisted state and lead / trail stretch animation.
+
+internal const NAV_PILL_LEN: F32 = 16.0f32
+internal const NAV_PILL_THICKNESS: F32 = 3.0f32
+internal const NAV_PILL_RADIUS: F32 = 1.5f32
+private const NAV_PILL_LEAD_MS: U64 = 167u64
+private const NAV_PILL_TRAIL_MS: U64 = 333u64
+private const NAV_PILL_WIRE_LEN: U64 = 49u64
+
+internal data NavPillItemLayout(
+  val index: U32,
+  val key: U64,
+  val relativeStart: F32,
+  val isFooter: Bool
+)
+
+internal data NavPillState(
+  val placed: Bool,
+  val trackedIsFooter: Bool,
+  val animating: Bool,
+  val movingDown: Bool,
+  val crossingSeparator: Bool,
+  val startHasScroll: Bool,
+  val pillKey: U64,
+  val startMilliseconds: U64,
+  val lastValidMilliseconds: U64,
+  val startEdge: F32,
+  val endEdge: F32,
+  val startScrollOffset: F32,
+  val lastVisualStart: F32,
+  val lastVisualEnd: F32,
+  val lastTargetStart: F32
+)
+
+private data NavPillRange(
+  val start: F32,
+  val end: F32
+)
+
+internal fun navPillItemKey(item: &FluentNavItem, index: U32): U64 =
+  if (item.id.len > 0u64) {
+    widgetIdMixTag(0x5049_4c4cu64, item.id)
+  } else {
+    widgetIdMixIndex(0x5049_4c4cu64, index)
+  }
+
+internal fun navPillEvalLead(elapsedMilliseconds: U64): F32 {
+  if (elapsedMilliseconds == 0u64) { return 0.0f32 }
+  if (elapsedMilliseconds >= NAV_PILL_LEAD_MS) { return 1.0f32 }
+  cubicBezier(0.0f32, 0.0f32, 0.0f32, 1.0f32, elapsedMilliseconds.toF32() / 167.0f32)
+}
+
+internal fun navPillEvalTrail(elapsedMilliseconds: U64): F32 {
+  if (elapsedMilliseconds == 0u64) { return 0.0f32 }
+  if (elapsedMilliseconds >= NAV_PILL_TRAIL_MS) { return 1.0f32 }
+  cubicBezier(0.25f32, 0.0f32, 0.0f32, 1.0f32, elapsedMilliseconds.toF32() / 333.0f32)
+}
+
+internal fun navPillEmptyState(nowMilliseconds: U64): NavPillState = NavPillState(
+  placed = false,
+  trackedIsFooter = false,
+  animating = false,
+  movingDown = true,
+  crossingSeparator = false,
+  startHasScroll = false,
+  pillKey = 0u64,
+  startMilliseconds = nowMilliseconds,
+  lastValidMilliseconds = nowMilliseconds,
+  startEdge = 0.0f32,
+  endEdge = NAV_PILL_LEN,
+  startScrollOffset = 0.0f32,
+  lastVisualStart = 0.0f32,
+  lastVisualEnd = NAV_PILL_LEN,
+  lastTargetStart = 0.0f32
+)
+
+internal fun navReadPillState(ui: &Ui, slotId: U64, nowMilliseconds: U64): NavPillState {
+  var result = navPillEmptyState(nowMilliseconds)
+  val _ = ui.withSlotBytes(slotId) { payload ->
+      if (payload.len == NAV_PILL_WIRE_LEN) {
+        val flags = readU8(payload, 0u64) ?: 0u8
+        val pillKey = readU64Le(payload, 1u64) ?: 0u64
+        val startMilliseconds = readU64Le(payload, 9u64) ?: nowMilliseconds
+        val lastValidMilliseconds = readU64Le(payload, 17u64) ?: nowMilliseconds
+        val startEdge = readF32Bits(payload, 25u64) ?: 0.0f32
+        val endEdge = readF32Bits(payload, 29u64) ?: NAV_PILL_LEN
+        val startScrollOffset = readF32Bits(payload, 33u64) ?: 0.0f32
+        val lastVisualStart = readF32Bits(payload, 37u64) ?: 0.0f32
+        val lastVisualEnd = readF32Bits(payload, 41u64) ?: NAV_PILL_LEN
+        val lastTargetStart = readF32Bits(payload, 45u64) ?: 0.0f32
+        if (
+          f32IsFinite(startEdge) && f32IsFinite(endEdge) && f32IsFinite(startScrollOffset) &&
+            f32IsFinite(lastVisualStart) && f32IsFinite(lastVisualEnd) &&
+            f32IsFinite(lastTargetStart)
+        ) {
+          result = NavPillState(
+            placed = (flags & 1u8) != 0u8,
+            trackedIsFooter = (flags & 2u8) != 0u8,
+            animating = (flags & 4u8) != 0u8,
+            movingDown = (flags & 8u8) != 0u8,
+            crossingSeparator = (flags & 16u8) != 0u8,
+            startHasScroll = (flags & 32u8) != 0u8,
+            pillKey = pillKey,
+            startMilliseconds = startMilliseconds,
+            lastValidMilliseconds = lastValidMilliseconds,
+            startEdge = startEdge,
+            endEdge = endEdge,
+            startScrollOffset = startScrollOffset,
+            lastVisualStart = lastVisualStart,
+            lastVisualEnd = lastVisualEnd,
+            lastTargetStart = lastTargetStart
+          )
+        }
+      }
+  }
+  result
+}
+
+internal fun navWritePillState(ui: &mut Ui, slotId: U64, state: &NavPillState) {
+  var flags = 0u8
+  if (state.placed) { flags = flags | 1u8 }
+  if (state.trackedIsFooter) { flags = flags | 2u8 }
+  if (state.animating) { flags = flags | 4u8 }
+  if (state.movingDown) { flags = flags | 8u8 }
+  if (state.crossingSeparator) { flags = flags | 16u8 }
+  if (state.startHasScroll) { flags = flags | 32u8 }
+  var bytes = Bytes.withCapacity(NAV_PILL_WIRE_LEN)
+  writeU8(bytes, flags)
+  writeU64Le(bytes, state.pillKey)
+  writeU64Le(bytes, state.startMilliseconds)
+  writeU64Le(bytes, state.lastValidMilliseconds)
+  writeF32Bits(bytes, state.startEdge)
+  writeF32Bits(bytes, state.endEdge)
+  writeF32Bits(bytes, state.startScrollOffset)
+  writeF32Bits(bytes, state.lastVisualStart)
+  writeF32Bits(bytes, state.lastVisualEnd)
+  writeF32Bits(bytes, state.lastTargetStart)
+  ui.saveBytesById(slotId, bytes)
+}
+
+internal fun navPillEvalLiveRange(
+  state: &NavPillState,
+  targetStart: F32,
+  scrollY: F32,
+  nowMilliseconds: U64
+): NavPillRange {
+  val targetEnd = targetStart + NAV_PILL_LEN
+  if (!state.animating) {
+    return NavPillRange(targetStart, targetEnd)
+  }
+  val elapsed = animElapsedMs(nowMilliseconds, state.startMilliseconds)
+  if (elapsed >= NAV_PILL_TRAIL_MS) {
+    return NavPillRange(targetStart, targetEnd)
+  }
+  val lead = navPillEvalLead(elapsed)
+  val trail = navPillEvalTrail(elapsed)
+  val startProgress = if (state.movingDown) { trail } else { lead }
+  val endProgress = if (state.movingDown) { lead } else { trail }
+  val startShift = if (state.startHasScroll) { state.startScrollOffset - scrollY } else { 0.0f32 }
+  val liveStart = state.startEdge + startShift
+  val liveEnd = state.endEdge + startShift
+  val rawStart = liveStart + (targetStart - liveStart) * startProgress
+  val rawEnd = liveEnd + (targetEnd - liveEnd) * endProgress
+  NavPillRange(f32Min(rawStart, rawEnd), f32Max(rawStart, rawEnd))
+}
+
+/// Resting place of the selected item and of the item the pill was last on.
+private data NavPillTarget(
+  val found: Bool,
+  val key: U64,
+  val start: F32,
+  val isFooter: Bool,
+  val previousFound: Bool,
+  val previousStart: F32
+)
+
+private fun navPillFindTarget(
+  placed: &Buf<NavPillItemLayout>,
+  selectedIndex: U32,
+  previous: NavPillState
+): NavPillTarget {
+  var target =
+    NavPillTarget(false, 0u64, 0.0f32, false, false, previous.lastTargetStart)
+  for (entry in placed) {
+    if (entry.index == selectedIndex) {
+      target = target.copy(
+        found = true,
+        key = entry.key,
+        start = entry.relativeStart,
+        isFooter = entry.isFooter
+      )
+    }
+    if (previous.placed && entry.key == previous.pillKey) {
+      target = target.copy(previousFound = true, previousStart = entry.relativeStart)
+    }
+  }
+  target
+}
+
+private fun navPillRestState(target: NavPillTarget, nowMilliseconds: U64): NavPillState {
+  val end = target.start + NAV_PILL_LEN
+  NavPillState(
+    placed = true,
+    trackedIsFooter = target.isFooter,
+    animating = false,
+    movingDown = true,
+    crossingSeparator = false,
+    startHasScroll = false,
+    pillKey = target.key,
+    startMilliseconds = nowMilliseconds,
+    lastValidMilliseconds = nowMilliseconds,
+    startEdge = target.start,
+    endEdge = end,
+    startScrollOffset = 0.0f32,
+    lastVisualStart = target.start,
+    lastVisualEnd = end,
+    lastTargetStart = target.start
+  )
+}
+
+/// Edges the pill leaves from when the selection changes; `hasScroll` when they scroll with the list.
+private data NavPillDeparture(val start: F32, val end: F32, val hasScroll: Bool)
+
+private fun navPillDeparture(
+  previous: NavPillState,
+  target: NavPillTarget,
+  scrollY: F32,
+  nowMilliseconds: U64,
+  running: Bool
+): NavPillDeparture {
+  val fromMain = !previous.trackedIsFooter
+  if (running) {
+    val live = navPillEvalLiveRange(previous, target.previousStart, scrollY, nowMilliseconds)
+    return NavPillDeparture(live.start, live.end, fromMain || previous.startHasScroll)
+  }
+  if (target.previousFound) {
+    return NavPillDeparture(target.previousStart, target.previousStart + NAV_PILL_LEN, fromMain)
+  }
+  NavPillDeparture(previous.lastVisualStart, previous.lastVisualEnd, false)
+}
+
+/// Starts moving to a newly selected item. `paneY` and `mainBounds` bound a pill leaving the main list.
+private fun navPillDepart(
+  previous: NavPillState,
+  target: NavPillTarget,
+  scrollY: F32,
+  nowMilliseconds: U64,
+  running: Bool,
+  reduceMotion: Bool,
+  paneY: F32,
+  mainBounds: Rect
+): NavPillState {
+  var from = navPillDeparture(previous, target, scrollY, nowMilliseconds, running)
+  val crossing = from.hasScroll == target.isFooter
+  if (crossing && from.hasScroll) {
+    val minY = mainBounds.y - paneY
+    val maxStart = f32Max(minY, mainBounds.y + mainBounds.height - paneY - NAV_PILL_LEN)
+    val start = clampF32(from.start, minY, maxStart)
+    from = from.copy(start = start, end = start + NAV_PILL_LEN)
+  }
+  if (reduceMotion || (target.start - from.start).abs() < 0.5f32) {
+    return navPillRestState(target, nowMilliseconds)
+  }
+  NavPillState(
+    placed = true,
+    trackedIsFooter = target.isFooter,
+    animating = true,
+    movingDown = target.start > from.start,
+    crossingSeparator = crossing,
+    startHasScroll = from.hasScroll,
+    pillKey = target.key,
+    startMilliseconds = nowMilliseconds,
+    lastValidMilliseconds = nowMilliseconds,
+    startEdge = from.start,
+    endEdge = from.end,
+    startScrollOffset = if (from.hasScroll) { scrollY } else { 0.0f32 },
+    lastVisualStart = f32Min(from.start, from.end),
+    lastVisualEnd = f32Max(from.start, from.end),
+    lastTargetStart = target.start
+  )
+}
+
+/// Advances the stretch-and-shrink pill (leading edge 167ms, trailing edge 333ms) and persists it.
+/// The result is unplaced when no item is selected; draw it from `lastVisualStart` to `lastVisualEnd`.
+internal fun navStepPill(
+  ui: &mut Ui,
+  nodeId: U64,
+  placed: &Buf<NavPillItemLayout>,
+  selectedIndex: U32,
+  scrollY: F32,
+  paneY: F32,
+  mainBounds: Rect
+): NavPillState {
+  val slotId = widgetIdMixU64(nodeId, FL_SALT_NAV_PILL)
+  val rawNowMilliseconds = ui.timestampMs()
+  val previous = navReadPillState(ui, slotId, rawNowMilliseconds)
+  val nowMilliseconds =
+    if (rawNowMilliseconds > 0u64) { rawNowMilliseconds } else { previous.lastValidMilliseconds }
+  val target = navPillFindTarget(placed, selectedIndex, previous)
+  if (!target.found) {
+    val cleared = navPillEmptyState(nowMilliseconds)
+    navWritePillState(ui, slotId, cleared)
+    return cleared
+  }
+  val reduceMotion = ui.reducedMotion()
+  val running =
+    previous.animating && !reduceMotion &&
+    animElapsedMs(nowMilliseconds, previous.startMilliseconds) < NAV_PILL_TRAIL_MS
+  var next = navPillRestState(target, nowMilliseconds)
+  if (previous.placed && previous.pillKey != target.key) {
+    next =
+      navPillDepart(
+        previous,
+        target,
+        scrollY,
+        nowMilliseconds,
+        running,
+        reduceMotion,
+        paneY,
+        mainBounds
+      )
+  } else if (running) {
+    val live = navPillEvalLiveRange(previous, target.start, scrollY, nowMilliseconds)
+    next = previous.copy(
+      placed = true,
+      trackedIsFooter = target.isFooter,
+      pillKey = target.key,
+      lastValidMilliseconds = nowMilliseconds,
+      lastVisualStart = live.start,
+      lastVisualEnd = live.end,
+      lastTargetStart = target.start
+    )
+  }
+  if (next.animating) { ui.requestAnimationFrame() }
+  navWritePillState(ui, slotId, next)
+  next
+}

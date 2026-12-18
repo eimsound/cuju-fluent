@@ -1,0 +1,334 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.feedback.*
+import self.inputs.buttons.*
+import self.inputs.shared.*
+import self.inputs.text.*
+import self.pickers.*
+import self.overlays.*
+
+// Overlays smoke: lists, menus, pickers and tips that open in a flyout or a dialog.
+
+@derive(Eq)
+private enum OvInner: U8 {
+  Combo = 0,
+  Menu = 1,
+  Date = 2
+}
+
+private data OvNestRun(
+  val runtime: UiRuntime,
+  val inner: OvInner,
+  val inDialog: Bool = false,
+  val open: Bool = true,
+  val menuOpen: Bool = false,
+  val choice: I32 = -1i32,
+  val clicked: I32 = -1i32,
+  val result: FluentDialogResult? = null,
+  // Nodes of the flyout, of what opens in it, and of the tooltip of the button.
+  val outerId: U64 = 0u64,
+  val innerId: U64 = 0u64,
+  val tooltipId: U64 = 0u64,
+  val clock: U64 = 1000u64
+)
+
+private fun ovNestItems(): Buf<String> {
+  var output = Buf<String>()
+  for (i in 0u32 until 10u32) {
+    output.push("Item $i")
+  }
+  output
+}
+
+private fun ovNestStep(
+  run: &mut OvNestRun,
+  input: &Bytes,
+  milliseconds: U64 = 16u64,
+  reopen: Bool = false
+) {
+  val inner = run.inner
+  val inDialog = run.inDialog
+  var runtime = run.runtime.share()
+  var open = run.open || reopen
+  var menuOpen = run.menuOpen
+  var choice = run.choice
+  var clicked = -1i32
+  var result = FluentDialogResult.None
+  var outerId = 0u64
+  var innerId = 0u64
+  var tooltipId = 0u64
+  val clock = run.clock + milliseconds
+  var events = flInpSmokeEvent(InputEvent.Tick(clock))
+  events.append(input)
+  val items = ovNestItems()
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(
+      runtime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      if (inDialog) {
+        fluentContentDialog("dlg", "Dialog", open, result, "Save", closeText = "Cancel") {
+          val _ = fluentComboBox("combo", items, choice, "Pick")
+        }
+      } else {
+        outerId = childId("fly")
+        val anchor = Rect(300.0f32, 20.0f32, 80.0f32, 30.0f32)
+        fluentFlyout("fly", anchor, open, width = 260.0f32, height = 120.0f32) {
+          if (inner == OvInner.Combo) {
+            innerId = childId("combo.popup")
+            val _ = fluentComboBox("combo", items, choice, "Pick")
+          } else if (inner == OvInner.Date) {
+            innerId = childId("date.flyout")
+            val _ =
+              fluentCalendarDatePicker("date", FluentDate(0i32, 0i32, 0i32), placeholder = "Pick")
+          } else {
+            innerId = childId("menu")
+            if (fluentButton("more", "Pick") {}) { menuOpen = true }
+            val moreId = childId("more")
+            tooltipId = fbToolTipId(moreId)
+            fluentToolTipFor(moreId, "More commands")
+            val below = Rect(330.0f32, 90.0f32, 60.0f32, 30.0f32)
+            fluentMenuFlyout("menu", below, ovCascadeItems(), menuOpen, clicked)
+          }
+        }
+      }
+    }
+  run = OvNestRun(
+    runtime,
+    inner,
+    inDialog,
+    open,
+    menuOpen,
+    choice,
+    if (clicked >= 0i32) { clicked } else { run.clicked },
+    result,
+    outerId,
+    innerId,
+    tooltipId,
+    clock
+  )
+}
+
+private fun ovNestNew(inner: OvInner, inDialog: Bool = false): OvNestRun {
+  var run =
+    OvNestRun(uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light), inner, inDialog)
+  ovNestSettle(run)
+  ovNestClick(run, b"Pick")
+  ovNestSettle(run)
+  run
+}
+
+private fun ovNestSettle(run: &mut OvNestRun) {
+  for (k in 0u32 until 3u32) {
+    ovNestStep(run, Bytes())
+  }
+}
+
+private fun ovNestLabelled(runtime: &UiRuntime, label: &Bytes): Point? {
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if (node.label.utf8 == label) {
+      val bounds = rectFromBits(node.boundsBits)
+      return Some(Point(bounds.x + bounds.width * 0.5f32, bounds.y + bounds.height * 0.5f32))
+    }
+  }
+  null
+}
+
+private fun ovNestPress(run: &mut OvNestRun, point: Point) {
+  ovNestStep(run, flInpSmokePress(point.x, point.y))
+  ovNestStep(run, flInpSmokeRelease(point.x, point.y))
+}
+
+private fun ovNestClick(run: &mut OvNestRun, label: &Bytes) {
+  val point = ovNestLabelled(run.runtime, label) ?: return
+  ovNestPress(run, point)
+}
+
+private fun ovNestShows(run: &OvNestRun): Bool = ovNodeRect(run.runtime, run.innerId) != null
+
+private fun ovCheckInFlyout(inner: OvInner): I32 {
+  var run = ovNestNew(inner)
+  val outer = ovNodeRect(run.runtime, run.outerId) ?: return 1i32
+  val innerBounds = ovNodeRect(run.runtime, run.innerId) ?: return 2i32
+  val low = Point(innerBounds.x + 30.0f32, innerBounds.y + innerBounds.height - 12.0f32)
+  if (rectContains(outer, low.x, low.y)) { return 3i32 }
+  ovNestPress(run, low)
+  if (!run.open) { return 4i32 }
+
+  run = ovNestNew(inner)
+  ovNestStep(run, ovKey(KEY_ESCAPE))
+  ovNestSettle(run)
+  if (!run.open || ovNestShows(run)) { return 5i32 }
+  ovNestStep(run, ovKey(KEY_ESCAPE))
+  if (run.open) { return 6i32 }
+
+  run = ovNestNew(inner)
+  val blank = Point(outer.x + outer.width - 5.0f32, outer.y + 5.0f32)
+  if (rectContains(innerBounds, blank.x, blank.y)) { return 7i32 }
+  ovNestPress(run, blank)
+  ovNestSettle(run)
+  if (!run.open || ovNestShows(run)) { return 8i32 }
+
+  run = ovNestNew(inner)
+  ovNestPress(run, Point(20.0f32, 580.0f32))
+  ovNestSettle(run)
+  if (run.open) { return 9i32 }
+  ovNestStep(run, Bytes(), reopen = true)
+  ovNestSettle(run)
+  if (ovNestShows(run)) { return 10i32 }
+  0i32
+}
+
+/// A submenu of a menu in a flyout is inside it too.
+private fun ovCheckSubmenuInFlyout(): I32 {
+  var run = ovNestNew(OvInner.Menu)
+  ovNestClick(run, b"Share")
+  ovNestSettle(run)
+  ovNestClick(run, b"Mail")
+  if (!run.open || run.menuOpen || run.clicked != 2i32) { return 1i32 }
+  0i32
+}
+
+/// Escape puts a tooltip away before the flyout it is in.
+private fun ovCheckTipInFlyout(): I32 {
+  var run =
+    OvNestRun(uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light), OvInner.Menu)
+  ovNestSettle(run)
+  val point = ovNestLabelled(run.runtime, b"Pick") ?: return 1i32
+  ovNestStep(run, flInpSmokeEvent(InputEvent.PointerMove(point.x, point.y, 0u32)))
+  for (k in 0u32 until 4u32) {
+    ovNestStep(run, Bytes(), 400u64)
+  }
+  if (ovNodeRect(run.runtime, run.tooltipId) == null) { return 2i32 }
+  ovNestStep(run, ovKey(KEY_ESCAPE))
+  ovNestStep(run, Bytes())
+  if (!run.open || ovNodeRect(run.runtime, run.tooltipId) != null) { return 3i32 }
+  ovNestStep(run, ovKey(KEY_ESCAPE))
+  if (run.open) { return 4i32 }
+  0i32
+}
+
+/// Rows of a list that reaches out of its dialog take the pointer, also in front of the dialog's buttons.
+private fun ovCheckComboInDialog(): I32 {
+  var run = ovNestNew(OvInner.Combo, true)
+  val dialog = flInpSmokeA11yRect(run.runtime, A11yRole.Dialog, b"Dialog")
+  val save = flInpSmokeA11yRect(run.runtime, A11yRole.Button, b"Save")
+  if (dialog.height <= 0.0f32 || save.height <= 0.0f32) { return 1i32 }
+  var outside = -1i32
+  var overSave = -1i32
+  var rows = 0i32
+  for (i in 0u64 until run.runtime.prevA11y.nodes.len) {
+    val node = run.runtime.prevA11y.nodes[i].share()
+    if (node.role == A11yRole.ListItem) {
+      val row = rectFromBits(node.boundsBits)
+      if (row.y > dialog.y + dialog.height) { outside = rows }
+      val y = row.y + row.height * 0.5f32
+      if (y > save.y + 1.0f32 && y < save.y + save.height - 1.0f32) { overSave = rows }
+      rows = rows + 1i32
+    }
+  }
+  if (outside < 0i32 || overSave < 0i32) { return 2i32 }
+
+  val farLabel = "Item $outside"
+  val point = ovNestLabelled(run.runtime, farLabel.utf8) ?: return 3i32
+  ovNestStep(run, flInpSmokeEvent(InputEvent.PointerMove(point.x, point.y, 0u32)))
+  val hovered = run.runtime.prevArena.nodes.get(
+    arenaFindByNodeId(run.runtime.prevArena, run.runtime.hoveredId).toU64()
+  )
+  if (hovered == null || !rectContains(rectFromBits(hovered.boundsBits), point.x, point.y)) {
+    return 4i32
+  }
+  ovNestPress(run, point)
+  if (run.choice != outside || !run.open) { return 5i32 }
+
+  ovNestSettle(run)
+  ovNestClick(run, b"Pick")
+  ovNestSettle(run)
+  val nearLabel = "Item $overSave"
+  val over = ovNestLabelled(run.runtime, nearLabel.utf8) ?: return 6i32
+  ovNestPress(run, Point(save.x + save.width * 0.5f32, over.y))
+  if (run.choice != overSave || !run.open || run.result != FluentDialogResult.None) { return 7i32 }
+  0i32
+}
+
+/// The rows of a list on a page with a context menu have none.
+private fun ovCheckComboInContextArea(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val items = ovNestItems()
+  var choice = -1i32
+  var clicked = -1i32
+  for (frame in 0u32 until 6u32) {
+    var events = Bytes()
+    if (frame == 2u32 || frame == 3u32) {
+      val point = ovNestLabelled(runtime, b"Pick") ?: return 1i32
+      events = if (frame == 2u32) {
+        flInpSmokePress(point.x, point.y)
+      } else {
+        flInpSmokeRelease(point.x, point.y)
+      }
+    }
+    var scene = Bytes()
+    var paintSink = Bytes()
+    var commands = Bytes()
+    var a11y = Bytes()
+    val _ = uiStepFast(
+      runtime,
+      events,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      val areaId = childId("area")
+      column(Style(id = "area", width = 300.0f32, height = 100.0f32)) {
+        val _ = fluentComboBox("combo", items, choice, "Pick")
+      }
+      fluentContextMenuFor("ctx", areaId, ovMakeSampleMenu(), clicked)
+    }
+  }
+  var rows = 0u32
+  var withMenu = 0u32
+  for (i in 0u64 until runtime.prevA11y.nodes.len) {
+    val node = runtime.prevA11y.nodes[i].share()
+    if ((node.flags & A11Y_FLAG_CONTEXT_MENU) != 0u32) {
+      if (node.role == A11yRole.ListItem) { return 2i32 }
+      withMenu = withMenu + 1u32
+    }
+    if (node.role == A11yRole.ListItem) { rows = rows + 1u32 }
+  }
+  if (rows == 0u32 || withMenu == 0u32) { return 3i32 }
+  0i32
+}
+
+export fun overlaysNestingSmoke(): I32 {
+  val comboBox = ovCheckInFlyout(OvInner.Combo)
+  if (comboBox != 0i32) { return 1000i32 +% comboBox }
+  val menu = ovCheckInFlyout(OvInner.Menu)
+  if (menu != 0i32) { return 1020i32 +% menu }
+  val date = ovCheckInFlyout(OvInner.Date)
+  if (date != 0i32) { return 1040i32 +% date }
+  val submenu = ovCheckSubmenuInFlyout()
+  if (submenu != 0i32) { return 1060i32 +% submenu }
+  val tooltip = ovCheckTipInFlyout()
+  if (tooltip != 0i32) { return 1070i32 +% tooltip }
+  val dialog = ovCheckComboInDialog()
+  if (dialog != 0i32) { return 1080i32 +% dialog }
+  val area = ovCheckComboInContextArea()
+  if (area != 0i32) { return 1090i32 +% area }
+  1i32
+}
+
+export fun main(): I32 = overlaysNestingSmoke()

@@ -1,0 +1,601 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.navigation.*
+
+// =============================================================================
+// Focused Smoke Test for NavigationView Selection Indicator Pill
+// Verifies:
+//   1. Scroll sync: zero lag when scrolling the NavigationView pane while idle
+//      (pill shifts synchronously on the exact same frame as the scroll event).
+//   2. Stretch-then-shrink motion (WinUI / Fuju parity):
+//      - LeadingMotion 167ms cubic-bezier(0,0,0,1)
+//      - TrailingMotion 333ms cubic-bezier(0.25,0,0,1)
+//      - Moving down & moving up stretch strictly > 16.0px at intermediate
+//        timestamps (~80-160ms) and settle back to exact 16.0px at >= 340ms.
+//   3. Mid-flight scroll delta lock, mid-flight retargeting, and crossing
+//      between scrollable main list and pinned footer.
+//   4. Reduced motion snaps immediately on the same frame.
+//   5. RTL (`pillX = paneRect.x + paneRect.width - 7`) and collapsed pane
+//      (`paneOpen = false`) placement & stretch motion.
+//   6. Fast/naive parity and balanced PaintSink output.
+// =============================================================================
+
+private fun pillBuildNavItems(): Buf<FluentNavItem> {
+  var items = Buf<FluentNavItem>()
+  items.push(fluentNavItem("nav.0", "Home", fluentIconHome20Regular()))
+  items.push(fluentNavItem("nav.1", "Buttons", fluentIconButton20Regular()))
+  items.push(fluentNavItem("nav.2", "Check box", fluentIconCheckboxChecked20Regular()))
+  items.push(fluentNavItem("nav.3", "Radio", fluentIconRadioButton20Regular()))
+  items.push(fluentNavItem("nav.4", "Toggle", fluentIconToggleRight20Regular()))
+  items.push(fluentNavItem("nav.5", "Slider", fluentIconOptions20Regular()))
+  items.push(fluentNavItem("nav.6", "Pickers", fluentIconCalendar20Regular()))
+  items.push(fluentNavItem("nav.7", "Text", fluentIconTextFont20Regular()))
+  items.push(fluentNavItem("nav.8", "List", fluentIconTextBulletList20Regular()))
+  items.push(fluentNavItem("nav.9", "Tree", fluentIconTextBulletListTree20Regular()))
+  items.push(fluentNavItem("nav.10", "Tabs", fluentIconTabDesktop20Regular()))
+  items.push(fluentNavItem("nav.11", "Menus", fluentIconMoreHorizontal20Regular()))
+  items.push(fluentNavFooterItem("nav.footer.settings", "Settings", fluentIconSettings20Regular()))
+  items
+}
+
+private fun pillTickBytes(timestampMilliseconds: U64): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.Tick(timestampMilliseconds))
+  bytes
+}
+
+private fun pillScrollTickBytes(timestampMilliseconds: U64, x: F32, y: F32, dy: F32): Bytes {
+  var bytes = Bytes()
+  encodeInputEvent(bytes, InputEvent.Tick(timestampMilliseconds))
+  encodeInputEvent(bytes, InputEvent.Scroll(x, y, 0.0f32, dy, 0u32))
+  bytes
+}
+
+private fun pillFindAccentQuad(scene: &GpuScene, accentRgba8: U32): Rect? {
+  val want = rgba8ToF32x4(accentRgba8)
+  for (i in 0u64 until scene.quads.len) {
+    val quad = scene.quads[i]
+    val boundsWidth = bitsToF32(quad.boundsWidth)
+    val boundsHeight = bitsToF32(quad.boundsHeight)
+    val r = bitsToF32(quad.backgroundRed)
+    val g = bitsToF32(quad.backgroundGreen)
+    val b = bitsToF32(quad.backgroundBlue)
+    val a = bitsToF32(quad.backgroundAlpha)
+    if (
+      (boundsWidth - 3.0f32).abs() < 0.1f32 && boundsHeight >= 3.0f32 &&
+        (r - want.r).abs() < 0.02f32 && (g - want.g).abs() < 0.02f32 &&
+        (b - want.b).abs() < 0.02f32 && (a - want.a).abs() < 0.02f32
+    ) {
+      return Some(Rect(bitsToF32(quad.boundsX), bitsToF32(quad.boundsY), boundsWidth, boundsHeight))
+    }
+  }
+  null
+}
+
+private fun pillPaintOpTag(operation: &PaintOp): I32 = when (operation) {
+  is PaintOp.BeginNode -> 1i32
+  is PaintOp.EndNode -> -1i32
+  is PaintOp.PushClip -> 2i32
+  is PaintOp.PopClip -> -2i32
+  else -> 0i32
+}
+
+private fun pillCheckPaintSinkBalanced(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val tag = pillPaintOpTag(decoded.operation)
+    if (tag == 1i32) {
+      nodeDepth = nodeDepth +% 1i32
+    } else if (tag == -1i32) {
+      nodeDepth = nodeDepth -% 1i32
+      if (nodeDepth < 0i32) { return false }
+    } else if (tag == 2i32) {
+      clipDepth = clipDepth +% 1i32
+    } else if (tag == -2i32) {
+      clipDepth = clipDepth -% 1i32
+      if (clipDepth < 0i32) { return false }
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32
+}
+
+private fun pillStepView(
+  ui: &mut Ui,
+  items: &Buf<FluentNavItem>,
+  selectedIndex: &mut U32,
+  paneOpen: &mut Bool,
+  reducedMotion: Bool
+) {
+  ui.setReducedMotion(reducedMotion)
+  val currentSelectedIndex = selectedIndex
+  ui.fluentNavigationView(
+    "pill.nav",
+    items,
+    selectedIndex,
+    paneOpen,
+    paneMode = FluentNavPaneMode.Left,
+    hideInlineToggle = true,
+    width = 640.0f32,
+    height = 320.0f32
+  ) {
+    fluentTextBlock("pill.body", "Selected: ${currentSelectedIndex}", FluentTypeRamp.Body)
+  }
+}
+
+private fun testPillEasingCurves(): U32 {
+  if (navPillEvalLead(0u64) != 0.0f32 || navPillEvalTrail(0u64) != 0.0f32) { return 10u32 }
+  val lead100 = navPillEvalLead(100u64)
+  val trail100 = navPillEvalTrail(100u64)
+  if (!(lead100 > trail100 + 0.15f32)) { return 11u32 }
+  if ((navPillEvalLead(167u64) - 1.0f32).abs() > 1.0e-5f32) { return 12u32 }
+  val trail167 = navPillEvalTrail(167u64)
+  if (!(trail167 > 0.5f32 && trail167 < 0.98f32)) { return 13u32 }
+  if ((navPillEvalTrail(333u64) - 1.0f32).abs() > 1.0e-5f32) { return 14u32 }
+  0u32
+}
+
+private fun testPillScrollSyncZeroLag(accentRgba8: U32): U32 {
+  val items = pillBuildNavItems()
+  var runtime = uiRuntimeNew(640u32, 320u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var selectedIndex = 2u32
+  var paneOpen = true
+
+  // Frame 0: initial settled placement at item 2
+  {
+    val _ = uiStepFast(
+      runtime,
+      pillTickBytes(1000u64),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      pillStepView(this, items, selectedIndex, paneOpen, false)
+    }
+  }
+  val initialPill = pillFindAccentQuad(runtime.prevScene, accentRgba8) ?: return 20u32
+  if ((initialPill.height - 16.0f32).abs() > 0.01f32) { return 21u32 }
+
+  // Frame 1: scroll down by +40px inside mainListRect -> pill must shift -40px on THIS exact frame
+  {
+    val _ = uiStepFast(
+      runtime,
+      pillScrollTickBytes(1016u64, 40.0f32, 100.0f32, 40.0f32),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      pillStepView(this, items, selectedIndex, paneOpen, false)
+    }
+  }
+  val downScrollPill = pillFindAccentQuad(runtime.prevScene, accentRgba8) ?: return 22u32
+  if ((downScrollPill.height - 16.0f32).abs() > 0.01f32) { return 23u32 }
+  if (((downScrollPill.y - initialPill.y) - (-40.0f32)).abs() > 0.05f32) { return 24u32 }
+
+  // Frame 2: scroll back up by -20px -> pill shifts +20px on THIS exact frame
+  {
+    val _ = uiStepFast(
+      runtime,
+      pillScrollTickBytes(1032u64, 40.0f32, 100.0f32, -20.0f32),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      pillStepView(this, items, selectedIndex, paneOpen, false)
+    }
+  }
+  val upScrollPill = pillFindAccentQuad(runtime.prevScene, accentRgba8) ?: return 25u32
+  if ((upScrollPill.height - 16.0f32).abs() > 0.01f32) { return 26u32 }
+  if (((upScrollPill.y - downScrollPill.y) - 20.0f32).abs() > 0.05f32) { return 27u32 }
+
+  0u32
+}
+
+/// Steps the animated pane, optionally mirrored.
+private fun stepPill(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  items: &Buf<FluentNavItem>,
+  selectedIndex: &mut U32,
+  paneOpen: &mut Bool,
+  rtl: Bool
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      if (rtl) {
+        withDirection(true) {
+          pillStepView(this, items, selectedIndex, paneOpen, false)
+        }
+      } else {
+        pillStepView(this, items, selectedIndex, paneOpen, false)
+      }
+    }
+}
+
+private fun testPillStretchAndShrink(accentRgba8: U32): U32 {
+  val items = pillBuildNavItems()
+  var runtime = uiRuntimeNew(640u32, 320u32, 1.0f32, ThemeMode.Light)
+  var selectedIndex = 0u32
+  var paneOpen = true
+
+  // Frame 0: settled at item 0
+  stepPill(runtime, pillTickBytes(2000u64), items, selectedIndex, paneOpen, false)
+  val startPill = pillFindAccentQuad(runtime.prevScene, accentRgba8) ?: return 30u32
+  if ((startPill.height - 16.0f32).abs() > 0.01f32) { return 31u32 }
+
+  // Frame 1 (t=2016): change selectedIdx from 0 -> 4 (moving DOWN by 4 * 40 = 160px)
+  selectedIndex = 4u32
+  stepPill(runtime, pillTickBytes(2016u64), items, selectedIndex, paneOpen, false)
+  val triggerPill = pillFindAccentQuad(runtime.prevScene, accentRgba8) ?: return 32u32
+  if ((triggerPill.y - startPill.y).abs() > 0.1f32) { return 33u32 }
+
+  // Frame 2 (t=2116, elapsed=100ms): pill must be stretched strictly taller than 16.0px
+  stepPill(runtime, pillTickBytes(2116u64), items, selectedIndex, paneOpen, false)
+  val middle100Pill = pillFindAccentQuad(runtime.prevScene, accentRgba8) ?: return 34u32
+  if (!(middle100Pill.height > 28.0f32)) { return 35u32 }
+  if (!(middle100Pill.y > startPill.y)) { return 36u32 }
+
+  // Frame 3 (t=2176, elapsed=160ms): still strictly > 16.0px
+  stepPill(runtime, pillTickBytes(2176u64), items, selectedIndex, paneOpen, false)
+  val middle160Pill = pillFindAccentQuad(runtime.prevScene, accentRgba8) ?: return 37u32
+  if (!(middle160Pill.height > 18.0f32)) { return 38u32 }
+
+  // Frame 4 (t=2360, elapsed=344ms >= 333ms): settled at item 4 (startPill.y + 160px), exact 16.0px height
+  stepPill(runtime, pillTickBytes(2360u64), items, selectedIndex, paneOpen, false)
+  val endDownPill = pillFindAccentQuad(runtime.prevScene, accentRgba8) ?: return 39u32
+  val expectedY4 = startPill.y + 160.0f32
+  if ((endDownPill.height - 16.0f32).abs() > 0.01f32) { return 40u32 }
+  if ((endDownPill.y - expectedY4).abs() > 0.5f32) { return 41u32 }
+
+  // Frame 5 (t=2400): switch UP from item 4 -> item 0
+  selectedIndex = 0u32
+  stepPill(runtime, pillTickBytes(2400u64), items, selectedIndex, paneOpen, false)
+
+  // Frame 6 (t=2500, elapsed=100ms): moving UP stretches upward (> 16px)
+  stepPill(runtime, pillTickBytes(2500u64), items, selectedIndex, paneOpen, false)
+  val up100Pill = pillFindAccentQuad(runtime.prevScene, accentRgba8) ?: return 42u32
+  if (!(up100Pill.height > 28.0f32)) { return 43u32 }
+  if (!(up100Pill.y < endDownPill.y)) { return 44u32 }
+
+  // Frame 7 (t=2500, SAME timestamp + scroll +30px): scroll delta shifts live pill by exact -30px
+  stepPill(
+    runtime,
+    pillScrollTickBytes(2500u64, 40.0f32, 100.0f32, 30.0f32),
+    items,
+    selectedIndex,
+    paneOpen,
+    false
+  )
+  val upScrollPill = pillFindAccentQuad(runtime.prevScene, accentRgba8) ?: return 45u32
+  if (((upScrollPill.y - up100Pill.y) - (-30.0f32)).abs() > 0.5f32) { return 46u32 }
+  if ((upScrollPill.height - up100Pill.height).abs() > 0.5f32) { return 47u32 }
+
+  // Frame 8 (t=2540): mid-flight retarget across divider to footer item (idx=12)
+  selectedIndex = 12u32
+  stepPill(runtime, pillTickBytes(2540u64), items, selectedIndex, paneOpen, false)
+  stepPill(runtime, pillTickBytes(2640u64), items, selectedIndex, paneOpen, false)
+  val crossMiddlePill = pillFindAccentQuad(runtime.prevScene, accentRgba8) ?: return 48u32
+  if (!(crossMiddlePill.height > 16.0f32)) { return 49u32 }
+
+  // Frame 10 (t=2900): settled on footer item with exact 16.0px height
+  stepPill(runtime, pillTickBytes(2900u64), items, selectedIndex, paneOpen, false)
+  val footerPill = pillFindAccentQuad(runtime.prevScene, accentRgba8) ?: return 50u32
+  if ((footerPill.height - 16.0f32).abs() > 0.01f32) { return 51u32 }
+  if (!(footerPill.y > 260.0f32)) { return 52u32 }
+
+  0u32
+}
+
+private fun testPillReducedMotionAndParity(accentRgba8: U32): U32 {
+  val items = pillBuildNavItems()
+  var fastRuntime = uiRuntimeNew(640u32, 320u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(640u32, 320u32, 1.0f32, ThemeMode.Light)
+  var fastScene = Bytes()
+  var fastPaint = Bytes()
+  var fastCommands = Bytes()
+  var fastA11y = Bytes()
+  var naiveScene = Bytes()
+  var naivePaint = Bytes()
+  var naiveCommands = Bytes()
+  var naiveA11y = Bytes()
+  var fastSelectedIndex = 0u32
+  var naiveSelectedIndex = 0u32
+  var fastOpen = true
+  var naiveOpen = true
+
+  val firstInput = pillTickBytes(4000u64)
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      firstInput,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      pillStepView(this, items, fastSelectedIndex, fastOpen, true)
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveRuntime,
+      firstInput,
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      pillStepView(this, items, naiveSelectedIndex, naiveOpen, true)
+    }
+  }
+  if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) { return 60u32 }
+  val initialPill = pillFindAccentQuad(fastRuntime.prevScene, accentRgba8) ?: return 61u32
+
+  // Reduced motion: switch 0 -> 5 must snap immediately on the VERY SAME FRAME
+  fastSelectedIndex = 5u32
+  naiveSelectedIndex = 5u32
+  val secondInput = pillTickBytes(4016u64)
+  {
+    val _ = uiStepFast(
+      fastRuntime,
+      secondInput,
+      RenderMode.GpuScene.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      pillStepView(this, items, fastSelectedIndex, fastOpen, true)
+    }
+  }
+  {
+    val _ = uiStepNaive(
+      naiveRuntime,
+      secondInput,
+      RenderMode.GpuScene.discriminant,
+      naiveScene,
+      naivePaint,
+      naiveCommands,
+      naiveA11y
+    ) {
+      pillStepView(this, items, naiveSelectedIndex, naiveOpen, true)
+    }
+  }
+  if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) { return 62u32 }
+  val snappedPill = pillFindAccentQuad(fastRuntime.prevScene, accentRgba8) ?: return 63u32
+  val expectedY5 = initialPill.y + 200.0f32
+  if ((snappedPill.height - 16.0f32).abs() > 0.01f32) { return 64u32 }
+  if ((snappedPill.y - expectedY5).abs() > 0.5f32) { return 65u32 }
+
+  // PaintSink clip/node balance check while animating
+  var paintSinkRuntime = uiRuntimeNew(640u32, 320u32, 1.0f32, ThemeMode.Light)
+  var paintSinkSelectedIndex = 0u32
+  var paintSinkOpen = true
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      pillTickBytes(5000u64),
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      pillStepView(this, items, paintSinkSelectedIndex, paintSinkOpen, false)
+    }
+  }
+  if (!pillCheckPaintSinkBalanced(fastPaint)) { return 66u32 }
+  paintSinkSelectedIndex = 12u32
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      pillTickBytes(5016u64),
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      pillStepView(this, items, paintSinkSelectedIndex, paintSinkOpen, false)
+    }
+  }
+  if (!pillCheckPaintSinkBalanced(fastPaint)) { return 67u32 }
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      pillTickBytes(5116u64),
+      RenderMode.PaintSink.discriminant,
+      fastScene,
+      fastPaint,
+      fastCommands,
+      fastA11y
+    ) {
+      pillStepView(this, items, paintSinkSelectedIndex, paintSinkOpen, false)
+    }
+  }
+  if (!pillCheckPaintSinkBalanced(fastPaint)) { return 68u32 }
+
+  0u32
+}
+
+/// RTL expanded pane: `paneRect.x + paneRect.width == 640`, so `pillX == 640 - 7 == 633`
+private fun testPillRtlExpanded(accentRgba8: U32): U32 {
+  val items = pillBuildNavItems()
+  var rtlRuntime = uiRuntimeNew(640u32, 320u32, 1.0f32, ThemeMode.Light)
+  var rtlSelectedIndex = 0u32
+  var rtlOpen = true
+  stepPill(rtlRuntime, pillTickBytes(6000u64), items, rtlSelectedIndex, rtlOpen, true)
+  val rtlInitialPill = pillFindAccentQuad(rtlRuntime.prevScene, accentRgba8) ?: return 70u32
+  if ((rtlInitialPill.x - 633.0f32).abs() > 0.5f32) { return 71u32 }
+  if ((rtlInitialPill.height - 16.0f32).abs() > 0.01f32) { return 72u32 }
+
+  // Switch 0 -> 3 in RTL: stretches while anchored at `pillX == 633`, settles back to 16px
+  rtlSelectedIndex = 3u32
+  stepPill(rtlRuntime, pillTickBytes(6016u64), items, rtlSelectedIndex, rtlOpen, true)
+  stepPill(rtlRuntime, pillTickBytes(6116u64), items, rtlSelectedIndex, rtlOpen, true)
+  val rtlMiddlePill = pillFindAccentQuad(rtlRuntime.prevScene, accentRgba8) ?: return 73u32
+  if ((rtlMiddlePill.x - 633.0f32).abs() > 0.5f32) { return 74u32 }
+  if (!(rtlMiddlePill.height > 24.0f32)) { return 75u32 }
+
+  stepPill(rtlRuntime, pillTickBytes(6360u64), items, rtlSelectedIndex, rtlOpen, true)
+  val rtlEndPill = pillFindAccentQuad(rtlRuntime.prevScene, accentRgba8) ?: return 76u32
+  if ((rtlEndPill.x - 633.0f32).abs() > 0.5f32) { return 77u32 }
+  if ((rtlEndPill.height - 16.0f32).abs() > 0.01f32) { return 78u32 }
+  if ((rtlEndPill.y - (rtlInitialPill.y + 120.0f32)).abs() > 0.5f32) { return 79u32 }
+  0u32
+}
+
+/// Collapsed pane (`paneOpen = false`) in LTR (`pillX == 4`) and RTL (`pillX == 633`)
+private fun testPillCollapsed(accentRgba8: U32): U32 {
+  val items = pillBuildNavItems()
+  var collapsedLtrRuntime = uiRuntimeNew(640u32, 320u32, 1.0f32, ThemeMode.Light)
+  var collapsedLtrSelectedIndex = 0u32
+  var collapsedLtrOpen = false
+  stepPill(
+    collapsedLtrRuntime,
+    pillTickBytes(7000u64),
+    items,
+    collapsedLtrSelectedIndex,
+    collapsedLtrOpen,
+    false
+  )
+  val collapsedLtrInitialPill =
+    pillFindAccentQuad(collapsedLtrRuntime.prevScene, accentRgba8) ?: return 80u32
+  if ((collapsedLtrInitialPill.x - 4.0f32).abs() > 0.5f32) { return 81u32 }
+  if ((collapsedLtrInitialPill.height - 16.0f32).abs() > 0.01f32) { return 82u32 }
+
+  collapsedLtrSelectedIndex = 3u32
+  stepPill(
+    collapsedLtrRuntime,
+    pillTickBytes(7016u64),
+    items,
+    collapsedLtrSelectedIndex,
+    collapsedLtrOpen,
+    false
+  )
+  stepPill(
+    collapsedLtrRuntime,
+    pillTickBytes(7116u64),
+    items,
+    collapsedLtrSelectedIndex,
+    collapsedLtrOpen,
+    false
+  )
+  val collapsedLtrMiddlePill =
+    pillFindAccentQuad(collapsedLtrRuntime.prevScene, accentRgba8) ?: return 83u32
+  if ((collapsedLtrMiddlePill.x - 4.0f32).abs() > 0.5f32) { return 84u32 }
+  if (!(collapsedLtrMiddlePill.height > 24.0f32)) { return 85u32 }
+
+  stepPill(
+    collapsedLtrRuntime,
+    pillTickBytes(7360u64),
+    items,
+    collapsedLtrSelectedIndex,
+    collapsedLtrOpen,
+    false
+  )
+  val collapsedLtrEndPill =
+    pillFindAccentQuad(collapsedLtrRuntime.prevScene, accentRgba8) ?: return 86u32
+  if ((collapsedLtrEndPill.x - 4.0f32).abs() > 0.5f32) { return 87u32 }
+  if ((collapsedLtrEndPill.height - 16.0f32).abs() > 0.01f32) { return 88u32 }
+  if ((collapsedLtrEndPill.y - (collapsedLtrInitialPill.y + 120.0f32)).abs() > 0.5f32) {
+    return 89u32
+  }
+
+  var collapsedRtlRuntime = uiRuntimeNew(640u32, 320u32, 1.0f32, ThemeMode.Light)
+  var collapsedRtlSelectedIndex = 1u32
+  var collapsedRtlOpen = false
+  stepPill(
+    collapsedRtlRuntime,
+    pillTickBytes(8000u64),
+    items,
+    collapsedRtlSelectedIndex,
+    collapsedRtlOpen,
+    true
+  )
+  val collapsedRtlInitialPill =
+    pillFindAccentQuad(collapsedRtlRuntime.prevScene, accentRgba8) ?: return 90u32
+  if ((collapsedRtlInitialPill.x - 633.0f32).abs() > 0.5f32) { return 91u32 }
+  if ((collapsedRtlInitialPill.height - 16.0f32).abs() > 0.01f32) { return 92u32 }
+  0u32
+}
+
+/// PaintSink balance in RTL + collapsed pane
+private fun testPillRtlCollapsedPaintSink(): U32 {
+  val items = pillBuildNavItems()
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var collapsedPaintSinkRuntime = uiRuntimeNew(640u32, 320u32, 1.0f32, ThemeMode.Light)
+  var collapsedPaintSinkSelectedIndex = 2u32
+  var collapsedPaintSinkOpen = false
+  val _ = uiStepFast(
+    collapsedPaintSinkRuntime,
+    pillTickBytes(9000u64),
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    withDirection(true) {
+      pillStepView(this, items, collapsedPaintSinkSelectedIndex, collapsedPaintSinkOpen, false)
+    }
+  }
+  if (!pillCheckPaintSinkBalanced(paint)) { return 93u32 }
+  0u32
+}
+
+private fun testPillRtlAndCollapsedPane(accentRgba8: U32): U32 {
+  val rtlResult = testPillRtlExpanded(accentRgba8)
+  if (rtlResult != 0u32) { return rtlResult }
+  val collapsedResult = testPillCollapsed(accentRgba8)
+  if (collapsedResult != 0u32) { return collapsedResult }
+  testPillRtlCollapsedPaintSink()
+}
+
+fun navPillSmoke(): U32 {
+  val environment = systemEnvDefault()
+  val lightTheme = resolveFluentTheme(
+    environment,
+    FluentThemeConfig(FluentThemeMode.Light, false, 0u32, FluentMaterialKind.Mica, false)
+  )
+  val accent = lightTheme.colors.accentFillDefault
+
+  val easingResult = testPillEasingCurves()
+  if (easingResult != 0u32) { return easingResult }
+  val scrollSynchronizationResult = testPillScrollSyncZeroLag(accent)
+  if (scrollSynchronizationResult != 0u32) { return scrollSynchronizationResult }
+  val stretchShrinkResult = testPillStretchAndShrink(accent)
+  if (stretchShrinkResult != 0u32) { return stretchShrinkResult }
+  val reducedMotionResult = testPillReducedMotionAndParity(accent)
+  if (reducedMotionResult != 0u32) { return reducedMotionResult }
+  val rtlCollapsedResult = testPillRtlAndCollapsedPane(accent)
+  if (rtlCollapsedResult != 0u32) { return rtlCollapsedResult }
+  1u32
+}

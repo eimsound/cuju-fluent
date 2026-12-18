@@ -1,0 +1,184 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// The stack of toasts at the window's bottom end corner.
+
+private const TH_GAP: F32 = 8.0f32
+
+/// `nodeId` is the toast or one of its buttons.
+private fun thOwns(ui: &Ui, toastId: &String, nodeId: U64): Bool =
+  nodeId != 0u64 &&
+  (nodeId == ui.childId(toastId) || nodeId == ui.childId("${toastId}.close") ||
+      nodeId == ui.childId("${toastId}.action"))
+
+/// The pointer or the keyboard focus is on the toast.
+private fun thHolds(ui: &Ui, toastId: &String): Bool =
+  thOwns(ui, toastId, ui.hoveredId()) ||
+  (ui.isAnyFocusVisible() && thOwns(ui, toastId, ui.focusedId()))
+
+/// What has, or had, the focus outside the toasts.
+private fun thOutsideFocus(
+  ui: &mut Ui,
+  slotId: U64,
+  id: &String,
+  toasts: &FluentToasts
+): U64 {
+  val saved = readU64Le(ui.rememberBytesById(slotId, Bytes()), 0u64) ?: 0u64
+  val focused = ui.focusedId()
+  if (focused == saved) { return saved }
+  for (i in 0u64 until toasts.items.len) {
+    if (thOwns(ui, "${id}.${toasts.items[i].id}", focused)) { return saved }
+  }
+  var output = Bytes.withCapacity(8u64)
+  writeU64Le(output, focused)
+  ui.saveBytesById(slotId, output)
+  focused
+}
+
+/// The close button that gets the focus of the toast that was at `position`, when `shown` are left
+/// on screen; 0 when none is left.
+private fun thNextButton(
+  ui: &Ui,
+  id: &String,
+  kept: &Buf<FluentToastItem>,
+  position: U64,
+  shown: U64
+): U64 {
+  val last = if (shown > 0u64) { shown - 1u64 } else { 0u64 }
+  val item = kept.get(if (position < last) { position } else { last }) ?: return 0u64
+  ui.childId("${id}.${item.id}.close")
+}
+
+/// Takes the focus off a toast that has closed: with the keyboard in use to `next`, if there is one,
+/// or else back to `outside`.
+private fun thPassFocus(ui: &mut Ui, next: U64, outside: U64) {
+  if (next != 0u64 && ui.isAnyFocusVisible()) {
+    ui.requestFocus(next)
+  } else if (ui.hasNode(outside)) {
+    ui.setFocus(outside)
+  } else {
+    ui.setFocus(0u64)
+  }
+}
+
+/// Plans of the oldest toasts that fit `maxHeight`, at most `maxVisible` but at least one.
+private fun thPlanVisible(
+  ui: &Ui,
+  toasts: &FluentToasts,
+  maxVisible: U32,
+  width: F32,
+  maxHeight: F32,
+  compact: Bool,
+  theme: &FluentTheme
+): Buf<FbToastPlan> {
+  var plans = Buf<FbToastPlan>()
+  var usedHeight = 0.0f32
+  for (i in 0u64 until toasts.items.len) {
+    if (i > 0u64 && i >= maxVisible.toU64()) { break }
+    val plan = fbToastPlan(ui, fbToastFace(toasts.items[i]), width, 0.0f32, compact, theme)
+    usedHeight = usedHeight + plan.height + TH_GAP
+    if (i > 0u64 && usedHeight - TH_GAP > maxHeight) { break }
+    plans.push(plan)
+  }
+  plans
+}
+
+private fun thStackHeight(plans: &Buf<FbToastPlan>): F32 {
+  var totalHeight = 0.0f32
+  for (i in 0u64 until plans.len) {
+    totalHeight = totalHeight + plans[i].height + (if (i > 0u64) { TH_GAP } else { 0.0f32 })
+  }
+  totalHeight
+}
+
+// What lies under a toast does not see the pointer over it.
+private fun thPushLayer(ui: &mut Ui, toastId: &String, bounds: Rect): U32 {
+  val nodeId = widgetIdMixU64(ui.childId(toastId), FL_SALT_TOAST_LAYER)
+  ui.pushArenaNode(
+    nodeId,
+    NodeKind.Popup,
+    NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE,
+    nodeId,
+    0u64,
+    bounds,
+    NODE_NONE
+  )
+}
+
+impl Ui {
+  /// Shows `toasts` above everything else at the window's bottom end corner, the newest lowest. At
+  /// most `maxVisible` show at a time, and fewer when the window is low; the rest wait. The time of
+  /// the toasts stands still while the pointer or the keyboard focus is on one, and the focus goes on
+  /// to the next toast, or back where it was, when its toast closes. Call it once per frame, after
+  /// everything that may show a toast. `topInset` keeps the stack off a title bar.
+  fun fluentToastHost(
+    &mut this,
+    id: String,
+    toasts: &mut FluentToasts,
+    maxVisible: U32 = 4u32,
+    width: F32 = 340.0f32,
+    margin: F32 = 20.0f32,
+    topInset: F32 = 0.0f32,
+    compact: Bool = false
+  ) {
+    if (toasts.items.len == 0u64) { return }
+    val theme = readFluentTheme()
+    val effectiveCompact = theme.compactDensity || compact
+    val viewportWidth = viewportWidth()
+    val viewportHeight = viewportHeight()
+    val toastWidth = f32Min(f32Max(120.0f32, viewportWidth - margin * 2.0f32), width)
+    val top = topInset + margin
+    val maxHeight = viewportHeight - margin - top
+    val plans =
+      thPlanVisible(this, toasts, maxVisible, toastWidth, maxHeight, effectiveCompact, theme)
+    val x = if (this.isRtl()) { margin } else { viewportWidth - margin - toastWidth }
+    var y = f32Max(top, viewportHeight - margin - thStackHeight(plans))
+
+    val focusSlot = widgetIdMixU64(childId(id), FL_SALT_TOAST_FOCUS)
+    val outside = thOutsideFocus(this, focusSlot, id, toasts)
+    var held = false
+    for (i in 0u64 until plans.len) {
+      held = held || thHolds(this, "${id}.${toasts.items[i].id}")
+    }
+
+    var kept = Buf<FluentToastItem>()
+    var lostFocusAt: U64? = null
+    beginOverlay()
+    for (i in 0u64 until plans.len) {
+      val toastId = "${id}.${toasts.items[i].id}"
+      val toastY = useAnimatedF32("${toastId}.y", y, 200u32, EaseCurve.FastOutSlowIn)
+      val bounds = Rect(x, toastY, toastWidth, plans[i].height)
+      val layer = thPushLayer(this, toastId, bounds)
+      val savedDepth = pushArenaParent(layer, bounds)
+      val face = fbToastFace(toasts.items[i])
+      val press = fbShowToast(this, toastId, face, plans[i], toastWidth, toastId, theme)
+      popArenaParent(savedDepth)
+      y = y + plans[i].height + TH_GAP
+
+      val next = fbToastCount(toasts.items[i], timestampMs(), held)
+      if (press == FbToastPress.Action) { toasts.pressedId = next.id }
+      val remaining = next.remainingMilliseconds
+      val over = remaining != null && remaining == 0u64
+      if (press != FbToastPress.None || over) {
+        markChanged()
+        requestAnimationFrame()
+        if (thOwns(this, toastId, focusedId())) { lostFocusAt = Some(kept.len) }
+      } else {
+        if (remaining != null && !held) { requestNextFrame(remaining) }
+        kept.push(next)
+      }
+    }
+    endOverlay()
+    val shown = kept.len
+    for (i in plans.len until toasts.items.len) {
+      kept.push(toasts.items[i].share())
+    }
+    val lostFocusPosition = lostFocusAt
+    if (lostFocusPosition != null) {
+      thPassFocus(this, thNextButton(this, id, kept, lostFocusPosition, shown), outside)
+    }
+    toasts.items = kept
+  }
+}

@@ -1,0 +1,165 @@
+package cuju.fluent
+
+// Centralized 64-bit SlotTable and vector-path salt registry for all `cuju-fluent` controls.
+// Every salt registered here MUST be non-zero and pairwise distinct (verified by `tokCheckSalts`).
+
+// Inputs: buttons and text controls
+internal const FL_SALT_BTN_SPIN_TRACK: U64 = 0x4254_4e54_524b_3131u64
+internal const FL_SALT_BTN_SPIN_ARC: U64 = 0x4254_4e41_5243_3232u64
+internal const FL_SALT_REPEAT_BTN: U64 = 0x4652_5054u64
+internal const FL_SALT_TOGGLE_SPLIT_OPEN: U64 = 0x4654_534fu64
+internal const FL_SALT_TXT_SCROLL_X: U64 = 0x464c_5458_5453_4358u64
+internal const FL_SALT_TEXT_SYNC: U64 = 0x4654_5854u64
+internal const FL_SALT_PWD_REVEAL: U64 = 0x4650_5744u64
+internal const FL_SALT_NUM_TEXT: U64 = 0x464e_554du64
+internal const FL_SALT_COMBO_OPEN: U64 = 0x4643_424fu64
+internal const FL_SALT_COMBO_HL: U64 = 0x4643_4248u64
+internal const FL_SALT_COMBO_SCROLL: U64 = 0x4643_4253u64
+internal const FL_SALT_AUTO_OPEN: U64 = 0x4641_534fu64
+internal const FL_SALT_AUTO_HL: U64 = 0x4641_5348u64
+internal const FL_SALT_AUTO_SUPP: U64 = 0x4641_5353u64
+
+// Feedback controls
+internal const FL_SALT_RING_TRACK: U64 = 0x5249_4e47_5452_4b31u64
+internal const FL_SALT_RING_ARC: U64 = 0x5249_4e47_4152_4332u64
+internal const FL_SALT_TOOLTIP_HOVER: U64 = 0x7469_7000u64
+internal const FL_SALT_TOAST_FOCUS: U64 = 0x7473_7466u64
+internal const FL_SALT_TOAST_LAYER: U64 = 0x7473_6c79u64
+
+// Overlays and dialogs
+internal const FL_SALT_MENU_STATE: U64 = 0x4f56_4d4eu64
+internal const FL_SALT_MENU_BAR_PREV: U64 = 0x4d42_504du64
+internal const FL_SALT_CTX_MENU_OPEN: U64 = 0x4354_584fu64
+internal const FL_SALT_CTX_MENU_X: U64 = 0x4354_5858u64
+internal const FL_SALT_CTX_MENU_Y: U64 = 0x4354_5859u64
+internal const FL_SALT_CMD_BAR_OVERFLOW: U64 = 0x4342_4f56u64
+internal const FL_SALT_CMD_FLYOUT_OPEN: U64 = 0x4342_464fu64
+internal const FL_SALT_CMD_FLYOUT_EXPANDED: U64 = 0x4342_4645u64
+internal const FL_SALT_DIALOG_SCRIM: U64 = 0x5343_524du64
+internal const FL_SALT_DIALOG_GEN: U64 = 0x444c_4745u64
+internal const FL_SALT_DIALOG_FOCUS: U64 = 0x444c_464fu64
+internal const FL_SALT_DIALOG_BODY_H: U64 = 0x444c_4248u64
+internal const FL_SALT_FLYOUT_GEN: U64 = 0x464c_5945u64
+internal const FL_SALT_FLYOUT_FOCUS: U64 = 0x464c_464fu64
+
+// Navigation, containers, pager, and tabs
+internal const FL_SALT_NAV_PILL: U64 = 0x4e41_5650u64
+internal const FL_SALT_NAV_SCROLL: U64 = 0x4e41_5653u64
+internal const FL_SALT_TITLE_BAR_DBLCLICK: U64 = 0x5442_4443u64
+internal const FL_SALT_TITLE_BAR_SHELL_DBLCLICK: U64 = 0x5442_5344u64
+internal const FL_SALT_PAGER_POPUP: U64 = 0x5047_504fu64
+internal const FL_SALT_PAGER_COMBO_SCROLL: U64 = 0x5047_5343u64
+internal const FL_SALT_EXPANDER_HEIGHT: U64 = 0x4558_5048u64
+internal const FL_SALT_SEXP_OPEN: U64 = 0x5345_5850u64
+internal const FL_SALT_SEXP_BODYH: U64 = 0x5345_5848u64
+internal const FL_SALT_SEXP_RIGHT: U64 = 0x5345_5852u64
+internal const FL_SALT_SEXP_PRESS: U64 = 0x5345_5853u64
+internal const FL_SALT_SPLIT_RATIO: U64 = 0x5350_4c52u64
+internal const FL_SALT_SPLIT_DRAG: U64 = 0x5350_4c44u64
+internal const FL_SALT_SPLIT_PTR: U64 = 0x5350_4c50u64
+internal const FL_SALT_SPLIT_SPAN: U64 = 0x5350_4c53u64
+internal const FL_SALT_KEYED_TAB_STATE: U64 = 0x4b54_5653_4c4f_5431u64
+
+// Collections
+internal const FL_SALT_LIST_SCROLL: U64 = 0x4c53_5453u64
+internal const FL_SALT_TREE_SCROLL: U64 = 0x5452_4545u64
+internal const FL_SALT_ROW_FOCUS: U64 = 0x464f_4355u64
+internal const FL_SALT_ASB_DRAG: U64 = 0x4153_4244u64
+internal const FL_SALT_ASB_GRAB: U64 = 0x4153_4247u64
+internal const FL_SALT_TABLE_SCROLL_Y: U64 = 0x5442_4c53u64
+internal const FL_SALT_TABLE_SCROLL_X: U64 = 0x5442_4c58u64
+internal const FL_SALT_TABLE_FOCUS: U64 = 0x5442_4643u64
+internal const FL_SALT_TABLE_ORDER: U64 = 0x5442_4f52u64
+internal const FL_SALT_TABLE_COL_WIDTH: U64 = 0x5442_5744u64
+internal const FL_SALT_TABLE_COL_USER: U64 = 0x5442_4355u64
+internal const FL_SALT_TABLE_COL_DRAG: U64 = 0x5442_4447u64
+internal const FL_SALT_TABLE_COL_START_X: U64 = 0x5442_4458u64
+internal const FL_SALT_TABLE_COL_START_W: U64 = 0x5442_4457u64
+
+// Pickers
+internal const FL_SALT_PK_COLOR_STATE: U64 = 0x504b_4350u64
+internal const FL_SALT_PK_COLOR_HEX: U64 = 0x504b_4858u64
+internal const FL_SALT_PK_COLOR_DRAG_SPEC: U64 = 0x504b_4453u64
+internal const FL_SALT_PK_COLOR_DRAG_HUE: U64 = 0x504b_4448u64
+internal const FL_SALT_PK_COLOR_DRAG_ALPHA: U64 = 0x504b_4441u64
+internal const FL_SALT_PK_CAL_STATE: U64 = 0x504b_4341u64
+internal const FL_SALT_PK_CDP_STATE: U64 = 0x504b_4344u64
+internal const FL_SALT_PK_DATE_STATE: U64 = 0x504b_4450u64
+internal const FL_SALT_PK_TIME_STATE: U64 = 0x504b_5450u64
+
+internal fun flRegisteredSalts(): Buf<U64> {
+  var salts = Buf<U64>()
+  salts.push(FL_SALT_BTN_SPIN_TRACK)
+  salts.push(FL_SALT_BTN_SPIN_ARC)
+  salts.push(FL_SALT_REPEAT_BTN)
+  salts.push(FL_SALT_TOGGLE_SPLIT_OPEN)
+  salts.push(FL_SALT_TXT_SCROLL_X)
+  salts.push(FL_SALT_TEXT_SYNC)
+  salts.push(FL_SALT_PWD_REVEAL)
+  salts.push(FL_SALT_NUM_TEXT)
+  salts.push(FL_SALT_COMBO_OPEN)
+  salts.push(FL_SALT_COMBO_HL)
+  salts.push(FL_SALT_COMBO_SCROLL)
+  salts.push(FL_SALT_AUTO_OPEN)
+  salts.push(FL_SALT_AUTO_HL)
+  salts.push(FL_SALT_AUTO_SUPP)
+  salts.push(FL_SALT_RING_TRACK)
+  salts.push(FL_SALT_RING_ARC)
+  salts.push(FL_SALT_TOOLTIP_HOVER)
+  salts.push(FL_SALT_TOAST_FOCUS)
+  salts.push(FL_SALT_TOAST_LAYER)
+  salts.push(FL_SALT_MENU_STATE)
+  salts.push(FL_SALT_MENU_BAR_PREV)
+  salts.push(FL_SALT_CTX_MENU_OPEN)
+  salts.push(FL_SALT_CTX_MENU_X)
+  salts.push(FL_SALT_CTX_MENU_Y)
+  salts.push(FL_SALT_CMD_BAR_OVERFLOW)
+  salts.push(FL_SALT_CMD_FLYOUT_OPEN)
+  salts.push(FL_SALT_CMD_FLYOUT_EXPANDED)
+  salts.push(FL_SALT_DIALOG_SCRIM)
+  salts.push(FL_SALT_DIALOG_GEN)
+  salts.push(FL_SALT_DIALOG_FOCUS)
+  salts.push(FL_SALT_DIALOG_BODY_H)
+  salts.push(FL_SALT_FLYOUT_GEN)
+  salts.push(FL_SALT_FLYOUT_FOCUS)
+  salts.push(FL_SALT_NAV_PILL)
+  salts.push(FL_SALT_NAV_SCROLL)
+  salts.push(FL_SALT_TITLE_BAR_DBLCLICK)
+  salts.push(FL_SALT_TITLE_BAR_SHELL_DBLCLICK)
+  salts.push(FL_SALT_PAGER_POPUP)
+  salts.push(FL_SALT_PAGER_COMBO_SCROLL)
+  salts.push(FL_SALT_EXPANDER_HEIGHT)
+  salts.push(FL_SALT_SEXP_OPEN)
+  salts.push(FL_SALT_SEXP_BODYH)
+  salts.push(FL_SALT_SEXP_RIGHT)
+  salts.push(FL_SALT_SEXP_PRESS)
+  salts.push(FL_SALT_SPLIT_RATIO)
+  salts.push(FL_SALT_SPLIT_DRAG)
+  salts.push(FL_SALT_SPLIT_PTR)
+  salts.push(FL_SALT_SPLIT_SPAN)
+  salts.push(FL_SALT_KEYED_TAB_STATE)
+  salts.push(FL_SALT_LIST_SCROLL)
+  salts.push(FL_SALT_TREE_SCROLL)
+  salts.push(FL_SALT_ROW_FOCUS)
+  salts.push(FL_SALT_ASB_DRAG)
+  salts.push(FL_SALT_ASB_GRAB)
+  salts.push(FL_SALT_TABLE_SCROLL_Y)
+  salts.push(FL_SALT_TABLE_SCROLL_X)
+  salts.push(FL_SALT_TABLE_FOCUS)
+  salts.push(FL_SALT_TABLE_ORDER)
+  salts.push(FL_SALT_TABLE_COL_WIDTH)
+  salts.push(FL_SALT_TABLE_COL_USER)
+  salts.push(FL_SALT_TABLE_COL_DRAG)
+  salts.push(FL_SALT_TABLE_COL_START_X)
+  salts.push(FL_SALT_TABLE_COL_START_W)
+  salts.push(FL_SALT_PK_COLOR_STATE)
+  salts.push(FL_SALT_PK_COLOR_HEX)
+  salts.push(FL_SALT_PK_COLOR_DRAG_SPEC)
+  salts.push(FL_SALT_PK_COLOR_DRAG_HUE)
+  salts.push(FL_SALT_PK_COLOR_DRAG_ALPHA)
+  salts.push(FL_SALT_PK_CAL_STATE)
+  salts.push(FL_SALT_PK_CDP_STATE)
+  salts.push(FL_SALT_PK_DATE_STATE)
+  salts.push(FL_SALT_PK_TIME_STATE)
+  salts
+}

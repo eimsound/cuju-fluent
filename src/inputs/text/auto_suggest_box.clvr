@@ -1,0 +1,394 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// WinUI 3 `AutoSuggestBox`: case-insensitive filtering and suggestion popup.
+
+@noabort
+private fun flTxtToLowerAscii(byte: U8): U8 =
+  if (byte >= 65u8 && byte <= 90u8) { byte +% 32u8 } else { byte }
+
+internal fun flTxtContainsIgnoreCase(haystack: &String, needle: &String): Bool {
+  val haystackBytes = haystack.utf8
+  val needleBytes = needle.utf8
+  if (needleBytes.len == 0u64) { return true }
+  if (needleBytes.len > haystackBytes.len) { return false }
+  val limit = (haystackBytes.len -% needleBytes.len) +% 1u64
+  for (i in 0u64 until limit) {
+    var matched = true
+    for (j in 0u64 until needleBytes.len) {
+      val index = i +% j
+      if (
+        index >= haystackBytes.len ||
+          flTxtToLowerAscii(haystackBytes[index]) != flTxtToLowerAscii(needleBytes[j])
+      ) {
+        matched = false
+        break
+      }
+    }
+    if (matched) { return true }
+  }
+  false
+}
+
+/// Original indices of the first 32 suggestions containing `query`.
+private fun flSuggestFilter(suggestions: &Buf<String>, query: &String): Buf<U32> {
+  var matches = Buf<U32>()
+  for (i in 0u64 until suggestions.len) {
+    if (matches.len >= 32u64) { break }
+    if (flTxtContainsIgnoreCase(suggestions[i], query)) {
+      matches.push(i.truncU32())
+    }
+  }
+  matches
+}
+
+/// Persistent popup state. `suppressed` keeps it closed after a pick or dismissal until the next edit or blur.
+private data FlSuggestList(val isOpen: Bool, val highlighted: I32, val suppressed: Bool)
+
+@noabort
+private fun flSuggestClosedList(): FlSuggestList = FlSuggestList(false, -1i32, true)
+
+private fun flSuggestReadList(ui: &mut Ui, nodeId: U64): FlSuggestList {
+  val isOpen = ui.rememberBoolById(widgetIdMixU64(nodeId, FL_SALT_AUTO_OPEN), false)
+  val highlighted = ui.rememberI32ById(widgetIdMixU64(nodeId, FL_SALT_AUTO_HL), -1i32)
+  val suppressed = ui.rememberBoolById(widgetIdMixU64(nodeId, FL_SALT_AUTO_SUPP), false)
+  FlSuggestList(isOpen, highlighted, suppressed)
+}
+
+private fun flSuggestSaveList(ui: &mut Ui, nodeId: U64, list: FlSuggestList) {
+  ui.saveBoolById(widgetIdMixU64(nodeId, FL_SALT_AUTO_OPEN), list.isOpen)
+  ui.saveI32ById(widgetIdMixU64(nodeId, FL_SALT_AUTO_HL), list.highlighted)
+  ui.saveBoolById(widgetIdMixU64(nodeId, FL_SALT_AUTO_SUPP), list.suppressed)
+}
+
+/// Writes suggestion `originalIndex` into the field and closes the popup. Returns `false` when out of range.
+private fun flSuggestAccept(
+  ui: &mut Ui,
+  nodeId: U64,
+  originalIndex: U32,
+  suggestions: &Buf<String>,
+  list: &mut FlSuggestList,
+  query: &mut String,
+  selectedIndex: &mut I32
+): Bool {
+  val index = originalIndex.toU64()
+  if (index >= suggestions.len) { return false }
+  selectedIndex = originalIndex.truncI32()
+  query = suggestions[index].share()
+  flTxtResetEditor(ui, nodeId, query)
+  list = flSuggestClosedList()
+  true
+}
+
+/// Moves the highlight one match down (`direction = 1`) or up (`-1`), wrapping around.
+private fun flSuggestStep(highlighted: I32, matchCount: U32, direction: I32): I32 {
+  val fallback = if (direction > 0i32) { INDEX_NONE } else { 0u32 }
+  val current = if (highlighted >= 0i32 && highlighted.truncU32() < matchCount) {
+    highlighted.truncU32()
+  } else {
+    fallback
+  }
+  val next = rovingTabIndexStep(current, matchCount, direction, true)
+  if (next < matchCount) { next.truncI32() } else { 0i32 }
+}
+
+/// Up / Down move the highlight, Enter accepts it. Returns whether a suggestion was accepted.
+private fun flSuggestHandleKeys(
+  ui: &mut Ui,
+  nodeId: U64,
+  matches: &Buf<U32>,
+  suggestions: &Buf<String>,
+  list: &mut FlSuggestList,
+  query: &mut String,
+  selectedIndex: &mut I32
+): Bool {
+  val matchCount = matches.len.truncU32()
+  if (!ui.input.keyDown || ui.keyConsumed() || matchCount == 0u32) { return false }
+  val keyCode = ui.input.keyDownCode
+  if (keyCode == KEY_ARROW_DOWN) {
+    list = FlSuggestList(true, flSuggestStep(list.highlighted, matchCount, 1i32), false)
+    ui.markKeyConsumed()
+    ui.markChanged()
+  } else if (keyCode == KEY_ARROW_UP && list.isOpen) {
+    list = list.copy(highlighted = flSuggestStep(list.highlighted, matchCount, -1i32))
+    ui.markKeyConsumed()
+    ui.markChanged()
+  } else if (keyCode == KEY_ENTER && list.isOpen) {
+    val pickPosition = if (list.highlighted >= 0i32 && list.highlighted.truncU32() < matchCount) {
+      list.highlighted.truncU32().toU64()
+    } else {
+      0u64
+    }
+    val accepted =
+      pickPosition < matches.len &&
+      flSuggestAccept(
+        ui,
+        nodeId,
+        matches[pickPosition],
+        suggestions,
+        list,
+        query,
+        selectedIndex
+      )
+    if (accepted) {
+      ui.markChanged()
+    }
+    ui.markKeyConsumed()
+    return accepted
+  }
+  false
+}
+
+private fun flSuggestFocusInPopup(ui: &Ui, popupNodeId: U64, rows: U64): Bool {
+  val focusedId = ui.focusedId()
+  if (focusedId == 0u64) { return false }
+  for (i in 0u64 until rows) {
+    if (widgetIdMixTag(popupNodeId, flTxtPopupRowKey("opt", i)) == focusedId) {
+      return true
+    }
+  }
+  false
+}
+
+/// Opens while the field has focus; after blur stays open only while pointer or focus is in the popup.
+private fun flSuggestUpdateOpen(
+  ui: &Ui,
+  list: &mut FlSuggestList,
+  canOpen: Bool,
+  fieldFocused: Bool,
+  popup: FlTxtPopup,
+  popupNodeId: U64
+) {
+  if (!canOpen) {
+    list = list.copy(isOpen = false)
+  } else if (fieldFocused) {
+    if (!list.suppressed) {
+      list = list.copy(isOpen = true)
+    }
+  } else {
+    val focusInPopup = flSuggestFocusInPopup(ui, popupNodeId, popup.rows)
+    val pointerInPopup = rectContains(popup.bounds, ui.pointerX(), ui.pointerY())
+    if (!list.isOpen || !(pointerInPopup || focusInPopup)) {
+      val release = !focusInPopup && ui.openPopupId() != popupNodeId
+      list = list.copy(isOpen = false, suppressed = list.suppressed && !release)
+    }
+  }
+}
+
+private fun flSuggestPushFieldA11y(
+  ui: &mut Ui,
+  field: FlTxtField,
+  isOpen: Bool,
+  placeholder: &String,
+  query: &String
+) {
+  var a11yFlags = A11Y_FLAG_FOCUSABLE
+  if (!field.enabled) { a11yFlags = a11yFlags | A11Y_FLAG_DISABLED }
+  if (isOpen) { a11yFlags = a11yFlags | A11Y_FLAG_EXPANDED }
+  ui.pushA11yNode(
+    field.nodeId,
+    A11yRole.TextInput,
+    a11yFlags,
+    field.bounds,
+    placeholder.share(),
+    query.share()
+  )
+}
+
+/// Widest measured label among the first `rows` filtered matches.
+private fun flSuggestMaxLabelWidth(
+  ui: &Ui,
+  suggestions: &Buf<String>,
+  matches: &Buf<U32>,
+  rows: U64,
+  fontSize: F32
+): F32 {
+  var maxWidth = 0.0f32
+  for (i in 0u64 until rows) {
+    if (i < matches.len) {
+      val index = matches[i].toU64()
+      if (index < suggestions.len) {
+        val width = ui.measureText(suggestions[index], fontSize).width
+        if (f32IsFinite(width) && width > maxWidth) { maxWidth = width }
+      }
+    }
+  }
+  maxWidth
+}
+
+/// Shows the matches while `list.isOpen`. Returns the original index of the clicked one, or `-1`.
+private fun flSuggestPopup(
+  ui: &mut Ui,
+  popupId: String,
+  popup: FlTxtPopup,
+  matches: &Buf<U32>,
+  suggestions: &Buf<String>,
+  list: &mut FlSuggestList,
+  selectedIndex: I32,
+  theme: &FluentTheme
+): I32 {
+  var clicked: I32 = -1i32
+  val overlay = fluentWithPopupHost(
+    ui,
+    popupId,
+    list.isOpen,
+    popup.anchor,
+    popup.width,
+    popup.height,
+    popup.bounds,
+    OverlaySide.Bottom,
+    true
+  ) {
+    flTxtPaintPopupList(this, popup, theme, "list", "Suggestions")
+    for (i in 0u64 until popup.rows) {
+      val originalIndex = matches[i]
+      val index = originalIndex.toU64()
+      if (index < suggestions.len) {
+        val isHighlighted = list.highlighted >= 0i32 && list.highlighted.truncU32().toU64() == i
+        val isSelected = selectedIndex >= 0i32 && selectedIndex.truncU32() == originalIndex
+        val marked = isHighlighted || isSelected
+        val key = flTxtPopupRowKey("opt", i)
+        if (
+          flTxtPopupRow(this, popup, i, key, suggestions[index], marked, marked, theme.colors)
+        ) {
+          clicked = originalIndex.truncI32()
+        }
+      }
+    }
+  }
+  if (overlay.dismissed) {
+    list = flSuggestClosedList()
+  }
+  clicked
+}
+
+impl Ui {
+  /// Fluent 2 AutoSuggestBox: text box + case-insensitive substring filter + Up/Down/Enter/Esc popup.
+  fun fluentAutoSuggestBox(
+    &mut this,
+    id: String,
+    query: &mut String,
+    suggestions: &Buf<String>,
+    selectedIndex: &mut I32,
+    placeholder: String = "",
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): Bool {
+    val theme = readFluentTheme()
+    val layout = FlInpLayout(width, minWidth, height, compact)
+    val metrics = flTxtAllocField(this, theme, layout, 160.0f32, 280.0f32)
+
+    val nodeId = childId(id)
+    val idBytes = fluentTestIdBytes(id, testId)
+    var list = flSuggestReadList(this, nodeId)
+    var changed = false
+    if (enabled && isFocused(nodeId)) {
+      val shown = flSuggestFilter(suggestions, query)
+      changed = flSuggestHandleKeys(this, nodeId, shown, suggestions, list, query, selectedIndex)
+    }
+
+    flTxtSyncBeforeEdit(this, nodeId, query)
+    val previousScrollX = flTxtReadScrollX(this, nodeId)
+    val editor = headlessTextEditorWithUndo(
+      id.share(),
+      metrics.bounds,
+      query.share(),
+      64u32,
+      !enabled,
+      false,
+      placeholder.share(),
+      fontSize = metrics.fontSize,
+      textOriginX = flTxtTextStartX(this, metrics.bounds, 0.0f32) - previousScrollX,
+      maskCodepoint = 0u32,
+      hitBounds = Some(flTxtHitRect(this, metrics.bounds, 0.0f32)),
+      allowClipboardCopy = true
+    )
+    val arenaIndex = flInpLastArenaIdx(this)
+    if (editor.changed) {
+      query = editor.text.share()
+      list = list.copy(suppressed = false, highlighted = 0i32)
+      changed = true
+    }
+    flTxtSyncAfterEdit(this, nodeId, query)
+
+    // Place the popup before the open/collapse decision so clicking popup items
+    // or focusing popup options does not prematurely collapse the overlay.
+    val matches = flSuggestFilter(suggestions, query)
+    val shownRows = if (matches.len > 8u64) { 8u64 } else { matches.len }
+    val desiredWidth = if (enabled && shownRows > 0u64) {
+      flTxtPopupRequiredWidth(
+        flSuggestMaxLabelWidth(this, suggestions, matches, shownRows, metrics.fontSize),
+        false
+      )
+    } else {
+      metrics.width
+    }
+    val popup = flTxtPlacePopup(this, metrics, shownRows, desiredWidth, false)
+    val popupId = "${id}.popup"
+    val popupNodeId = childId(popupId)
+    val isEmpty = query.len == 0u64
+    val field =
+      flTxtEditorField(this, editor, arenaIndex, metrics.bounds, metrics.fontSize, enabled, isEmpty)
+    beginPopupInput()
+    flSuggestUpdateOpen(
+      this,
+      list,
+      enabled && matches.len > 0u64,
+      field.focused,
+      popup,
+      popupNodeId
+    )
+    endPopupInput()
+
+    val display = if (isEmpty) { placeholder.share() } else { query.share() }
+    val scrollX = flTxtUpdateScrollX(
+      this,
+      field,
+      query.utf8,
+      FlTxtTrailingAction.None,
+      previousScrollX,
+      changed
+    )
+    val paintedField = field.copy(scrollX = scrollX)
+    flTxtPaintFieldSurface(
+      this,
+      paintedField,
+      display,
+      query.utf8,
+      FlTxtTrailingAction.None,
+      idBytes,
+      theme
+    )
+    flSuggestPushFieldA11y(this, field, list.isOpen, placeholder, query)
+
+    val clickedMatch =
+      flSuggestPopup(this, popupId, popup, matches, suggestions, list, selectedIndex, theme)
+    if (
+      clickedMatch >= 0i32 &&
+        flSuggestAccept(
+          this,
+          nodeId,
+          clickedMatch.truncU32(),
+          suggestions,
+          list,
+          query,
+          selectedIndex
+        )
+    ) {
+      requestFocus(editor.nodeId)
+      changed = true
+      markChanged()
+    }
+
+    flSuggestSaveList(this, nodeId, list)
+    changed
+  }
+}

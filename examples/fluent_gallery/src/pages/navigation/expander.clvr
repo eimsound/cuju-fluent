@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: own-state, bound-state accordion, and nested-expander card titles, descriptions,
+// and sample copy are adapted from `ExpanderPage` in
+// `samples/Gallery/Gallery/Pages/Navigation/ExpanderPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+
+// Expander page.
+
+internal fun renderExpanderPage(ui: &mut Ui, state: &mut GalleryState) {
+  val innerWidth = navInnerWidth(ui)
+
+  expanderOwnStateCard(ui, state, innerWidth)
+  expanderAccordionCard(ui, state, innerWidth)
+  expanderNestedCard(ui, state, innerWidth)
+  // Cuju-only: SettingsCard / SettingsExpander.
+  expanderSettingsCard(ui, state, innerWidth)
+}
+
+private fun expanderOwnStateCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"exp.own.wrap\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var open = rememberBool(\"exp.own.open\", false)\n  var street = String.fromUtf8(rememberBytes(\"exp.own.street.v\", \"\".utf8)) ?: \"\"\n  var city = String.fromUtf8(rememberBytes(\"exp.own.city.v\", \"\".utf8)) ?: \"\"\n  fluentExpander(\"exp.own\", \"Shipping address\", open, width = width) {\n    column(Style(id = \"exp.own.col\", gap = 8.0f32)) {\n      val fieldWidth = f32Min(280.0f32, availableWidth())\n      { val _ = fluentTextBox(\"exp.own.street\", street, placeholder = \"Street\", width = fieldWidth) }\n      { val _ = fluentTextBox(\"exp.own.city\", city, placeholder = \"City\", width = fieldWidth) }\n    }\n  }\n  saveBool(\"exp.own.open\", open)\n  saveBytes(\"exp.own.street.v\", street.utf8)\n  saveBytes(\"exp.own.city.v\", city.utf8)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "expander-own",
+    "A single expander",
+    "",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val openSlot = navSlot(this, "exp.own.open")
+    val streetSlot = navSlot(this, "exp.own.street")
+    val citySlot = navSlot(this, "exp.own.city")
+    var open = rememberBoolById(openSlot, false)
+    var street = navRememberString(this, streetSlot, "")
+    var city = navRememberString(this, citySlot, "")
+    fluentExpander(
+      "exp.own",
+      "Shipping address",
+      open,
+      width = innerWidth,
+      testId = "expander-own-card"
+    ) {
+      column(Style(id = "exp.own.col", gap = 8.0f32)) {
+        val fieldWidth = f32Min(280.0f32, availableWidth())
+        {
+          val _ = fluentTextBox(
+            "exp.own.street",
+            street,
+            placeholder = "Street",
+            width = fieldWidth
+          )
+        }
+        {
+          val _ = fluentTextBox("exp.own.city", city, placeholder = "City", width = fieldWidth)
+        }
+      }
+    }
+    saveBoolById(openSlot, open)
+    navSaveString(this, streetSlot, street)
+    navSaveString(this, citySlot, city)
+  }
+}
+
+private fun expanderAccordionSection(
+  ui: &mut Ui,
+  openSection: &mut I32,
+  index: I32,
+  header: String,
+  text: String,
+  innerWidth: F32
+) {
+  var open = openSection == index
+  ui.fluentExpander("exp.acc.${index}", header, open, width = innerWidth) {
+    fluentTextBlock(
+      "exp.acc.${index}.t",
+      text,
+      FluentTypeRamp.Body,
+      true,
+      width = availableWidth(),
+      wrap = true
+    )
+  }
+  if (open) {
+    openSection = index
+  } else if (openSection == index) {
+    openSection = -1i32
+  }
+}
+
+private fun expanderAccordionCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"exp.acc\", gap = 4.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var openSection = rememberI32(\"exp.acc.open\", -1i32)\n  var headers = Buf<String>()\n  headers.push(\"What is Cuju?\")\n  headers.push(\"Which systems does it run on?\")\n  headers.push(\"Does it draw all the time?\")\n  var answers = Buf<String>()\n  answers.push(\"A UI framework written in CleverLang and drawn by the GPU.\")\n  answers.push(\"Linux with Wayland and Vulkan, and web browsers.\")\n  answers.push(\"No: an idle window draws nothing until something changes.\")\n  for (i in 0u32 until 3u32) {\n    val index = i.truncI32()\n    var open = openSection == index\n    fluentExpander(\"exp.acc.\${i}\", headers[i.toU64()].share(), open, width = width) {\n      fluentTextBlock(\"exp.acc.\${i}.t\", answers[i.toU64()].share(), FluentTypeRamp.Body, true, width = availableWidth(), wrap = true)\n    }\n    if (open) {\n      openSection = index\n    } else if (openSection == index) {\n      openSection = -1i32\n    }\n  }\n  saveI32(\"exp.acc.open\", openSection)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "expander-bound",
+    "Application state: one open at a time",
+    "Each expander's state is the application's, so opening one closes the others.",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val slot = navSlot(this, "exp.acc.open")
+    var openSection = rememberI32ById(slot, -1i32)
+    column(Style(id = "exp.acc", gap = 4.0f32, width = innerWidth)) {
+      expanderAccordionSection(
+        this,
+        openSection,
+        0i32,
+        "What is Cuju?",
+        "A UI framework written in CleverLang and drawn by the GPU.",
+        innerWidth
+      )
+      expanderAccordionSection(
+        this,
+        openSection,
+        1i32,
+        "Which systems does it run on?",
+        "Linux with Wayland and Vulkan, and web browsers.",
+        innerWidth
+      )
+      expanderAccordionSection(
+        this,
+        openSection,
+        2i32,
+        "Does it draw all the time?",
+        "No: an idle window draws nothing until something changes.",
+        innerWidth
+      )
+    }
+    saveI32ById(slot, openSection)
+  }
+}
+
+private fun expanderNestedCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val code =
+    "column(Style(id = \"exp.nest.wrap\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  var advancedOpen = rememberBool(\"exp.nest.adv\", false)\n  var networkOpen = rememberBool(\"exp.nest.net.v\", false)\n  var storageOpen = rememberBool(\"exp.nest.sto.v\", false)\n  fluentExpander(\"exp.nest\", \"Advanced\", advancedOpen, width = width) {\n    val childWidth = availableWidth()\n    column(Style(id = \"exp.nest.col\", gap = 4.0f32, width = childWidth)) {\n      fluentExpander(\"exp.nest.net\", \"Network\", networkOpen, width = childWidth) {\n        fluentTextBlock(\"exp.nest.net.t\", \"Proxy, timeouts and retries.\", FluentTypeRamp.Body, width = availableWidth(), wrap = true)\n      }\n      fluentExpander(\"exp.nest.sto\", \"Storage\", storageOpen, width = childWidth) {\n        fluentTextBlock(\"exp.nest.sto.t\", \"Cache size and location.\", FluentTypeRamp.Body, width = availableWidth(), wrap = true)\n      }\n    }\n  }\n  saveBool(\"exp.nest.adv\", advancedOpen)\n  saveBool(\"exp.nest.net.v\", networkOpen)\n  saveBool(\"exp.nest.sto.v\", storageOpen)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "expander-nested",
+    "Expanders inside an expander",
+    "",
+    code,
+    state.showExampleCodeByDefault
+  ) {
+    val advancedSlot = navSlot(this, "exp.nest.adv")
+    val networkSlot = navSlot(this, "exp.nest.net")
+    val storageSlot = navSlot(this, "exp.nest.sto")
+    var advancedOpen = rememberBoolById(advancedSlot, false)
+    var networkOpen = rememberBoolById(networkSlot, false)
+    var storageOpen = rememberBoolById(storageSlot, false)
+    fluentExpander("exp.nest", "Advanced", advancedOpen, width = innerWidth) {
+      val innerChildWidth = availableWidth()
+      column(Style(id = "exp.nest.col", gap = 4.0f32, width = innerChildWidth)) {
+        fluentExpander("exp.nest.net", "Network", networkOpen, width = innerChildWidth) {
+          fluentTextBlock(
+            "exp.nest.net.t",
+            "Proxy, timeouts and retries.",
+            FluentTypeRamp.Body,
+            width = availableWidth(),
+            wrap = true
+          )
+        }
+        fluentExpander("exp.nest.sto", "Storage", storageOpen, width = innerChildWidth) {
+          fluentTextBlock(
+            "exp.nest.sto.t",
+            "Cache size and location.",
+            FluentTypeRamp.Body,
+            width = availableWidth(),
+            wrap = true
+          )
+        }
+      }
+    }
+    saveBoolById(advancedSlot, advancedOpen)
+    saveBoolById(networkSlot, networkOpen)
+    saveBoolById(storageSlot, storageOpen)
+  }
+}
+
+private fun expanderSettingsCard(ui: &mut Ui, state: &mut GalleryState, innerWidth: F32) {
+  val codeSettingsExpander =
+    "column(Style(id = \"exp.settings\", gap = 8.0f32)) {\n  val width = f32Max(200.0f32, availableWidth())\n  val theme = readFluentTheme()\n  val themeName = if (theme.highContrast) { \"High contrast\" } else if (theme.isDark) { \"Dark\" } else { \"Light\" }\n  var open = rememberBool(\"exp.sexp.open.v\", false)\n  var showCode = rememberBool(\"exp.sexp.code.v\", false)\n  var compact = rememberBool(\"exp.sexp.compact.v\", false)\n  fluentSettingsCard(\n    \"exp.sc\", \"Active appearance\",\n    description = \"The theme of this window\",\n    icon = fluentIconDarkTheme20Regular(),\n    width = width\n  ) {\n    fluentTextBlock(\"exp.sc.val\", themeName, FluentTypeRamp.Caption, true)\n  }\n  open = fluentSettingsExpanderWithHeader(\n    \"exp.sexp\", \"Example code\",\n    description = \"Show it under the examples\",\n    icon = fluentIconCode20Regular(),\n    hasControlledExpanded = true, expanded = open, width = width,\n    headerRight = { val _ = fluentToggleSwitch(\"exp.sexp.code\", \"\", showCode) },\n    body = {\n      fluentSettingsExpanderItem(\"exp.sexp.density\", \"Compact density\", \"Smaller controls and gaps\", false) {\n        val _ = fluentToggleSwitch(\"exp.sexp.compact\", \"\", compact)\n      }\n      fluentSettingsExpanderItem(\"exp.sexp.all\", \"Every setting\", \"On the Settings page\", true) {\n        val _ = fluentButton(\"exp.sexp.open\", \"Open Settings\", compact = true) {}\n      }\n    }\n  )\n  saveBool(\"exp.sexp.open.v\", open)\n  saveBool(\"exp.sexp.code.v\", showCode)\n  saveBool(\"exp.sexp.compact.v\", compact)\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "expander-settings",
+    "SettingsCard and SettingsExpander",
+    "A settings card has a control at its end. A settings expander has one in its header, which works without opening it, and more rows inside. These are settings of the gallery.",
+    codeSettingsExpander,
+    state.showExampleCodeByDefault
+  ) {
+    val theme = readFluentTheme()
+    val themeName = if (theme.highContrast) {
+      "High contrast"
+    } else if (theme.isDark) {
+      "Dark"
+    } else {
+      "Light"
+    }
+    fluentSettingsCard(
+      "exp.sc",
+      "Active appearance",
+      description = "The theme of this window",
+      icon = fluentIconDarkTheme20Regular(),
+      width = innerWidth,
+      testId = "expander-settings-card"
+    ) {
+      galleryStatusPill(this, themeName)
+    }
+
+    var showCode = state.showExampleCodeByDefault
+    var compact = state.compact
+    var openSettings = false
+    val open = fluentSettingsExpanderWithHeader(
+      "exp.sexp",
+      "Example code",
+      description = "Show it under the examples",
+      icon = fluentIconCode20Regular(),
+      hasControlledExpanded = true,
+      expanded = state.settingsExpanderOpen,
+      width = innerWidth,
+      testId = "expander-settings-expander",
+      headerRight = {
+      val _ = fluentToggleSwitch(
+        "exp.sexp.code",
+        "",
+        showCode,
+        testId = "expander-header-right-switch"
+      )
+    },
+      body = {
+      fluentSettingsExpanderItem(
+        "exp.sexp.density",
+        "Compact density",
+        "Smaller controls and gaps",
+        false
+      ) {
+        val _ = fluentToggleSwitch(
+          "exp.sexp.compact",
+          "",
+          compact,
+          testId = "expander-compact-switch"
+        )
+      }
+      fluentSettingsExpanderItem("exp.sexp.all", "Every setting", "On the Settings page", true) {
+        val _ = fluentButton(
+          "exp.sexp.open",
+          "Open Settings",
+          compact = true,
+          testId = "expander-open-settings"
+        ) {
+          openSettings = true
+        }
+      }
+    }
+    )
+    state = state.copy(
+      settingsExpanderOpen = open,
+      showExampleCodeByDefault = showCode,
+      compact = compact
+    )
+    if (openSettings) { galleryNavigate(state, "settings") }
+  }
+}

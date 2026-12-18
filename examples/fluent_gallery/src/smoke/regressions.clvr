@@ -1,0 +1,1711 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.components.*
+import self.model.*
+import self.shell.*
+
+// Smoke: shell and page regressions.
+
+internal fun gSmokeRegressions(): U32 {
+  val zeroMatchCode = gSmokeZeroMatchSearch()
+  if (zeroMatchCode != 0u32) { return zeroMatchCode }
+  val searchReactivateCode = gSmokeSearchNavReactivation()
+  if (searchReactivateCode != 0u32) { return searchReactivateCode }
+  val homeMenusCode = gSmokeHomeMenus()
+  if (homeMenusCode != 0u32) { return homeMenusCode }
+  val annotatedScrollCode = gSmokeAnnotatedScrollWheel()
+  if (annotatedScrollCode != 0u32) { return annotatedScrollCode }
+  val semanticZoomCode = gSmokeSemanticZoomWheel()
+  if (semanticZoomCode != 0u32) { return semanticZoomCode }
+  val exampleCodeResult = gSmokeExampleCode()
+  if (exampleCodeResult != 0u32) { return exampleCodeResult }
+  val codeSelectionCode = gSmokeCodeViewSelectionAndMono()
+  if (codeSelectionCode != 0u32) { return codeSelectionCode }
+  val codeMetricsCode = gSmokeCodeViewFontMetrics()
+  if (codeMetricsCode != 0u32) { return codeMetricsCode }
+  val scrollBarCode = gSmokeScrollBarModeAndIcons()
+  if (scrollBarCode != 0u32) { return scrollBarCode }
+  val scrollViewCode = gSmokeScrollViewPage()
+  if (scrollViewCode != 0u32) { return scrollViewCode }
+  val codeWheelCode = gSmokeCodeViewWheel()
+  if (codeWheelCode != 0u32) { return codeWheelCode }
+  gSmokeFontConfigAndGlobalScale()
+}
+
+private fun gSmokeZeroMatchSearch(): U32 {
+  val emptyInput = Bytes()
+  // 6. Regression: Zero-match search must never silently coerce initialNavigationIndex and teleport to Settings
+  var zeroRuntime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+  var zeroState = galleryStateInit().copy(currentPage = "home", searchQuery = "zzz_no_such_control")
+  for (_ in 0u32 until 2u32) {
+    var scene = Bytes()
+    var paintSink = Bytes()
+    var commands = Bytes()
+    var a11y = Bytes()
+    val _ = uiStepFast(
+      zeroRuntime,
+      emptyInput,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, zeroState)
+    }
+    if (
+      !galleryStrEq(zeroState.currentPage, "home") ||
+        !galleryStrEq(zeroState.searchQuery, "zzz_no_such_control")
+    ) {
+      return 170u32
+    }
+  }
+  0u32
+}
+
+private fun gSmokeSearchNavReactivation(): U32 {
+  // 6b. Regression: clicking the already-highlighted search result navigates and clears search
+  //     (both when the current page is outside the filtered list and when re-clicking the active page).
+  var runtime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+  var state =
+    galleryStateInit().copy(currentPage = "home", paneOpen = true, searchQuery = "buttons")
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  {
+    val _ = uiStepFast(
+      runtime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (!galleryStrEq(state.currentPage, "home") || !galleryStrEq(state.searchQuery, "buttons")) {
+    return 171u32
+  }
+  val buttonsBounds = gNamedRect(runtime, "Buttons") ?: return 172u32
+  {
+    val _ = uiStepFast(
+      runtime,
+      gMakeClickInput(buttonsBounds),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (!galleryStrEq(state.currentPage, "buttons") || state.searchQuery.len != 0u64) {
+    return 173u32
+  }
+
+  // Re-activating the already-active page while filtered must also clear the search query.
+  state = state.copy(searchQuery = "buttons")
+  {
+    val _ = uiStepFast(
+      runtime,
+      Bytes(),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  val activeButtonsBounds = gNamedRect(runtime, "Buttons") ?: return 174u32
+  {
+    val _ = uiStepFast(
+      runtime,
+      gMakeClickInput(activeButtonsBounds),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (!galleryStrEq(state.currentPage, "buttons") || state.searchQuery.len != 0u64) {
+    return 175u32
+  }
+  0u32
+}
+
+private fun gSmokeHomeMenus(): U32 {
+  val emptyInput = Bytes()
+  // 7. Regression: HomePage Menus card unconditional MenuFlyout lifecycle (Sort -> Name -> Paste -> Paste as text -> reopen Sort)
+  var menuRuntime = uiRuntimeNew(1280u32, 1600u32, 1.0f32, ThemeMode.Light)
+  var menuState = galleryStateInit().copy(
+    currentPage = "home",
+    paneOpen = false,
+    homeDropdownOpen = true
+  )
+  val enterInput = gMakeKeyDownInput(KEY_ENTER)
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  // Frame 1: open "Sort by" menu
+  {
+    val _ = uiStepFast(
+      menuRuntime,
+      emptyInput,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, menuState)
+    }
+  }
+  if (!menuState.homeDropdownOpen || menuState.homeSplitOpen) { return 180u32 }
+
+  // Frame 2: select "Name" (first enabled item via Enter)
+  {
+    val _ = uiStepFast(
+      menuRuntime,
+      enterInput,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, menuState)
+    }
+  }
+  if (menuState.homeDropdownOpen || !galleryStrEq(menuState.homeLastCommand, "Sorted by name")) {
+    return 181u32
+  }
+
+  // Frame 3: open "Paste" split menu (also runs Sort menu's !open close transition)
+  menuState = menuState.copy(homeSplitOpen = true)
+  {
+    val _ = uiStepFast(
+      menuRuntime,
+      emptyInput,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, menuState)
+    }
+  }
+  if (!menuState.homeSplitOpen || menuState.homeDropdownOpen) { return 182u32 }
+
+  // Frame 4: select "Paste as text" (first enabled item via Enter)
+  {
+    val _ = uiStepFast(
+      menuRuntime,
+      enterInput,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, menuState)
+    }
+  }
+  if (menuState.homeSplitOpen || !galleryStrEq(menuState.homeLastCommand, "Pasted as text")) {
+    return 183u32
+  }
+
+  // Frame 5: reopen "Sort by" menu (must not self-dismiss from stale overlay state)
+  menuState = menuState.copy(homeDropdownOpen = true)
+  {
+    val _ = uiStepFast(
+      menuRuntime,
+      emptyInput,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, menuState)
+    }
+  }
+  if (!menuState.homeDropdownOpen || menuState.homeSplitOpen) { return 184u32 }
+
+  // Frame 6: idle tick confirms "Sort by" stays open cleanly without self-dismissing
+  {
+    val _ = uiStepFast(
+      menuRuntime,
+      emptyInput,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, menuState)
+    }
+  }
+  if (!menuState.homeDropdownOpen || menuState.homeSplitOpen) { return 185u32 }
+  0u32
+}
+
+private fun gSmokeAnnotatedScrollWheel(): U32 {
+  val emptyInput = Bytes()
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // 8. Regression: Mouse-wheel scrolling over `annotated-scroll-bar` & `semantic-zoom` lists
+  var annotatedRuntime = uiRuntimeNew(1280u32, 900u32, 1.0f32, ThemeMode.Light)
+  var annotatedState = galleryStateInit().copy(
+    currentPage = "annotated-scroll-bar",
+    paneOpen = false
+  )
+  {
+    val _ = uiStepFast(
+      annotatedRuntime,
+      emptyInput,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, annotatedState)
+    }
+  }
+  var scrollBoundsOption: Rect? = null
+  for (i in 0u64 until annotatedRuntime.prevArena.nodes.len) {
+    val nodeOption = annotatedRuntime.prevArena.nodes.get(i)
+    if (nodeOption != null) {
+      if (nodeOption.kind == NodeKind.Scroll) {
+        val nodeBounds = rectFromBits(nodeOption.boundsBits)
+        if (nodeBounds.height < 400.0f32 && nodeBounds.height >= 200.0f32) {
+          scrollBoundsOption = nodeBounds
+          break
+        }
+      }
+    }
+  }
+  val scrollBounds = scrollBoundsOption ?: return 186u32
+  var wheelEvents = Bytes()
+  encodeInputEvent(
+    wheelEvents,
+    InputEvent.Scroll(
+      scrollBounds.x + scrollBounds.width * 0.5f32,
+      scrollBounds.y + scrollBounds.height * 0.5f32,
+      0.0f32,
+      60.0f32,
+      0u32
+    )
+  )
+  {
+    val _ = uiStepFast(
+      annotatedRuntime,
+      wheelEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, annotatedState)
+    }
+  }
+  if (!(annotatedState.annotatedScrollBarScrollOffset > 0.0f32)) { return 187u32 }
+  0u32
+}
+
+private fun gSmokeSemanticZoomWheel(): U32 {
+  val emptyInput = Bytes()
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var semanticZoomRuntime = uiRuntimeNew(1280u32, 900u32, 1.0f32, ThemeMode.Light)
+  var semanticZoomState = galleryStateInit().copy(currentPage = "semantic-zoom", paneOpen = false)
+  {
+    val _ = uiStepFast(
+      semanticZoomRuntime,
+      emptyInput,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, semanticZoomState)
+    }
+  }
+  var scrollBoundsOption: Rect? = null
+  for (i in 0u64 until semanticZoomRuntime.prevArena.nodes.len) {
+    val nodeOption = semanticZoomRuntime.prevArena.nodes.get(i)
+    if (nodeOption != null) {
+      if (nodeOption.kind == NodeKind.Scroll) {
+        val nodeBounds = rectFromBits(nodeOption.boundsBits)
+        if (nodeBounds.height < 420.0f32 && nodeBounds.height >= 200.0f32) {
+          scrollBoundsOption = nodeBounds
+          break
+        }
+      }
+    }
+  }
+  val scrollBounds = scrollBoundsOption ?: return 188u32
+  var wheelEvents = Bytes()
+  encodeInputEvent(
+    wheelEvents,
+    InputEvent.Scroll(
+      scrollBounds.x + scrollBounds.width * 0.5f32,
+      scrollBounds.y + scrollBounds.height * 0.5f32,
+      0.0f32,
+      60.0f32,
+      0u32
+    )
+  )
+  {
+    val _ = uiStepFast(
+      semanticZoomRuntime,
+      wheelEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, semanticZoomState)
+    }
+  }
+  if (!(semanticZoomState.semanticZoomScrollOffset > 0.0f32)) { return 189u32 }
+  0u32
+}
+
+private fun gSmokeExampleCode(): U32 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // 9. Regression: Example Code `showExampleCodeByDefault`, Copy clipboard + immediate "Copied"
+  //    feedback repaint/expiry, "Code" toggle repaint, and RTL LTR-locked code block geometry.
+  var codeRuntime = uiRuntimeNew(1280u32, 900u32, 1.0f32, ThemeMode.Light)
+  uiRuntimeSetScrollBarMode(codeRuntime, ScrollBarMode.AlwaysShown)
+  var codeState = galleryStateInit().copy(
+    currentPage = "buttons",
+    paneOpen = false,
+    showExampleCodeByDefault = false
+  )
+  {
+    val _ = uiStepFast(
+      codeRuntime,
+      gMakeTickInput(1000u64),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, codeState)
+    }
+  }
+  if (!gPaintNodeContainsText(paintSink, b"buttons-kinds-code-toggle", b"Code")) { return 192u32 }
+  if (gPaintNodeContainsText(paintSink, b"buttons-kinds-code-toggle", b"Source code")) {
+    return 193u32
+  }
+  if (gPaintNodeContainsText(paintSink, b"buttons-kinds-code-copy", b"Copied")) { return 194u32 }
+  val toggleBounds = gFindPaintNodeRect(paintSink, b"buttons-kinds-code-toggle") ?: return 195u32
+  val copyBounds = gFindPaintNodeRect(paintSink, b"buttons-kinds-code-copy") ?: return 196u32
+  val closedSectionBounds = gFindPaintNodeRect(paintSink, b"buttons-kinds-code-sec") ?:
+    return 197u32
+  val closedSectionHeight = closedSectionBounds.height
+  if (!(closedSectionHeight < 80.0f32)) { return 226u32 }
+  if (gFindPaintNodeRect(paintSink, b"buttons-kinds.code.view.clip") != null) { return 200u32 }
+
+  // Click Copy button -> emits clipboard PlatformCmd and requests immediate repaint (`nextFrameDelayMs == 0`)
+  var copyEvents = Bytes()
+  encodeInputEvent(copyEvents, InputEvent.Tick(1000u64))
+  val copyCenterX = copyBounds.x + copyBounds.width * 0.5f32
+  val copyCenterY = copyBounds.y + copyBounds.height * 0.5f32
+  encodeInputEvent(copyEvents, InputEvent.PointerMove(copyCenterX, copyCenterY, 0u32))
+  encodeInputEvent(
+    copyEvents,
+    InputEvent.PointerDown(copyCenterX, copyCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    copyEvents,
+    InputEvent.PointerUp(copyCenterX, copyCenterY, PointerButton.Primary, 0u32)
+  )
+  val copyResult = uiStepFast(
+    codeRuntime,
+    copyEvents,
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    gRenderPageOnly(this, codeState)
+  }
+  if (commands.len == 0u64 || codeRuntime.clipboardText.len == 0u64) { return 198u32 }
+  if (copyResult.header.nextFrameDelayMs != 0u64) { return 201u32 }
+
+  // Subsequent frame at t + 16ms -> paints "Copied" and schedules remaining expiry delay (`1800 - 16 = 1784ms`)
+  val nextCopyResult =
+    uiStepFast(
+      codeRuntime,
+      gMakeTickInput(1016u64),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, codeState)
+    }
+  if (!gPaintNodeContainsText(paintSink, b"buttons-kinds-code-copy", b"Copied")) { return 202u32 }
+  if (nextCopyResult.header.nextFrameDelayMs != 1784u64) { return 203u32 }
+
+  // Frame after >= 1800ms -> clears "Copied" feedback and stops requesting timer frames
+  val expiredCopyResult =
+    uiStepFast(
+      codeRuntime,
+      gMakeTickInput(2800u64),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, codeState)
+    }
+  if (gPaintNodeContainsText(paintSink, b"buttons-kinds-code-copy", b"Copied")) { return 204u32 }
+  if (expiredCopyResult.header.nextFrameDelayMs != CUJU_NO_NEXT_FRAME) { return 205u32 }
+
+  // Click "Code" toggle button -> expands Card 1 code view and requests immediate repaint
+  var toggleEvents = Bytes()
+  encodeInputEvent(toggleEvents, InputEvent.Tick(2816u64))
+  val toggleCenterX = toggleBounds.x + toggleBounds.width * 0.5f32
+  val toggleCenterY = toggleBounds.y + toggleBounds.height * 0.5f32
+  encodeInputEvent(toggleEvents, InputEvent.PointerMove(toggleCenterX, toggleCenterY, 0u32))
+  encodeInputEvent(
+    toggleEvents,
+    InputEvent.PointerDown(toggleCenterX, toggleCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    toggleEvents,
+    InputEvent.PointerUp(toggleCenterX, toggleCenterY, PointerButton.Primary, 0u32)
+  )
+  val toggleResult = uiStepFast(
+    codeRuntime,
+    toggleEvents,
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    gRenderPageOnly(this, codeState)
+  }
+  if (toggleResult.header.nextFrameDelayMs != 0u64) { return 206u32 }
+  val openSectionBounds = gFindPaintNodeRect(paintSink, b"buttons-kinds-code-sec") ?: return 199u32
+  if (!(openSectionBounds.height > closedSectionHeight + 50.0f32)) { return 227u32 }
+
+  // RTL gallery mode with Card 1 expanded: balanced PaintSink and `galleryCodeView` stays
+  // LTR-locked inside card bounds (`clip.x ~= sectionBounds.x + 16`, not shifted off to the right)
+  codeState = codeState.copy(rtl = true)
+  {
+    val _ = uiStepFast(
+      codeRuntime,
+      gMakeTickInput(2832u64),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, codeState)
+    }
+  }
+  if (!gCheckPaintSinkBalanced(paintSink)) { return 207u32 }
+  val rtlSectionBounds = gFindPaintNodeRect(paintSink, b"buttons-kinds-code-sec") ?: return 208u32
+  val rtlClipBounds = gFindPaintNodeRect(paintSink, b"buttons-kinds.code.view.clip") ?:
+    return 209u32
+  if (
+    !(rtlClipBounds.width > 100.0f32) ||
+      (rtlClipBounds.x - (rtlSectionBounds.x + 16.0f32)).abs() > 2.0f32 ||
+      rtlClipBounds.x + rtlClipBounds.width > rtlSectionBounds.x + rtlSectionBounds.width + 1.0f32
+  ) {
+    return 210u32
+  }
+
+  // Click "Code" toggle button again (back in LTR) -> collapses Card 1 code view cleanly
+  codeState = codeState.copy(rtl = false)
+  {
+    val _ = uiStepFast(
+      codeRuntime,
+      gMakeTickInput(2848u64),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, codeState)
+    }
+  }
+  val openToggleBounds = gFindPaintNodeRect(paintSink, b"buttons-kinds-code-toggle") ?:
+    return 228u32
+  var collapseEvents = Bytes()
+  encodeInputEvent(collapseEvents, InputEvent.Tick(2864u64))
+  val collapseCenterX = openToggleBounds.x + openToggleBounds.width * 0.5f32
+  val collapseCenterY = openToggleBounds.y + openToggleBounds.height * 0.5f32
+  encodeInputEvent(collapseEvents, InputEvent.PointerMove(collapseCenterX, collapseCenterY, 0u32))
+  encodeInputEvent(
+    collapseEvents,
+    InputEvent.PointerDown(collapseCenterX, collapseCenterY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    collapseEvents,
+    InputEvent.PointerUp(collapseCenterX, collapseCenterY, PointerButton.Primary, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      codeRuntime,
+      collapseEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      gRenderPageOnly(this, codeState)
+    }
+  }
+  val reclosedSectionBounds = gFindPaintNodeRect(paintSink, b"buttons-kinds-code-sec") ?:
+    return 229u32
+  if (
+    !(reclosedSectionBounds.height < 80.0f32) ||
+      gFindPaintNodeRect(paintSink, b"buttons-kinds.code.view.clip") != null
+  ) {
+    return 230u32
+  }
+
+  gSmokeExampleCodeStartsOpen(closedSectionHeight)
+}
+
+private fun gPlatformCmdMatchesCursor(command: &PlatformCmd, expected: CursorShape): Bool =
+  when (command) {
+    is PlatformCmd.SetCursor -> command.shape == expected
+    else -> false
+  }
+
+private fun gCmdHasCursor(commandBytes: &Bytes, expected: CursorShape): Bool {
+  var offset = 0u64
+  while (offset < commandBytes.len) decreases (commandBytes.len -% offset) {
+    val decoded = decodePlatformCmd(commandBytes, offset) ?: return false
+    if (gPlatformCmdMatchesCursor(decoded.command, expected)) { return true }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  false
+}
+
+private fun gPlatformCmdMatchesClipboard(command: &PlatformCmd, expected: &Bytes): Bool =
+  when (command) {
+    is PlatformCmd.SetClipboard -> command.utf8 == expected
+    else -> false
+  }
+
+private fun gCmdHasClipboard(commandBytes: &Bytes, expected: &Bytes): Bool {
+  var offset = 0u64
+  while (offset < commandBytes.len) decreases (commandBytes.len -% offset) {
+    val decoded = decodePlatformCmd(commandBytes, offset) ?: return false
+    if (gPlatformCmdMatchesClipboard(decoded.command, expected)) { return true }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  false
+}
+
+private fun gPlatformCmdIsClipboard(command: &PlatformCmd): Bool =
+  when (command) {
+    is PlatformCmd.SetClipboard -> true
+    else -> false
+  }
+
+private fun gCmdHasAnyClipboard(commandBytes: &Bytes): Bool {
+  var offset = 0u64
+  while (offset < commandBytes.len) decreases (commandBytes.len -% offset) {
+    val decoded = decodePlatformCmd(commandBytes, offset) ?: return false
+    if (gPlatformCmdIsClipboard(decoded.command)) { return true }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  false
+}
+
+private fun gPaintOpIsMonoGlyph(operation: &PaintOp): Bool =
+  when (operation) {
+    is PaintOp.DrawGlyphSpan -> operation.fontId == 1u32 && (operation.spanFlags & 2u32) != 0u32
+    else -> true
+  }
+
+private fun gPaintStreamAllGlyphsMono(bytes: &Bytes): Bool {
+  var offset = 0u64
+  var sawAny = false
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val header = readRecordHeader(bytes, offset) ?: return false
+    if (header.operation == PaintOpcode.DrawGlyphSpan.discriminant) {
+      val decoded = decodePaintOp(bytes, offset) ?: return false
+      if (!gPaintOpIsMonoGlyph(decoded.operation)) { return false }
+      sawAny = true
+    }
+    if (header.nextOffset <= offset) { return false }
+    offset = header.nextOffset
+  }
+  sawAny
+}
+
+private fun gStepCodeView(
+  runtime: &mut UiRuntime,
+  input: &Bytes,
+  renderMode: U32,
+  code: &String,
+  scene: &mut Buf<U8>,
+  paintSink: &mut Buf<U8>,
+  commands: &mut Buf<U8>,
+  a11y: &mut Buf<U8>
+) {
+  val _ = uiStepFast(runtime, input, renderMode, scene, paintSink, commands, a11y) {
+    setFluentTheme(fluentThemeConfigDefault())
+    galleryCodeView(this, "smoke.code", code, 420.0f32)
+  }
+}
+
+private fun gSmokeCodeViewSelectionAndMono(): U32 {
+  val snippet = "val alpha = 123\nval beta = 456\n  val gamma = 789"
+  var activeCode = snippet.share()
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  // 1. GPU mode: verify monospace virtual font sentinel is used for all code tokens
+  var gpuRuntime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  gStepCodeView(
+    gpuRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  var sawMonospaceRegular = false
+  var sawNonMonospace = false
+  for (i in 0u64 until gpuRuntime.prevScene.monoSprites.len) {
+    val textureId = gpuRuntime.prevScene.monoSprites[i].textureId
+    if (textureId == VIRTUAL_FONT_TEX_MONO_REGULAR) {
+      sawMonospaceRegular = true
+    } else if (textureId == VIRTUAL_FONT_TEX_REGULAR || textureId == VIRTUAL_FONT_TEX_BOLD) {
+      sawNonMonospace = true
+    }
+  }
+  if (!sawMonospaceRegular || sawNonMonospace) { return 231u32 }
+
+  // 2. PaintSink mode: verify monospace fontId/spanFlags and obtain clip bounds
+  var runtime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  gStepCodeView(
+    runtime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (!gCheckPaintSinkBalanced(paintSink) || !gPaintStreamAllGlyphsMono(paintSink)) {
+    return 232u32
+  }
+  val clipBounds = gFindPaintNodeRect(paintSink, b"smoke.code.clip") ?: return 233u32
+
+  // 3. Hover cursor: I-beam inside clip bounds, absent outside
+  var hoverInsideEvents = Bytes()
+  encodeInputEvent(
+    hoverInsideEvents,
+    InputEvent.PointerMove(clipBounds.x + 12.0f32, clipBounds.y + 12.0f32, 0u32)
+  )
+  gStepCodeView(
+    runtime,
+    hoverInsideEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (!gCmdHasCursor(commands, CursorShape.Text)) { return 234u32 }
+
+  var hoverOutsideEvents = Bytes()
+  encodeInputEvent(
+    hoverOutsideEvents,
+    InputEvent.PointerMove(
+      clipBounds.x + clipBounds.width + 40.0f32,
+      clipBounds.y + 12.0f32,
+      0u32
+    )
+  )
+  gStepCodeView(
+    runtime,
+    hoverOutsideEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (gCmdHasCursor(commands, CursorShape.Text)) { return 235u32 }
+
+  val characterWidth = 12.0f32 * (runtime.monoAdvances.regular.toF32() * 0.001f32)
+  val lineHeight = 18.0f32
+  val paddingTop = 4.0f32
+  val y0 = clipBounds.y + paddingTop + lineHeight * 0.5f32
+  val y1 = clipBounds.y + paddingTop + lineHeight * 1.5f32
+  val y2 = clipBounds.y + paddingTop + lineHeight * 2.5f32
+
+  // 4. Click & drag across lines ("alpha = 123\nval beta") + Ctrl+C
+  val dragStartX = clipBounds.x + 4.0f32 * characterWidth + 1.0f32
+  val dragEndX = clipBounds.x + 8.0f32 * characterWidth + 1.0f32
+  var pointerDownEvents = Bytes()
+  encodeInputEvent(
+    pointerDownEvents,
+    InputEvent.PointerDown(dragStartX, y0, PointerButton.Primary, 1u32, 0u32)
+  )
+  gStepCodeView(
+    runtime,
+    pointerDownEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+
+  var pointerMoveEvents = Bytes()
+  encodeInputEvent(pointerMoveEvents, InputEvent.PointerMove(dragEndX, y1, 0u32))
+  gStepCodeView(
+    runtime,
+    pointerMoveEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+
+  var pointerUpEvents = Bytes()
+  encodeInputEvent(
+    pointerUpEvents,
+    InputEvent.PointerUp(dragEndX, y1, PointerButton.Primary, 0u32)
+  )
+  gStepCodeView(
+    runtime,
+    pointerUpEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+
+  var copyShortcutEvents = Bytes()
+  encodeInputEvent(copyShortcutEvents, InputEvent.KeyDown(KEY_C, MOD_CONTROL, 0u32))
+  gStepCodeView(
+    runtime,
+    copyShortcutEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (
+    !galleryStrEq(runtime.clipboardText, "alpha = 123\nval beta") ||
+      !gCmdHasClipboard(commands, b"alpha = 123\nval beta")
+  ) {
+    return 236u32
+  }
+
+  // 5. Single click + Shift+click ("val alpha") + Ctrl+C
+  var singleClickEvents = Bytes()
+  encodeInputEvent(
+    singleClickEvents,
+    InputEvent.PointerDown(clipBounds.x + 1.0f32, y0, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    singleClickEvents,
+    InputEvent.PointerUp(clipBounds.x + 1.0f32, y0, PointerButton.Primary, 0u32)
+  )
+  gStepCodeView(
+    runtime,
+    singleClickEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+
+  var shiftClickEvents = Bytes()
+  val shiftEndX = clipBounds.x + 9.0f32 * characterWidth + 1.0f32
+  encodeInputEvent(
+    shiftClickEvents,
+    InputEvent.PointerDown(shiftEndX, y0, PointerButton.Primary, 1u32, MOD_SHIFT)
+  )
+  encodeInputEvent(
+    shiftClickEvents,
+    InputEvent.PointerUp(shiftEndX, y0, PointerButton.Primary, MOD_SHIFT)
+  )
+  gStepCodeView(
+    runtime,
+    shiftClickEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  gStepCodeView(
+    runtime,
+    copyShortcutEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (!galleryStrEq(runtime.clipboardText, "val alpha")) { return 237u32 }
+
+  // 6. Double-click selects word ("beta") + Ctrl+C
+  var doubleClickEvents = Bytes()
+  val betaWordX = clipBounds.x + 5.5f32 * characterWidth
+  encodeInputEvent(
+    doubleClickEvents,
+    InputEvent.PointerDown(betaWordX, y1, PointerButton.Primary, 2u32, 0u32)
+  )
+  encodeInputEvent(
+    doubleClickEvents,
+    InputEvent.PointerUp(betaWordX, y1, PointerButton.Primary, 0u32)
+  )
+  gStepCodeView(
+    runtime,
+    doubleClickEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  gStepCodeView(
+    runtime,
+    copyShortcutEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (!galleryStrEq(runtime.clipboardText, "beta")) { return 238u32 }
+
+  // 7. Triple-click selects entire line ("  val gamma = 789") + Ctrl+C
+  var tripleClickEvents = Bytes()
+  val secondLineX = clipBounds.x + 6.0f32 * characterWidth
+  encodeInputEvent(
+    tripleClickEvents,
+    InputEvent.PointerDown(secondLineX, y2, PointerButton.Primary, 3u32, 0u32)
+  )
+  encodeInputEvent(
+    tripleClickEvents,
+    InputEvent.PointerUp(secondLineX, y2, PointerButton.Primary, 0u32)
+  )
+  gStepCodeView(
+    runtime,
+    tripleClickEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  gStepCodeView(
+    runtime,
+    copyShortcutEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (!galleryStrEq(runtime.clipboardText, "  val gamma = 789")) { return 239u32 }
+
+  // 8. Ctrl+A + Ctrl+C copies entire snippet
+  var selectAllEvents = Bytes()
+  encodeInputEvent(selectAllEvents, InputEvent.KeyDown(KEY_A, MOD_CONTROL, 0u32))
+  gStepCodeView(
+    runtime,
+    selectAllEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  gStepCodeView(
+    runtime,
+    copyShortcutEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (!galleryStrEq(runtime.clipboardText, snippet)) { return 240u32 }
+
+  // 9. Escape clears selection (subsequent Ctrl+C emits no SetClipboard)
+  var escapeEvents = Bytes()
+  encodeInputEvent(escapeEvents, InputEvent.KeyDown(KEY_ESCAPE, 0u32, 0u32))
+  gStepCodeView(
+    runtime,
+    escapeEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  gStepCodeView(
+    runtime,
+    copyShortcutEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (gCmdHasAnyClipboard(commands)) { return 241u32 }
+
+  // 10. Content change resets selection safely (no stale offsets / no copy)
+  gStepCodeView(
+    runtime,
+    selectAllEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  activeCode = "ok"
+  gStepCodeView(
+    runtime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  gStepCodeView(
+    runtime,
+    copyShortcutEvents,
+    RenderMode.PaintSink.discriminant,
+    activeCode,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  )
+  if (gCmdHasAnyClipboard(commands)) { return 242u32 }
+
+  0u32
+}
+
+private fun gSceneHasQuad(quads: &Buf<QuadCmd>, x: F32, width: F32): Bool {
+  for (i in 0u64 until quads.len) {
+    if (
+      (bitsToF32(quads[i].boundsX) - x).abs() < 0.01f32 &&
+        (bitsToF32(quads[i].boundsWidth) - width).abs() < 0.01f32
+    ) {
+      return true
+    }
+  }
+  false
+}
+
+// Glyphs, selection and hit-testing of a code view follow the widths the host reports
+private fun gSmokeCodeViewFontMetrics(): U32 {
+  // Four colors, 14 narrow characters and a wide one
+  val code = "val 中 = 1 // ok"
+  val narrow = CODE_FONT_SIZE * 0.5f32
+  val wide = CODE_FONT_SIZE
+  val total = 14.0f32 * narrow + wide
+  val mode = RenderMode.GpuScene.discriminant
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var runtime = uiRuntimeNew(600u32, 300u32, 1.0f32, ThemeMode.Light)
+  var metricsEvents = Bytes()
+  encodeInputEvent(
+    metricsEvents,
+    InputEvent.FontMetrics(500u32, 1000u32, 500u32, 1000u32, 1000u32)
+  )
+  gStepCodeView(runtime, metricsEvents, mode, code, scene, paintSink, commands, a11y)
+
+  val glyphs = runtime.prevScene.monoSprites.share()
+  if (glyphs.len != 15u64) { return 243u32 }
+  val x0 = bitsToF32(glyphs[0u64].boundsX)
+  val y0 = bitsToF32(glyphs[0u64].boundsY) + 4.0f32
+  var x = x0
+  for (i in 0u64 until glyphs.len) {
+    val expectedWidth = if (i == 4u64) { wide } else { narrow }
+    if (
+      (bitsToF32(glyphs[i].boundsX) - x).abs() > 0.01f32 ||
+        (bitsToF32(glyphs[i].boundsWidth) - expectedWidth).abs() > 0.01f32
+    ) {
+      return 244u32
+    }
+    x = x + expectedWidth
+  }
+
+  // Click before the first character, Shift+click after "val 中 ="
+  var selectEvents = Bytes()
+  encodeInputEvent(
+    selectEvents,
+    InputEvent.PointerDown(x0 + 1.0f32, y0, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    selectEvents,
+    InputEvent.PointerUp(x0 + 1.0f32, y0, PointerButton.Primary, 0u32)
+  )
+  gStepCodeView(runtime, selectEvents, mode, code, scene, paintSink, commands, a11y)
+  val prefixWidth = 6.0f32 * narrow + wide
+  val endX = x0 + prefixWidth + 1.0f32
+  var extendEvents = Bytes()
+  encodeInputEvent(
+    extendEvents,
+    InputEvent.PointerDown(endX, y0, PointerButton.Primary, 1u32, MOD_SHIFT)
+  )
+  encodeInputEvent(extendEvents, InputEvent.PointerUp(endX, y0, PointerButton.Primary, MOD_SHIFT))
+  encodeInputEvent(extendEvents, InputEvent.KeyDown(KEY_C, MOD_CONTROL, 0u32))
+  gStepCodeView(runtime, extendEvents, mode, code, scene, paintSink, commands, a11y)
+  if (!galleryStrEq(runtime.clipboardText, "val 中 =")) { return 245u32 }
+  if (!gSceneHasQuad(runtime.prevScene.quads, x0, prefixWidth)) { return 246u32 }
+
+  var selectAllEvents = Bytes()
+  encodeInputEvent(selectAllEvents, InputEvent.KeyDown(KEY_A, MOD_CONTROL, 0u32))
+  gStepCodeView(runtime, selectAllEvents, mode, code, scene, paintSink, commands, a11y)
+  if (!gSceneHasQuad(runtime.prevScene.quads, x0, total)) { return 247u32 }
+  0u32
+}
+
+private fun gSmokeExampleCodeStartsOpen(closedSectionHeight: F32): U32 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // `showExampleCodeByDefault = true` starts expanded on the initial frame
+  var openRuntime = uiRuntimeNew(1280u32, 900u32, 1.0f32, ThemeMode.Light)
+  uiRuntimeSetScrollBarMode(openRuntime, ScrollBarMode.AlwaysShown)
+  var openState = galleryStateInit().copy(
+    currentPage = "buttons",
+    paneOpen = false,
+    showExampleCodeByDefault = true
+  )
+  val _ = uiStepFast(
+    openRuntime,
+    gMakeTickInput(1000u64),
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    gRenderPageOnly(this, openState)
+  }
+  val openSectionBounds = gFindPaintNodeRect(paintSink, b"buttons-kinds-code-sec") ?: return 211u32
+  val openClipBounds = gFindPaintNodeRect(paintSink, b"buttons-kinds.code.view.clip") ?:
+    return 212u32
+  if (!(openSectionBounds.height > closedSectionHeight + 50.0f32) || !(openClipBounds.width > 100.0f32)) {
+    return 213u32
+  }
+  0u32
+}
+
+private fun gSmokeScrollBarModeAndIcons(): U32 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // 10. Regression: `alwaysShowScrollBars` propagates `ScrollBarMode` in `galleryFrame`
+  //     and upgraded `IconsPage` (`cuju-icons-fluent`) renders filtered + selected inspector cleanly.
+  var runtime = uiRuntimeNew(1280u32, 840u32, 1.0f32, ThemeMode.Light)
+  var state = galleryStateInit().copy(
+    currentPage = "settings",
+    alwaysShowScrollBars = true
+  )
+  {
+    val _ = uiStepFast(
+      runtime,
+      gMakeTickInput(1000u64),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (runtime.scrollBarMode != ScrollBarMode.AlwaysShown) { return 214u32 }
+  if (gFindPaintNodeRect(paintSink, b"settings-scroll-bars") == null) { return 215u32 }
+  if (!gPaintStreamContainsText(paintSink, b"67 pages")) { return 2150u32 }
+  state = state.copy(
+    alwaysShowScrollBars = false,
+    currentPage = "icons",
+    iconSearch = "mail",
+    iconStyleFilterIndex = 1u32,
+    iconSelectedIndex = 10u32
+  )
+  {
+    val _ = uiStepFast(
+      runtime,
+      gMakeTickInput(1016u64),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (runtime.scrollBarMode != ScrollBarMode.AutoHide) { return 216u32 }
+  if (!gCheckPaintSinkBalanced(paintSink)) { return 217u32 }
+  if (gFindPaintNodeRect(paintSink, b"icons-selected") == null) { return 218u32 }
+  if (gFindPaintNodeRect(paintSink, b"icons.inspector-code-copy") == null) { return 219u32 }
+
+  0u32
+}
+
+private fun gPlatformCmdIsFontConfig(command: &PlatformCmd): Bool =
+  when (command) {
+    is PlatformCmd.SetFontConfig -> true
+    else -> false
+  }
+
+private fun gCmdHasAnyFontConfig(commandBytes: &Bytes): Bool {
+  var offset = 0u64
+  while (offset < commandBytes.len) decreases (commandBytes.len -% offset) {
+    val decoded = decodePlatformCmd(commandBytes, offset) ?: return false
+    if (gPlatformCmdIsFontConfig(decoded.command)) { return true }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  false
+}
+
+private fun gPlatformCmdMatchesFontConfig(
+  command: &PlatformCmd,
+  family: &Bytes,
+  monospace: &Bytes
+): Bool = when (command) {
+  is PlatformCmd.SetFontConfig -> command.family == family && command.monospaceFamily == monospace
+  else -> false
+}
+
+private fun gCmdHasFontConfig(commandBytes: &Bytes, family: &Bytes, monospace: &Bytes): Bool {
+  var offset = 0u64
+  while (offset < commandBytes.len) decreases (commandBytes.len -% offset) {
+    val decoded = decodePlatformCmd(commandBytes, offset) ?: return false
+    if (gPlatformCmdMatchesFontConfig(decoded.command, family, monospace)) { return true }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  false
+}
+
+private fun gSmokeFontConfigAndGlobalScale(): U32 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  // 11. Regression: custom fontFamily/monospaceFontFamily/fontScale/globalScale wiring on Settings page
+  //     (GPU + PaintSink), Restore defaults reset, and Ctrl+= / Ctrl+- / Ctrl+0 global zoom keys.
+  var paintSinkRuntime = uiRuntimeNew(1280u32, 3600u32, 1.0f32, ThemeMode.Light)
+  var state = galleryStateInit().copy(
+    currentPage = "settings",
+    fontFamily = "Noto Sans",
+    monospaceFontFamily = "JetBrains Mono",
+    fontScale = 1.25f32,
+    globalScale = 1.5f32
+  )
+  var firstEffectiveScale = 0.0f32
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      gMakeTickInput(1000u64),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+      firstEffectiveScale = effectiveScale()
+    }
+  }
+  if (!gCheckPaintSinkBalanced(paintSink)) { return 250u32 }
+  if (!gCmdHasFontConfig(commands, b"Noto Sans", b"JetBrains Mono")) { return 251u32 }
+  if (gFindPaintNodeRect(paintSink, b"settings-global-scale") == null) { return 252u32 }
+  if (gFindPaintNodeRect(paintSink, b"settings-font-family") == null) { return 253u32 }
+  if (gFindPaintNodeRect(paintSink, b"settings-mono-font") == null) { return 254u32 }
+  if (gFindPaintNodeRect(paintSink, b"settings-font-scale") == null) { return 255u32 }
+  if (!gPaintStreamContainsText(paintSink, b"Show code by default")) { return 256u32 }
+  if (gPaintStreamContainsText(paintSink, b"Show source code by default")) { return 257u32 }
+
+  // Frame 2: pending globalScale=1.5 takes effect cleanly -> effectiveScale() == 1.5
+  var secondEffectiveScale = 0.0f32
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      gMakeTickInput(1016u64),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+      secondEffectiveScale = effectiveScale()
+    }
+  }
+  if (!gCheckPaintSinkBalanced(paintSink)) { return 258u32 }
+  if (
+    (firstEffectiveScale - 1.0f32).abs() > 1.0e-3f32 ||
+      (secondEffectiveScale - 1.5f32).abs() > 1.0e-3f32
+  ) {
+    return 259u32
+  }
+
+  // GPU mode renders cleanly with custom font config & global scale too
+  var gpuRuntime = uiRuntimeNew(1280u32, 1600u32, 1.0f32, ThemeMode.Light)
+  var gpuScene = Bytes()
+  var gpuPaintSink = Bytes()
+  var gpuCommands = Bytes()
+  var gpuA11y = Bytes()
+  var gpuEffectiveScale = 0.0f32
+  {
+    val _ = uiStepFast(
+      gpuRuntime,
+      gMakeTickInput(1000u64),
+      RenderMode.GpuScene.discriminant,
+      gpuScene,
+      gpuPaintSink,
+      gpuCommands,
+      gpuA11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (gpuScene.len == 0u64 || !gCmdHasFontConfig(gpuCommands, b"Noto Sans", b"JetBrains Mono")) {
+    return 260u32
+  }
+  {
+    val _ = uiStepFast(
+      gpuRuntime,
+      gMakeTickInput(1016u64),
+      RenderMode.GpuScene.discriminant,
+      gpuScene,
+      gpuPaintSink,
+      gpuCommands,
+      gpuA11y
+    ) {
+      galleryFrame(this, state)
+      gpuEffectiveScale = effectiveScale()
+    }
+  }
+  if (gpuScene.len == 0u64 || (gpuEffectiveScale - 1.5f32).abs() > 1.0e-3f32) { return 261u32 }
+
+  // Click "Restore defaults" -> resets fontFamily, monospaceFontFamily, fontScale, globalScale
+  // Note: paintSink coordinates from frame 2 are logical coordinates; Pointer events in host coords are scaled by globalScale (1.5).
+  val resetBounds = gFindPaintNodeRect(paintSink, b"settings-reset-btn") ?: return 262u32
+  val resetX = (resetBounds.x + resetBounds.width * 0.5f32) * 1.5f32
+  val resetY = (resetBounds.y + resetBounds.height * 0.5f32) * 1.5f32
+  var resetEvents = Bytes()
+  encodeInputEvent(resetEvents, InputEvent.Tick(1032u64))
+  encodeInputEvent(resetEvents, InputEvent.PointerMove(resetX, resetY, 0u32))
+  encodeInputEvent(
+    resetEvents,
+    InputEvent.PointerDown(resetX, resetY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(resetEvents, InputEvent.PointerUp(resetX, resetY, PointerButton.Primary, 0u32))
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      resetEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (
+    state.fontFamily.len != 0u64 || state.monospaceFontFamily.len != 0u64 ||
+      (state.fontScale - 1.0f32).abs() > 1.0e-4f32 ||
+      (state.globalScale - 1.0f32).abs() > 1.0e-4f32
+  ) {
+    return 263u32
+  }
+  if (!gCmdHasFontConfig(commands, b"", b"")) { return 264u32 }
+
+  // Keyboard Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0 global zoom shortcuts (and Alt+Ctrl+= ignored)
+  var alternativePlusEvents = Bytes()
+  encodeInputEvent(alternativePlusEvents, InputEvent.KeyDown(61u32, MOD_CONTROL | MOD_ALT, 0u32))
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      alternativePlusEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if ((state.globalScale - 1.0f32).abs() > 1.0e-4f32) { return 265u32 }
+
+  var firstZoomInEvents = Bytes()
+  encodeInputEvent(firstZoomInEvents, InputEvent.KeyDown(61u32, MOD_CONTROL, 0u32))
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      firstZoomInEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if ((state.globalScale - 1.1f32).abs() > 1.0e-4f32) { return 266u32 }
+
+  var secondZoomInEvents = Bytes()
+  encodeInputEvent(secondZoomInEvents, InputEvent.KeyDown(43u32, MOD_META, 0u32))
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      secondZoomInEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if ((state.globalScale - 1.25f32).abs() > 1.0e-4f32) { return 267u32 }
+
+  var zoomOutEvents = Bytes()
+  encodeInputEvent(zoomOutEvents, InputEvent.KeyDown(45u32, MOD_CONTROL, 0u32))
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      zoomOutEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if ((state.globalScale - 1.1f32).abs() > 1.0e-4f32) { return 268u32 }
+
+  // Ctrl+` (96u32) must NOT collide with numpad 0 or reset zoom
+  var backtickEvents = Bytes()
+  encodeInputEvent(backtickEvents, InputEvent.KeyDown(96u32, MOD_CONTROL, 0u32))
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      backtickEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if ((state.globalScale - 1.1f32).abs() > 1.0e-4f32) { return 270u32 }
+
+  var zoomResetEvents = Bytes()
+  encodeInputEvent(zoomResetEvents, InputEvent.KeyDown(48u32, MOD_CONTROL, 0u32))
+  {
+    val _ = uiStepFast(
+      paintSinkRuntime,
+      zoomResetEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if ((state.globalScale - 1.0f32).abs() > 1.0e-4f32) { return 269u32 }
+
+  gSmokeSettingsCustomFontDraft()
+}
+
+private fun gSmokeSettingsCustomFontDraft(): U32 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  // Custom font TextBox keeps a draft while typing and commits on Enter or blur without
+  // firing SetFontConfig on every partial keystroke or being overwritten by the preset ComboBox.
+  var runtime = uiRuntimeNew(1280u32, 2400u32, 1.0f32, ThemeMode.Light)
+  var state = galleryStateInit().copy(currentPage = "settings")
+
+  {
+    val _ = uiStepFast(
+      runtime,
+      gMakeTickInput(1000u64),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  val textBoxBounds = gFindPaintNodeRect(paintSink, b"settings-font-family-input") ?: return 271u32
+  val targetX = textBoxBounds.x + 12.0f32
+  val targetY = textBoxBounds.y + textBoxBounds.height * 0.5f32
+
+  // Click TextBox to focus
+  var focusEvents = Bytes()
+  encodeInputEvent(focusEvents, InputEvent.Tick(1016u64))
+  encodeInputEvent(focusEvents, InputEvent.PointerMove(targetX, targetY, 0u32))
+  encodeInputEvent(
+    focusEvents,
+    InputEvent.PointerDown(targetX, targetY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(
+    focusEvents,
+    InputEvent.PointerUp(targetX, targetY, PointerButton.Primary, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      runtime,
+      focusEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (state.fontFamily.len != 0u64 || gCmdHasAnyFontConfig(commands)) { return 272u32 }
+
+  // Partial keystroke 1: type "In" -> draft only, NO SetFontConfig emitted
+  var firstTypingEvents = Bytes()
+  encodeInputEvent(firstTypingEvents, InputEvent.Tick(1032u64))
+  encodeInputEvent(firstTypingEvents, InputEvent.TextInput(b"In"))
+  {
+    val _ = uiStepFast(
+      runtime,
+      firstTypingEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (state.fontFamily.len != 0u64 || gCmdHasAnyFontConfig(commands)) { return 273u32 }
+
+  // Partial keystroke 2: type "ter" -> draft is "Inter", still NO SetFontConfig emitted
+  var secondTypingEvents = Bytes()
+  encodeInputEvent(secondTypingEvents, InputEvent.Tick(1048u64))
+  encodeInputEvent(secondTypingEvents, InputEvent.TextInput(b"ter"))
+  {
+    val _ = uiStepFast(
+      runtime,
+      secondTypingEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (state.fontFamily.len != 0u64 || gCmdHasAnyFontConfig(commands)) { return 274u32 }
+
+  // Press Enter -> commits "Inter" and emits SetFontConfig("Inter", "")
+  var enterEvents = Bytes()
+  encodeInputEvent(enterEvents, InputEvent.Tick(1064u64))
+  encodeInputEvent(enterEvents, InputEvent.KeyDown(KEY_ENTER, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      runtime,
+      enterEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (!galleryStrEq(state.fontFamily, "Inter") || !gCmdHasFontConfig(commands, b"Inter", b"")) {
+    return 275u32
+  }
+
+  // Subsequent idle frame -> custom font "Inter" persists (ComboBox does NOT overwrite it)
+  {
+    val _ = uiStepFast(
+      runtime,
+      gMakeTickInput(1080u64),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (!galleryStrEq(state.fontFamily, "Inter") || gCmdHasAnyFontConfig(commands)) { return 276u32 }
+
+  // Type " Plus" (draft = "Inter Plus", no SetFontConfig), then blur by clicking outside -> commits on blur
+  var thirdTypingEvents = Bytes()
+  encodeInputEvent(thirdTypingEvents, InputEvent.Tick(1096u64))
+  encodeInputEvent(thirdTypingEvents, InputEvent.TextInput(b" Plus"))
+  {
+    val _ = uiStepFast(
+      runtime,
+      thirdTypingEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (!galleryStrEq(state.fontFamily, "Inter") || gCmdHasAnyFontConfig(commands)) { return 277u32 }
+
+  var blurEvents = Bytes()
+  encodeInputEvent(blurEvents, InputEvent.Tick(1112u64))
+  encodeInputEvent(blurEvents, InputEvent.PointerMove(4.0f32, 4.0f32, 0u32))
+  encodeInputEvent(
+    blurEvents,
+    InputEvent.PointerDown(4.0f32, 4.0f32, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(blurEvents, InputEvent.PointerUp(4.0f32, 4.0f32, PointerButton.Primary, 0u32))
+  {
+    val _ = uiStepFast(
+      runtime,
+      blurEvents,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (
+    !galleryStrEq(state.fontFamily, "Inter Plus") ||
+      !gCmdHasFontConfig(commands, b"Inter Plus", b"")
+  ) {
+    return 278u32
+  }
+
+  // Idle frame after blur confirms "Inter Plus" persists cleanly
+  {
+    val _ = uiStepFast(
+      runtime,
+      gMakeTickInput(1128u64),
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      galleryFrame(this, state)
+    }
+  }
+  if (!galleryStrEq(state.fontFamily, "Inter Plus") || gCmdHasAnyFontConfig(commands)) {
+    return 279u32
+  }
+
+  0u32
+}

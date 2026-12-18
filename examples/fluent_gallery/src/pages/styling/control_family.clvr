@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+//
+// SOURCE NOTICE: filter-chips card title, description, chip labels, and status copy are adapted
+// from `ControlFamilyPage` in `samples/Gallery/Gallery/Pages/Styling/ControlFamilyPage.cs` of Fuju
+// (https://github.com/eimsound/Fuju; Fuju's NOTICE reads "Fuju / Copyright 2026 Tryanks"), modified
+// (adapted from C# to Clever by the cuju-fluent contributors) and remaining under the Apache
+// License, Version 2.0 (`LICENSES/Apache-2.0.txt`). Other code in this file is offered under the
+// MIT License. See `NOTICE` and section 1.1 of `THIRD-PARTY-NOTICES.md`.
+
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.components.*
+import self.model.*
+
+// Control family page.
+
+/// Fill, text and stroke choices of one family control for its current interaction state.
+private data FamilyControlPaint(
+  val targetBackground: U32,
+  val foreground: U32,
+  val mainStroke: U32,
+  val edgeStroke: U32,
+  val edge: FluentStrokeEdge,
+  val insideBorder: Bool
+)
+
+private fun familyControlPaint(
+  theme: &FluentTheme,
+  variant: U32,
+  selected: Bool,
+  clickable: &HeadlessClickableOut
+): FamilyControlPaint {
+  val colors = theme.colors
+  val isPill = variant == 0u32
+  val isSoft = variant == 1u32
+  var targetBackground = colors.controlFillDefault
+  var foreground = colors.textPrimary
+  var mainStroke = colors.controlStrokeDefault
+  var edgeStroke = colors.controlStrokeSecondary
+  var edge = FluentStrokeEdge.None
+  var insideBorder = true
+
+  if (isPill || selected) {
+    targetBackground = if (clickable.pressed) {
+      colors.accentFillTertiary
+    } else if (clickable.hovered) {
+      colors.accentFillSecondary
+    } else {
+      colors.accentFillDefault
+    }
+    foreground =
+      if (clickable.pressed) { colors.textOnAccentSecondary } else { colors.textOnAccentPrimary }
+    mainStroke = colors.controlStrokeOnAccentDefault
+    edgeStroke = colors.controlStrokeOnAccentSecondary
+    edge =
+      if (theme.highContrast || clickable.pressed) { FluentStrokeEdge.None } else { FluentStrokeEdge.Bottom }
+    insideBorder = false
+  } else if (variant == 3u32) {
+    // Rest chip: Fluent's control fill, stroke and text tokens.
+    targetBackground =
+      if (clickable.hovered) { colors.controlFillSecondary } else { colors.controlFillDefault }
+    foreground = colors.textPrimary
+    mainStroke = colors.controlStrokeDefault
+    edgeStroke = colors.controlStrokeDefault
+    edge = FluentStrokeEdge.None
+    insideBorder = true
+  } else if (isSoft) {
+    targetBackground = if (theme.highContrast) {
+      colors.controlFillDefault
+    } else if (clickable.pressed) {
+      withAlphaRgba8(colors.accentFillDefault, 56u8)
+    } else if (clickable.hovered) {
+      withAlphaRgba8(colors.accentFillDefault, 44u8)
+    } else {
+      withAlphaRgba8(colors.accentFillDefault, 28u8)
+    }
+    foreground = colors.accentTextPrimary
+    mainStroke = if (theme.highContrast) {
+      colors.controlStrokeDefault
+    } else {
+      withAlphaRgba8(colors.accentFillDefault, 84u8)
+    }
+    edgeStroke = mainStroke
+    edge = FluentStrokeEdge.None
+    insideBorder = true
+  } else {
+    // Outline variant
+    targetBackground = if (clickable.pressed) {
+      colors.subtleFillTertiary
+    } else if (clickable.hovered) {
+      colors.subtleFillSecondary
+    } else {
+      colors.subtleFillTransparent
+    }
+    foreground = colors.accentTextPrimary
+    mainStroke = colors.accentFillDefault
+    edgeStroke = colors.accentFillSecondary
+    edge =
+      if (theme.highContrast || clickable.pressed) { FluentStrokeEdge.None } else { FluentStrokeEdge.Bottom }
+    insideBorder = true
+  }
+  return FamilyControlPaint(
+    targetBackground,
+    foreground,
+    mainStroke,
+    edgeStroke,
+    edge,
+    insideBorder
+  )
+}
+
+/// Custom control family built purely on `FluentTheme` tokens + `fluentPaintElevationSurface`.
+/// `variant`: 0 = Pill (filled accent), 1 = Soft (tinted accent), 2 = Outline (accent border),
+/// 3 = Rest chip (control fill). `chip` gives the filter-chip shape: 12 px side padding,
+/// fully rounded corners, a 0.96 press scale, and a check box for assistive technology.
+private fun renderFamilyControl(
+  ui: &mut Ui,
+  id: String,
+  label: String,
+  variant: U32,
+  selected: Bool,
+  chip: Bool = false
+): Bool {
+  val theme = ui.readFluentTheme()
+  val colors = theme.colors
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, theme.compactDensity)
+  val textSize = ui.measureText(label, typography.fontSize)
+  val width =
+    if (chip) { textSize.width + 24.0f32 } else { f32Max(72.0f32, textSize.width + 28.0f32) }
+  val height = if (theme.compactDensity) { 28.0f32 } else { 32.0f32 }
+  val bounds = ui.allocRect(width, height)
+
+  val role = if (chip) { A11yRole.CheckBox } else { A11yRole.Button }
+  val clickable = ui.headlessClickable(id.share(), bounds, false, role, label.share())
+  val arenaIndex = mlsmLastArenaIdx(ui)
+  if (chip && selected != clickable.clicked) {
+    val flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE | A11Y_FLAG_CHECKED
+    ui.pushA11yNode(clickable.nodeId, role, flags, bounds, label.share(), "")
+  }
+
+  val isPill = variant == 0u32
+  val radius = if (isPill || chip) { height * 0.5f32 } else { FLUENT_RADIUS_CONTROL }
+  val scale = if (chip && clickable.pressed) { 0.96f32 } else { 1.0f32 }
+  val paintWidth = bounds.width * scale
+  val paintHeight = bounds.height * scale
+  val paintBounds = Rect(
+    bounds.x + (bounds.width - paintWidth) * 0.5f32,
+    bounds.y + (bounds.height - paintHeight) * 0.5f32,
+    paintWidth,
+    paintHeight
+  )
+
+  val paint = familyControlPaint(theme, variant, selected, clickable)
+  val targetBackground = paint.targetBackground
+  val foreground = paint.foreground
+  val mainStroke = paint.mainStroke
+  val edgeStroke = paint.edgeStroke
+  val edge = paint.edge
+  val insideBorder = paint.insideBorder
+
+  val animatedBackground =
+    ui.useAnimatedColor("${id}.bg", targetBackground, FLUENT_DURATION_FASTER_MS, EaseCurve.Linear)
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(clickable.nodeId, bounds, id.utf8)
+  val _ = fluentPaintElevationSurface(
+    ui,
+    paintBounds,
+    animatedBackground,
+    mainStroke,
+    edgeStroke,
+    edge,
+    borderWidth,
+    borderWidth,
+    cornerRadiiUniform(radius * scale),
+    insideBorder
+  )
+  if (ui.isFocusVisible(clickable.nodeId)) {
+    fluentPaintFocusRing(ui, colors, paintBounds, radius * scale)
+  }
+  val bold = (isPill || selected) && !chip
+  val drawnWidth = ui.measureText(label, typography.fontSize, bold = bold).width
+  val textX = bounds.x + f32Max(6.0f32, (bounds.width - drawnWidth) * 0.5f32)
+  val textY = bounds.y + f32Max(2.0f32, (bounds.height - typography.fontSize) * 0.5f32)
+  ui.paintText(textX, textY, label, typography.fontSize, foreground, bold)
+  if (opened) { ui.endPaintNode() }
+  val finalSpan = ui.endSpan(spanStart)
+  ui.markFullRebuild()
+  ui.recordMemoEntry(
+    clickable.nodeId,
+    clickable.nodeId,
+    animatedBackground.toU64(),
+    bounds,
+    finalSpan
+  )
+  ui.recordChildMeta(arenaIndex, finalSpan)
+  clickable.clicked
+}
+
+internal fun renderControlFamilyPage(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  page: &GalleryPageMeta
+) {
+  val contentWidth = galleryContentWidth(ui)
+  val innerWidth = f32Max(240.0f32, contentWidth - 32.0f32)
+  val accentLabels = controlFamilyAccentLabels()
+
+  galleryPageHeader(ui, page)
+  galleryMutedNote(
+    ui,
+    "These controls are painted with the theme's own colours, so they follow light, dark and high contrast. Switch the theme in Settings to see it."
+  )
+
+  controlFamilyChipsCard(ui, state, innerWidth)
+  controlFamilyShowcaseCard(ui, state, innerWidth, accentLabels)
+  controlFamilyThemesCard(ui, state, innerWidth, galleryAccentRgba8(state.familyAccent))
+}
+
+private fun controlFamilyAccentLabels(): Buf<String> {
+  var items = Buf<String>()
+  for (i in 0u32 until 5u32) {
+    items.push(galleryAccentName(GalleryAccent.fromDiscriminant(i) ?: GalleryAccent.Blue))
+  }
+  items
+}
+
+private fun controlFamilyChipLabel(index: U32): String =
+  if (index == 0u32) {
+    "Unread"
+  } else if (index == 1u32) {
+    "Flagged"
+  } else if (index == 2u32) {
+    "Attachments"
+  } else if (index == 3u32) {
+    "Mentions me"
+  } else {
+    "This week"
+  }
+
+private fun controlFamilyChipSummary(mask: U32): String {
+  if (mask == 0u32) { return "No filter" }
+  var output = "Filtering by "
+  var first = true
+  for (i in 0u32 until 5u32) {
+    if ((mask & (1u32 << i)) != 0u32) {
+      if (!first) { output = "${output}, " }
+      output = "${output}${controlFamilyChipLabel(i)}"
+      first = false
+    }
+  }
+  output
+}
+
+private fun controlFamilyChipsCard(ui: &mut Ui, state: &GalleryState, innerWidth: F32) {
+  val codeFamilyChips =
+    "val innerWidth = availableWidth()\nvar labels = Buf<String>()\nlabels.push(\"Unread\")\nlabels.push(\"Flagged\")\nlabels.push(\"Attachments\")\nlabels.push(\"Mentions me\")\nlabels.push(\"This week\")\nvar mask = 0u32\nfor (i in 0u32 until 5u32) {\n  if (rememberBool(\"cf.chip.\${i}\", false)) { mask = mask | (1u32 << i) }\n}\ncolumn(Style(id = \"cf.chips.col\", gap = 12.0f32, width = innerWidth)) {\n  wrap(Style(id = \"cf.chips\", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {\n    val theme = readFluentTheme()\n    for (i in 0u32 until 5u32) {\n      val label = labels.get(i.toU64()) ?: \"\"\n      val on = (mask & (1u32 << i)) != 0u32\n      val bounds = allocRect(measureText(label, 14.0f32).width + 24.0f32, 32.0f32)\n      val clickable = headlessClickable(\"chip.\${i}\", bounds, false, A11yRole.CheckBox, label.share())\n      if (clickable.clicked) { mask = mask ^ (1u32 << i) }\n      if (on) {\n        pushA11yNode(clickable.nodeId, A11yRole.CheckBox,\n          A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE | A11Y_FLAG_CHECKED, bounds, label.share(), \"\")\n      }\n      val fill = if (on) { theme.colors.accentFillDefault } else { theme.colors.controlFillDefault }\n      val ink = if (on) { theme.colors.textOnAccentPrimary } else { theme.colors.textPrimary }\n      val _ = paintQuad(bounds, fill, theme.colors.controlStrokeDefault, 1.0f32, 16.0f32)\n      if (isFocusVisible(clickable.nodeId)) { fluentPaintFocusRing(this, theme.colors, bounds, 16.0f32) }\n      paintText(bounds.x + 12.0f32, bounds.y + 9.0f32, label, 14.0f32, ink, false)\n    }\n  }\n  var summary = if (mask == 0u32) { \"No filter\" } else { \"Filtering by \" }\n  var first = true\n  for (i in 0u32 until 5u32) {\n    if ((mask & (1u32 << i)) != 0u32) {\n      if (!first) { summary = \"\${summary}, \" }\n      val item = labels.get(i.toU64()) ?: \"\"\n      summary = \"\${summary}\${item}\"\n      first = false\n    }\n  }\n  fluentTextBlock(\"cf.chips.sum\", summary, width = innerWidth, wrap = true)\n}\nfor (i in 0u32 until 5u32) { saveBool(\"cf.chip.\${i}\", (mask & (1u32 << i)) != 0u32) }"
+  galleryExampleCardWithCode(
+    ui,
+    "control-family-chips",
+    "Filter chips",
+    "Click a chip, or press Space on it, to switch it on or off. Screen readers hear a check box.",
+    codeFamilyChips,
+    state.showExampleCodeByDefault
+  ) {
+    var mask = 0u32
+    for (i in 0u32 until 5u32) {
+      if (rememberBool("cf.chip.${i}", false)) { mask = mask | (1u32 << i) }
+    }
+    column(Style(id = "cf.chips.col", gap = 12.0f32, width = innerWidth)) {
+      wrap(Style(id = "cf.chips.w", gap = 8.0f32, rowGap = 8.0f32, width = innerWidth)) {
+        for (i in 0u32 until 5u32) {
+          val on = (mask & (1u32 << i)) != 0u32
+          val variant = if (on) { 0u32 } else { 3u32 }
+          if (renderFamilyControl(
+            this,
+            "cf.ch${i}",
+            controlFamilyChipLabel(i),
+            variant,
+            on,
+            chip = true
+          )) {
+            mask = mask ^ (1u32 << i)
+          }
+        }
+      }
+      fluentTextBlock(
+        "cf.chips.sum",
+        controlFamilyChipSummary(mask),
+        FluentTypeRamp.Body,
+        false,
+        width = innerWidth,
+        wrap = true
+      )
+    }
+    for (i in 0u32 until 5u32) {
+      saveBool("cf.chip.${i}", (mask & (1u32 << i)) != 0u32)
+    }
+  }
+}
+
+private fun controlFamilyShowcaseCard(
+  ui: &mut Ui,
+  state: &mut GalleryState,
+  innerWidth: F32,
+  accentLabels: &Buf<String>
+) {
+  val codeFamilyShowcase =
+    "val innerWidth = availableWidth()\nvar accents = Buf<String>()\naccents.push(\"Blue\")\naccents.push(\"Emerald\")\naccents.push(\"Violet\")\naccents.push(\"Amber\")\naccents.push(\"Rose\")\nvar accentIndex = rememberI32(\"cf.acc\", 1i32).truncU32()\nfluentSegmented(\"cf.accent\", accents, accentIndex)\nsaveI32(\"cf.acc\", accentIndex.truncI32())\nval rgba = if (accentIndex == 0u32) { 0x0067_c0ffu32 }\n  else if (accentIndex == 1u32) { 0x107c_10ffu32 }\n  else if (accentIndex == 2u32) { 0x744d_a9ffu32 }\n  else if (accentIndex == 3u32) { 0xc15c_00ffu32 }\n  else { 0xd134_38ffu32 }\nwithFluentAccent(rgba) {\n  val theme = readFluentTheme()\n  val colors = theme.colors\n  val borderWidth = fluentStrokeWidth(theme.highContrast)\n  column(Style(id = \"cf.vars\", gap = 12.0f32, width = innerWidth)) {\n    // Pill row: filled accent, half-height radius\n    wrap(Style(id = \"cf.r.pill\", gap = 10.0f32, rowGap = 8.0f32, width = innerWidth)) {\n      fluentTextBlock(\"cf.l.pill\", \"Pill\", FluentTypeRamp.BodyStrong, width = 76.0f32)\n      val bounds = allocRect(88.0f32, 32.0f32)\n      val _ = fluentPaintElevationSurface(this, bounds, colors.accentFillDefault,\n        colors.controlStrokeOnAccentDefault, colors.controlStrokeOnAccentSecondary,\n        FluentStrokeEdge.Bottom, borderWidth, borderWidth, cornerRadiiUniform(16.0f32), false)\n      paintText(bounds.x + 18.0f32, bounds.y + 9.0f32, \"Primary\", 14.0f32, colors.textOnAccentPrimary, true)\n    }\n    // Soft row: translucent accent tint\n    wrap(Style(id = \"cf.r.soft\", gap = 10.0f32, rowGap = 8.0f32, width = innerWidth)) {\n      fluentTextBlock(\"cf.l.soft\", \"Soft\", FluentTypeRamp.BodyStrong, width = 76.0f32)\n      val bounds = allocRect(96.0f32, 32.0f32)\n      val fill = if (theme.highContrast) { colors.controlFillDefault } else { withAlphaRgba8(colors.accentFillDefault, 28u8) }\n      val line = if (theme.highContrast) { colors.controlStrokeDefault } else { withAlphaRgba8(colors.accentFillDefault, 84u8) }\n      val _ = fluentPaintElevationSurface(this, bounds, fill, line, line, FluentStrokeEdge.None,\n        borderWidth, borderWidth, cornerRadiiUniform(FLUENT_RADIUS_CONTROL), true)\n      paintText(bounds.x + 22.0f32, bounds.y + 9.0f32, \"Preview\", 14.0f32, colors.accentTextPrimary, false)\n    }\n    // Outline row: transparent fill with accent stroke\n    wrap(Style(id = \"cf.r.out\", gap = 10.0f32, rowGap = 8.0f32, width = innerWidth)) {\n      fluentTextBlock(\"cf.l.out\", \"Outline\", FluentTypeRamp.BodyStrong, width = 76.0f32)\n      val bounds = allocRect(88.0f32, 32.0f32)\n      val _ = fluentPaintElevationSurface(this, bounds, colors.subtleFillTransparent,\n        colors.accentFillDefault, colors.accentFillSecondary, FluentStrokeEdge.Bottom,\n        borderWidth, borderWidth, cornerRadiiUniform(FLUENT_RADIUS_CONTROL), true)\n      paintText(bounds.x + 24.0f32, bounds.y + 9.0f32, \"Filter\", 14.0f32, colors.accentTextPrimary, false)\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "control-family-showcase",
+    "Pill, Soft and Outline family",
+    "Three kinds of button painted with the theme's colours. The accent chosen here is for these buttons only.",
+    codeFamilyShowcase,
+    state.showExampleCodeByDefault
+  ) {
+    wrap(Style(id = "cf.bar", gap = 12.0f32, rowGap = 8.0f32, width = innerWidth)) {
+      var familyIndex = state.familyAccent.discriminant
+      fluentSegmented("cf.accent", accentLabels, familyIndex, testId = "family-accent")
+      val nextFamily = GalleryAccent.fromDiscriminant(familyIndex) ?: GalleryAccent.Emerald
+      if (nextFamily != state.familyAccent) { state = state.copy(familyAccent = nextFamily) }
+      galleryStatusPill(this, "Family: ${galleryAccentName(state.familyAccent)}")
+    }
+
+    val cardFamilyRgba = galleryAccentRgba8(state.familyAccent)
+    withFluentAccent(cardFamilyRgba) {
+      column(Style(id = "cf.vars", gap = 12.0f32, width = innerWidth)) {
+        wrap(Style(id = "cf.r.pill", gap = 10.0f32, rowGap = 8.0f32, width = innerWidth)) {
+          fluentTextBlock("cf.l.pill", "Pill", FluentTypeRamp.BodyStrong, false, width = 76.0f32)
+          {
+            val _ = renderFamilyControl(this, "cf.p0", "Primary", 0u32, true)
+          }
+          {
+            val _ = renderFamilyControl(this, "cf.p1", "Publish", 0u32, true)
+          }
+          {
+            val _ = renderFamilyControl(this, "cf.p2", "Share", 0u32, true)
+          }
+        }
+        wrap(Style(id = "cf.r.soft", gap = 10.0f32, rowGap = 8.0f32, width = innerWidth)) {
+          fluentTextBlock("cf.l.soft", "Soft", FluentTypeRamp.BodyStrong, false, width = 76.0f32)
+          {
+            val _ = renderFamilyControl(this, "cf.s0", "Secondary", 1u32, false)
+          }
+          {
+            val _ = renderFamilyControl(this, "cf.s1", "Preview", 1u32, false)
+          }
+          {
+            val _ = renderFamilyControl(this, "cf.s2", "Duplicate", 1u32, false)
+          }
+        }
+        wrap(Style(id = "cf.r.out", gap = 10.0f32, rowGap = 8.0f32, width = innerWidth)) {
+          fluentTextBlock("cf.l.out", "Outline", FluentTypeRamp.BodyStrong, false, width = 76.0f32)
+          {
+            val _ = renderFamilyControl(this, "cf.o0", "Filter", 2u32, false)
+          }
+          {
+            val _ = renderFamilyControl(this, "cf.o1", "Export", 2u32, false)
+          }
+          {
+            val _ = renderFamilyControl(this, "cf.o2", "Archive", 2u32, false)
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun controlFamilyThemesCard(
+  ui: &mut Ui,
+  state: &GalleryState,
+  innerWidth: F32,
+  familyRgba: U32
+) {
+  val codeFamilyThemes =
+    "val innerWidth = availableWidth()\nwrap(Style(id = \"cf.themes\", gap = 12.0f32, rowGap = 12.0f32, width = innerWidth)) {\n  for (i in 0u32 until 3u32) {\n    val mode = if (i == 0u32) { FluentThemeMode.Light }\n      else if (i == 1u32) { FluentThemeMode.Dark }\n      else { FluentThemeMode.HighContrast }\n    val title = if (i == 0u32) { \"Light\" } else if (i == 1u32) { \"Dark\" } else { \"High contrast\" }\n    val configuration = readFluentThemeConfig().copy(\n      mode = mode, useCustomAccent = true, customAccentRgba8 = 0x107c_10ffu32\n    )\n    withFluentTheme(configuration) {\n      val theme = readFluentTheme()\n      val colors = theme.colors\n      val borderWidth = fluentStrokeWidth(theme.highContrast)\n      box(\"tm.\${i}\", Style(width = 240.0f32, bg = colors.solidBackgroundBase,\n        border = colors.cardStrokeDefault, borderWidth = borderWidth, radius = FLUENT_RADIUS_OVERLAY, pad = 12.0f32)) {\n        column(Style(id = \"tc.\${i}\", gap = 8.0f32)) {\n          fluentTextBlock(\"tt.\${i}\", title, FluentTypeRamp.Caption, muted = true)\n          wrap(Style(id = \"tw.\${i}\", gap = 6.0f32, rowGap = 6.0f32, width = 216.0f32)) {\n            // Pill, Soft, Outline controls painted with `theme.colors`\n            val pillBounds = allocRect(64.0f32, 32.0f32)\n            { val _ = paintQuad(pillBounds, colors.accentFillDefault, colors.controlStrokeOnAccentDefault, borderWidth, 16.0f32) }\n            paintText(pillBounds.x + 18.0f32, pillBounds.y + 9.0f32, \"Pill\", 14.0f32, colors.textOnAccentPrimary, true)\n            val softBounds = allocRect(64.0f32, 32.0f32)\n            val softBackground = if (theme.highContrast) { colors.controlFillDefault } else { withAlphaRgba8(colors.accentFillDefault, 28u8) }\n            { val _ = paintQuad(softBounds, softBackground, colors.controlStrokeDefault, borderWidth, FLUENT_RADIUS_CONTROL) }\n            paintText(softBounds.x + 18.0f32, softBounds.y + 9.0f32, \"Soft\", 14.0f32, colors.accentTextPrimary, false)\n            val outlineBounds = allocRect(76.0f32, 32.0f32)\n            { val _ = paintQuad(outlineBounds, colors.subtleFillTransparent, colors.accentFillDefault, borderWidth, FLUENT_RADIUS_CONTROL) }\n            paintText(outlineBounds.x + 14.0f32, outlineBounds.y + 9.0f32, \"Outline\", 14.0f32, colors.accentTextPrimary, false)\n          }\n        }\n      }\n    }\n  }\n}"
+  galleryExampleCardWithCode(
+    ui,
+    "control-family-themes",
+    "In every theme",
+    "The same three buttons in the light, dark and high contrast themes.",
+    codeFamilyThemes,
+    state.showExampleCodeByDefault
+  ) {
+    val subthemeWidth = if (innerWidth >= 780.0f32) {
+      (innerWidth - 24.0f32) / 3.0f32
+    } else {
+      innerWidth
+    }
+    wrap(Style(id = "cf.th.w", gap = 12.0f32, rowGap = 12.0f32, width = innerWidth)) {
+      for (i in 0u32 until 3u32) {
+        val mode = if (i == 0u32) {
+          FluentThemeMode.Light
+        } else if (i == 1u32) {
+          FluentThemeMode.Dark
+        } else {
+          FluentThemeMode.HighContrast
+        }
+        val configuration = readFluentThemeConfig().copy(
+          mode = mode,
+          useCustomAccent = true,
+          customAccentRgba8 = familyRgba
+        )
+        withFluentTheme(configuration) {
+          val theme = readFluentTheme()
+          val colors = theme.colors
+          val borderWidth = fluentStrokeWidth(theme.highContrast)
+          box(
+            "cf.tm.${i}",
+            Style(
+              width = subthemeWidth,
+              bg = colors.solidBackgroundBase,
+              border = colors.cardStrokeDefault,
+              borderWidth = borderWidth,
+              radius = FLUENT_RADIUS_OVERLAY,
+              pad = 12.0f32
+            )
+          ) {
+            column(Style(
+              id = "cf.tc.${i}",
+              gap = 8.0f32,
+              width = f32Max(120.0f32, subthemeWidth - 24.0f32)
+            )) {
+              fluentTextBlock("cf.tt.${i}", mlsmModeLabel(mode), FluentTypeRamp.Caption, true)
+              wrap(Style(
+                id = "cf.tw.${i}",
+                gap = 6.0f32,
+                rowGap = 6.0f32,
+                width = f32Max(120.0f32, subthemeWidth - 24.0f32)
+              )) {
+                {
+                  val _ = renderFamilyControl(this, "cf.tp.${i}", "Pill", 0u32, true)
+                }
+                {
+                  val _ = renderFamilyControl(this, "cf.ts.${i}", "Soft", 1u32, false)
+                }
+                {
+                  val _ = renderFamilyControl(this, "cf.to.${i}", "Outline", 2u32, false)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

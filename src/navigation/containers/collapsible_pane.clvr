@@ -1,0 +1,289 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.navigation.shared.*
+
+// WinUI 3 `SplitView`: a pane that opens over or beside the content.
+
+/// Where the pane goes. `Overlay` covers the content and `Inline` pushes it aside; the compact modes
+/// keep a narrow rail while the pane is closed.
+@derive(Eq, Show)
+enum FluentPaneDisplayMode: U8 {
+  Overlay = 0,
+  Inline = 1,
+  CompactOverlay = 2,
+  CompactInline = 3,
+}
+
+private const CT_PANE_MS: U32 = 200u32
+
+/// This frame's geometry. `progress` is `0` when the pane is closed and `1` when it is fully open.
+private data CtPane(
+  val viewBounds: Rect,
+  val paneBounds: Rect,
+  val contentBounds: Rect,
+  val openWidth: F32,
+  val progress: F32,
+  val overlays: Bool
+)
+
+@noabort
+private fun ctPaneOverlays(mode: FluentPaneDisplayMode): Bool = when (mode) {
+  FluentPaneDisplayMode.Overlay -> true
+  FluentPaneDisplayMode.CompactOverlay -> true
+  FluentPaneDisplayMode.Inline -> false
+  FluentPaneDisplayMode.CompactInline -> false
+}
+
+@noabort
+private fun ctPaneCompact(mode: FluentPaneDisplayMode): Bool = when (mode) {
+  FluentPaneDisplayMode.CompactOverlay -> true
+  FluentPaneDisplayMode.CompactInline -> true
+  FluentPaneDisplayMode.Overlay -> false
+  FluentPaneDisplayMode.Inline -> false
+}
+
+private fun ctPlacePane(
+  ui: &mut Ui,
+  id: &String,
+  viewBounds: Rect,
+  isOpen: Bool,
+  mode: FluentPaneDisplayMode,
+  placeEnd: Bool,
+  paneWidth: F32,
+  compactWidth: F32
+): CtPane {
+  val openWidth = clampF32(fluentSanitizeDim(paneWidth), 0.0f32, viewBounds.width)
+  val railWidth = clampF32(fluentSanitizeDim(compactWidth), 0.0f32, openWidth)
+  val closedWidth = if (ctPaneCompact(mode)) { railWidth } else { 0.0f32 }
+  val target = if (isOpen) { openWidth } else { closedWidth }
+  val animatedWidth =
+    ui.useAnimatedF32("${id}.paneW", target, CT_PANE_MS, EaseCurve.FastOutSlowIn)
+  val currentPaneWidth = clampF32(animatedWidth, 0.0f32, openWidth)
+  val overlays = ctPaneOverlays(mode)
+  val reserved = if (overlays) { closedWidth } else { currentPaneWidth }
+  val contentWidth = f32Max(0.0f32, viewBounds.width - reserved)
+  val onRight = placeEnd != ui.isRtl()
+  val paneX =
+    if (onRight) { viewBounds.x + viewBounds.width - currentPaneWidth } else { viewBounds.x }
+  val contentX = if (onRight) { viewBounds.x } else { viewBounds.x + reserved }
+  val span = openWidth - closedWidth
+  CtPane(
+    viewBounds = viewBounds,
+    paneBounds = fluentSnapRect(ui, Rect(paneX, viewBounds.y, currentPaneWidth, viewBounds.height)),
+    contentBounds =
+      fluentSnapRect(ui, Rect(contentX, viewBounds.y, contentWidth, viewBounds.height)),
+    openWidth = openWidth,
+    progress = if (span > 0.5f32) {
+    clampF32((currentPaneWidth - closedWidth) / span, 0.0f32, 1.0f32)
+  } else {
+    0.0f32
+  },
+    overlays = overlays
+  )
+}
+
+/// Builds `body` in `bounds`. With `covered`, the pointer is over something that lies above `bounds`, so
+/// `body` does not see it.
+private fun ctRunCovered(
+  ui: &mut Ui,
+  parentIndex: U32,
+  slotId: String,
+  bounds: Rect,
+  clip: Bool,
+  covered: Bool,
+  body: once(&mut Ui).() -> Unit
+) {
+  val savedDepth = ui.pushArenaParent(parentIndex, bounds)
+  val surfaceFrame = ui.beginSurface(
+    slotId,
+    SurfaceStyle(
+      width = bounds.width,
+      height = bounds.height,
+      clipChildren = clip
+    )
+  )
+  ui.withPointerMasked(covered, covered, body)
+  val _ = ui.endSurface(surfaceFrame)
+  ui.popArenaParent(savedDepth)
+}
+
+private fun ctPointerOver(ui: &Ui, bounds: Rect): Bool =
+  rectContains(bounds, ui.pointerX(), ui.pointerY())
+
+/// A press on the scrim.
+private fun ctTakeScrimPress(ui: &mut Ui, scrimId: U64): Bool {
+  if (
+    !ui.input.pointerDown || ui.pointerConsumed() || ui.hoveredId() != scrimId ||
+      ui.input.pointerButton != PointerButton.Primary
+  ) {
+    return false
+  }
+  ui.markPointerConsumed()
+  true
+}
+
+private fun ctTakeEscape(ui: &mut Ui): Bool {
+  if (!ui.input.keyDown || ui.keyConsumed() || ui.input.keyDownCode != KEY_ESCAPE) {
+    return false
+  }
+  ui.markKeyConsumed()
+  true
+}
+
+/// Covers the content beside an overlay pane: dims it, and takes presses while the pane is open.
+private fun ctScrim(
+  ui: &mut Ui,
+  scrimId: U64,
+  pane: CtPane,
+  isOpen: Bool,
+  dim: Bool,
+  colors: &FluentColors
+) {
+  if (isOpen) {
+    val _ = ui.pushArenaNode(
+      scrimId,
+      NodeKind.Container,
+      NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE,
+      scrimId,
+      0u64,
+      pane.viewBounds,
+      NODE_NONE
+    )
+  }
+  if (dim && pane.progress > 0.0f32) {
+    val smoke = colors.smokeFillDefault
+    val alpha = f32Round(rgbaA(smoke).toF32() * pane.progress).truncU32().truncU8()
+    val _ =
+      ui.paintQuad(pane.viewBounds, rgbaWithAlpha(smoke, alpha), 0u32, 0.0f32, 0.0f32)
+  }
+}
+
+private fun ctPaintPane(ui: &mut Ui, pane: CtPane, theme: &FluentTheme) {
+  if (pane.overlays && pane.progress > 0.0f32) {
+    val shadow = fluentShadowRecipe(FluentElevation.Flyout, theme.isDark, theme.highContrast)
+    if (shadow.blurRadius > 0.0f32 && shadow.colorRgba8 != 0u32) {
+      ui.paintShadow(
+        pane.paneBounds,
+        0.0f32,
+        shadow.blurRadius * 0.5f32,
+        shadow.colorRgba8,
+        0.0f32,
+        shadow.offsetY
+      )
+    }
+  }
+  val _ = ui.paintQuad(
+    pane.paneBounds,
+    theme.colors.solidBackgroundSecondary,
+    theme.colors.cardStrokeDefault,
+    fluentStrokeWidth(theme.highContrast),
+    0.0f32
+  )
+}
+
+/// The visible part of the pane, with `body` laid out at the width of the open pane.
+private fun ctRunPane(
+  ui: &mut Ui,
+  id: &String,
+  parentIndex: U32,
+  pane: CtPane,
+  theme: &FluentTheme,
+  body: once(&mut Ui).() -> Unit
+) {
+  val bounds = pane.paneBounds
+  if (bounds.width < 1.0f32) { return }
+  ctPaintPane(ui, pane, theme)
+  val paneKey = "${id}.pane"
+  val paneId = ui.childId(paneKey)
+  val savedDepth = ui.pushArenaParent(parentIndex, bounds)
+  val arenaIndex = ui.pushArenaNode(
+    paneId,
+    NodeKind.Container,
+    NODE_FLAG_VISIBLE | NODE_FLAG_INTERACTIVE | NODE_FLAG_CLIP,
+    paneId,
+    0u64,
+    bounds,
+    NODE_NONE
+  )
+  ui.popArenaParent(savedDepth)
+  val clip = fluentPushClip(ui, bounds, 0.0f32)
+  val bodyX = if (ui.isRtl()) { bounds.x + bounds.width - pane.openWidth } else { bounds.x }
+  val bodyBounds = Rect(bodyX, bounds.y, pane.openWidth, bounds.height)
+  val covered = !ctPointerOver(ui, bounds)
+  ctRunCovered(ui, arenaIndex, "${paneKey}.body", bodyBounds, false, covered, body)
+  fluentPopClip(ui, clip)
+}
+
+impl Ui {
+  /// WinUI 3 `SplitView`: `content` and a `pane` at the start side, or at the end side with
+  /// `placeEnd`. The pane animates between closed and `paneWidth`; the compact modes leave
+  /// `compactWidth` of it visible, laid out as when it is open. An overlay pane closes on Escape or a
+  /// press beside it, and dims the content with `dimContent`, except in high contrast, whose smoke is
+  /// opaque.
+  fun fluentCollapsiblePane(
+    &mut this,
+    id: String,
+    isOpen: &mut Bool,
+    mode: FluentPaneDisplayMode,
+    placeEnd: Bool = false,
+    dimContent: Bool = true,
+    paneWidth: F32 = 320.0f32,
+    compactWidth: F32 = 48.0f32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    pane: once(&mut Ui).() -> Unit,
+    content: once(&mut Ui).() -> Unit
+  ) {
+    val theme = readFluentTheme()
+    val totalWidth = fluentResolveWidth(width, minWidth, f32Max(200.0f32, availableWidth()))
+    val defaultHeight = f32Max(180.0f32, availableHeight())
+    val totalHeight =
+      fluentResolveHeight(
+        height,
+        defaultHeight,
+        defaultHeight,
+        theme.compactDensity || compact,
+        80.0f32
+      )
+    val viewBounds = allocRect(totalWidth, totalHeight)
+    val nodeId = childId(id)
+    val scrimId = childId("${id}.scrim")
+    val overlays = ctPaneOverlays(mode)
+    if (isOpen && overlays && ctTakeScrimPress(this, scrimId)) {
+      isOpen = false
+    }
+    val place =
+      ctPlacePane(this, id, viewBounds, isOpen, mode, placeEnd, paneWidth, compactWidth)
+
+    val spanStart = beginSpan()
+    val testIdBytes = fluentTestIdBytes(id, testId)
+    val appearance = f32ToBits(place.paneBounds.width).toU64()
+    val scope = navOpenGroup(this, nodeId, viewBounds, appearance, id.share(), testIdBytes)
+    val viewClip = fluentPushClip(this, viewBounds, 0.0f32)
+    val covered = overlays && (isOpen || ctPointerOver(this, place.paneBounds))
+    ctRunCovered(
+      this,
+      scope.arenaIndex,
+      "${id}.content",
+      place.contentBounds,
+      true,
+      covered,
+      content
+    )
+    if (overlays) {
+      ctScrim(this, scrimId, place, isOpen, dimContent && !theme.highContrast, theme.colors)
+    }
+    ctRunPane(this, id, scope.arenaIndex, place, theme, pane)
+    fluentPopClip(this, viewClip)
+    if (isOpen && overlays && ctTakeEscape(this)) {
+      isOpen = false
+      requestAnimationFrame()
+    }
+    fluentCloseInlineNode(this, scope, spanStart)
+  }
+}

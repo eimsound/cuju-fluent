@@ -1,0 +1,520 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import self.model.*
+
+// Advanced text smoke: interactive widgets, parity and RTL.
+
+internal fun taSmokeInteractiveWidgets(): U32 {
+  val areasResult = taSmokeSelectionAreas()
+  if (areasResult != 0u32) { return areasResult }
+  val listResult = taSmokeSelectionList()
+  if (listResult != 0u32) { return listResult }
+  val hyperlinkResult = taSmokeHyperlinkClick()
+  if (hyperlinkResult != 0u32) { return hyperlinkResult }
+  val revealResult = taSmokeRevealMotion()
+  if (revealResult != 0u32) { return revealResult }
+  val largeDocumentResult = taSmokeLargeDocument()
+  if (largeDocumentResult != 0u32) { return largeDocumentResult }
+  val emojiResult = taSmokeEmojiEllipsis()
+  if (emojiResult != 0u32) { return emojiResult }
+  taSmokeStreamRebase()
+}
+
+private fun taSmokeSelectionAreas(): U32 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var tickEvent = Bytes()
+  encodeInputEvent(tickEvent, InputEvent.Tick(100u64))
+  val pages = taSmokePageMetas()
+  // A. SelectionArea: render page, select all, verify excluded block omitted & #0078D4 included
+  val selectionPage = pages[1u64].share()
+  var selectionRuntime = uiRuntimeNew(1000u32, 900u32, 1.0f32, ThemeMode.Light)
+  var selectionTextState = galleryTextAdvStateDefault()
+  val _ = uiStepFast(
+    selectionRuntime,
+    tickEvent,
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    taRenderSmokeFrame(
+      this,
+      FluentThemeMode.Light,
+      false,
+      false,
+      false,
+      selectionTextState,
+      selectionPage
+    )
+  }
+  if (!taCheckPaintSinkBalanced(paintSink)) { return 70u32 }
+  var articleSelection = selectionTextState.selectionArticle.share()
+  selectionAreaSelectAll(articleSelection)
+  val articleCopied = selectionAreaSelectedText(articleSelection)
+  if (articleCopied.len == 0u64) { return 71u32 }
+  // Must contain "Release notes" and "The end of the notes.", must NOT contain "Sponsored:"
+  val hasSwatch =
+    articleCopied.utf8.len >= 7u64 &&
+    taBytesContains(articleCopied.utf8, b"The end of the notes.") &&
+    taBytesContains(articleCopied.utf8, b"Release notes")
+  val hasExcluded = taBytesContains(articleCopied.utf8, b"Sponsored:")
+  if (!hasSwatch || hasExcluded) { return 72u32 }
+  // Nested selection areas stay independent
+  var outerSelection = selectionTextState.selectionNestedOuter.share()
+  var innerSelection = selectionTextState.selectionNestedInner.share()
+  selectionAreaSelectAll(innerSelection)
+  if (selectionAreaHasSelection(outerSelection) || !selectionAreaHasSelection(innerSelection)) {
+    return 73u32
+  }
+  val innerCopied = selectionAreaSelectedText(innerSelection)
+  if (!taBytesContains(innerCopied.utf8, b"quotation")) { return 74u32 }
+  0u32
+}
+
+private fun taSmokeHyperlinkClick(): U32 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  // B. RichText hyperlink click inside inline-content
+  var linkRuntime = uiRuntimeNew(1000u32, 900u32, 1.0f32, ThemeMode.Light)
+  var linkSpans = Buf<RichTextSpan>()
+  linkSpans.push(richSpan("Docs: "))
+  linkSpans.push(richHyperlinkSpan("API reference", "api-docs"))
+  var linkBounds = Rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
+  var clickedId = ""
+  {
+    val _ = uiStepFast(
+      linkRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      val result = richText("lk.smoke", linkSpans, 400.0f32, 14.0f32)
+      linkBounds = result.bounds
+      clickedId = result.clickedLinkId.share()
+    }
+  }
+  var clickEvent = Bytes()
+  val clickX = linkBounds.x + linkBounds.width - 12.0f32
+  val clickY = linkBounds.y + linkBounds.height * 0.5f32
+  encodeInputEvent(clickEvent, InputEvent.PointerMove(clickX, clickY, 0u32))
+  encodeInputEvent(
+    clickEvent,
+    InputEvent.PointerDown(clickX, clickY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(clickEvent, InputEvent.PointerUp(clickX, clickY, PointerButton.Primary, 0u32))
+  {
+    val _ = uiStepFast(
+      linkRuntime,
+      clickEvent,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      val result = richText("lk.smoke", linkSpans, 400.0f32, 14.0f32)
+      clickedId = result.clickedLinkId.share()
+    }
+  }
+  if (!galleryStrEq(clickedId, "api-docs")) { return 75u32 }
+  0u32
+}
+
+private fun taSmokeRevealMotion(): U32 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var tickEvent = Bytes()
+  encodeInputEvent(tickEvent, InputEvent.Tick(100u64))
+  // C. RevealingText: animates when reducedMotion = false, snaps immediately when reducedMotion = true
+  var revealRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  var animatedRevealState = textRevealStateNew()
+  var isAnimatingNormal = false
+  {
+    val _ = uiStepFast(
+      revealRuntime,
+      tickEvent,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      setReducedMotion(false)
+      isAnimatingNormal = revealingText(
+        "rev.smk.1",
+        "Hello 😀 שלום עולם",
+        animatedRevealState,
+        Some(TextRevealMode.FadeRise),
+        Some(TextRevealUnit.Grapheme),
+        320u64,
+        16u64,
+        8.0f32,
+        400.0f32,
+        16.0f32
+      )
+    }
+  }
+  if (!isAnimatingNormal || !taCheckPaintSinkBalanced(paintSink)) { return 76u32 }
+
+  var reducedMotionRuntime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  var reducedMotionRevealState = textRevealStateNew()
+  var isAnimatingReducedMotion = true
+  {
+    val _ = uiStepFast(
+      reducedMotionRuntime,
+      tickEvent,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      setReducedMotion(true)
+      isAnimatingReducedMotion = revealingText(
+        "rev.smk.2",
+        "Hello 😀 שלום עולם",
+        reducedMotionRevealState,
+        Some(TextRevealMode.FadeRise),
+        Some(TextRevealUnit.Grapheme),
+        320u64,
+        16u64,
+        8.0f32,
+        400.0f32,
+        16.0f32
+      )
+    }
+  }
+  if (isAnimatingReducedMotion || !taCheckPaintSinkBalanced(paintSink)) { return 77u32 }
+  0u32
+}
+
+private fun taSmokeLargeDocument(): U32 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var tickEvent = Bytes()
+  encodeInputEvent(tickEvent, InputEvent.Tick(100u64))
+  val pages = taSmokePageMetas()
+  // D. 100k-line Large TextArea rehydration + edit persistence across frames
+  val textAreaPage = pages[0u64].share()
+  var largeRuntime = uiRuntimeNew(1000u32, 900u32, 1.0f32, ThemeMode.Light)
+  val largeBaseState = galleryTextAdvStateDefault()
+  val largeNotes = largeBaseState.textAreaBoundNotes.share()
+  val largeSharedDocument = largeBaseState.textAreaSharedDocument.share()
+  val largeInsertCount = largeBaseState.textAreaSharedInsertCount
+  val largeUnwrappedText = largeBaseState.textAreaUnwrappedText.share()
+  var largeTextState = taWithTextArea(
+    largeBaseState,
+    largeNotes,
+    largeSharedDocument,
+    largeInsertCount,
+    largeUnwrappedText,
+    true,
+    textDocEmpty()
+  )
+  {
+    val _ = uiStepFast(
+      largeRuntime,
+      tickEvent,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      taRenderSmokeFrame(
+        this,
+        FluentThemeMode.Light,
+        false,
+        false,
+        false,
+        largeTextState,
+        textAreaPage
+      )
+    }
+  }
+  if (!taCheckPaintSinkBalanced(paintSink)) { return 78u32 }
+  if (textDocLineCount(largeTextState.textAreaLargeDocument) != TEXT_AREA_LARGE_LINE_COUNT) { return 79u32 }
+  var editedLargeDocument = largeTextState.textAreaLargeDocument.share()
+  val largeTemplate = taLargeTemplate()
+  val firstLineBytes = largeTemplate.utf8.len
+  if (!textDocDelete(editedLargeDocument, 0u64, firstLineBytes +% 1u64)) { return 80u32 }
+  if (textDocLineCount(editedLargeDocument) != TEXT_AREA_LARGE_LINE_COUNT -% 1u64) { return 81u32 }
+  val updatedNotes = largeTextState.textAreaBoundNotes.share()
+  val updatedSharedDocument = largeTextState.textAreaSharedDocument.share()
+  val updatedInsertCount = largeTextState.textAreaSharedInsertCount
+  val updatedUnwrappedText = largeTextState.textAreaUnwrappedText.share()
+  largeTextState = taWithTextArea(
+    largeTextState,
+    updatedNotes,
+    updatedSharedDocument,
+    updatedInsertCount,
+    updatedUnwrappedText,
+    true,
+    editedLargeDocument
+  )
+  {
+    val _ = uiStepFast(
+      largeRuntime,
+      tickEvent,
+      RenderMode.PaintSink.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      taRenderSmokeFrame(
+        this,
+        FluentThemeMode.Light,
+        false,
+        false,
+        false,
+        largeTextState,
+        textAreaPage
+      )
+    }
+  }
+  if (!taCheckPaintSinkBalanced(paintSink)) { return 82u32 }
+  if (
+    textDocLineCount(largeTextState.textAreaLargeDocument) != TEXT_AREA_LARGE_LINE_COUNT -% 1u64 ||
+      textDocVersion(largeTextState.textAreaLargeDocument) == 0u64
+  ) {
+    return 83u32
+  }
+  0u32
+}
+
+private fun taSmokeEmojiEllipsis(): U32 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var tickEvent = Bytes()
+  encodeInputEvent(tickEvent, InputEvent.Tick(100u64))
+  // E. Grapheme-safe emoji ellipsis truncation ends on valid grapheme boundary + "..."
+  val ellipsisSource = "Cut short with ellipsis 👨‍👩‍👧‍👦🧑‍💻🏳️‍🌈🇯🇵1️⃣👍🏽😀🎉🔥⭐🍕🐱🌍🚀💡"
+  val ellipsisBoundaries = graphemeFindBoundaries(ellipsisSource.utf8)
+  var ellipsisRuntime = uiRuntimeNew(800u32, 300u32, 1.0f32, ThemeMode.Light)
+  var ellipsisValid = true
+  var ellipsisCutInEmoji = false
+  val _ = uiStepFast(
+    ellipsisRuntime,
+    tickEvent,
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    var width = 160.0f32
+    for (i in 0u32 until 14u32) {
+      val truncatedOutput = taTruncateGraphemeEllipsis(this, ellipsisSource, 14.0f32, width)
+      if (!galleryStrEq(truncatedOutput, ellipsisSource)) {
+        if (!taBytesHasSuffix(truncatedOutput.utf8, b"...")) {
+          ellipsisValid = false
+        } else {
+          val prefixLength = truncatedOutput.utf8.len -% 3u64
+          if (
+            !taIsValidGraphemeBoundary(ellipsisBoundaries, prefixLength) ||
+              !taBytesHasPrefix(
+                ellipsisSource.utf8,
+                sliceBytes(truncatedOutput.utf8, ByteSpan(0u64, prefixLength))
+              )
+          ) {
+            ellipsisValid = false
+          }
+          if (prefixLength > 24u64 && prefixLength < ellipsisSource.utf8.len) {
+            ellipsisCutInEmoji = true
+          }
+        }
+      }
+      width = width + 18.0f32
+    }
+  }
+  if (!ellipsisValid || !ellipsisCutInEmoji) { return 84u32 }
+  0u32
+}
+
+private fun taSmokeStreamRebase(): U32 {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var tickEvent = Bytes()
+  encodeInputEvent(tickEvent, InputEvent.Tick(100u64))
+  val pages = taSmokePageMetas()
+  // F. StreamingText auto-stream rebases lastStep when nowMilliseconds < lastStep (e.g. after decode)
+  val streamPage = pages[4u64].share()
+  var streamRuntime = uiRuntimeNew(1000u32, 900u32, 1.0f32, ThemeMode.Light)
+  val streamBaseState = galleryTextAdvStateDefault()
+  var streamTextState = taWithStreaming(
+    streamBaseState,
+    taStreamBuildUpTo(2u32),
+    2u32,
+    true,
+    999_999u64,
+    0u32,
+    1u32
+  )
+  val _ = uiStepFast(
+    streamRuntime,
+    tickEvent,
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    taRenderSmokeFrame(
+      this,
+      FluentThemeMode.Light,
+      false,
+      false,
+      false,
+      streamTextState,
+      streamPage
+    )
+  }
+  if (!taCheckPaintSinkBalanced(paintSink)) { return 85u32 }
+  if (
+    streamTextState.streamTokenIndex != 3u32 || streamTextState.streamLastStepMilliseconds != 100u64
+  ) {
+    return 86u32
+  }
+  0u32
+}
+
+internal fun taSmokeParityAndRtl(): U32 {
+  val pages = taSmokePageMetas()
+  var firstTickEvent = Bytes()
+  encodeInputEvent(firstTickEvent, InputEvent.Tick(200u64))
+  var secondTickEvent = Bytes()
+  encodeInputEvent(secondTickEvent, InputEvent.Tick(280u64))
+
+  for (i in 0u64 until pages.len) {
+    val page = pages[i].share()
+    val rtl = (i % 2u64) == 1u64
+    val showCode = i == 0u64 || i == 2u64
+    val themeMode = if (i % 2u64 == 0u64) { FluentThemeMode.Light } else { FluentThemeMode.Dark }
+    val coreTheme = if (i % 2u64 == 0u64) { ThemeMode.Light } else { ThemeMode.Dark }
+
+    // GpuScene uiStepFast == uiStepNaive parity (2 frames per page)
+    var fastRuntime = uiRuntimeNew(1000u32, 900u32, 1.0f32, coreTheme)
+    var naiveRuntime = uiRuntimeNew(1000u32, 900u32, 1.0f32, coreTheme)
+    var fastState = galleryTextAdvStateDefault()
+    var naiveState = galleryTextAdvStateDefault()
+    var fastScene = Bytes()
+    var fastPaintSink = Bytes()
+    var fastCommands = Bytes()
+    var fastA11y = Bytes()
+    var naiveScene = Bytes()
+    var naivePaintSink = Bytes()
+    var naiveCommands = Bytes()
+    var naiveA11y = Bytes()
+
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        firstTickEvent,
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaintSink,
+        fastCommands,
+        fastA11y
+      ) {
+        taRenderSmokeFrame(this, themeMode, rtl, false, showCode, fastState, page)
+      }
+    }
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        firstTickEvent,
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaintSink,
+        naiveCommands,
+        naiveA11y
+      ) {
+        taRenderSmokeFrame(this, themeMode, rtl, false, showCode, naiveState, page)
+      }
+    }
+    if (
+      fastCommands != naiveCommands ||
+        !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene) ||
+        !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) ||
+        fastRuntime.prevA11y.nodes.len != naiveRuntime.prevA11y.nodes.len ||
+        fastRuntime.prevA11y.focusId != naiveRuntime.prevA11y.focusId
+    ) {
+      return 100u32 +% i.truncU32()
+    }
+
+    {
+      val _ = uiStepFast(
+        fastRuntime,
+        secondTickEvent,
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaintSink,
+        fastCommands,
+        fastA11y
+      ) {
+        taRenderSmokeFrame(this, themeMode, rtl, false, showCode, fastState, page)
+      }
+    }
+    {
+      val _ = uiStepNaive(
+        naiveRuntime,
+        secondTickEvent,
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaintSink,
+        naiveCommands,
+        naiveA11y
+      ) {
+        taRenderSmokeFrame(this, themeMode, rtl, false, showCode, naiveState, page)
+      }
+    }
+    if (
+      fastCommands != naiveCommands ||
+        !scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene) ||
+        !arenasLayoutEq(fastRuntime.prevArena, naiveRuntime.prevArena) ||
+        fastRuntime.prevA11y.nodes.len != naiveRuntime.prevA11y.nodes.len ||
+        fastRuntime.prevA11y.focusId != naiveRuntime.prevA11y.focusId
+    ) {
+      return 110u32 +% i.truncU32()
+    }
+
+    // PaintSink balance check (both LTR and RTL)
+    var paintRuntime = uiRuntimeNew(1000u32, 900u32, 1.0f32, coreTheme)
+    var paintState = galleryTextAdvStateDefault()
+    {
+      val _ = uiStepFast(
+        paintRuntime,
+        firstTickEvent,
+        RenderMode.PaintSink.discriminant,
+        fastScene,
+        fastPaintSink,
+        fastCommands,
+        fastA11y
+      ) {
+        taRenderSmokeFrame(this, themeMode, !rtl, false, showCode, paintState, page)
+      }
+    }
+    if (!taCheckPaintSinkBalanced(fastPaintSink)) { return 120u32 +% i.truncU32() }
+  }
+  0u32
+}

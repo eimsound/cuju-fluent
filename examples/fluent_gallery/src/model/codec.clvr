@@ -1,0 +1,184 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// State wire format header and primitive readers/writers.
+
+internal const GALLERY_STATE_MAGIC: U32 = 0x4647_414cu32
+
+internal const GALLERY_STATE_VERSION: U32 = 13u32
+
+internal fun gWriteBool(output: &mut Buf<U8>, value: Bool) {
+  writeU8(output, if (value) { 1u8 } else { 0u8 })
+}
+
+internal fun gWriteStr(output: &mut Buf<U8>, text: &String) {
+  writeBytesPrefixed(output, text.utf8)
+}
+
+internal fun gWriteStrBuf(output: &mut Buf<U8>, items: &Buf<String>) {
+  writeU32Le(output, items.len.truncU32())
+  for (i in 0u64 until items.len) {
+    val itemOption = items.get(i)
+    if (itemOption != null) {
+      gWriteStr(output, itemOption)
+    } else {
+      gWriteStr(output, "")
+    }
+  }
+}
+
+internal fun gWriteU64Buf(output: &mut Buf<U8>, values: &Buf<U64>) {
+  writeU32Le(output, values.len.truncU32())
+  for (i in 0u64 until values.len) {
+    writeU64Le(output, values.get(i) ?: 0u64)
+  }
+}
+
+internal fun gWriteDate(output: &mut Buf<U8>, date: FluentDate) {
+  writeI32Le(output, date.year)
+  writeI32Le(output, date.month)
+  writeI32Le(output, date.day)
+}
+
+internal fun gWriteTime(output: &mut Buf<U8>, time: FluentTime) {
+  writeI32Le(output, time.hour)
+  writeI32Le(output, time.minute)
+}
+
+internal fun gSliceToBytes(slice: &Slice<U8>): Bytes {
+  var output = Bytes.withCapacity(slice.len)
+  output.append(slice)
+  output
+}
+
+internal fun gTakeU8(bytes: &Bytes, cursor: &mut U64): U8? {
+  if (cursor >= bytes.len) { return null }
+  val value = readU8(bytes, cursor) ?: return null
+  cursor = cursor +% 1u64
+  value
+}
+
+internal fun gTakeBool(bytes: &Bytes, cursor: &mut U64): Bool? {
+  val value = gTakeU8(bytes, cursor) ?: return null
+  if (value > 1u8) { return null }
+  value != 0u8
+}
+
+internal fun gTakeU32(bytes: &Bytes, cursor: &mut U64): U32? {
+  if (cursor > bytes.len || 4u64 > bytes.len -% cursor) { return null }
+  val value = readU32Le(bytes, cursor) ?: return null
+  cursor = cursor +% 4u64
+  value
+}
+
+internal fun gTakeI32(bytes: &Bytes, cursor: &mut U64): I32? {
+  val bits = gTakeU32(bytes, cursor) ?: return null
+  bitsToI32(bits)
+}
+
+internal fun gTakeU64(bytes: &Bytes, cursor: &mut U64): U64? {
+  if (cursor > bytes.len || 8u64 > bytes.len -% cursor) { return null }
+  val value = readU64Le(bytes, cursor) ?: return null
+  cursor = cursor +% 8u64
+  value
+}
+
+internal fun gTakeF32(bytes: &Bytes, cursor: &mut U64): F32? {
+  val bits = gTakeU32(bytes, cursor) ?: return null
+  bitsToF32(bits)
+}
+
+internal fun gTakeString(bytes: &Bytes, cursor: &mut U64): String? {
+  val lengthU32 = gTakeU32(bytes, cursor) ?: return null
+  val length = lengthU32.toU64()
+  if (cursor > bytes.len || length > bytes.len -% cursor) { return null }
+  var raw = Bytes.withCapacity(length)
+  for (i in 0u64 until length) {
+    val byteValue = readU8(bytes, cursor +% i) ?: return null
+    raw.push(byteValue)
+  }
+  cursor = cursor +% length
+  String.fromUtf8(raw)
+}
+
+internal fun gTakeStrBuf(bytes: &Bytes, cursor: &mut U64): Buf<String>? {
+  val count = (gTakeU32(bytes, cursor) ?: return null).toU64()
+  if (cursor > bytes.len || count > ((bytes.len -% cursor) >> 2u64)) { return null }
+  var output = Buf<String>.withCapacity(count)
+  for (_ in 0u64 until count) {
+    val text = gTakeString(bytes, cursor) ?: return null
+    output.push(text)
+  }
+  output
+}
+
+internal fun gTakeU64Buf(bytes: &Bytes, cursor: &mut U64): Buf<U64>? {
+  val count = (gTakeU32(bytes, cursor) ?: return null).toU64()
+  if (cursor > bytes.len || count > ((bytes.len -% cursor) >> 3u64)) { return null }
+  var output = Buf<U64>.withCapacity(count)
+  for (_ in 0u64 until count) {
+    val value = gTakeU64(bytes, cursor) ?: return null
+    output.push(value)
+  }
+  output
+}
+
+internal fun gTakeDate(bytes: &Bytes, cursor: &mut U64): FluentDate? {
+  val year = gTakeI32(bytes, cursor) ?: return null
+  val month = gTakeI32(bytes, cursor) ?: return null
+  val day = gTakeI32(bytes, cursor) ?: return null
+  Some(FluentDate(year, month, day))
+}
+
+internal fun gTakeTime(bytes: &Bytes, cursor: &mut U64): FluentTime? {
+  val hour = gTakeI32(bytes, cursor) ?: return null
+  val minute = gTakeI32(bytes, cursor) ?: return null
+  Some(FluentTime(hour, minute))
+}
+
+internal fun gDialogResultFromCode(code: U32): FluentDialogResult? =
+  if (code == 0u32) {
+    Some(FluentDialogResult.None)
+  } else if (code == 1u32) {
+    Some(FluentDialogResult.Primary)
+  } else if (code == 2u32) {
+    Some(FluentDialogResult.Secondary)
+  } else if (code == 3u32) {
+    Some(FluentDialogResult.Close)
+  } else {
+    null
+  }
+
+internal fun gSelectionModeCode(mode: SelectionMode): U32 =
+  when (mode) {
+    SelectionMode.Single -> 0u32
+    SelectionMode.Multi -> 1u32
+    SelectionMode.Extended -> 2u32
+  }
+
+internal fun gSelectionModeFromCode(code: U32): SelectionMode? =
+  if (code == 0u32) {
+    Some(SelectionMode.Single)
+  } else if (code == 1u32) {
+    Some(SelectionMode.Multi)
+  } else if (code == 2u32) {
+    Some(SelectionMode.Extended)
+  } else {
+    null
+  }
+
+internal fun gTakeBytesPrefixed(bytes: &Bytes, cursor: &mut U64): Bytes? {
+  val lengthU32 = gTakeU32(bytes, cursor) ?: return null
+  val length = lengthU32.toU64()
+  if (cursor > bytes.len || length > bytes.len -% cursor) { return null }
+  var raw = Bytes.withCapacity(length)
+  for (i in 0u64 until length) {
+    val byteValue = readU8(bytes, cursor +% i) ?: return null
+    raw.push(byteValue)
+  }
+  cursor = cursor +% length
+  Some(raw)
+}

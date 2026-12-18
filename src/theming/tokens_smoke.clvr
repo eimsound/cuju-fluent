@@ -1,0 +1,871 @@
+package cuju.fluent
+
+import cuju.core.*
+import cuju.headless.*
+
+// Token smoke: palettes, accent contrast, config codec, parity and scoped colors.
+
+// Exact ARGB -> RGBA8 values for key Light / Dark / HighContrast tokens
+private fun tokCheckPalettes(): I32 {
+  val defaultPalette = fluentDefaultAccentPalette()
+  val light = fluentColorsLight(defaultPalette)
+  val dark = fluentColorsDark(defaultPalette)
+  val highContrast = fluentColorsHighContrast()
+
+  if (
+    light.textPrimary != 0x0000_00E4u32 ||
+      light.textSecondary != 0x0000_009Eu32 ||
+      light.textDisabled != 0x0000_005Cu32 ||
+      light.controlFillDefault != 0xFFFF_FFB3u32 ||
+      light.controlFillSecondary != 0xF9F9_F980u32 ||
+      light.controlStrokeDefault != 0x0000_000Fu32 ||
+      light.solidBackgroundBase != 0xF3F3_F3FFu32 ||
+      light.accentFillDefault != 0x0067_C0FFu32 ||
+      light.accentFillSecondary != 0x0067_C0E6u32 ||
+      light.accentFillTertiary != 0x0067_C0CCu32 ||
+      light.brandFillDefault != 0x0067_C0FFu32 ||
+      light.brandFillSecondary != 0x003E_92FFu32 ||
+      light.brandFillTertiary != 0x001A_68FFu32 ||
+      light.subtleFillTertiary != 0x0000_0014u32 ||
+      light.textOnAccentPrimary != 0xFFFF_FFFFu32 ||
+      light.textOnAccentSecondary != 0xFFFF_FFB3u32 ||
+      light.textOnBrandPrimary != 0xFFFF_FFFFu32 ||
+      light.textOnBrandSecondary != 0xFFFF_FFB3u32 ||
+      light.systemAttention != 0x0067_C0FFu32 ||
+      light.systemCritical != 0xC42B_1CFFu32 ||
+      light.systemSuccess != 0x0F7B_0FFFu32
+  ) {
+    return 10i32
+  }
+
+  if (
+    dark.textPrimary != 0xFFFF_FFFFu32 ||
+      dark.textSecondary != 0xFFFF_FFC5u32 ||
+      dark.textDisabled != 0xFFFF_FF5Du32 ||
+      dark.controlFillDefault != 0xFFFF_FF0Fu32 ||
+      dark.controlFillSecondary != 0xFFFF_FF15u32 ||
+      dark.controlStrokeDefault != 0xFFFF_FF12u32 ||
+      dark.solidBackgroundBase != 0x2020_20FFu32 ||
+      dark.accentFillDefault != 0x4CC2_FFFFu32 ||
+      dark.accentFillSecondary != 0x4CC2_FFE6u32 ||
+      dark.accentFillTertiary != 0x4CC2_FFCCu32 ||
+      dark.textOnAccentPrimary != 0x0000_00FFu32 ||
+      dark.textOnAccentSecondary != 0x0000_0080u32 ||
+      dark.brandFillDefault != 0x0067_C0FFu32 ||
+      dark.brandFillSecondary != 0x0078_D4FFu32 ||
+      dark.brandFillTertiary != 0x003E_92FFu32 ||
+      dark.textOnBrandPrimary != 0xFFFF_FFFFu32 ||
+      dark.textOnBrandSecondary != 0xFFFF_FFB3u32 ||
+      dark.accentTextPrimary != 0x99EB_FFFFu32 ||
+      dark.accentTextTertiary != 0x4CC2_FFFFu32 ||
+      dark.systemAttention != 0x4CC2_FFFFu32 ||
+      dark.systemCritical != 0xFF99_A4FFu32 ||
+      dark.systemCaution != 0xFCE1_00FFu32
+  ) {
+    return 11i32
+  }
+
+  if (
+    highContrast.solidBackgroundBase != 0x2020_20FFu32 ||
+      highContrast.textPrimary != 0xFFFF_FFFFu32 ||
+      highContrast.textDisabled != 0xA6A6_A6FFu32 ||
+      highContrast.accentFillDefault != 0x8EE3_F0FFu32 ||
+      highContrast.textOnAccentPrimary != 0x263B_50FFu32 ||
+      highContrast.brandFillDefault != 0x8EE3_F0FFu32 ||
+      highContrast.brandFillSecondary != 0x8EE3_F0FFu32 ||
+      highContrast.brandFillTertiary != 0x8EE3_F0FFu32 ||
+      highContrast.textOnBrandPrimary != 0x263B_50FFu32 ||
+      highContrast.textOnBrandSecondary != 0x263B_50FFu32 ||
+      highContrast.textOnBrandDisabled != FLUENT_HC_GRAY_TEXT ||
+      highContrast.accentTextPrimary != 0x75E9_FCFFu32 ||
+      highContrast.subtleFillSecondary != FLUENT_HC_BUTTON_FACE ||
+      highContrast.subtleFillTertiary != FLUENT_HC_BUTTON_FACE ||
+      colorContrastRatioX100(highContrast.textPrimary, highContrast.subtleFillSecondary) < 700u32
+  ) {
+    return 12i32
+  }
+
+  // 1b. Single-pass material recipe alphas for Light & Dark Mica, MicaAlt, Acrylic, Smoke
+  val lightMica = fluentMaterialRecipe(FluentMaterialKind.Mica, light, false, false)
+  val darkMica = fluentMaterialRecipe(FluentMaterialKind.Mica, dark, true, false)
+  val lightMicaAlternative = fluentMaterialRecipe(FluentMaterialKind.MicaAlt, light, false, false)
+  val darkMicaAlternative = fluentMaterialRecipe(FluentMaterialKind.MicaAlt, dark, true, false)
+  val lightAcrylic = fluentMaterialRecipe(FluentMaterialKind.Acrylic, light, false, false)
+  val darkAcrylic = fluentMaterialRecipe(FluentMaterialKind.Acrylic, dark, true, false)
+  val lightSmoke = fluentMaterialRecipe(FluentMaterialKind.Smoke, light, false, false)
+  val darkSmoke = fluentMaterialRecipe(FluentMaterialKind.Smoke, dark, true, false)
+  if (
+    rgbaA(lightMica.tintRgba8) != 128u8 || rgbaA(darkMica.tintRgba8) != 204u8 ||
+      rgbaA(lightMicaAlternative.tintRgba8) != 128u8 ||
+      rgbaA(darkMicaAlternative.tintRgba8) != 255u8 ||
+      darkMicaAlternative.tintRgba8 != 0x0A0A_0AFFu32 ||
+      rgbaA(lightAcrylic.tintRgba8) != 217u8 ||
+      rgbaA(darkAcrylic.tintRgba8) != 245u8 || darkAcrylic.tintRgba8 != 0x2C2C_2CF5u32 ||
+      rgbaA(lightSmoke.tintRgba8) != 77u8 || rgbaA(darkSmoke.tintRgba8) != 77u8
+  ) {
+    return 13i32
+  }
+
+  // 2. Custom accent derivation + WCAG readability via colorContrastRatioX100
+  val lightEnvironment = systemEnvDefault()
+  val darkEnvironment = systemEnvDefault().copy(themeMode = ThemeMode.Dark)
+
+  val yellowAccent = argbToRgba8(0xFFFF_B900u32)
+  val yellowConfiguration = fluentThemeConfigDefault().copy(
+    useCustomAccent = true,
+    customAccentRgba8 = yellowAccent
+  )
+  val yellowLight = resolveFluentTheme(lightEnvironment, yellowConfiguration)
+  if (
+    yellowLight.colors.textOnAccentPrimary != FLUENT_BLACK_RGBA8 ||
+      colorContrastRatioX100(
+        yellowLight.colors.textOnAccentPrimary,
+        yellowLight.colors.accentFillDefault
+      ) < 450u32
+  ) {
+    return 20i32
+  }
+
+  val navyAccent = argbToRgba8(0xFF10_2050u32)
+  val navyConfiguration = fluentThemeConfigDefault().copy(
+    useCustomAccent = true,
+    customAccentRgba8 = navyAccent
+  )
+  val navyLight = resolveFluentTheme(lightEnvironment, navyConfiguration)
+  if (
+    navyLight.colors.textOnAccentPrimary != FLUENT_WHITE_RGBA8 ||
+      colorContrastRatioX100(
+        navyLight.colors.textOnAccentPrimary,
+        navyLight.colors.accentFillDefault
+      ) < 450u32
+  ) {
+    return 21i32
+  }
+
+  val defaultDark = resolveFluentTheme(darkEnvironment, fluentThemeConfigDefault())
+  if (
+    defaultDark.colors.textOnAccentPrimary != FLUENT_BLACK_RGBA8 ||
+      defaultDark.colors.textOnBrandPrimary != FLUENT_WHITE_RGBA8 ||
+      colorContrastRatioX100(
+        defaultDark.colors.textOnAccentPrimary,
+        defaultDark.colors.accentFillDefault
+      ) < 450u32 ||
+      colorContrastRatioX100(
+        defaultDark.colors.accentFillDefault,
+        defaultDark.colors.solidBackgroundBase
+      ) < 300u32 ||
+      colorContrastRatioX100(
+        defaultDark.colors.textOnBrandPrimary,
+        defaultDark.colors.brandFillDefault
+      ) < 450u32 ||
+      colorContrastRatioX100(light.textOnBrandPrimary, light.brandFillDefault) < 450u32
+  ) {
+    return 22i32
+  }
+
+  // Verify default blue + all gallery accent presets in both Light and Dark modes:
+  // - opaque brand fills (rest, hover, pressed), distinct pairwise (>= 1.10:1), white textOnBrandPrimary, >= 4.5:1 WCAG AA
+  // - bright Dark indicator accentFillDefault >= 3.0:1 against solidBackgroundBase
+  // - readable Dark accent text on solidBackgroundBase (>= 4.5:1)
+  var presets = Buf<U32>()
+  presets.push(0x0078_D4FFu32) // Blue
+  presets.push(0x107C_10FFu32) // Emerald
+  presets.push(0xC42B_1CFFu32) // Crimson
+  presets.push(0x8764_B8FFu32) // Violet
+  presets.push(0xCA50_10FFu32) // Orange
+  for (i in 0u64 until presets.len) {
+    val palette = deriveAccentPalette(presets[i])
+    val lightColors = fluentColorsLight(palette)
+    val darkColors = fluentColorsDark(palette)
+    if (
+      lightColors.textOnBrandPrimary != FLUENT_WHITE_RGBA8 ||
+        darkColors.textOnBrandPrimary != FLUENT_WHITE_RGBA8 ||
+        rgbaA(lightColors.brandFillDefault) != 255u8 ||
+        rgbaA(lightColors.brandFillSecondary) != 255u8 ||
+        rgbaA(lightColors.brandFillTertiary) != 255u8 ||
+        rgbaA(darkColors.brandFillDefault) != 255u8 ||
+        rgbaA(darkColors.brandFillSecondary) != 255u8 ||
+        rgbaA(darkColors.brandFillTertiary) != 255u8 ||
+        lightColors.brandFillDefault == lightColors.brandFillSecondary ||
+        lightColors.brandFillDefault == lightColors.brandFillTertiary ||
+        lightColors.brandFillSecondary == lightColors.brandFillTertiary ||
+        darkColors.brandFillDefault == darkColors.brandFillSecondary ||
+        darkColors.brandFillDefault == darkColors.brandFillTertiary ||
+        darkColors.brandFillSecondary == darkColors.brandFillTertiary ||
+        colorContrastRatioX100(lightColors.brandFillDefault, lightColors.brandFillSecondary) <
+        110u32 ||
+        colorContrastRatioX100(lightColors.brandFillDefault, lightColors.brandFillTertiary) <
+        110u32 ||
+        colorContrastRatioX100(lightColors.brandFillSecondary, lightColors.brandFillTertiary) <
+        110u32 ||
+        colorContrastRatioX100(darkColors.brandFillDefault, darkColors.brandFillSecondary) <
+        110u32 ||
+        colorContrastRatioX100(darkColors.brandFillDefault, darkColors.brandFillTertiary) <
+        110u32 ||
+        colorContrastRatioX100(darkColors.brandFillSecondary, darkColors.brandFillTertiary) <
+        110u32 ||
+        colorContrastRatioX100(FLUENT_WHITE_RGBA8, lightColors.brandFillDefault) < 450u32 ||
+        colorContrastRatioX100(FLUENT_WHITE_RGBA8, lightColors.brandFillSecondary) < 450u32 ||
+        colorContrastRatioX100(FLUENT_WHITE_RGBA8, lightColors.brandFillTertiary) < 450u32 ||
+        colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkColors.brandFillDefault) < 450u32 ||
+        colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkColors.brandFillSecondary) < 450u32 ||
+        colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkColors.brandFillTertiary) < 450u32 ||
+        colorContrastRatioX100(darkColors.accentFillDefault, darkColors.solidBackgroundBase) <
+        300u32 ||
+        colorContrastRatioX100(darkColors.textOnAccentPrimary, darkColors.accentFillDefault) <
+        450u32 ||
+        colorContrastRatioX100(darkColors.accentTextPrimary, darkColors.solidBackgroundBase) <
+        450u32 ||
+        colorContrastRatioX100(darkColors.accentTextTertiary, darkColors.solidBackgroundBase) <
+        450u32
+    ) {
+      return 23i32
+    }
+  }
+
+  // Verify desktop (KDE Breeze, GNOME, Ubuntu) and extreme/bright/mid custom accents ALWAYS keep
+  // white `textOnBrandPrimary` (`#FFFFFF`, per Fluent UI v9 `colorNeutralForegroundOnBrand`),
+  // >= 4.5:1 WCAG AA contrast, and >= 1.10:1 pairwise rest/hover/pressed separation in Light & Dark.
+  var customAccents = Buf<U32>()
+  customAccents.push(0x3DAE_E9FFu32) // KDE Plasma Breeze Blue
+  customAccents.push(0x3584_E4FFu32) // GNOME Adwaita Blue
+  customAccents.push(0xE954_20FFu32) // Ubuntu Orange
+  customAccents.push(0xFFFF_FFFFu32) // Pure White
+  customAccents.push(0x00FF_00FFu32) // Pure Lime
+  customAccents.push(0xFF69_B4FFu32) // Hot Pink
+  customAccents.push(0x00B7_C3FFu32) // Teal
+  customAccents.push(0xFFB9_00FFu32) // Gold
+  customAccents.push(0xFFD7_00FFu32) // Yellow
+  customAccents.push(0x0000_00FFu32) // Pure Black (hover/pressed lifted toward white)
+  customAccents.push(0x8080_80FFu32) // Mid Gray
+  customAccents.push(0x8989_89FFu32) // Boundary Gray
+  for (i in 0u64 until customAccents.len) {
+    val palette = deriveAccentPalette(customAccents[i])
+    val lightColors = fluentColorsLight(palette)
+    val darkColors = fluentColorsDark(palette)
+    if (
+      lightColors.textOnBrandPrimary != FLUENT_WHITE_RGBA8 ||
+        darkColors.textOnBrandPrimary != FLUENT_WHITE_RGBA8 ||
+        rgbaA(lightColors.brandFillDefault) != 255u8 ||
+        rgbaA(lightColors.brandFillSecondary) != 255u8 ||
+        rgbaA(lightColors.brandFillTertiary) != 255u8 ||
+        rgbaA(darkColors.brandFillDefault) != 255u8 ||
+        rgbaA(darkColors.brandFillSecondary) != 255u8 ||
+        rgbaA(darkColors.brandFillTertiary) != 255u8 ||
+        lightColors.brandFillDefault == lightColors.brandFillSecondary ||
+        lightColors.brandFillDefault == lightColors.brandFillTertiary ||
+        lightColors.brandFillSecondary == lightColors.brandFillTertiary ||
+        darkColors.brandFillDefault == darkColors.brandFillSecondary ||
+        darkColors.brandFillDefault == darkColors.brandFillTertiary ||
+        darkColors.brandFillSecondary == darkColors.brandFillTertiary ||
+        colorContrastRatioX100(lightColors.brandFillDefault, lightColors.brandFillSecondary) <
+        110u32 ||
+        colorContrastRatioX100(lightColors.brandFillDefault, lightColors.brandFillTertiary) <
+        110u32 ||
+        colorContrastRatioX100(lightColors.brandFillSecondary, lightColors.brandFillTertiary) <
+        110u32 ||
+        colorContrastRatioX100(darkColors.brandFillDefault, darkColors.brandFillSecondary) <
+        110u32 ||
+        colorContrastRatioX100(darkColors.brandFillDefault, darkColors.brandFillTertiary) <
+        110u32 ||
+        colorContrastRatioX100(darkColors.brandFillSecondary, darkColors.brandFillTertiary) <
+        110u32 ||
+        colorContrastRatioX100(FLUENT_WHITE_RGBA8, lightColors.brandFillDefault) < 450u32 ||
+        colorContrastRatioX100(FLUENT_WHITE_RGBA8, lightColors.brandFillSecondary) < 450u32 ||
+        colorContrastRatioX100(FLUENT_WHITE_RGBA8, lightColors.brandFillTertiary) < 450u32 ||
+        colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkColors.brandFillDefault) < 450u32 ||
+        colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkColors.brandFillSecondary) < 450u32 ||
+        colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkColors.brandFillTertiary) < 450u32
+    ) {
+      return 24i32
+    }
+  }
+
+  1i32
+}
+
+// FluentThemeConfig binary codec roundtrip & corrupt/truncated/trailing rejection
+private fun tokCheckConfigCodec(): I32 {
+  val darkConfiguration = FluentThemeConfig(
+    mode = FluentThemeMode.Dark,
+    useCustomAccent = true,
+    customAccentRgba8 = argbToRgba8(0xFFD1_3438u32),
+    material = FluentMaterialKind.Acrylic,
+    compactDensity = true
+  )
+  var encoded = Bytes()
+  encodeFluentThemeConfig(encoded, darkConfiguration)
+  if (encoded.len != FLUENT_THEME_CONFIG_WIRE_LEN) { return 30i32 }
+  val decoded = decodeFluentThemeConfig(encoded, 0u64) ?: return 31i32
+  if (!fluentThemeConfigEq(decoded, darkConfiguration)) { return 88i32 }
+
+  // Truncated input rejected
+  if (decodeFluentThemeConfig(b"FLT2", 0u64) != null) { return 32i32 }
+
+  // Trailing garbage rejected
+  var withTrailingByte = Bytes.withCapacity(encoded.len +% 1u64)
+  withTrailingByte.append(encoded)
+  writeU8(withTrailingByte, 0x00u8)
+  if (decodeFluentThemeConfig(withTrailingByte, 0u64) != null) { return 33i32 }
+
+  // Corrupt magic rejected
+  var badMagic = Bytes.withCapacity(encoded.len)
+  badMagic.append(encoded)
+  badMagic[0u64] = 0x00u8
+  if (decodeFluentThemeConfig(badMagic, 0u64) != null) { return 34i32 }
+
+  // Unknown mode byte rejected
+  var badMode = Bytes.withCapacity(encoded.len)
+  badMode.append(encoded)
+  badMode[8u64] = 7u8
+  if (decodeFluentThemeConfig(badMode, 0u64) != null) { return 35i32 }
+
+  // Unknown flag bits rejected
+  var badFlags = Bytes.withCapacity(encoded.len)
+  badFlags.append(encoded)
+  badFlags[9u64] = 0x80u8
+  if (decodeFluentThemeConfig(badFlags, 0u64) != null) { return 36i32 }
+
+  // Unknown material enum byte rejected & pure enum/float constants verified
+  var badMaterial = Bytes.withCapacity(encoded.len)
+  badMaterial.append(encoded)
+  badMaterial[10u64] = 9u8
+  if (decodeFluentThemeConfig(badMaterial, 0u64) != null) { return 37i32 }
+  if (
+    fluentTypeRampFromCode(8u8) != null || fluentElevationFromCode(5u8) != null ||
+      fluentMotionCurveFromCode(4u8) != null || fluentMaterialKindFromCode(5u8) != null
+  ) {
+    return 89i32
+  }
+  val strongBezier = fluentMotionBezier(FluentMotionCurve.StrongInvoke)
+  if (
+    strongBezier.x1 != 0.1f32 || strongBezier.y2 != 1.0f32 || FLUENT_RADIUS_CONTROL != 4.0f32 ||
+      FLUENT_RADIUS_OVERLAY != 8.0f32 || FLUENT_RADIUS_CARD != 8.0f32 ||
+      FLUENT_RADIUS_PILL != 999.0f32 || FLUENT_FOCUS_OUTER_PX != 2.0f32 ||
+      FLUENT_FOCUS_INNER_PX != 1.0f32
+  ) {
+    return 90i32
+  }
+
+  // Non-canonical !useCustomAccent with non-zero customAccentRgba8 rejected (NIT-2)
+  var nonCanonicalAccent = Bytes.withCapacity(encoded.len)
+  nonCanonicalAccent.append(encoded)
+  nonCanonicalAccent[9u64] = nonCanonicalAccent[9u64] & 0xfeu8
+  if (decodeFluentThemeConfig(nonCanonicalAccent, 0u64) != null) { return 38i32 }
+
+  // Encoding normalizes customAccentRgba8 to 0 when useCustomAccent == false
+  var normalizedEncoded = Bytes()
+  encodeFluentThemeConfig(
+    normalizedEncoded,
+    FluentThemeConfig(
+      mode = FluentThemeMode.System,
+      useCustomAccent = false,
+      customAccentRgba8 = 0x1234_5678u32,
+      material = FluentMaterialKind.Mica,
+      compactDensity = false
+    )
+  )
+  val normalizedDecoded = decodeFluentThemeConfig(normalizedEncoded, 0u64) ?: return 39i32
+  if (normalizedDecoded.useCustomAccent || normalizedDecoded.customAccentRgba8 != 0u32) {
+    return 91i32
+  }
+
+  1i32
+}
+
+// stepFast == stepNaive parity & FrameHeader.clearColorRgba8 across Light / Dark / HC
+private fun tokCheckThemeParity(): I32 {
+  val defaultPalette = fluentDefaultAccentPalette()
+  val light = fluentColorsLight(defaultPalette)
+  val dark = fluentColorsDark(defaultPalette)
+  val highContrast = fluentColorsHighContrast()
+  val baseDarkConfiguration = FluentThemeConfig(
+    mode = FluentThemeMode.Dark,
+    useCustomAccent = false,
+    customAccentRgba8 = 0u32,
+    material = FluentMaterialKind.Mica,
+    compactDensity = false
+  )
+
+  var fastParityRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveParityRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  for (step in 0u32 until 3u32) {
+    val configuration = if (step == 0u32) {
+      fluentThemeConfigDefault().copy(mode = FluentThemeMode.Light)
+    } else if (step == 1u32) {
+      baseDarkConfiguration
+    } else {
+      fluentThemeConfigDefault().copy(mode = FluentThemeMode.HighContrast)
+    }
+    val expectedClear = if (step == 0u32) {
+      light.solidBackgroundBase
+    } else if (step == 1u32) {
+      dark.solidBackgroundBase
+    } else {
+      highContrast.solidBackgroundBase
+    }
+    for (_ in 0u32 until 2u32) {
+      var fastScene = Bytes()
+      var fastPaintSink = Bytes()
+      var fastCommands = Bytes()
+      var fastA11y = Bytes()
+      val fastResult = uiStepFast(
+        fastParityRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        fastScene,
+        fastPaintSink,
+        fastCommands,
+        fastA11y
+      ) {
+        setFluentTheme(configuration)
+        val theme = readFluentTheme()
+        memo("parity-box", true, theme.mode.discriminant.toU64()) {
+          val _ = pushArenaNode(
+            childId("pnode"),
+            NodeKind.Box,
+            NODE_FLAG_VISIBLE,
+            theme.colors.solidBackgroundBase.toU64(),
+            1u64,
+            Rect(0.0f32, 0.0f32, 64.0f32, 24.0f32),
+            NODE_NONE
+          )
+        }
+      }
+
+      var naiveScene = Bytes()
+      var naivePaintSink = Bytes()
+      var naiveCommands = Bytes()
+      var naiveA11y = Bytes()
+      val naiveResult = uiStepNaive(
+        naiveParityRuntime,
+        Bytes(),
+        RenderMode.GpuScene.discriminant,
+        naiveScene,
+        naivePaintSink,
+        naiveCommands,
+        naiveA11y
+      ) {
+        setFluentTheme(configuration)
+        val theme = readFluentTheme()
+        memo("parity-box", true, theme.mode.discriminant.toU64()) {
+          val _ = pushArenaNode(
+            childId("pnode"),
+            NodeKind.Box,
+            NODE_FLAG_VISIBLE,
+            theme.colors.solidBackgroundBase.toU64(),
+            1u64,
+            Rect(0.0f32, 0.0f32, 64.0f32, 24.0f32),
+            NODE_NONE
+          )
+        }
+      }
+
+      if (
+        fastScene != naiveScene ||
+          fastResult.header.clearColorRgba8 != naiveResult.header.clearColorRgba8 ||
+          fastResult.header.clearColorRgba8 != expectedClear
+      ) {
+        return 70i32 +% step.truncI32()
+      }
+    }
+  }
+
+  1i32
+}
+
+// Scoped `withFluentColors`: codec roundtrip, scope apply/nest/restore,
+// memo & leaf invalidation, host SystemEnv isolation, and stepFast == stepNaive parity
+private const TOK_COLOR_LEAF_RECT: Rect = Rect(0.0f32, 0.0f32, 96.0f32, 32.0f32)
+
+private fun tokCustomColorsA(): FluentColors =
+  fluentColorsLight(fluentDefaultAccentPalette()).copy(
+    solidBackgroundBase = 0x1020_30FFu32,
+    accentFillDefault = 0xEE55_11FFu32,
+    brandFillDefault = 0x1144_AAFFu32,
+    textOnBrandPrimary = 0xFEFE_FEFFu32,
+    textPrimary = 0xFAFB_FCFFu32
+  )
+
+private fun tokCustomColorsB(): FluentColors =
+  fluentColorsDark(fluentDefaultAccentPalette()).copy(
+    solidBackgroundBase = 0x3311_22FFu32,
+    accentFillDefault = 0x22CC_88FFu32,
+    brandFillDefault = 0x2266_44FFu32,
+    textOnBrandPrimary = 0x1111_11FFu32,
+    textPrimary = 0xFFDD_AAFFu32
+  )
+
+private fun tokCheckColorsCodec(): I32 {
+  val firstCustomColors = tokCustomColorsA()
+  var encodedColors = Bytes()
+  encodeFluentColors(encodedColors, firstCustomColors)
+  if (encodedColors.len != FLUENT_COLORS_WIRE_LEN) { return 80i32 }
+  val decodedColors = decodeFluentColors(encodedColors, 0u64) ?: return 81i32
+  if (decodedColors != firstCustomColors) { return 87i32 }
+  if (decodeFluentColors(b"FLC1", 0u64) != null) { return 82i32 }
+  var badColorsMagic = Bytes.withCapacity(encodedColors.len)
+  badColorsMagic.append(encodedColors)
+  badColorsMagic[0u64] = 0u8
+  if (decodeFluentColors(badColorsMagic, 0u64) != null) { return 83i32 }
+  1i32
+}
+
+/// Retained leaf and memo subtree keyed by `accent`; `runs` counts memo body executions.
+private fun tokColorCard(ui: &mut Ui, accent: U32, runs: &mut U32) {
+  ui.recordMemoEntry(
+    ui.childId("col-leaf"),
+    55u64,
+    accent.toU64(),
+    TOK_COLOR_LEAF_RECT,
+    primitiveSpanEmpty()
+  )
+  ui.memo("col-card", true, 4004u64) {
+    runs = runs +% 1u32
+    val _ = pushArenaNode(
+      childId("cbox"),
+      NodeKind.Box,
+      NODE_FLAG_VISIBLE,
+      accent.toU64(),
+      1u64,
+      TOK_COLOR_LEAF_RECT,
+      NODE_NONE
+    )
+  }
+}
+
+/// Color card under `colors`; returns how a leaf last recorded with `recordedAccent` would be updated.
+private fun tokColorFrame(
+  ui: &mut Ui,
+  colors: &FluentColors,
+  recordedAccent: U32,
+  runs: &mut U32
+): RetainedDecision {
+  var decision = RetainedDecision.FullRebuild
+  val _ = ui.readFluentTheme()
+  ui.withFluentColors(colors) {
+    decision = decideLeafUpdate(
+      childId("col-leaf"),
+      55u64,
+      recordedAccent.toU64(),
+      TOK_COLOR_LEAF_RECT
+    )
+    tokColorCard(this, colors.accentFillDefault, runs)
+  }
+  decision
+}
+
+/// Nested `withFluentColors`: host environment and window `clearColor` untouched, each level restored on exit.
+private fun tokCheckColorScopes(
+  ui: &mut Ui,
+  firstCustomColors: &FluentColors,
+  secondCustomColors: &FluentColors,
+  colorMemoRuns: &mut U32,
+  colorsPassed: &mut Bool
+) {
+  val light = fluentColorsLight(fluentDefaultAccentPalette())
+  val epochBefore = ui.themeEpoch()
+  val modeBefore = ui.themeMode()
+  val outerBefore = ui.readFluentTheme()
+  if (outerBefore.colors != light || ui.clearColor() != light.solidBackgroundBase) {
+    colorsPassed = false
+  }
+  ui.withFluentColors(firstCustomColors) {
+    val insideFirst = readFluentTheme()
+    if (
+      insideFirst.colors != firstCustomColors || fluentColors() != firstCustomColors ||
+        clearColor() != light.solidBackgroundBase ||
+        this.themeEpoch() != epochBefore || this.themeMode() != modeBefore
+    ) {
+      colorsPassed = false
+    }
+    tokColorCard(this, firstCustomColors.accentFillDefault, colorMemoRuns)
+    withFluentColors(secondCustomColors) {
+      val insideSecond = readFluentColors()
+      if (
+        insideSecond != secondCustomColors || clearColor() != light.solidBackgroundBase
+      ) {
+        colorsPassed = false
+      }
+    }
+    // Restored back to firstCustomColors after inner withFluentColors exits
+    if (
+      readFluentColors() != firstCustomColors ||
+        clearColor() != light.solidBackgroundBase
+    ) {
+      colorsPassed = false
+    }
+  }
+  // Restored cleanly back to outer Light theme on exit
+  if (
+    ui.clearColor() != light.solidBackgroundBase || ui.readFluentColors() != light ||
+      ui.themeEpoch() != epochBefore || ui.themeMode() != modeBefore
+  ) {
+    colorsPassed = false
+  }
+}
+
+private fun tokCheckScopedColors(): I32 {
+  val codec = tokCheckColorsCodec()
+  if (codec != 1i32) { return codec }
+  val light = fluentColorsLight(fluentDefaultAccentPalette())
+  val firstCustomColors = tokCustomColorsA()
+  val secondCustomColors = tokCustomColorsB()
+
+  var fastColorRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var naiveColorRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var colorMemoRuns = 0u32
+  var colorsPassed = true
+  var naiveRuns = 0u32
+
+  // Frame 8a: apply & nest withFluentColors, verify host SystemEnv unchanged & clean exit restore
+  var fastColorScene = Bytes()
+  var fastColorPaintSink = Bytes()
+  var fastColorCommands = Bytes()
+  var fastColorA11y = Bytes()
+  val fastResult1 = uiStepFast(
+    fastColorRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    fastColorScene,
+    fastColorPaintSink,
+    fastColorCommands,
+    fastColorA11y
+  ) {
+    tokCheckColorScopes(
+      this,
+      firstCustomColors,
+      secondCustomColors,
+      colorMemoRuns,
+      colorsPassed
+    )
+  }
+  var naiveColorScene = Bytes()
+  var naiveColorPaintSink = Bytes()
+  var naiveColorCommands = Bytes()
+  var naiveColorA11y = Bytes()
+  val naiveResult1 = uiStepNaive(
+    naiveColorRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    naiveColorScene,
+    naiveColorPaintSink,
+    naiveColorCommands,
+    naiveColorA11y
+  ) {
+    { val _ = readFluentTheme() }
+    withFluentColors(firstCustomColors) {
+      { val _ = readFluentTheme() }
+      tokColorCard(this, firstCustomColors.accentFillDefault, naiveRuns)
+      withFluentColors(secondCustomColors) {
+        val _ = readFluentColors()
+      }
+      { val _ = readFluentColors() }
+    }
+    { val _ = readFluentColors() }
+  }
+  if (
+    !colorsPassed || colorMemoRuns != 1u32 || fastColorScene != naiveColorScene ||
+      fastResult1.header.clearColorRgba8 != light.solidBackgroundBase ||
+      fastResult1.header.clearColorRgba8 != naiveResult1.header.clearColorRgba8
+  ) {
+    return 84i32
+  }
+
+  // Frame 8b: identical withFluentColors(firstCustomColors) -> memo & leaf HIT, parity holds
+  var colorLeafHit = false
+  val fastResult2 = uiStepFast(
+    fastColorRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    fastColorScene,
+    fastColorPaintSink,
+    fastColorCommands,
+    fastColorA11y
+  ) {
+    val decision =
+      tokColorFrame(this, firstCustomColors, firstCustomColors.accentFillDefault, colorMemoRuns)
+    colorLeafHit = decision == RetainedDecision.ReuseMemo
+  }
+  val naiveResult2 = uiStepNaive(
+    naiveColorRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    naiveColorScene,
+    naiveColorPaintSink,
+    naiveColorCommands,
+    naiveColorA11y
+  ) {
+    val _ = tokColorFrame(this, firstCustomColors, firstCustomColors.accentFillDefault, naiveRuns)
+  }
+  if (
+    !colorLeafHit || colorMemoRuns != 1u32 || fastColorScene != naiveColorScene ||
+      fastResult2.header.clearColorRgba8 != naiveResult2.header.clearColorRgba8 ||
+      (fastResult2.header.flags & FRAME_FLAG_HAS_CHANGES) != 0u32
+  ) {
+    return 85i32
+  }
+
+  // Frame 8c: changed withFluentColors(secondCustomColors) -> BOTH memo and leaf INVALIDATE, parity holds!
+  var colorLeafInvalidated = false
+  val fastResult3 = uiStepFast(
+    fastColorRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    fastColorScene,
+    fastColorPaintSink,
+    fastColorCommands,
+    fastColorA11y
+  ) {
+    val decision =
+      tokColorFrame(this, secondCustomColors, firstCustomColors.accentFillDefault, colorMemoRuns)
+    colorLeafInvalidated = decision == RetainedDecision.FullRebuild
+  }
+  val naiveResult3 = uiStepNaive(
+    naiveColorRuntime,
+    Bytes(),
+    RenderMode.GpuScene.discriminant,
+    naiveColorScene,
+    naiveColorPaintSink,
+    naiveColorCommands,
+    naiveColorA11y
+  ) {
+    val _ = tokColorFrame(this, secondCustomColors, firstCustomColors.accentFillDefault, naiveRuns)
+  }
+  if (
+    !colorLeafInvalidated || colorMemoRuns != 2u32 || fastColorScene != naiveColorScene ||
+      fastResult3.header.clearColorRgba8 != naiveResult3.header.clearColorRgba8
+  ) {
+    return 86i32
+  }
+
+  1i32
+}
+
+private fun tokDistinctColor(index: U32): U32 =
+  ((index *% 3u32 +% 1u32) << 24u32) | ((index *% 5u32 +% 2u32) << 16u32) |
+  ((index *% 7u32 +% 3u32) << 8u32) | 0xFFu32
+
+// Invariant: `FLUENT_COLORS_WIRE_LEN == 260u64` (8-byte header + 63 distinct U32 fields),
+// lossless encode/decode round-trip across all 63 distinct field slots, and strict length/header checks.
+private fun tokCheckColorsCodecInvariant(): I32 {
+  if (FLUENT_COLORS_WIRE_LEN != 8u64 +% 63u64 *% 4u64 || FLUENT_COLORS_WIRE_LEN != 260u64) {
+    return 90i32
+  }
+  val colors = FluentColors(
+    textPrimary = tokDistinctColor(1u32),
+    textSecondary = tokDistinctColor(2u32),
+    textTertiary = tokDistinctColor(3u32),
+    textDisabled = tokDistinctColor(4u32),
+    textOnAccentPrimary = tokDistinctColor(5u32),
+    textOnAccentSecondary = tokDistinctColor(6u32),
+    textOnAccentDisabled = tokDistinctColor(7u32),
+    textOnBrandPrimary = tokDistinctColor(8u32),
+    textOnBrandSecondary = tokDistinctColor(9u32),
+    textOnBrandDisabled = tokDistinctColor(10u32),
+    accentTextPrimary = tokDistinctColor(11u32),
+    accentTextSecondary = tokDistinctColor(12u32),
+    accentTextTertiary = tokDistinctColor(13u32),
+    controlFillDefault = tokDistinctColor(14u32),
+    controlFillSecondary = tokDistinctColor(15u32),
+    controlFillTertiary = tokDistinctColor(16u32),
+    controlFillDisabled = tokDistinctColor(17u32),
+    controlFillInputActive = tokDistinctColor(18u32),
+    controlAlternativeFillTransparent = tokDistinctColor(19u32),
+    controlAlternativeFillSecondary = tokDistinctColor(20u32),
+    controlAlternativeFillTertiary = tokDistinctColor(21u32),
+    controlAlternativeFillQuarternary = tokDistinctColor(22u32),
+    subtleFillTransparent = tokDistinctColor(23u32),
+    subtleFillSecondary = tokDistinctColor(24u32),
+    subtleFillTertiary = tokDistinctColor(25u32),
+    subtleFillDisabled = tokDistinctColor(26u32),
+    accentFillDefault = tokDistinctColor(27u32),
+    accentFillSecondary = tokDistinctColor(28u32),
+    accentFillTertiary = tokDistinctColor(29u32),
+    accentFillDisabled = tokDistinctColor(30u32),
+    accentFillSelectedTextBackground = tokDistinctColor(31u32),
+    brandFillDefault = tokDistinctColor(32u32),
+    brandFillSecondary = tokDistinctColor(33u32),
+    brandFillTertiary = tokDistinctColor(34u32),
+    cardBackgroundDefault = tokDistinctColor(35u32),
+    cardBackgroundSecondary = tokDistinctColor(36u32),
+    layerFillDefault = tokDistinctColor(37u32),
+    layerFillAlternative = tokDistinctColor(38u32),
+    solidBackgroundBase = tokDistinctColor(39u32),
+    solidBackgroundSecondary = tokDistinctColor(40u32),
+    solidBackgroundTertiary = tokDistinctColor(41u32),
+    solidBackgroundQuarternary = tokDistinctColor(42u32),
+    smokeFillDefault = tokDistinctColor(43u32),
+    flyoutBackground = tokDistinctColor(44u32),
+    controlStrokeDefault = tokDistinctColor(45u32),
+    controlStrokeSecondary = tokDistinctColor(46u32),
+    controlStrokeOnAccentDefault = tokDistinctColor(47u32),
+    controlStrokeOnAccentSecondary = tokDistinctColor(48u32),
+    controlStrongStrokeDefault = tokDistinctColor(49u32),
+    cardStrokeDefault = tokDistinctColor(50u32),
+    surfaceStrokeDefault = tokDistinctColor(51u32),
+    surfaceStrokeFlyout = tokDistinctColor(52u32),
+    dividerStrokeDefault = tokDistinctColor(53u32),
+    focusStrokeOuter = tokDistinctColor(54u32),
+    focusStrokeInner = tokDistinctColor(55u32),
+    systemAttention = tokDistinctColor(56u32),
+    systemAttentionBackground = tokDistinctColor(57u32),
+    systemSuccess = tokDistinctColor(58u32),
+    systemSuccessBackground = tokDistinctColor(59u32),
+    systemCaution = tokDistinctColor(60u32),
+    systemCautionBackground = tokDistinctColor(61u32),
+    systemCritical = tokDistinctColor(62u32),
+    systemCriticalBackground = tokDistinctColor(63u32)
+  )
+  var wire = Bytes.withCapacity(FLUENT_COLORS_WIRE_LEN)
+  encodeFluentColors(wire, colors)
+  if (wire.len != FLUENT_COLORS_WIRE_LEN) { return 91i32 }
+  val decoded = decodeFluentColors(wire, 0u64) ?: return 92i32
+  if (decoded != colors) { return 92i32 }
+  // Truncated and oversized payloads must fail cleanly.
+  var shortWire = Bytes()
+  for (i in 0u64 until FLUENT_COLORS_WIRE_LEN -% 1u64) {
+    shortWire.push(wire[i])
+  }
+  if (decodeFluentColors(shortWire, 0u64) != null) { return 93i32 }
+  var longWire = Bytes()
+  longWire.append(wire)
+  longWire.push(0u8)
+  if (decodeFluentColors(longWire, 0u64) != null) { return 94i32 }
+  1i32
+}
+
+// Invariant: all centralized 64-bit SlotTable salts in `salts.clvr` are non-zero and pairwise distinct.
+private fun tokCheckSaltRegistryDistinct(): I32 {
+  val salts = flRegisteredSalts()
+  if (salts.len < 70u64) { return 95i32 }
+  for (i in 0u64 until salts.len) {
+    if (salts[i] == 0u64) { return 96i32 }
+    for (j in i +% 1u64 until salts.len) {
+      if (salts[i] == salts[j]) { return 97i32 }
+    }
+  }
+  1i32
+}
+
+export fun tokensSmoke(): I32 {
+  val palettesResult = tokCheckPalettes()
+  if (palettesResult != 1i32) { return palettesResult }
+  val configurationCodecResult = tokCheckConfigCodec()
+  if (configurationCodecResult != 1i32) { return configurationCodecResult }
+  val registryFramesResult = tokCheckRegistryFrames()
+  if (registryFramesResult != 1i32) { return registryFramesResult }
+  val systemDarkRoundtripResult = tokCheckSystemDarkRoundtrip()
+  if (systemDarkRoundtripResult != 1i32) { return systemDarkRoundtripResult }
+  val scopedPersistenceResult = tokCheckScopedPersistence()
+  if (scopedPersistenceResult != 1i32) { return scopedPersistenceResult }
+  val themeParityResult = tokCheckThemeParity()
+  if (themeParityResult != 1i32) { return themeParityResult }
+  val scopedColorsResult = tokCheckScopedColors()
+  if (scopedColorsResult != 1i32) { return scopedColorsResult }
+  val colorsCodecInvariantResult = tokCheckColorsCodecInvariant()
+  if (colorsCodecInvariantResult != 1i32) { return colorsCodecInvariantResult }
+  val saltRegistryResult = tokCheckSaltRegistryDistinct()
+  if (saltRegistryResult != 1i32) { return saltRegistryResult }
+  1i32
+}

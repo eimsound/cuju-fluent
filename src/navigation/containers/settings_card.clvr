@@ -1,0 +1,149 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// `SettingsCard`: icon, header, description and trailing action slot.
+
+impl Ui {
+  /// WinUI Community Toolkit `SettingsCard`: card fill/stroke, optional leading vector icon,
+  /// title + optional description stack, and end-aligned `trailing` control slot.
+  fun fluentSettingsCard(
+    &mut this,
+    id: String,
+    title: String,
+    description: String = "",
+    icon: FluentSystemIcon? = null,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    trailingWidth: F32 = 0.0f32,
+    trailing: once(&mut Ui).() -> Unit
+  ) {
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val effectiveCompact = theme.compactDensity || compact
+    val borderWidth = fluentStrokeWidth(theme.highContrast)
+    val hasDescription = description.len > 0u64
+    val hasIcon = icon != null
+
+    val totalWidth = fluentResolveWidth(width, minWidth, f32Max(200.0f32, availableWidth()))
+    val defaultCardHeight = if (hasDescription) { 68.0f32 } else { 56.0f32 }
+    val compactCardHeight = if (hasDescription) { 58.0f32 } else { 46.0f32 }
+    val baseCardHeight =
+      fluentResolveHeight(height, defaultCardHeight, compactCardHeight, effectiveCompact, 40.0f32)
+    val fontScale = fontScale()
+    val paddingX = 16.0f32
+    val iconSpace = if (hasIcon) { 36.0f32 } else { 0.0f32 }
+    val requestedTrailingWidth = fluentSanitizeDim(trailingWidth)
+    val maxInlineTrailingWidth =
+      f32Max(64.0f32, totalWidth - paddingX * 2.0f32 - iconSpace - 12.0f32 - 140.0f32)
+    val stackTrailing =
+      height <= 0.0f32 &&
+      ((requestedTrailingWidth > 0.0f32 &&
+          (totalWidth < requestedTrailingWidth + 220.0f32 ||
+              requestedTrailingWidth > maxInlineTrailingWidth)) ||
+          totalWidth < 300.0f32)
+    val headerHeight = if (height > 0.0f32 || fontScale <= 1.0f32) {
+      baseCardHeight
+    } else {
+      f32Max(
+        baseCardHeight,
+        if (hasDescription) { 40.0f32 * fontScale + 24.0f32 } else { 14.0f32 * fontScale + 28.0f32 }
+      )
+    }
+    val stackedTrailingHeight = if (effectiveCompact) { 32.0f32 } else { 36.0f32 }
+    val cardHeight =
+      if (stackTrailing) { headerHeight + stackedTrailingHeight + 8.0f32 } else { headerHeight }
+    val bounds = allocRect(totalWidth, cardHeight)
+    val nodeId = childId(id)
+    val spanStart = beginSpan()
+    val opened = beginPaintNode(nodeId, bounds, fluentTestIdBytes(id, testId))
+
+    val _ = paintQuad(
+      bounds,
+      colors.cardBackgroundDefault,
+      colors.cardStrokeDefault,
+      borderWidth,
+      FLUENT_RADIUS_CONTROL
+    )
+    val outerArenaIndex = pushArenaNode(
+      nodeId,
+      NodeKind.Box,
+      NODE_FLAG_VISIBLE,
+      nodeId,
+      if (hasIcon) { 1u64 } else { 0u64 },
+      bounds,
+      NODE_NONE
+    )
+    pushA11yNode(nodeId, A11yRole.Group, 0u32, bounds, title.share(), description.share())
+    val savedA11yDepth = pushA11yParent(nodeId)
+
+    val resolvedTrailingWidth = if (stackTrailing) {
+      f32Max(40.0f32, totalWidth - paddingX * 2.0f32)
+    } else if (requestedTrailingWidth > 0.0f32) {
+      clampF32(requestedTrailingWidth, 64.0f32, maxInlineTrailingWidth)
+    } else {
+      clampF32(totalWidth * 0.34f32, 64.0f32, 180.0f32)
+    }
+
+    if (icon != null) {
+      ctPaintCardIcon(this, icon, bounds, headerHeight, colors.textPrimary)
+    }
+    val text = CtCardText(
+      iconSpace = iconSpace,
+      stackHeight = 40.0f32,
+      descriptionOffset = 24.0f32,
+      titleColor = colors.textPrimary,
+      descriptionColor = colors.textSecondary,
+      trailingSpace = if (stackTrailing) { 0.0f32 } else { resolvedTrailingWidth + 12.0f32 }
+    )
+    ctPaintCardText(this, bounds, headerHeight, title, description, text, effectiveCompact)
+
+    val trailingBounds = if (stackTrailing) {
+      fluentSnapRect(
+        this,
+        Rect(
+          bounds.x + paddingX,
+          bounds.y + headerHeight - 4.0f32,
+          resolvedTrailingWidth,
+          stackedTrailingHeight
+        )
+      )
+    } else {
+      val trailingHeight = f32Max(28.0f32, cardHeight - 20.0f32)
+      val trailingX = if (this.isRtl()) {
+        bounds.x + paddingX
+      } else {
+        bounds.x + bounds.width - paddingX - resolvedTrailingWidth
+      }
+      fluentSnapRect(
+        this,
+        Rect(
+          trailingX,
+          bounds.y + (cardHeight - trailingHeight) * 0.5f32,
+          resolvedTrailingWidth,
+          trailingHeight
+        )
+      )
+    }
+    val trailingStyle = Style(
+      id = "${id}.trailing",
+      width = trailingBounds.width,
+      height = trailingBounds.height,
+      align = Align.Center,
+      justify = if (stackTrailing) { Justify.Start } else { Justify.End },
+      clip = true
+    )
+    fluentRunInRowSlot(this, outerArenaIndex, trailingBounds, trailingStyle, trailing)
+
+    popA11yParent(savedA11yDepth)
+    if (opened) { endPaintNode() }
+    val finalSpan = endSpan(spanStart)
+    markFullRebuild()
+    recordChildMeta(outerArenaIndex, finalSpan)
+  }
+}

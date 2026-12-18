@@ -1,0 +1,46 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.model.*
+import self.pages.*
+
+// Cuju CLI app contract: `AppModel`, init, view and state persistence.
+
+impl Ui {
+  fun appView(&mut this, model: &mut AppModel) {
+    var state = model.state.share()
+    galleryFrame(this, state)
+    model = AppModel(state)
+  }
+
+  /// `appView` for a host that runs effects; hand the results to `appOnEffect`.
+  fun appViewWithEffects(&mut this, model: &mut AppModel, effects: &mut EffectQueue) {
+    var state = model.state.share()
+    galleryFrameWithEffects(this, state, effects)
+    model = AppModel(state)
+  }
+}
+
+/// Cuju CLI ABI root model wrapping `GalleryState` for `cuju test --parity` and `cuju run`.
+data AppModel(
+  val state: GalleryState
+)
+
+fun appOnEffect(model: &mut AppModel, event: &EffectEvent, effects: &mut EffectQueue) {
+  var state = model.state.share()
+  galleryOnEffect(state, event, effects)
+  model = AppModel(state)
+}
+
+fun appInit(): AppModel = AppModel(galleryStateInit())
+
+fun appEncodeState(model: &AppModel, output: &mut Buf<U8>) {
+  galleryEncodeState(model.state, output)
+}
+
+fun appDecodeState(bytes: &Slice<U8>): AppModel? {
+  val state = galleryDecodeState(bytes) ?: return null
+  Some(AppModel(state))
+}

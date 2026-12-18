@@ -1,0 +1,257 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// Fluent `Toast`: floating notification with an optional action and a close button.
+
+private const TOAST_TEXT_X: F32 = 38.0f32
+private const TOAST_END_PAD: F32 = 40.0f32
+
+/// What a toast says.
+internal data FbToastFace(
+  val title: String,
+  val message: String,
+  val severity: FluentSeverity,
+  val actionText: String
+)
+
+internal fun fbToastFace(item: &FluentToastItem): FbToastFace =
+  FbToastFace(
+    item.title.share(),
+    item.message.share(),
+    item.severity,
+    item.actionText.share()
+  )
+
+internal data FbToastPlan(
+  val title: FbLines,
+  val message: FbLines,
+  val action: Size,
+  val contentHeight: F32,
+  val height: F32,
+  val compact: Bool
+)
+
+internal fun fbToastPlan(
+  ui: &Ui,
+  face: &FbToastFace,
+  width: F32,
+  height: F32,
+  compact: Bool,
+  theme: &FluentTheme
+): FbToastPlan {
+  val textWidth = f32Max(40.0f32, width - TOAST_TEXT_X - TOAST_END_PAD)
+  val hasTitle = face.title.len > 0u64
+  val messageRamp = if (hasTitle) { FluentTypeRamp.Caption } else { FluentTypeRamp.Body }
+  val title = fbWrap(ui, face.title, textWidth, FluentTypeRamp.BodyStrong, compact)
+  val message = fbWrap(ui, face.message, textWidth, messageRamp, compact)
+  val action = fbActionSize(ui, face.actionText, true, theme)
+  val contentHeight =
+    fbLinesHeight(title) + fbLinesHeight(message) +
+    (if (action.height > 0.0f32) { 8.0f32 + action.height } else { 0.0f32 })
+  val twoPart = hasTitle && face.message.len > 0u64
+  val minHeight = if (compact) {
+    if (twoPart) { 58.0f32 } else { 40.0f32 }
+  } else if (twoPart) {
+    68.0f32
+  } else {
+    48.0f32
+  }
+  val padding = if (compact) { 10.0f32 } else { 14.0f32 }
+  val autoHeight = f32Max(minHeight, contentHeight + padding * 2.0f32)
+  val toastHeight = fluentResolveHeight(height, autoHeight, autoHeight, compact, 36.0f32)
+  FbToastPlan(title, message, action, contentHeight, toastHeight, compact)
+}
+
+/// Colors faded by the enter progress; `0` while invisible.
+private data FbToastInk(val severity: U32, val title: U32, val body: U32)
+
+private fun fbToastInk(
+  colors: &FluentColors,
+  severity: FluentSeverity,
+  enterProgress: F32
+): FbToastInk =
+  FbToastInk(
+    severity = fbScaleAlphaRgba8(fluentSeverityAccentColor(colors, severity), enterProgress),
+    title = fbScaleAlphaRgba8(colors.textPrimary, enterProgress),
+    body = fbScaleAlphaRgba8(colors.textSecondary, enterProgress)
+  )
+
+/// Flyout chrome, with shadow, fill and border faded while entering.
+private fun fbPaintToastSurface(
+  ui: &mut Ui,
+  bounds: Rect,
+  enterProgress: F32,
+  theme: &FluentTheme
+) {
+  if (enterProgress >= 0.999f32) {
+    val _ =
+      fluentPaintOverlayChrome(ui, theme, bounds, FluentElevation.Flyout, FLUENT_RADIUS_OVERLAY)
+    return
+  }
+  val shadow = fluentShadowRecipe(FluentElevation.Flyout, theme.isDark, theme.highContrast)
+  val shadowColor = fbScaleAlphaRgba8(shadow.colorRgba8, enterProgress)
+  if (shadow.blurRadius > 0.0f32 && shadowColor != 0u32) {
+    ui.paintShadow(
+      bounds,
+      FLUENT_RADIUS_OVERLAY,
+      shadow.blurRadius * 0.5f32,
+      shadowColor,
+      0.0f32,
+      shadow.offsetY
+    )
+  }
+  val backgroundFade = fbScaleAlphaRgba8(theme.colors.flyoutBackground, enterProgress)
+  val borderFade = fbScaleAlphaRgba8(theme.colors.surfaceStrokeFlyout, enterProgress)
+  if (backgroundFade != 0u32 || borderFade != 0u32) {
+    val borderWidth = if (theme.highContrast) { 2.0f32 } else { FLUENT_STROKE_WIDTH_PX }
+    val _ = ui.paintQuad(bounds, backgroundFade, borderFade, borderWidth, FLUENT_RADIUS_OVERLAY)
+  }
+}
+
+/// Leading 3px severity bar.
+private fun fbPaintToastAccentBar(ui: &mut Ui, bounds: Rect, toastHeight: F32, color: U32) {
+  if (color == 0u32) { return }
+  val x = if (ui.isRtl()) { bounds.x + bounds.width - 3.0f32 } else { bounds.x }
+  val barBounds = fluentSnapRect(
+    ui,
+    Rect(x, bounds.y + 8.0f32, 3.0f32, f32Max(12.0f32, toastHeight - 16.0f32))
+  )
+  val _ = ui.paintQuad(barBounds, color, 0u32, 0.0f32, 1.5f32)
+}
+
+/// Returns `true` on click.
+private fun fbToastCloseButton(
+  ui: &mut Ui,
+  id: &String,
+  toastBounds: Rect,
+  centerY: F32,
+  enterProgress: F32,
+  iconColor: U32,
+  colors: &FluentColors
+): Bool {
+  val buttonSize = 24.0f32
+  val x = fbLeadingX(ui, toastBounds, toastBounds.width - buttonSize - 8.0f32, buttonSize)
+  val bounds =
+    fluentSnapRect(ui, Rect(x, centerY - buttonSize * 0.5f32, buttonSize, buttonSize))
+  val clickResult = ui.headlessClickable("${id}.close", bounds, false, A11yRole.Button, "Close")
+  val target = fbSubtleFill(colors, clickResult.state)
+  val rawFill = ui.useAnimatedColor("${id}.close.bg", target, 83u32, EaseCurve.Linear)
+  val fill = fbScaleAlphaRgba8(rawFill, enterProgress)
+  if (fill != 0u32) {
+    val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  if (iconColor != 0u32) {
+    val iconBounds = Rect(bounds.x + 7.0f32, bounds.y + 7.0f32, 10.0f32, 10.0f32)
+    fluentSystemIconPaintAt(ui, fluentIconDismiss12Regular(), iconBounds, iconColor)
+  }
+  if (ui.isFocusVisible(clickResult.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+  clickResult.clicked
+}
+
+@derive(Eq)
+internal enum FbToastPress {
+  None,
+  Action,
+  Close,
+}
+
+/// Allocates and paints the toast in the current container.
+internal fun fbShowToast(
+  ui: &mut Ui,
+  id: &String,
+  face: &FbToastFace,
+  plan: &FbToastPlan,
+  width: F32,
+  testId: &String,
+  theme: &FluentTheme
+): FbToastPress {
+  val bounds = ui.allocRect(width, plan.height)
+  val nodeId = ui.childId(id)
+  val spanStart = ui.beginSpan()
+  val opened = ui.beginPaintNode(nodeId, bounds, fluentTestIdBytes(id, testId))
+
+  val enterProgress = ui.useEnterProgress("${id}.enter", 200u32, 0u32, EaseCurve.EasyEase)
+  val ink = fbToastInk(theme.colors, face.severity, enterProgress)
+  fbPaintToastSurface(ui, bounds, enterProgress, theme)
+  fbPaintToastAccentBar(ui, bounds, plan.height, ink.severity)
+  val key = widgetIdMixU64(
+    fluentSeverityCode(face.severity).toU64(),
+    f32ToBits(enterProgress).toU64()
+  )
+  val scope = fbEnterMessage(
+    ui,
+    nodeId,
+    face.title,
+    face.message,
+    face.severity,
+    key,
+    bounds,
+    opened,
+    NODE_FLAG_INTERACTIVE
+  )
+  val topY = bounds.y + f32Max(0.0f32, (plan.height - plan.contentHeight) * 0.5f32)
+  val centerY = topY + plan.title.lineHeight * 0.5f32
+  if (ink.severity != 0u32) {
+    val iconX = fbLeadingX(ui, bounds, 14.0f32, 16.0f32)
+    val iconBounds = Rect(iconX, centerY - 8.0f32, 16.0f32, 16.0f32)
+    fluentSystemIconPaintAt(ui, fluentSeverityIcon(face.severity), iconBounds, ink.severity)
+  }
+  fbPaintLines(ui, plan.title, bounds, TOAST_TEXT_X, topY, ink.title)
+  val messageY = topY + fbLinesHeight(plan.title)
+  val messageColor = if (face.title.len > 0u64) { ink.body } else { ink.title }
+  fbPaintLines(ui, plan.message, bounds, TOAST_TEXT_X, messageY, messageColor)
+
+  var press = FbToastPress.None
+  if (plan.action.width > 0.0f32) {
+    val actionSize = plan.action
+    val x = fbLeadingX(ui, bounds, TOAST_TEXT_X, actionSize.width)
+    val buttonBounds = fluentSnapRect(
+      ui,
+      Rect(x, topY + plan.contentHeight - actionSize.height, actionSize.width, actionSize.height)
+    )
+    val actionId = "${id}.action"
+    val label = face.actionText.share()
+    if (fbActionButton(ui, actionId, label, scope.arenaIndex, buttonBounds, true, enterProgress)) {
+      press = FbToastPress.Action
+    }
+  }
+  if (fbToastCloseButton(ui, id, bounds, centerY, enterProgress, ink.body, theme.colors)) {
+    press = FbToastPress.Close
+  }
+  fluentCloseInlineNode(ui, scope, spanStart)
+  press
+}
+
+impl Ui {
+  /// Fluent 2 `Toast` where the layout puts it: elevated surface with a severity bar and icon, a
+  /// title, a wrapped message and a close button (`visible = false`). `fluentToastHost` stacks
+  /// toasts in the window's corner and times them out.
+  fun fluentToast(
+    &mut this,
+    id: String,
+    title: String,
+    visible: &mut Bool,
+    message: String = "",
+    severity: FluentSeverity? = null,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ) {
+    if (!visible) { return }
+    val theme = readFluentTheme()
+    val autoWidth = f32Min(320.0f32, f32Max(200.0f32, availableWidth()))
+    val toastWidth = fluentResolveWidth(width, minWidth, autoWidth)
+    val face = FbToastFace(title, message, severity ?: FluentSeverity.Informational, "")
+    val plan = fbToastPlan(this, face, toastWidth, height, theme.compactDensity || compact, theme)
+    if (fbShowToast(this, id, face, plan, toastWidth, testId, theme) == FbToastPress.Close) {
+      visible = false
+    }
+  }
+}

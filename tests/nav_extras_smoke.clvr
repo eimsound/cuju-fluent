@@ -1,0 +1,734 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.inputs.*
+import self.navigation.*
+
+// SplitPanel, SettingsExpander and PersonPicture interactions, plus the pure layout helpers of the pagers and splitter.
+
+private fun clickRectEvents(output: &mut Buf<U8>, bounds: Rect) {
+  val centerX = bounds.x + bounds.width * 0.5f32
+  val centerY = bounds.y + bounds.height * 0.5f32
+  encodeInputEvent(output, InputEvent.PointerMove(centerX, centerY, 0u32))
+  encodeInputEvent(
+    output,
+    InputEvent.PointerDown(centerX, centerY, PointerButton.Primary, 1u32, 0u32)
+  )
+  encodeInputEvent(output, InputEvent.PointerUp(centerX, centerY, PointerButton.Primary, 0u32))
+}
+
+private fun paintOpTag(operation: &PaintOp): I32 = when (operation) {
+  is PaintOp.BeginNode -> 1i32
+  is PaintOp.EndNode -> 2i32
+  is PaintOp.PushClip -> 3i32
+  is PaintOp.PopClip -> 4i32
+  is PaintOp.DrawPath -> 5i32
+  else -> 0i32
+}
+
+private fun verifyPaintSinkBalance(bytes: &Bytes): Bool {
+  if (bytes.len == 0u64) { return false }
+  var nodeDepth = 0i32
+  var clipDepth = 0i32
+  var sawDrawPath = false
+  var offset = 0u64
+  while (offset < bytes.len) decreases (bytes.len -% offset) {
+    val decoded = decodePaintOp(bytes, offset) ?: return false
+    val tag = paintOpTag(decoded.operation)
+    if (tag == 1i32) {
+      nodeDepth = nodeDepth +% 1i32
+    } else if (tag == 2i32) {
+      nodeDepth = nodeDepth -% 1i32
+      if (nodeDepth < 0i32) { return false }
+    } else if (tag == 3i32) {
+      clipDepth = clipDepth +% 1i32
+    } else if (tag == 4i32) {
+      clipDepth = clipDepth -% 1i32
+      if (clipDepth < 0i32) { return false }
+    } else if (tag == 5i32) {
+      sawDrawPath = true
+    }
+    if (decoded.nextOffset <= offset) { return false }
+    offset = decoded.nextOffset
+  }
+  nodeDepth == 0i32 && clipDepth == 0i32 && sawDrawPath
+}
+
+private fun testPureHelpers(): U32 {
+  // PipsPager sliding window
+  val emptyWindow = fluentPipsComputeWindow(0u32, 0u32, 5u32)
+  if (emptyWindow.start != 0u32 || emptyWindow.visibleCount != 0u32) { return 100u32 }
+  val smallWindow = fluentPipsComputeWindow(3u32, 2u32, 5u32)
+  if (
+    smallWindow.start != 0u32 || smallWindow.visibleCount != 3u32 ||
+      smallWindow.hasOverflowBefore || smallWindow.hasOverflowAfter
+  ) {
+    return 101u32
+  }
+  val middleWindow = fluentPipsComputeWindow(10u32, 5u32, 5u32)
+  if (
+    middleWindow.start != 3u32 || middleWindow.visibleCount != 5u32 ||
+      !middleWindow.hasOverflowBefore || !middleWindow.hasOverflowAfter
+  ) {
+    return 102u32
+  }
+  val endWindow = fluentPipsComputeWindow(10u32, 99u32, 5u32)
+  if (
+    endWindow.start != 5u32 || endWindow.visibleCount != 5u32 ||
+      !endWindow.hasOverflowBefore || endWindow.hasOverflowAfter
+  ) {
+    return 103u32
+  }
+
+  // PagerControl Auto display mode & ButtonPanel layout
+  if (
+    fluentPagerResolveDisplayMode(FluentPagerControlDisplayMode.Auto, 10u32) !=
+      FluentPagerControlDisplayMode.ComboBox
+  ) {
+    return 104u32
+  }
+  if (
+    fluentPagerResolveDisplayMode(FluentPagerControlDisplayMode.Auto, 11u32) !=
+      FluentPagerControlDisplayMode.NumberBox
+  ) {
+    return 105u32
+  }
+  val smallButtonPanel = fluentPagerBuildButtonPanel(5u32, 2u32)
+  if (
+    smallButtonPanel.len != 5u64 || smallButtonPanel[0u64] != 1i32 ||
+      smallButtonPanel[4u64] != 5i32
+  ) {
+    return 106u32
+  }
+  val startButtonPanel = fluentPagerBuildButtonPanel(15u32, 1u32)
+  if (
+    startButtonPanel.len != 7u64 || startButtonPanel[4u64] != 5i32 ||
+      startButtonPanel[5u64] != 0i32 || startButtonPanel[6u64] != 15i32
+  ) {
+    return 107u32
+  }
+  val endButtonPanel = fluentPagerBuildButtonPanel(15u32, 13u32)
+  if (
+    endButtonPanel.len != 7u64 || endButtonPanel[0u64] != 1i32 ||
+      endButtonPanel[1u64] != 0i32 || endButtonPanel[2u64] != 11i32 ||
+      endButtonPanel[6u64] != 15i32
+  ) {
+    return 108u32
+  }
+
+  // SplitPanel layout clamping
+  val middleSplit = fluentSplitComputeLayout(408.0f32, 0.5f32, 50.0f32, 50.0f32, 8.0f32)
+  if (
+    (middleSplit.firstSpan - 200.0f32).abs() > 0.01f32 ||
+      (middleSplit.secondSpan - 200.0f32).abs() > 0.01f32
+  ) {
+    return 109u32
+  }
+  val lowSplit = fluentSplitComputeLayout(408.0f32, 0.0f32, 90.0f32, 60.0f32, 8.0f32)
+  if (
+    (lowSplit.firstSpan - 90.0f32).abs() > 0.01f32 ||
+      (lowSplit.secondSpan - 310.0f32).abs() > 0.01f32
+  ) {
+    return 110u32
+  }
+  val highSplit = fluentSplitComputeLayout(408.0f32, 1.0f32, 90.0f32, 60.0f32, 8.0f32)
+  if (
+    (highSplit.firstSpan - 340.0f32).abs() > 0.01f32 ||
+      (highSplit.secondSpan - 60.0f32).abs() > 0.01f32
+  ) {
+    return 111u32
+  }
+
+  // PersonPicture initials extraction (ASCII + non-ASCII UTF-8 + fallback)
+  if (fluentPersonExtractInitials("Ada Lovelace") != "AL") { return 112u32 }
+  if (fluentPersonExtractInitials("john quincy adams") != "JA") { return 113u32 }
+  if (fluentPersonExtractInitials("  katherine  ") != "K") { return 114u32 }
+  if (fluentPersonExtractInitials("") != "") { return 115u32 }
+  if (fluentPersonExtractInitials(" \t\n ") != "") { return 116u32 }
+  if (fluentPersonExtractInitials("Élodie Durand") != "ÉD") { return 119u32 }
+  if (fluentPersonExtractInitials("张 伟") != "张伟") { return 120u32 }
+  if (fluentPersonExtractInitials("山田") != "山") { return 121u32 }
+
+  // Deterministic avatar color derivation
+  val environment = systemEnvDefault()
+  val lightTheme = resolveFluentTheme(
+    environment,
+    FluentThemeConfig(FluentThemeMode.Light, false, 0u32, FluentMaterialKind.Mica, false)
+  )
+  val highContrastTheme = resolveFluentTheme(
+    environment,
+    FluentThemeConfig(FluentThemeMode.HighContrast, false, 0u32, FluentMaterialKind.Mica, false)
+  )
+  val firstColor = fluentPersonAvatarColor("Ada Lovelace", lightTheme)
+  val secondColor = fluentPersonAvatarColor("Ada Lovelace", lightTheme)
+  if (firstColor == 0u32 || firstColor != secondColor) { return 117u32 }
+  if (
+    fluentPersonAvatarColor("Ada Lovelace", highContrastTheme) !=
+      highContrastTheme.colors.controlFillDefault
+  ) {
+    return 118u32
+  }
+
+  0u32
+}
+
+private fun testSplitH(ui: &mut Ui): F32 = ui.fluentSplitPanel(
+  "sph",
+  orientation = FluentOrientation.Horizontal,
+  initialRatio = 0.5f32,
+  minFirst = 80.0f32,
+  minSecond = 120.0f32,
+  dividerSize = 8.0f32,
+  width = 408.0f32,
+  height = 120.0f32,
+  first = { text("L") },
+  second = { text("R") }
+)
+
+private fun testSplitV(ui: &mut Ui): F32 = ui.fluentSplitPanel(
+  "spv",
+  orientation = FluentOrientation.Vertical,
+  initialRatio = 0.5f32,
+  minFirst = 50.0f32,
+  minSecond = 50.0f32,
+  dividerSize = 8.0f32,
+  width = 300.0f32,
+  height = 208.0f32,
+  first = { text("T") },
+  second = { text("B") }
+)
+
+private fun testSplitPanelInteractions(): U32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+
+  var horizontalRatio = 0.5f32
+  var verticalRatio = 0.5f32
+  var horizontalDividerId = 0u64
+  var verticalDividerId = 0u64
+
+  {
+    val _ =
+      uiStepFast(runtime, Bytes(), RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+        column(Style(id = "sp.root", pad = 8.0f32, gap = 8.0f32)) {
+          horizontalDividerId = childId("sph.divider")
+          horizontalRatio = testSplitH(this)
+          verticalDividerId = childId("spv.divider")
+          verticalRatio = testSplitV(this)
+          val _ = fluentSplitPanel("spc", first = { text("A") }, second = { text("B") })
+        }
+      }
+  }
+  if ((horizontalRatio - 0.5f32).abs() > 0.01f32 || (verticalRatio - 0.5f32).abs() > 0.01f32) {
+    return 400u32
+  }
+
+  // Verify divider has NODE_FLAG_FOCUSABLE and single-frame click focuses it with focusVisible == false
+  val horizontalDividerIndex = arenaFindByNodeId(runtime.prevArena, horizontalDividerId)
+  if (horizontalDividerIndex == NODE_NONE) { return 401u32 }
+  val horizontalDividerNode =
+    runtime.prevArena.nodes.get(horizontalDividerIndex.toU64()) ?: return 402u32
+  if ((horizontalDividerNode.flags & NODE_FLAG_FOCUSABLE) == 0u32) { return 408u32 }
+  val horizontalDividerBounds = rectFromBits(horizontalDividerNode.boundsBits)
+  var clickDividerEvents = Bytes()
+  clickRectEvents(clickDividerEvents, horizontalDividerBounds)
+  {
+    val _ = uiStepFast(
+      runtime,
+      clickDividerEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "sp.root", pad = 8.0f32, gap = 8.0f32)) {
+        horizontalRatio = testSplitH(this)
+        verticalRatio = testSplitV(this)
+        val _ = fluentSplitPanel("spc", first = { text("A") }, second = { text("B") })
+      }
+    }
+  }
+  if (runtime.focusedId != horizontalDividerId || runtime.focusVisible) { return 409u32 }
+
+  // Keyboard ArrowRight on focused divider resizes right and enables focusVisible == true
+  var dividerRightKeyEvents = Bytes()
+  encodeInputEvent(dividerRightKeyEvents, InputEvent.KeyDown(KEY_ARROW_RIGHT, 0u32, 0u32))
+  {
+    val _ = uiStepFast(
+      runtime,
+      dividerRightKeyEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "sp.root", pad = 8.0f32, gap = 8.0f32)) {
+        horizontalRatio = testSplitH(this)
+        verticalRatio = testSplitV(this)
+        val _ = fluentSplitPanel("spc", first = { text("A") }, second = { text("B") })
+      }
+    }
+  }
+  if (!(horizontalRatio > 0.51f32) || !runtime.focusVisible) { return 410u32 }
+
+  // Drag Horizontal divider left by -300px -> clamps to minFirst (80 / 400 = 0.2)
+  val updatedHorizontalDividerIndex = arenaFindByNodeId(runtime.prevArena, horizontalDividerId)
+  if (updatedHorizontalDividerIndex == NODE_NONE) { return 411u32 }
+  val updatedHorizontalDividerNode =
+    runtime.prevArena.nodes.get(updatedHorizontalDividerIndex.toU64()) ?: return 412u32
+  val updatedHorizontalDividerBounds = rectFromBits(updatedHorizontalDividerNode.boundsBits)
+  val horizontalStartX =
+    updatedHorizontalDividerBounds.x + updatedHorizontalDividerBounds.width * 0.5f32
+  val horizontalStartY =
+    updatedHorizontalDividerBounds.y + updatedHorizontalDividerBounds.height * 0.5f32
+
+  var horizontalDownEvents = Bytes()
+  encodeInputEvent(
+    horizontalDownEvents,
+    InputEvent.PointerMove(horizontalStartX, horizontalStartY, 0u32)
+  )
+  encodeInputEvent(
+    horizontalDownEvents,
+    InputEvent.PointerDown(horizontalStartX, horizontalStartY, PointerButton.Primary, 1u32, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      runtime,
+      horizontalDownEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "sp.root", pad = 8.0f32, gap = 8.0f32)) {
+        horizontalRatio = testSplitH(this)
+        verticalRatio = testSplitV(this)
+        val _ = fluentSplitPanel("spc", first = { text("A") }, second = { text("B") })
+      }
+    }
+  }
+
+  var horizontalDragEvents = Bytes()
+  encodeInputEvent(
+    horizontalDragEvents,
+    InputEvent.PointerMove(horizontalStartX - 300.0f32, horizontalStartY, 0u32)
+  )
+  encodeInputEvent(
+    horizontalDragEvents,
+    InputEvent.PointerUp(horizontalStartX - 300.0f32, horizontalStartY, PointerButton.Primary, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      runtime,
+      horizontalDragEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "sp.root", pad = 8.0f32, gap = 8.0f32)) {
+        horizontalRatio = testSplitH(this)
+        verticalRatio = testSplitV(this)
+        val _ = fluentSplitPanel("spc", first = { text("A") }, second = { text("B") })
+      }
+    }
+  }
+  if ((horizontalRatio - 0.2f32).abs() > 0.02f32) { return 403u32 }
+
+  // Drag Vertical divider down by +60px -> (100 + 60) / 200 = 0.8 -> clamped to maxFirst = 150 / 200 = 0.75
+  val verticalDividerIndex = arenaFindByNodeId(runtime.prevArena, verticalDividerId)
+  if (verticalDividerIndex == NODE_NONE) { return 404u32 }
+  val verticalDividerNode =
+    runtime.prevArena.nodes.get(verticalDividerIndex.toU64()) ?: return 405u32
+  val verticalDividerBounds = rectFromBits(verticalDividerNode.boundsBits)
+  val verticalStartX = verticalDividerBounds.x + verticalDividerBounds.width * 0.5f32
+  val verticalStartY = verticalDividerBounds.y + verticalDividerBounds.height * 0.5f32
+
+  var verticalDownEvents = Bytes()
+  encodeInputEvent(verticalDownEvents, InputEvent.PointerMove(verticalStartX, verticalStartY, 0u32))
+  encodeInputEvent(
+    verticalDownEvents,
+    InputEvent.PointerDown(verticalStartX, verticalStartY, PointerButton.Primary, 1u32, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      runtime,
+      verticalDownEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "sp.root", pad = 8.0f32, gap = 8.0f32)) {
+        horizontalRatio = testSplitH(this)
+        verticalRatio = testSplitV(this)
+        val _ = fluentSplitPanel("spc", first = { text("A") }, second = { text("B") })
+      }
+    }
+  }
+
+  var verticalDragEvents = Bytes()
+  encodeInputEvent(
+    verticalDragEvents,
+    InputEvent.PointerMove(verticalStartX, verticalStartY + 80.0f32, 0u32)
+  )
+  encodeInputEvent(
+    verticalDragEvents,
+    InputEvent.PointerUp(verticalStartX, verticalStartY + 80.0f32, PointerButton.Primary, 0u32)
+  )
+  {
+    val _ = uiStepFast(
+      runtime,
+      verticalDragEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "sp.root", pad = 8.0f32, gap = 8.0f32)) {
+        horizontalRatio = testSplitH(this)
+        verticalRatio = testSplitV(this)
+        val _ = fluentSplitPanel("spc", first = { text("A") }, second = { text("B") })
+      }
+    }
+  }
+  if ((verticalRatio - 0.75f32).abs() > 0.02f32) { return 406u32 }
+
+  // Verify ratio persists across a subsequent idle frame
+  {
+    val _ =
+      uiStepFast(runtime, Bytes(), RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+        column(Style(id = "sp.root", pad = 8.0f32, gap = 8.0f32)) {
+          horizontalRatio = testSplitH(this)
+          verticalRatio = testSplitV(this)
+          val _ = fluentSplitPanel("spc", first = { text("A") }, second = { text("B") })
+        }
+      }
+  }
+  if ((horizontalRatio - 0.2f32).abs() > 0.02f32 || (verticalRatio - 0.75f32).abs() > 0.02f32) {
+    return 407u32
+  }
+
+  0u32
+}
+
+/// Steps the "Notifications" expander alone, counting clicks on its Mute button.
+private fun stepMuteExpander(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  rightClicks: &mut U32
+): Bool {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var isOpen = false
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      column(Style(id = "se.root", pad = 12.0f32, gap = 8.0f32, width = 640.0f32)) {
+        isOpen = fluentSettingsExpanderWithHeader(
+          "se1",
+          "Notifications",
+          description = "Configure banner and sound alerts",
+          icon = fluentIconAlert20Regular(),
+          headerRight = {
+          val _ = fluentButton("se1.btn", "Mute") {
+            rightClicks = rightClicks +% 1u32
+          }
+        },
+          body = {
+          fluentSettingsExpanderItem("se1.r1", "Do Not Disturb", "Silence alerts", false) {
+            text("Off")
+          }
+        }
+        )
+      }
+    }
+  isOpen
+}
+
+/// Steps the "Graphics" expander with plain text in `headerRight`. A non-zero `focusId` takes focus.
+private fun stepIso(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  headerId: &mut U64,
+  rightId: &mut U64,
+  focusId: U64 = 0u64
+): Bool {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var isOpen = false
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      column(Style(id = "iso.root", pad = 12.0f32, gap = 8.0f32, width = 640.0f32)) {
+        if (focusId != 0u64) { requestFocusVisible(focusId) }
+        headerId = childId("iso0.header")
+        rightId = childId("iso0.headerRight")
+        isOpen = fluentSettingsExpanderWithHeader(
+          "iso0",
+          "Graphics",
+          description = "Display adapter",
+          icon = fluentIconSettings20Regular(),
+          headerRight = { text("Auto") },
+          body = { text("Details") }
+        )
+      }
+    }
+  isOpen
+}
+
+private fun testExpanderAndAvatars(): U32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var firstOpen = false
+  var secondOpen = true
+  var firstHeaderId = 0u64
+  var rightButtonId = 0u64
+  var rightClicks = 0u32
+  var firstAvatarBounds = rectZero()
+  var secondAvatarBounds = rectZero()
+  var thirdAvatarBounds = rectZero()
+
+  val _ =
+    uiStepFast(runtime, Bytes(), RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      column(Style(id = "se.root", pad = 12.0f32, gap = 8.0f32, width = 640.0f32)) {
+        firstHeaderId = childId("se1.header")
+        firstOpen = fluentSettingsExpanderWithHeader(
+          "se1",
+          "Notifications",
+          description = "Configure banner and sound alerts",
+          icon = fluentIconAlert20Regular(),
+          headerRight = {
+          rightButtonId = childId("se1.btn")
+          val _ = fluentButton("se1.btn", "Mute") {
+            rightClicks = rightClicks +% 1u32
+          }
+        },
+          body = {
+          fluentSettingsExpanderItem("se1.r1", "Do Not Disturb", "Silence alerts", false) {
+            text("Off")
+          }
+          fluentSettingsExpanderItem("se1.r2", "Badge Counters", "Show count on taskbar", true) {
+            text("On")
+          }
+        }
+        )
+        secondOpen = fluentSettingsExpander(
+          "se2",
+          "Privacy",
+          "Diagnostics",
+          fluentIconShield20Regular(),
+          true
+        ) {
+          fluentSettingsExpanderItem("se2.r1", "Telemetry", "Required only", false) {
+            text("Basic")
+          }
+        }
+        row(Style(id = "pp.row", gap = 12.0f32)) {
+          firstAvatarBounds = fluentPersonPicture(
+            "av1",
+            displayName = "Margaret Hamilton",
+            size = 56.0f32,
+            showRing = true,
+            presence = FluentPresenceKind.Available
+          )
+          secondAvatarBounds =
+            fluentPersonPicture("av2", initials = "KL", size = 44.0f32, badgeCount = 120u32)
+          thirdAvatarBounds = fluentPersonPicture("av3")
+        }
+      }
+    }
+  if (firstOpen || !secondOpen) { return 500u32 }
+  if (
+    (firstAvatarBounds.width - 56.0f32).abs() > 1.0f32 ||
+      (secondAvatarBounds.width - 44.0f32).abs() > 1.0f32 ||
+      (thirdAvatarBounds.width - 48.0f32).abs() > 1.0f32
+  ) {
+    return 501u32
+  }
+  if (runtime.prevScene.pathFills.len == 0u64) { return 502u32 }
+
+  // Clicking the button inside `headerRight` invokes the button without opening the expander
+  val rightButtonIndex = arenaFindByNodeId(runtime.prevArena, rightButtonId)
+  if (rightButtonIndex == NODE_NONE) { return 503u32 }
+  val rightButtonNode = runtime.prevArena.nodes.get(rightButtonIndex.toU64()) ?: return 504u32
+  var rightButtonEvents = Bytes()
+  clickRectEvents(rightButtonEvents, rectFromBits(rightButtonNode.boundsBits))
+  firstOpen = stepMuteExpander(runtime, rightButtonEvents, rightClicks)
+  if (rightClicks != 1u32 || firstOpen) { return 505u32 }
+
+  // Clicking the header left/title area toggles the expander open
+  val firstHeaderIndex = arenaFindByNodeId(runtime.prevArena, firstHeaderId)
+  if (firstHeaderIndex == NODE_NONE) { return 506u32 }
+  val firstHeaderNode = runtime.prevArena.nodes.get(firstHeaderIndex.toU64()) ?: return 507u32
+  val firstHeaderBounds = rectFromBits(firstHeaderNode.boundsBits)
+  var headerClickEvents = Bytes()
+  clickRectEvents(
+    headerClickEvents,
+    Rect(
+      firstHeaderBounds.x + 24.0f32,
+      firstHeaderBounds.y + 8.0f32,
+      80.0f32,
+      firstHeaderBounds.height - 16.0f32
+    )
+  )
+  firstOpen = stepMuteExpander(runtime, headerClickEvents, rightClicks)
+  if (!firstOpen || runtime.focusVisible) { return 508u32 }
+  0u32
+}
+
+/// Non-interactive content / padding inside `headerRight` isolation (Frame 0 AND after prevArena populated)
+private fun testHeaderRightIsolation(): U32 {
+  var isolationRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var isOpen = false
+  var headerId = 0u64
+  var rightId = 0u64
+  // For column width=640, pad=12 -> totalW=616, headerRect=(12,12,616,68), chevBoxX=584, rightW=160, rightX=416 -> rightRect=(416,22,160,48)
+  var initialRightClickEvents = Bytes()
+  clickRectEvents(initialRightClickEvents, Rect(428.0f32, 40.0f32, 8.0f32, 8.0f32))
+  isOpen = stepIso(isolationRuntime, initialRightClickEvents, headerId, rightId)
+  if (isOpen || isolationRuntime.focusVisible) { return 510u32 }
+
+  // Verify the Frame 0 click coordinate really landed inside the rendered `headerRight` slot bounds
+  val rightIndex = arenaFindByNodeId(isolationRuntime.prevArena, rightId)
+  if (rightIndex == NODE_NONE) { return 517u32 }
+  val rightNode = isolationRuntime.prevArena.nodes.get(rightIndex.toU64()) ?: return 518u32
+  val rightBounds = rectFromBits(rightNode.boundsBits)
+  if (!rectContains(rightBounds, 432.0f32, 44.0f32)) { return 519u32 }
+
+  // Now `isolationRuntime.prevArena` is populated with `iso0.header` covering full `headerRect`.
+  // Clicking padding inside `headerRight` on Frame 1+ must NOT toggle expansion.
+  var rightPaddingEvents = Bytes()
+  clickRectEvents(
+    rightPaddingEvents,
+    Rect(rightBounds.x + 6.0f32, rightBounds.y + 8.0f32, 8.0f32, rightBounds.height - 16.0f32)
+  )
+  isOpen = stepIso(isolationRuntime, rightPaddingEvents, headerId, rightId)
+  if (isOpen || isolationRuntime.focusVisible) { return 511u32 }
+
+  // Clicking directly on the non-interactive text area near the right edge of `headerRight` also must NOT toggle
+  var rightTextEvents = Bytes()
+  clickRectEvents(
+    rightTextEvents,
+    Rect(
+      rightBounds.x + rightBounds.width - 18.0f32,
+      rightBounds.y + 8.0f32,
+      12.0f32,
+      rightBounds.height - 16.0f32
+    )
+  )
+  isOpen = stepIso(isolationRuntime, rightTextEvents, headerId, rightId)
+  if (isOpen || isolationRuntime.focusVisible) { return 512u32 }
+
+  // Clicking the header title area (outside `headerRight`) DOES toggle open, keeping focusVisible == false
+  val headerIndex = arenaFindByNodeId(isolationRuntime.prevArena, headerId)
+  if (headerIndex == NODE_NONE) { return 513u32 }
+  val headerNode = isolationRuntime.prevArena.nodes.get(headerIndex.toU64()) ?: return 514u32
+  val headerBounds = rectFromBits(headerNode.boundsBits)
+  var headerTitleEvents = Bytes()
+  clickRectEvents(
+    headerTitleEvents,
+    Rect(headerBounds.x + 24.0f32, headerBounds.y + 12.0f32, 80.0f32, 32.0f32)
+  )
+  isOpen = stepIso(isolationRuntime, headerTitleEvents, headerId, rightId)
+  if (!isOpen || isolationRuntime.focusVisible) { return 515u32 }
+
+  // Keyboard Tab + Space toggles expansion back closed with focusVisible == true
+  var spaceKeyEvents = Bytes()
+  encodeInputEvent(spaceKeyEvents, InputEvent.KeyDown(KEY_SPACE, 0u32, 0u32))
+  isOpen = stepIso(isolationRuntime, spaceKeyEvents, headerId, rightId, headerId)
+  if (isOpen || !isolationRuntime.focusVisible) { return 516u32 }
+  0u32
+}
+
+/// PaintSink balance + DrawPath check across all 5 controls (including non-ASCII & fallback PersonPicture)
+private fun testNavExtrasPaintSink(): U32 {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var paintSinkRuntime = uiRuntimeNew(800u32, 720u32, 1.0f32, ThemeMode.Light)
+  val _ = uiStepFast(
+    paintSinkRuntime,
+    Bytes(),
+    RenderMode.PaintSink.discriminant,
+    scene,
+    paint,
+    commands,
+    a11y
+  ) {
+    column(Style(id = "ps.root", pad = 8.0f32, gap = 8.0f32, width = 640.0f32)) {
+      { val _ = fluentPipsPager("ps.pips", 7u32, 2u32) }
+      {
+        val _ = fluentPagerControl(
+          "ps.pg",
+          12u32,
+          4u32,
+          displayMode = FluentPagerControlDisplayMode.ButtonPanel
+        )
+      }
+      { val _ = fluentSplitPanel("ps.sp", first = { text("One") }, second = { text("Two") }) }
+      {
+        val _ = fluentSettingsExpander(
+          "ps.se",
+          "Title",
+          "Desc",
+          fluentIconSettings20Regular(),
+          true
+        ) {
+          fluentSettingsExpanderItem("ps.se.i", "Item", "Sub", false) { text("Val") }
+        }
+      }
+      { val _ = fluentPersonPicture("ps.av") }
+      {
+        val _ = fluentPersonPicture(
+          "ps.av.utf8",
+          displayName = "张 伟",
+          size = 44.0f32,
+          showRing = true,
+          presence = FluentPresenceKind.Busy
+        )
+      }
+    }
+  }
+  if (!verifyPaintSinkBalance(paint)) { return 509u32 }
+  0u32
+}
+
+private fun testSettingsExpanderAndPersonPicture(): U32 {
+  val expanderResult = testExpanderAndAvatars()
+  if (expanderResult != 0u32) { return expanderResult }
+  val isolationResult = testHeaderRightIsolation()
+  if (isolationResult != 0u32) { return isolationResult }
+  testNavExtrasPaintSink()
+}
+
+export fun runNavExtrasSmoke(): U32 {
+  val libraryResult = navExtrasSmoke()
+  if (libraryResult != 1u32) { return libraryResult }
+  val pureHelpersResult = testPureHelpers()
+  if (pureHelpersResult != 0u32) { return pureHelpersResult }
+  val splitPanelResult = testSplitPanelInteractions()
+  if (splitPanelResult != 0u32) { return splitPanelResult }
+  val expanderAndAvatarResult = testSettingsExpanderAndPersonPicture()
+  if (expanderAndAvatarResult != 0u32) { return expanderAndAvatarResult }
+  1u32
+}
+
+export fun main(): U32 = runNavExtrasSmoke()

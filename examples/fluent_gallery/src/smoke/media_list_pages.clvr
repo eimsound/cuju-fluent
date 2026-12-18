@@ -1,0 +1,269 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+import self.model.*
+import self.pages.collections.*
+import self.pages.media.*
+
+// Smoke: Images and List page interactions.
+
+internal fun mlSmokeImagesPage(): U32 {
+  val imagesPage = mlSmokePageMeta("images")
+  val emptyInput = Bytes()
+  var fastRuntime = uiRuntimeNew(1120u32, 820u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(1120u32, 820u32, 1.0f32, ThemeMode.Light)
+  var fastState = galleryMediaListStateDefault()
+  var naiveState = galleryMediaListStateDefault()
+  val initialResult =
+    mlSmokeStepPair(
+      fastRuntime,
+      naiveRuntime,
+      emptyInput,
+      FluentThemeMode.Light,
+      false,
+      false,
+      false,
+      fastState,
+      naiveState,
+      imagesPage
+    )
+  if (initialResult != 0u32) { return 30u32 }
+
+  fastState = fastState.copy(
+    imageCircular = true,
+    imageOpacity = 55.0f32,
+    lazyState = mlShareLazy(fastState.lazyState),
+    gridSelection = mlShareSel(fastState.gridSelection)
+  )
+  naiveState = naiveState.copy(
+    imageCircular = true,
+    imageOpacity = 55.0f32,
+    lazyState = mlShareLazy(naiveState.lazyState),
+    gridSelection = mlShareSel(naiveState.gridSelection)
+  )
+  val darkResult =
+    mlSmokeStepPair(
+      fastRuntime,
+      naiveRuntime,
+      emptyInput,
+      FluentThemeMode.Dark,
+      true,
+      true,
+      false,
+      fastState,
+      naiveState,
+      imagesPage
+    )
+  if (darkResult != 0u32) { return 31u32 }
+
+  mlSmokeImagesDecoded()
+}
+
+// The host's answer to the decode requests in `commands`: bitmaps 101, 102, ... and a failure for the
+// torn file.
+private fun mlSmokeAnswerDecodes(commands: &Bytes): Bytes {
+  val torn = imageFileTorn()
+  var events = Bytes()
+  var bitmapId = 100u32
+  var offset = 0u64
+  while (offset < commands.len) decreases (commands.len -% offset) {
+    val decoded = decodePlatformCmd(commands, offset) ?: break
+    if (decoded.nextOffset <= offset) { break }
+    offset = decoded.nextOffset
+    val command = decoded.command.share()
+    when (command) {
+      is PlatformCmd.RequestImageDecode -> {
+        bitmapId = bitmapId +% 1u32
+        encodeInputEvent(
+          events,
+          if (command.payload == torn) {
+          InputEvent.ImageDecoded(command.requestId, 0u32, 0u32, 0u32, 0u32)
+        } else {
+          InputEvent.ImageDecoded(command.requestId, bitmapId, 160u32, 120u32, 1u32)
+        }
+        )
+      }
+      else -> {}
+    }
+  }
+  events
+}
+
+// The page asks for its files once, draws the ones that decode and names the one that does not.
+private fun mlSmokeImagesDecoded(): U32 {
+  val page = mlSmokePageMeta("images")
+  var runtime = uiRuntimeNew(1120u32, 820u32, 1.0f32, ThemeMode.Light)
+  var mediaListState = galleryMediaListStateDefault()
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val mode = RenderMode.PaintSink.discriminant
+  {
+    val _ = uiStepFast(runtime, Bytes(), mode, scene, paint, commands, a11y) {
+      mlSmokeRenderHost(this, FluentThemeMode.Light, false, false, false, mediaListState, page)
+    }
+  }
+  if (!mlCheckPaintSinkBalanced(paint) || mlPaintSinkHasDrawImage(paint)) { return 32u32 }
+  val answer = mlSmokeAnswerDecodes(commands)
+  if (answer.len == 0u64) { return 33u32 }
+  {
+    val _ = uiStepFast(runtime, answer, mode, scene, paint, commands, a11y) {
+      mlSmokeRenderHost(this, FluentThemeMode.Light, false, false, false, mediaListState, page)
+    }
+  }
+  if (!mlCheckPaintSinkBalanced(paint) || !mlPaintSinkHasDrawImage(paint)) { return 34u32 }
+  if (!gPaintStreamContainsText(paint, b"torn.png cannot be decoded")) { return 35u32 }
+  if (mlSmokeAnswerDecodes(commands).len != 0u64) { return 36u32 }
+  0u32
+}
+
+internal fun mlSmokeListPage(): U32 {
+  val listPage = mlSmokePageMeta("list")
+  val emptyInput = Bytes()
+  var fastRuntime = uiRuntimeNew(1120u32, 820u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(1120u32, 820u32, 1.0f32, ThemeMode.Light)
+  var fastState = galleryMediaListStateDefault()
+  var naiveState = galleryMediaListStateDefault()
+
+  // Jump 100,000-item LazyList to #50,000 (Center)
+  var fastLazyList = mlShareLazy(fastState.lazyState)
+  lazyListScrollToIndex(fastLazyList, 50_000u32, Some(ScrollAlignment.Center))
+  fastState = fastState.copy(
+    lazyState = fastLazyList,
+    lazyScrollAlignment = ScrollAlignment.Center,
+    gridSelection = mlShareSel(fastState.gridSelection)
+  )
+  var naiveLazyList = mlShareLazy(naiveState.lazyState)
+  lazyListScrollToIndex(naiveLazyList, 50_000u32, Some(ScrollAlignment.Center))
+  naiveState = naiveState.copy(
+    lazyState = naiveLazyList,
+    lazyScrollAlignment = ScrollAlignment.Center,
+    gridSelection = mlShareSel(naiveState.gridSelection)
+  )
+
+  val jumpResult =
+    mlSmokeStepPair(
+      fastRuntime,
+      naiveRuntime,
+      emptyInput,
+      FluentThemeMode.Light,
+      false,
+      false,
+      false,
+      fastState,
+      naiveState,
+      listPage
+    )
+  if (jumpResult != 0u32) { return 50u32 }
+  if (fastState.lazyState.anchorIndex < 49_980u32 || fastState.lazyState.anchorIndex > 50_005u32) {
+    return 51u32
+  }
+
+  // Anchor stability test: splice +1 item above viewport (at index 0)
+  val anchorBefore = fastState.lazyState.anchorIndex
+  val logicalBefore =
+    mlLazyLogicalId(anchorBefore, fastState.lazyInsertedAbove, fastState.lazyRemovedAbove)
+  var fastSplicedLazyList = mlShareLazy(fastState.lazyState)
+  lazyListSplice(fastSplicedLazyList, 0u32, 0u32, 1u32)
+  fastState = fastState.copy(
+    lazyState = fastSplicedLazyList,
+    lazyItemCount = fastState.lazyItemCount +% 1u32,
+    lazyInsertedAbove = fastState.lazyInsertedAbove +% 1u32,
+    gridSelection = mlShareSel(fastState.gridSelection)
+  )
+  var naiveSplicedLazyList = mlShareLazy(naiveState.lazyState)
+  lazyListSplice(naiveSplicedLazyList, 0u32, 0u32, 1u32)
+  naiveState = naiveState.copy(
+    lazyState = naiveSplicedLazyList,
+    lazyItemCount = naiveState.lazyItemCount +% 1u32,
+    lazyInsertedAbove = naiveState.lazyInsertedAbove +% 1u32,
+    gridSelection = mlShareSel(naiveState.gridSelection)
+  )
+  val spliceResult =
+    mlSmokeStepPair(
+      fastRuntime,
+      naiveRuntime,
+      emptyInput,
+      FluentThemeMode.Light,
+      false,
+      false,
+      false,
+      fastState,
+      naiveState,
+      listPage
+    )
+  if (spliceResult != 0u32) { return 52u32 }
+  if (fastState.lazyState.anchorIndex != anchorBefore +% 1u32) { return 53u32 }
+  val logicalAfter = mlLazyLogicalId(
+    fastState.lazyState.anchorIndex,
+    fastState.lazyInsertedAbove,
+    fastState.lazyRemovedAbove
+  )
+  if (logicalAfter != logicalBefore) { return 54u32 }
+
+  // HierarchyList Expand All & Collapse All verification
+  var expandedHierarchy = fastState.hierarchyNodes.share()
+  mlSetAllHierarchyExpanded(expandedHierarchy, true)
+  if (treeProjectVisible(expandedHierarchy).len != expandedHierarchy.len) { return 55u32 }
+  var collapsedHierarchy = expandedHierarchy.share()
+  mlSetAllHierarchyExpanded(collapsedHierarchy, false)
+  if (treeProjectVisible(collapsedHierarchy).len != 3u64) { return 56u32 } // Introduction, Nodes, Layout
+
+  // GridView selection mode switch (Extended -> Single -> Clear) + RTL parity + PaintSink balance
+  var gridSelection = mlShareSel(fastState.gridSelection)
+  if (selectionModelCount(gridSelection) != 2u32) { return 57u32 }
+  mlSwitchSelectionMode(gridSelection, SelectionMode.Single)
+  if (selectionModelCount(gridSelection) != 1u32) { return 58u32 }
+  selectionModelClear(gridSelection)
+  if (selectionModelCount(gridSelection) != 0u32) { return 59u32 }
+  selectionModelSelectIndex(gridSelection, 3u32, false, false)
+
+  val naiveGridSelection = mlShareSel(gridSelection)
+  fastState = fastState.copy(
+    lazyState = mlShareLazy(fastState.lazyState),
+    hierarchyNodes = expandedHierarchy.share(),
+    gridSelection = gridSelection
+  )
+  naiveState = naiveState.copy(
+    lazyState = mlShareLazy(naiveState.lazyState),
+    hierarchyNodes = expandedHierarchy.share(),
+    gridSelection = naiveGridSelection
+  )
+  val darkResult =
+    mlSmokeStepPair(
+      fastRuntime,
+      naiveRuntime,
+      emptyInput,
+      FluentThemeMode.Dark,
+      true,
+      true,
+      false,
+      fastState,
+      naiveState,
+      listPage
+    )
+  if (darkResult != 0u32) { return 60u32 }
+
+  var paintSinkRuntime = uiRuntimeNew(1120u32, 820u32, 1.0f32, ThemeMode.Light)
+  var paintSinkOutput = Bytes()
+  var sceneOutput = Bytes()
+  var commandsOutput = Bytes()
+  var a11yOutput = Bytes()
+  val _ =
+    uiStepFast(
+      paintSinkRuntime,
+      emptyInput,
+      RenderMode.PaintSink.discriminant,
+      sceneOutput,
+      paintSinkOutput,
+      commandsOutput,
+      a11yOutput
+    ) {
+      mlSmokeRenderHost(this, FluentThemeMode.Dark, false, true, false, fastState, listPage)
+    }
+  if (!mlCheckPaintSinkBalanced(paintSinkOutput)) { return 61u32 }
+  0u32
+}

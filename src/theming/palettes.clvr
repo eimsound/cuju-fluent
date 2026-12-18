@@ -1,0 +1,459 @@
+package cuju.fluent
+
+import cuju.core.*
+import cuju.headless.*
+
+// WinUI 3 / Fluent 2 semantic palettes: Light, Dark and High Contrast (Aquatic).
+
+// Windows 11 High Contrast "Aquatic" defaults (WinUI 3 HighContrast system colors)
+internal const FLUENT_HC_WINDOW: U32 = 0x2020_20ffu32
+internal const FLUENT_HC_WINDOW_TEXT: U32 = 0xffff_ffffu32
+internal const FLUENT_HC_BUTTON_FACE: U32 = 0x2020_20ffu32
+internal const FLUENT_HC_BUTTON_TEXT: U32 = 0xffff_ffffu32
+internal const FLUENT_HC_HIGHLIGHT: U32 = 0x8ee3_f0ffu32
+internal const FLUENT_HC_HIGHLIGHT_TEXT: U32 = 0x263b_50ffu32
+internal const FLUENT_HC_GRAY_TEXT: U32 = 0xa6a6_a6ffu32
+internal const FLUENT_HC_HOTLIGHT: U32 = 0x75e9_fcffu32
+internal const FLUENT_WHITE_RGBA8: U32 = 0xffff_ffffu32
+internal const FLUENT_BLACK_RGBA8: U32 = 0x0000_00ffu32
+
+@noabort
+private fun pickOnAccentSecondary(onAccentPrimary: U32): U32 =
+  if (onAccentPrimary == FLUENT_WHITE_RGBA8) {
+    argbToRgba8(0xB3FF_FFFFu32)
+  } else {
+    argbToRgba8(0x8000_0000u32)
+  }
+
+private data FluentBrandFills(
+  val fillDefault: U32,
+  val fillSecondary: U32,
+  val fillTertiary: U32,
+  val textPrimary: U32,
+  val textSecondary: U32
+)
+
+private const FLUENT_BRAND_CONTRAST_MIN: U32 = 450u32
+private const FLUENT_BRAND_STATE_DIFF_MIN: U32 = 110u32
+
+@noabort
+private fun brandShadeValid(
+  candidate: U32,
+  foreground: U32,
+  firstOther: U32,
+  secondOther: U32
+): Bool =
+  colorContrastRatioX100(foreground, candidate) >= FLUENT_BRAND_CONTRAST_MIN &&
+  colorContrastRatioX100(candidate, firstOther) >= FLUENT_BRAND_STATE_DIFF_MIN &&
+  colorContrastRatioX100(candidate, secondOther) >= FLUENT_BRAND_STATE_DIFF_MIN
+
+/// Searches progressive mixes from `base` toward `target` for an opaque shade that keeps
+/// `>= 4.5:1` WCAG AA contrast against `foreground` and `>= 1.10:1` separation from `firstOther` and `secondOther`.
+/// Returns `0u32` if no step matches (`target` is opaque so any valid mix has non-zero alpha).
+@noabort
+private fun brandMixToward(
+  base: U32,
+  target: U32,
+  foreground: U32,
+  firstOther: U32,
+  secondOther: U32
+): U32 {
+  val mixed0 = colorMixRgba8(base, target, 38u8)
+  if (brandShadeValid(mixed0, foreground, firstOther, secondOther)) { return mixed0 }
+  val mixed1 = colorMixRgba8(base, target, 61u8)
+  if (brandShadeValid(mixed1, foreground, firstOther, secondOther)) { return mixed1 }
+  val mixed2 = colorMixRgba8(base, target, 88u8)
+  if (brandShadeValid(mixed2, foreground, firstOther, secondOther)) { return mixed2 }
+  val mixed3 = colorMixRgba8(base, target, 118u8)
+  if (brandShadeValid(mixed3, foreground, firstOther, secondOther)) { return mixed3 }
+  val mixed4 = colorMixRgba8(base, target, 150u8)
+  if (brandShadeValid(mixed4, foreground, firstOther, secondOther)) { return mixed4 }
+  val mixed5 = colorMixRgba8(base, target, 185u8)
+  if (brandShadeValid(mixed5, foreground, firstOther, secondOther)) { return mixed5 }
+  val mixed6 = colorMixRgba8(base, target, 220u8)
+  if (brandShadeValid(mixed6, foreground, firstOther, secondOther)) { return mixed6 }
+  val mixed7 = colorMixRgba8(base, target, 255u8)
+  if (brandShadeValid(mixed7, foreground, firstOther, secondOther)) { return mixed7 }
+  0u32
+}
+
+/// Picks the first candidate in `(candidate1, candidate2, candidate3, candidate4)` meeting both `>= 4.5:1` contrast vs `foreground`
+/// and `>= 1.10:1` separation from `firstOther` and `secondOther`, falling back to progressive mixes
+/// from `base` toward `primaryTarget` and then `secondaryTarget`.
+@noabort
+private fun pickBrandStateShade(
+  foreground: U32,
+  base: U32,
+  firstOther: U32,
+  secondOther: U32,
+  primaryTarget: U32,
+  secondaryTarget: U32,
+  candidate1: U32,
+  candidate2: U32,
+  candidate3: U32,
+  candidate4: U32
+): U32 {
+  if (brandShadeValid(candidate1, foreground, firstOther, secondOther)) { return candidate1 }
+  if (brandShadeValid(candidate2, foreground, firstOther, secondOther)) { return candidate2 }
+  if (brandShadeValid(candidate3, foreground, firstOther, secondOther)) { return candidate3 }
+  if (brandShadeValid(candidate4, foreground, firstOther, secondOther)) { return candidate4 }
+  val primaryMix = brandMixToward(base, primaryTarget, foreground, firstOther, secondOther)
+  if (primaryMix != 0u32) { return primaryMix }
+  val secondaryMix = brandMixToward(base, secondaryTarget, foreground, firstOther, secondOther)
+  if (secondaryMix != 0u32) { return secondaryMix }
+  candidate1
+}
+
+/// Resolves an opaque hue-preserving brand rest shade from `palette.dark1` that meets `>= 4.5:1`
+/// WCAG AA contrast against white (`colorNeutralForegroundOnBrand = #FFFFFF`, per Fluent UI v9).
+/// Keeps `palette.dark1` unchanged whenever white already meets `>= 4.5:1` (all standard gallery
+/// presets), and progressively darkens brighter desktop/custom accents (e.g. KDE Breeze `#3DAEE9`)
+/// toward black instead of flipping button text to black.
+@noabort
+private fun resolveBrandRestForWhite(palette: &AccentPalette): U32 {
+  if (colorContrastRatioX100(FLUENT_WHITE_RGBA8, palette.dark1) >= FLUENT_BRAND_CONTRAST_MIN) {
+    return palette.dark1
+  }
+  val darkened0 = colorMixRgba8(palette.dark1, FLUENT_BLACK_RGBA8, 24u8)
+  if (colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkened0) >= FLUENT_BRAND_CONTRAST_MIN) {
+    return darkened0
+  }
+  val darkened1 = colorMixRgba8(palette.dark1, FLUENT_BLACK_RGBA8, 48u8)
+  if (colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkened1) >= FLUENT_BRAND_CONTRAST_MIN) {
+    return darkened1
+  }
+  val darkened2 = colorMixRgba8(palette.dark1, FLUENT_BLACK_RGBA8, 72u8)
+  if (colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkened2) >= FLUENT_BRAND_CONTRAST_MIN) {
+    return darkened2
+  }
+  val darkened3 = colorMixRgba8(palette.dark1, FLUENT_BLACK_RGBA8, 96u8)
+  if (colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkened3) >= FLUENT_BRAND_CONTRAST_MIN) {
+    return darkened3
+  }
+  val darkened4 = colorMixRgba8(palette.dark1, FLUENT_BLACK_RGBA8, 120u8)
+  if (colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkened4) >= FLUENT_BRAND_CONTRAST_MIN) {
+    return darkened4
+  }
+  val darkened5 = colorMixRgba8(palette.dark1, FLUENT_BLACK_RGBA8, 144u8)
+  if (colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkened5) >= FLUENT_BRAND_CONTRAST_MIN) {
+    return darkened5
+  }
+  val darkened6 = colorMixRgba8(palette.dark1, FLUENT_BLACK_RGBA8, 168u8)
+  if (colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkened6) >= FLUENT_BRAND_CONTRAST_MIN) {
+    return darkened6
+  }
+  val darkened7 = colorMixRgba8(palette.dark1, FLUENT_BLACK_RGBA8, 192u8)
+  if (colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkened7) >= FLUENT_BRAND_CONTRAST_MIN) {
+    return darkened7
+  }
+  val darkened8 = colorMixRgba8(palette.dark1, FLUENT_BLACK_RGBA8, 216u8)
+  if (colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkened8) >= FLUENT_BRAND_CONTRAST_MIN) {
+    return darkened8
+  }
+  val darkened9 = colorMixRgba8(palette.dark1, FLUENT_BLACK_RGBA8, 240u8)
+  if (colorContrastRatioX100(FLUENT_WHITE_RGBA8, darkened9) >= FLUENT_BRAND_CONTRAST_MIN) {
+    return darkened9
+  }
+  FLUENT_BLACK_RGBA8
+}
+
+/// Resolves Light-mode Fluent UI v9 brand surface shades (`colorBrandBackground` / Hover / Pressed)
+/// with white `colorNeutralForegroundOnBrand` (`#FFFFFF`), keeping >= 4.5:1 WCAG AA contrast and
+/// >= 1.10:1 visual separation across rest, hover, and pressed for all desktop and custom accents.
+@noabort
+private fun resolveBrandFillsLight(palette: &AccentPalette): FluentBrandFills {
+  val foreground = FLUENT_WHITE_RGBA8
+  val rest = resolveBrandRestForWhite(palette)
+  val hover = pickBrandStateShade(
+    foreground,
+    rest,
+    rest,
+    rest,
+    FLUENT_BLACK_RGBA8,
+    FLUENT_WHITE_RGBA8,
+    palette.dark2,
+    palette.dark3,
+    palette.accent,
+    palette.dark2
+  )
+  val pressed = pickBrandStateShade(
+    foreground,
+    rest,
+    rest,
+    hover,
+    FLUENT_BLACK_RGBA8,
+    FLUENT_WHITE_RGBA8,
+    palette.dark3,
+    palette.dark2,
+    palette.accent,
+    palette.dark3
+  )
+  FluentBrandFills(rest, hover, pressed, foreground, pickOnAccentSecondary(foreground))
+}
+
+/// Resolves Dark-mode Fluent UI v9 brand surface shades (`brand[70]` rest / `brand[80]` hover /
+/// `brand[40]` pressed) with white `colorNeutralForegroundOnBrand` (`#FFFFFF`), keeping >= 4.5:1
+/// WCAG AA contrast and >= 1.10:1 visual separation across rest, hover, and pressed for all accents.
+@noabort
+private fun resolveBrandFillsDark(palette: &AccentPalette): FluentBrandFills {
+  val foreground = FLUENT_WHITE_RGBA8
+  val rest = resolveBrandRestForWhite(palette)
+  val middleLight = colorMixRgba8(palette.dark1, palette.accent, 128u8)
+  val middleDark = colorMixRgba8(palette.dark1, palette.dark2, 128u8)
+  val hover = pickBrandStateShade(
+    foreground,
+    rest,
+    rest,
+    rest,
+    FLUENT_WHITE_RGBA8,
+    FLUENT_BLACK_RGBA8,
+    palette.accent,
+    middleLight,
+    middleDark,
+    palette.dark2
+  )
+  val pressed = pickBrandStateShade(
+    foreground,
+    rest,
+    rest,
+    hover,
+    FLUENT_BLACK_RGBA8,
+    FLUENT_WHITE_RGBA8,
+    palette.dark2,
+    palette.dark3,
+    middleDark,
+    palette.dark2
+  )
+  FluentBrandFills(rest, hover, pressed, foreground, pickOnAccentSecondary(foreground))
+}
+
+/// Builds the complete WinUI 3 / Fluent 2 Light semantic token palette for the given 7-shade `AccentPalette`.
+fun fluentColorsLight(palette: &AccentPalette): FluentColors {
+  val accentFill = palette.dark1
+  val onAccentPrimary = pickReadableForeground(accentFill, FLUENT_WHITE_RGBA8, FLUENT_BLACK_RGBA8)
+  val onAccentSecondary = pickOnAccentSecondary(onAccentPrimary)
+  val brand = resolveBrandFillsLight(palette)
+  FluentColors(
+    // Text
+    textPrimary = argbToRgba8(0xE400_0000u32),
+    textSecondary = argbToRgba8(0x9E00_0000u32),
+    textTertiary = argbToRgba8(0x7200_0000u32),
+    textDisabled = argbToRgba8(0x5C00_0000u32),
+    textOnAccentPrimary = onAccentPrimary,
+    textOnAccentSecondary = onAccentSecondary,
+    textOnAccentDisabled = argbToRgba8(0xFFFF_FFFFu32),
+    textOnBrandPrimary = brand.textPrimary,
+    textOnBrandSecondary = brand.textSecondary,
+    textOnBrandDisabled = argbToRgba8(0xFFFF_FFFFu32),
+    accentTextPrimary = palette.dark2,
+    accentTextSecondary = palette.dark3,
+    accentTextTertiary = palette.dark1,
+    // Fill
+    controlFillDefault = argbToRgba8(0xB3FF_FFFFu32),
+    controlFillSecondary = argbToRgba8(0x80F9_F9F9u32),
+    controlFillTertiary = argbToRgba8(0x4DF9_F9F9u32),
+    controlFillDisabled = argbToRgba8(0x4DF9_F9F9u32),
+    controlFillInputActive = argbToRgba8(0xFFFF_FFFFu32),
+    controlAlternativeFillTransparent = argbToRgba8(0x00FF_FFFFu32),
+    controlAlternativeFillSecondary = argbToRgba8(0x0600_0000u32),
+    controlAlternativeFillTertiary = argbToRgba8(0x0F00_0000u32),
+    controlAlternativeFillQuarternary = argbToRgba8(0x1800_0000u32),
+    subtleFillTransparent = argbToRgba8(0x00FF_FFFFu32),
+    subtleFillSecondary = argbToRgba8(0x0900_0000u32),
+    subtleFillTertiary = argbToRgba8(0x1400_0000u32),
+    subtleFillDisabled = argbToRgba8(0x00FF_FFFFu32),
+    accentFillDefault = accentFill,
+    accentFillSecondary = withAlphaRgba8(accentFill, 0xe6u8),
+    accentFillTertiary = withAlphaRgba8(accentFill, 0xccu8),
+    accentFillDisabled = argbToRgba8(0x3700_0000u32),
+    accentFillSelectedTextBackground = palette.accent,
+    brandFillDefault = brand.fillDefault,
+    brandFillSecondary = brand.fillSecondary,
+    brandFillTertiary = brand.fillTertiary,
+    cardBackgroundDefault = argbToRgba8(0xB3FF_FFFFu32),
+    cardBackgroundSecondary = argbToRgba8(0x80F6_F6F6u32),
+    layerFillDefault = argbToRgba8(0x80FF_FFFFu32),
+    layerFillAlternative = argbToRgba8(0xFFFF_FFFFu32),
+    solidBackgroundBase = argbToRgba8(0xFFF3_F3F3u32),
+    solidBackgroundSecondary = argbToRgba8(0xFFEE_EEEEu32),
+    solidBackgroundTertiary = argbToRgba8(0xFFF9_F9F9u32),
+    solidBackgroundQuarternary = argbToRgba8(0xFFFF_FFFFu32),
+    smokeFillDefault = argbToRgba8(0x4D00_0000u32),
+    flyoutBackground = argbToRgba8(0xFFF9_F9F9u32),
+    // Stroke
+    controlStrokeDefault = argbToRgba8(0x0F00_0000u32),
+    controlStrokeSecondary = argbToRgba8(0x2900_0000u32),
+    controlStrokeOnAccentDefault = argbToRgba8(0x14FF_FFFFu32),
+    controlStrokeOnAccentSecondary = argbToRgba8(0x6600_0000u32),
+    controlStrongStrokeDefault = argbToRgba8(0x7200_0000u32),
+    cardStrokeDefault = argbToRgba8(0x0F00_0000u32),
+    surfaceStrokeDefault = argbToRgba8(0x6675_7575u32),
+    surfaceStrokeFlyout = argbToRgba8(0x0F00_0000u32),
+    dividerStrokeDefault = argbToRgba8(0x0F00_0000u32),
+    focusStrokeOuter = argbToRgba8(0xE400_0000u32),
+    focusStrokeInner = argbToRgba8(0xB3FF_FFFFu32),
+    // System status
+    systemAttention = palette.dark1,
+    systemAttentionBackground = argbToRgba8(0x80F6_F6F6u32),
+    systemSuccess = argbToRgba8(0xFF0F_7B0Fu32),
+    systemSuccessBackground = argbToRgba8(0xFFDF_F6DDu32),
+    systemCaution = argbToRgba8(0xFF9D_5D00u32),
+    systemCautionBackground = argbToRgba8(0xFFFF_F4CEu32),
+    systemCritical = argbToRgba8(0xFFC4_2B1Cu32),
+    systemCriticalBackground = argbToRgba8(0xFFFD_E7E9u32)
+  )
+}
+
+/// Builds the complete Fluent 2 Dark semantic token palette for the given 7-shade `AccentPalette`.
+/// Follows Microsoft Fluent UI React v9 (`darkColor.ts`): keeps two distinct brand roles:
+/// - `brandFill*` + `textOnBrand*`: deep opaque brand surfaces (`dark1` rest / `accent` hover /
+///   `dark2` pressed, contrast-guarded for custom accents) with white foreground for buttons and
+///   selection controls.
+/// - `accentFill*` + `textOnAccent*`: bright `light2` indicators for high contrast (>= 3:1) on
+///   dark `#202020` surfaces (progress, slider, text-field focus underline, navigation pills).
+fun fluentColorsDark(palette: &AccentPalette): FluentColors {
+  val accentFill = palette.light2
+  val onAccentPrimary = pickReadableForeground(accentFill, FLUENT_WHITE_RGBA8, FLUENT_BLACK_RGBA8)
+  val onAccentSecondary = pickOnAccentSecondary(onAccentPrimary)
+  val brand = resolveBrandFillsDark(palette)
+  FluentColors(
+    // Text
+    textPrimary = argbToRgba8(0xFFFF_FFFFu32),
+    textSecondary = argbToRgba8(0xC5FF_FFFFu32),
+    textTertiary = argbToRgba8(0x87FF_FFFFu32),
+    textDisabled = argbToRgba8(0x5DFF_FFFFu32),
+    textOnAccentPrimary = onAccentPrimary,
+    textOnAccentSecondary = onAccentSecondary,
+    textOnAccentDisabled = argbToRgba8(0x87FF_FFFFu32),
+    textOnBrandPrimary = brand.textPrimary,
+    textOnBrandSecondary = brand.textSecondary,
+    textOnBrandDisabled = argbToRgba8(0x87FF_FFFFu32),
+    accentTextPrimary = palette.light3,
+    accentTextSecondary = palette.light3,
+    accentTextTertiary = palette.light2,
+    // Fill
+    controlFillDefault = argbToRgba8(0x0FFF_FFFFu32),
+    controlFillSecondary = argbToRgba8(0x15FF_FFFFu32),
+    controlFillTertiary = argbToRgba8(0x08FF_FFFFu32),
+    controlFillDisabled = argbToRgba8(0x0BFF_FFFFu32),
+    controlFillInputActive = argbToRgba8(0xB31E_1E1Eu32),
+    controlAlternativeFillTransparent = argbToRgba8(0x00FF_FFFFu32),
+    controlAlternativeFillSecondary = argbToRgba8(0x1900_0000u32),
+    controlAlternativeFillTertiary = argbToRgba8(0x0BFF_FFFFu32),
+    controlAlternativeFillQuarternary = argbToRgba8(0x12FF_FFFFu32),
+    subtleFillTransparent = argbToRgba8(0x00FF_FFFFu32),
+    subtleFillSecondary = argbToRgba8(0x0FFF_FFFFu32),
+    subtleFillTertiary = argbToRgba8(0x0AFF_FFFFu32),
+    subtleFillDisabled = argbToRgba8(0x00FF_FFFFu32),
+    accentFillDefault = accentFill,
+    accentFillSecondary = withAlphaRgba8(accentFill, 0xe6u8),
+    accentFillTertiary = withAlphaRgba8(accentFill, 0xccu8),
+    accentFillDisabled = argbToRgba8(0x28FF_FFFFu32),
+    accentFillSelectedTextBackground = palette.accent,
+    brandFillDefault = brand.fillDefault,
+    brandFillSecondary = brand.fillSecondary,
+    brandFillTertiary = brand.fillTertiary,
+    cardBackgroundDefault = argbToRgba8(0x0DFF_FFFFu32),
+    cardBackgroundSecondary = argbToRgba8(0x08FF_FFFFu32),
+    layerFillDefault = argbToRgba8(0x4C3A_3A3Au32),
+    layerFillAlternative = argbToRgba8(0x0DFF_FFFFu32),
+    solidBackgroundBase = argbToRgba8(0xFF20_2020u32),
+    solidBackgroundSecondary = argbToRgba8(0xFF1C_1C1Cu32),
+    solidBackgroundTertiary = argbToRgba8(0xFF28_2828u32),
+    solidBackgroundQuarternary = argbToRgba8(0xFF2C_2C2Cu32),
+    smokeFillDefault = argbToRgba8(0x4D00_0000u32),
+    flyoutBackground = argbToRgba8(0xFF2C_2C2Cu32),
+    // Stroke
+    controlStrokeDefault = argbToRgba8(0x12FF_FFFFu32),
+    controlStrokeSecondary = argbToRgba8(0x18FF_FFFFu32),
+    controlStrokeOnAccentDefault = argbToRgba8(0x14FF_FFFFu32),
+    controlStrokeOnAccentSecondary = argbToRgba8(0x2300_0000u32),
+    controlStrongStrokeDefault = argbToRgba8(0x8BFF_FFFFu32),
+    cardStrokeDefault = argbToRgba8(0x1900_0000u32),
+    surfaceStrokeDefault = argbToRgba8(0x6675_7575u32),
+    surfaceStrokeFlyout = argbToRgba8(0x3300_0000u32),
+    dividerStrokeDefault = argbToRgba8(0x15FF_FFFFu32),
+    focusStrokeOuter = argbToRgba8(0xFFFF_FFFFu32),
+    focusStrokeInner = argbToRgba8(0xB300_0000u32),
+    // System status
+    systemAttention = palette.light2,
+    systemAttentionBackground = argbToRgba8(0x08FF_FFFFu32),
+    systemSuccess = argbToRgba8(0xFF6C_CB5Fu32),
+    systemSuccessBackground = argbToRgba8(0xFF39_3D1Bu32),
+    systemCaution = argbToRgba8(0xFFFC_E100u32),
+    systemCautionBackground = argbToRgba8(0xFF43_3519u32),
+    systemCritical = argbToRgba8(0xFFFF_99A4u32),
+    systemCriticalBackground = argbToRgba8(0xFF44_2726u32)
+  )
+}
+
+/// Builds the WinUI 3 High Contrast semantic token palette (Windows 11 Aquatic system roles).
+fun fluentColorsHighContrast(): FluentColors = FluentColors(
+  // Text
+  textPrimary = FLUENT_HC_WINDOW_TEXT,
+  textSecondary = FLUENT_HC_WINDOW_TEXT,
+  textTertiary = FLUENT_HC_WINDOW_TEXT,
+  textDisabled = FLUENT_HC_GRAY_TEXT,
+  textOnAccentPrimary = FLUENT_HC_HIGHLIGHT_TEXT,
+  textOnAccentSecondary = FLUENT_HC_HIGHLIGHT_TEXT,
+  textOnAccentDisabled = FLUENT_HC_GRAY_TEXT,
+  textOnBrandPrimary = FLUENT_HC_HIGHLIGHT_TEXT,
+  textOnBrandSecondary = FLUENT_HC_HIGHLIGHT_TEXT,
+  textOnBrandDisabled = FLUENT_HC_GRAY_TEXT,
+  accentTextPrimary = FLUENT_HC_HOTLIGHT,
+  accentTextSecondary = FLUENT_HC_HOTLIGHT,
+  accentTextTertiary = FLUENT_HC_HOTLIGHT,
+  // Fill
+  controlFillDefault = FLUENT_HC_BUTTON_FACE,
+  controlFillSecondary = FLUENT_HC_BUTTON_FACE,
+  controlFillTertiary = FLUENT_HC_BUTTON_FACE,
+  controlFillDisabled = FLUENT_HC_BUTTON_FACE,
+  controlFillInputActive = FLUENT_HC_BUTTON_FACE,
+  controlAlternativeFillTransparent = 0x0000_0000u32,
+  controlAlternativeFillSecondary = FLUENT_HC_BUTTON_FACE,
+  controlAlternativeFillTertiary = FLUENT_HC_BUTTON_FACE,
+  controlAlternativeFillQuarternary = FLUENT_HC_BUTTON_FACE,
+  subtleFillTransparent = 0x0000_0000u32,
+  subtleFillSecondary = FLUENT_HC_BUTTON_FACE,
+  subtleFillTertiary = FLUENT_HC_BUTTON_FACE,
+  subtleFillDisabled = 0x0000_0000u32,
+  accentFillDefault = FLUENT_HC_HIGHLIGHT,
+  accentFillSecondary = FLUENT_HC_HIGHLIGHT,
+  accentFillTertiary = FLUENT_HC_HIGHLIGHT,
+  accentFillDisabled = FLUENT_HC_WINDOW,
+  accentFillSelectedTextBackground = FLUENT_HC_HIGHLIGHT,
+  brandFillDefault = FLUENT_HC_HIGHLIGHT,
+  brandFillSecondary = FLUENT_HC_HIGHLIGHT,
+  brandFillTertiary = FLUENT_HC_HIGHLIGHT,
+  cardBackgroundDefault = FLUENT_HC_WINDOW,
+  cardBackgroundSecondary = FLUENT_HC_WINDOW,
+  layerFillDefault = FLUENT_HC_WINDOW,
+  layerFillAlternative = FLUENT_HC_WINDOW,
+  solidBackgroundBase = FLUENT_HC_WINDOW,
+  solidBackgroundSecondary = FLUENT_HC_WINDOW,
+  solidBackgroundTertiary = FLUENT_HC_WINDOW,
+  solidBackgroundQuarternary = FLUENT_HC_WINDOW,
+  smokeFillDefault = FLUENT_HC_WINDOW,
+  flyoutBackground = FLUENT_HC_WINDOW,
+  // Stroke
+  controlStrokeDefault = FLUENT_HC_BUTTON_TEXT,
+  controlStrokeSecondary = FLUENT_HC_BUTTON_TEXT,
+  controlStrokeOnAccentDefault = FLUENT_HC_BUTTON_TEXT,
+  controlStrokeOnAccentSecondary = FLUENT_HC_BUTTON_TEXT,
+  controlStrongStrokeDefault = FLUENT_HC_BUTTON_TEXT,
+  cardStrokeDefault = FLUENT_HC_WINDOW_TEXT,
+  surfaceStrokeDefault = FLUENT_HC_WINDOW_TEXT,
+  surfaceStrokeFlyout = FLUENT_HC_WINDOW_TEXT,
+  dividerStrokeDefault = FLUENT_HC_WINDOW_TEXT,
+  focusStrokeOuter = FLUENT_HC_WINDOW_TEXT,
+  focusStrokeInner = FLUENT_HC_WINDOW,
+  // System status
+  systemAttention = FLUENT_HC_HIGHLIGHT,
+  systemAttentionBackground = FLUENT_HC_WINDOW,
+  systemSuccess = FLUENT_HC_WINDOW_TEXT,
+  systemSuccessBackground = FLUENT_HC_WINDOW,
+  systemCaution = FLUENT_HC_WINDOW_TEXT,
+  systemCautionBackground = FLUENT_HC_WINDOW,
+  systemCritical = FLUENT_HC_WINDOW_TEXT,
+  systemCriticalBackground = FLUENT_HC_WINDOW
+)

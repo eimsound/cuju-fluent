@@ -1,0 +1,464 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import self.inputs.shared.*
+
+// WinUI 3 `ComboBox`.
+
+/// Persistent drop-down state: open flag and keyboard highlight.
+private data FlComboList(val isOpen: Bool, val highlighted: I32)
+
+@noabort
+private fun flComboIndexValid(index: I32, itemCount: U32): Bool =
+  index >= 0i32 && index.truncU32() < itemCount
+
+private fun flComboLabel(
+  items: &Buf<String>,
+  selectedIndex: I32,
+  placeholder: &String
+): String =
+  if (flComboIndexValid(selectedIndex, items.len.truncU32())) {
+    items[selectedIndex.truncU32().toU64()].share()
+  } else {
+    placeholder.share()
+  }
+
+/// One step down (`direction = 1`) or up (`-1`) without wrapping.
+private fun flComboStep(index: I32, itemCount: U32, direction: I32): I32 {
+  val fallback = if (direction > 0i32) { INDEX_NONE } else { 0u32 }
+  val current = if (flComboIndexValid(index, itemCount)) { index.truncU32() } else { fallback }
+  rovingTabIndexStep(current, itemCount, direction, false).truncI32()
+}
+
+/// One `page` of items down (`direction = 1`) or up (`-1`).
+private fun flComboPage(index: I32, itemCount: U32, page: U32, direction: I32): I32 {
+  val last = itemCount -% 1u32
+  val current = if (flComboIndexValid(index, itemCount)) { index.truncU32() } else { 0u32 }
+  if (direction < 0i32) {
+    (if (current > page) { current -% page } else { 0u32 }).truncI32()
+  } else {
+    (if (last -% current > page) { current +% page } else { last }).truncI32()
+  }
+}
+
+/// Item that the arrow keys, Page Up / Down, Home and End reach from item `from`, or -1 for other keys.
+private fun flComboIndexForKey(keyCode: U32, from: I32, itemCount: U32, page: U32): I32 =
+  if (keyCode == KEY_ARROW_DOWN) {
+    flComboStep(from, itemCount, 1i32)
+  } else if (keyCode == KEY_ARROW_UP) {
+    flComboStep(from, itemCount, -1i32)
+  } else if (keyCode == KEY_PAGE_DOWN) {
+    flComboPage(from, itemCount, page, 1i32)
+  } else if (keyCode == KEY_PAGE_UP) {
+    flComboPage(from, itemCount, page, -1i32)
+  } else if (keyCode == KEY_HOME) {
+    0i32
+  } else if (keyCode == KEY_END) {
+    itemCount.truncI32() -% 1i32
+  } else {
+    -1i32
+  }
+
+/// Typing moves the highlight of an open list, or the selection of a closed one, to the next item that starts
+/// with the typed text. Returns whether the selection changed.
+private fun flComboHandleTyping(
+  ui: &mut Ui,
+  nodeId: U64,
+  items: &Buf<String>,
+  list: &mut FlComboList,
+  selectedIndex: &mut I32
+): Bool {
+  val from = if (list.isOpen) { list.highlighted } else { selectedIndex }
+  val hit = ui.headlessTypeAheadFind(nodeId, items, from.truncU32())
+  if (hit == INDEX_NONE) { return false }
+  val index = hit.truncI32()
+  list = list.copy(highlighted = index)
+  ui.markChanged()
+  if (list.isOpen || selectedIndex == index) { return false }
+  selectedIndex = index
+  true
+}
+
+/// Returns whether the selection changed.
+private fun flComboHandleKeys(
+  ui: &mut Ui,
+  nodeId: U64,
+  itemCount: U32,
+  page: U32,
+  list: &mut FlComboList,
+  selectedIndex: &mut I32
+): Bool {
+  if (!ui.input.keyDown || ui.keyConsumed()) { return false }
+  val changed = if (list.isOpen) {
+    flComboHandleOpenKeys(ui, itemCount, page, list, selectedIndex)
+  } else {
+    flComboHandleClosedKeys(ui, itemCount, page, list, selectedIndex)
+  }
+  if (ui.keyConsumed()) { ui.headlessTypeAheadReset(nodeId) }
+  changed
+}
+
+/// Open list: the navigation keys move the highlight, Enter / Space commits it and closes the list.
+private fun flComboHandleOpenKeys(
+  ui: &mut Ui,
+  itemCount: U32,
+  page: U32,
+  list: &mut FlComboList,
+  selectedIndex: &mut I32
+): Bool {
+  var changed = false
+  val next = flComboIndexForKey(ui.input.keyDownCode, list.highlighted, itemCount, page)
+  if (next >= 0i32) {
+    list = list.copy(highlighted = next)
+  } else if (ui.activationKeyPressed()) {
+    if (flComboIndexValid(list.highlighted, itemCount) && selectedIndex != list.highlighted) {
+      selectedIndex = list.highlighted
+      changed = true
+    }
+    list = list.copy(isOpen = false)
+  } else {
+    return false
+  }
+  ui.markKeyConsumed()
+  ui.markChanged()
+  changed
+}
+
+/// Closed list: the navigation keys change the selection directly.
+private fun flComboHandleClosedKeys(
+  ui: &mut Ui,
+  itemCount: U32,
+  page: U32,
+  list: &mut FlComboList,
+  selectedIndex: &mut I32
+): Bool {
+  val next = flComboIndexForKey(ui.input.keyDownCode, selectedIndex, itemCount, page)
+  if (next < 0i32) { return false }
+  val changed = next != selectedIndex
+  if (changed) {
+    selectedIndex = next
+    list = list.copy(highlighted = next)
+    ui.markChanged()
+  }
+  ui.markKeyConsumed()
+  changed
+}
+
+/// Keeps the focus on the field `nodeId` of the open list when it goes to one of the rows or a press in the popup
+/// clears it. The list closes when the focus goes anywhere else. Returns whether it did.
+private fun flComboFollowFocus(
+  ui: &mut Ui,
+  id: &String,
+  nodeId: U64,
+  itemCount: U32,
+  list: &mut FlComboList
+): Bool {
+  if (!list.isOpen || ui.isFocused(nodeId)) { return false }
+  val row = flComboFocusedRow(ui, id, itemCount)
+  if (row >= 0i32) {
+    list = list.copy(highlighted = row)
+    ui.requestFocus(nodeId)
+    return false
+  }
+  // The popup decides about presses.
+  if (ui.input.pointerDown) { return false }
+  list = list.copy(isOpen = false)
+  ui.markChanged()
+  true
+}
+
+/// Opening restarts the highlight from the current selection and focuses the field `nodeId`, which has the keys.
+private fun flComboToggleOpen(
+  ui: &mut Ui,
+  nodeId: U64,
+  itemCount: U32,
+  list: &mut FlComboList,
+  selectedIndex: I32
+) {
+  if (list.isOpen) {
+    list = list.copy(isOpen = false)
+  } else {
+    val start = if (flComboIndexValid(selectedIndex, itemCount)) { selectedIndex } else { 0i32 }
+    list = FlComboList(isOpen = true, highlighted = start)
+    ui.requestFocus(nodeId)
+  }
+  ui.markChanged()
+}
+
+/// Per-frame state of the closed field part.
+private data FlComboField(
+  val bounds: Rect,
+  val fontSize: F32,
+  val enabled: Bool,
+  val isOpen: Bool,
+  val hasSelection: Bool
+)
+
+private fun flComboResolveLook(
+  click: &HeadlessClickableOut,
+  field: FlComboField,
+  active: Bool,
+  focusVisible: Bool,
+  theme: &FluentTheme
+): FlTxtFieldLook {
+  val background = when (click.state) {
+    InteractionState.Disabled -> theme.colors.controlFillDisabled
+    InteractionState.Pressed -> theme.colors.controlFillTertiary
+    InteractionState.Hovered -> theme.colors.controlFillSecondary
+    InteractionState.Focused -> theme.colors.controlFillDefault
+    InteractionState.Idle -> theme.colors.controlFillDefault
+  }
+  val borderWidth = fluentStrokeWidth(theme.highContrast)
+  val borderColor = if (active && theme.highContrast) {
+    theme.colors.textPrimary
+  } else {
+    theme.colors.controlStrokeDefault
+  }
+  val edgeColor = if (!field.enabled) {
+    0u32
+  } else if (active) {
+    theme.colors.accentFillDefault
+  } else if (click.pressed || theme.highContrast) {
+    0u32
+  } else {
+    theme.colors.controlStrokeSecondary
+  }
+  val edgeSide = if (!field.enabled) {
+    FluentStrokeEdge.None
+  } else if (active) {
+    FluentStrokeEdge.Bottom
+  } else if (click.pressed || theme.highContrast) {
+    FluentStrokeEdge.None
+  } else if (theme.isDark) {
+    FluentStrokeEdge.Top
+  } else {
+    FluentStrokeEdge.Bottom
+  }
+  val textColor = if (!field.enabled) {
+    theme.colors.textDisabled
+  } else if (!field.hasSelection || click.pressed) {
+    theme.colors.textSecondary
+  } else {
+    theme.colors.textPrimary
+  }
+  FlTxtFieldLook(
+    background = background,
+    border = borderColor,
+    edge = edgeColor,
+    edgeSide = edgeSide,
+    mainThickness = borderWidth,
+    edgeThickness = if (active) { 2.0f32 } else { borderWidth },
+    text = textColor,
+    focusVisible = focusVisible
+  )
+}
+
+private fun flComboPaintField(
+  ui: &mut Ui,
+  click: &HeadlessClickableOut,
+  field: FlComboField,
+  label: &String,
+  idBytes: &Bytes,
+  theme: &FluentTheme
+): PrimitiveSpan {
+  val active = field.enabled && (field.isOpen || ui.isFocused(click.nodeId))
+  val focusVisible = field.enabled && ui.isFocusVisible(click.nodeId)
+  val look = flComboResolveLook(click, field, active, focusVisible, theme)
+  val flags = (if (focusVisible) { 1u64 } else { 0u64 }) |
+    (if (field.isOpen) { 2u64 } else { 0u64 }) |
+    (if (ui.isRtl()) { 4u64 } else { 0u64 }) |
+    (if (field.hasSelection) { 8u64 } else { 0u64 }) |
+    (if (active) { 16u64 } else { 0u64 }) |
+    (fluentStrokeEdgeCode(look.edgeSide) << 5u64) |
+    (if (theme.highContrast) { 256u64 } else { 0u64 })
+  val strokeHash = flInpHashU32x4(
+    flInpHash2(click.nodeId, flags),
+    f32ToBits(look.mainThickness),
+    f32ToBits(look.edgeThickness),
+    0u32,
+    0u32
+  )
+  val propertiesHash = widgetIdMixBytes(flInpHashStr(strokeHash, label), idBytes)
+  val appearanceHash =
+    flInpHashU32x4(FNV1A_OFFSET_64, look.background, look.border, look.edge, look.text)
+  val leaf = FluentLeaf(click.nodeId, propertiesHash, appearanceHash, field.bounds)
+  fluentPaintLeaf(ui, leaf, idBytes) {
+    flTxtPaintFieldBackground(this, field.bounds, look)
+    val chevronColor =
+      if (!field.enabled) { theme.colors.textDisabled } else { theme.colors.textSecondary }
+    flComboPaintLabelChevron(this, field, label, look.text, chevronColor)
+    if (focusVisible) {
+      fluentPaintFocusRing(this, theme.colors, field.bounds, FLUENT_RADIUS_CONTROL)
+    }
+  }
+}
+
+private fun flComboPaintLabelChevron(
+  ui: &mut Ui,
+  field: FlComboField,
+  label: &String,
+  textColor: U32,
+  chevronColor: U32
+) {
+  val bounds = field.bounds
+  val chevronSize = 12.0f32
+  val chevronY = bounds.y + (bounds.height - chevronSize) * 0.5f32
+  val textY = bounds.y + (bounds.height - ui.scaledFontSize(field.fontSize)) * 0.5f32
+  val maxTextHeight = f32Max(1.0f32, bounds.y + bounds.height - textY)
+  val maxTextWidth = f32Max(0.0f32, bounds.width - 40.0f32)
+  if (ui.isRtl()) {
+    flInpPaintChevronDown(
+      ui,
+      Rect(bounds.x + 10.0f32, chevronY, chevronSize, chevronSize),
+      chevronColor
+    )
+    fluentPaintClippedText(
+      ui,
+      bounds.x + 28.0f32,
+      textY,
+      maxTextWidth,
+      maxTextHeight,
+      label,
+      field.fontSize,
+      textColor,
+      false,
+      true
+    )
+  } else {
+    fluentPaintClippedText(
+      ui,
+      bounds.x + 12.0f32,
+      textY,
+      maxTextWidth,
+      maxTextHeight,
+      label,
+      field.fontSize,
+      textColor,
+      false,
+      false
+    )
+    val chevronBounds =
+      Rect(bounds.x + bounds.width - 10.0f32 - chevronSize, chevronY, chevronSize, chevronSize)
+    flInpPaintChevronDown(ui, chevronBounds, chevronColor)
+  }
+}
+
+private fun flComboPushA11y(
+  ui: &mut Ui,
+  nodeId: U64,
+  field: FlComboField,
+  placeholder: &String,
+  label: &String
+) {
+  var a11yFlags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (!field.enabled) { a11yFlags = a11yFlags | A11Y_FLAG_DISABLED }
+  if (field.isOpen) { a11yFlags = a11yFlags | A11Y_FLAG_EXPANDED }
+  ui.pushA11yNode(
+    nodeId,
+    A11yRole.Button,
+    a11yFlags,
+    field.bounds,
+    placeholder.share(),
+    if (field.hasSelection) { label.share() } else { "" }
+  )
+}
+
+impl Ui {
+  /// Fluent 2 ComboBox: WinUI 3 dropdown selector with scrolling popup list, keyboard nav, type-ahead,
+  /// light-dismiss & A11y.
+  fun fluentComboBox(
+    &mut this,
+    id: String,
+    items: &Buf<String>,
+    selectedIndex: &mut I32,
+    placeholder: String = "",
+    enabled: Bool = true,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ): Bool {
+    val theme = readFluentTheme()
+    val layout = FlInpLayout(width, minWidth, height, compact)
+    val metrics = flTxtAllocField(this, theme, layout, 140.0f32, 260.0f32)
+
+    val nodeId = childId(id)
+    val idBytes = fluentTestIdBytes(id, testId)
+    val openSlot = widgetIdMixU64(nodeId, FL_SALT_COMBO_OPEN)
+    val highlightSlot = widgetIdMixU64(nodeId, FL_SALT_COMBO_HL)
+    val itemCount = items.len.truncU32()
+    val canOpen = enabled && itemCount > 0u32
+
+    val wasOpen = rememberBoolById(openSlot, false)
+    val highlightIndex = rememberI32ById(highlightSlot, selectedIndex)
+    var list =
+      FlComboList(isOpen = wasOpen && enabled && items.len > 0u64, highlighted = highlightIndex)
+    val a11yText = flComboLabel(items, selectedIndex, placeholder)
+    val leftFocus = flComboFollowFocus(this, id, nodeId, itemCount, list)
+    val focusElsewhere = focusedId()
+    val focusedBefore = enabled && isFocused(nodeId)
+    val page = flComboShownRows(this, metrics, items.len).truncU32()
+    var changed = false
+    if (canOpen && focusedBefore && !keyConsumed()) {
+      changed = flComboHandleTyping(this, nodeId, items, list, selectedIndex)
+    }
+    if (canOpen && focusedBefore) {
+      if (flComboHandleKeys(this, nodeId, itemCount, page, list, selectedIndex)) { changed = true }
+    }
+
+    val click = headlessClickable(id.share(), metrics.bounds, !enabled, A11yRole.Button, a11yText)
+    val arenaIndex = flInpLastArenaIdx(this)
+    if ((click.clicked || fluentA11yToggles(this, nodeId, list.isOpen)) && canOpen) {
+      flComboToggleOpen(this, nodeId, itemCount, list, selectedIndex)
+    }
+
+    val hasSelection = flComboIndexValid(selectedIndex, itemCount)
+    val label = flComboLabel(items, selectedIndex, placeholder)
+    val field = FlComboField(
+      bounds = metrics.bounds,
+      fontSize = metrics.fontSize,
+      enabled = enabled,
+      isOpen = list.isOpen,
+      hasSelection = hasSelection
+    )
+    val span = flComboPaintField(this, click, field, label, idBytes, theme)
+    recordChildMeta(arenaIndex, span)
+    flComboPushA11y(this, click.nodeId, field, placeholder, label)
+
+    val reveal = !wasOpen || list.highlighted != highlightIndex
+    val popup = flComboPopup(
+      this,
+      id,
+      nodeId,
+      items,
+      metrics,
+      placeholder.share(),
+      list.isOpen,
+      list.highlighted,
+      selectedIndex,
+      reveal,
+      theme
+    )
+    if (popup.dismissed) {
+      list = list.copy(isOpen = false)
+    }
+    // A closing popup takes the focus back to the field.
+    if (leftFocus) { setFocus(focusElsewhere) }
+    if (popup.clickedIndex >= 0i32) {
+      if (selectedIndex != popup.clickedIndex) {
+        selectedIndex = popup.clickedIndex
+        changed = true
+      }
+      list = FlComboList(isOpen = false, highlighted = popup.clickedIndex)
+      markChanged()
+    }
+    if (!focusedBefore || list.isOpen != wasOpen) { headlessTypeAheadReset(nodeId) }
+
+    saveBoolById(openSlot, list.isOpen)
+    saveI32ById(highlightSlot, list.highlighted)
+    changed
+  }
+}

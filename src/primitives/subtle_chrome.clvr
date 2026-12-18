@@ -1,0 +1,104 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+
+// Unified subtle fill/foreground state resolution, coordinate clamping, and alpha scaling
+// shared across overlays, navigation, feedback, collections, and pickers.
+
+internal const FLUENT_MAX_COORD: F32 = 16384.0f32
+
+internal fun fluentFiniteClamp(value: F32, fallback: F32, low: F32, high: F32): F32 {
+  val safe = if (f32IsFinite(value)) { value } else { fallback }
+  clampF32(safe, low, high)
+}
+
+internal fun fluentSanitizeRect(bounds: Rect): Rect = Rect(
+  fluentFiniteClamp(bounds.x, 0.0f32, -FLUENT_MAX_COORD, FLUENT_MAX_COORD),
+  fluentFiniteClamp(bounds.y, 0.0f32, -FLUENT_MAX_COORD, FLUENT_MAX_COORD),
+  fluentFiniteClamp(bounds.width, 0.0f32, 0.0f32, FLUENT_MAX_COORD),
+  fluentFiniteClamp(bounds.height, 0.0f32, 0.0f32, FLUENT_MAX_COORD)
+)
+
+internal fun fluentScaleAlpha(rgba8: U32, factor: F32): U32 = flScaleAlphaRgba8(rgba8, factor)
+
+/// Unified Fluent 2 subtle fill resolution across Light, Dark, and High Contrast themes.
+/// - `selected`: item is currently selected or active.
+/// - `highContrast`: elevates hovered/pressed/selected fills to `accentFillDefault`.
+/// - `focusFill`: when true (overlay chrome), Focused and active-idle use stronger fills.
+internal fun fluentSubtleFill(
+  colors: &FluentColors,
+  state: InteractionState,
+  selected: Bool = false,
+  highContrast: Bool = false,
+  focusFill: Bool = false
+): U32 {
+  if (highContrast) {
+    return when (state) {
+      InteractionState.Disabled -> colors.subtleFillDisabled
+      InteractionState.Hovered -> colors.accentFillDefault
+      InteractionState.Pressed -> colors.accentFillDefault
+      InteractionState.Focused -> if (focusFill || selected) {
+        colors.accentFillDefault
+      } else {
+        colors.subtleFillTransparent
+      }
+      else -> if (selected) { colors.accentFillDefault } else { colors.subtleFillTransparent }
+    }
+  }
+  when (state) {
+    InteractionState.Disabled -> colors.subtleFillDisabled
+    InteractionState.Pressed -> colors.subtleFillTertiary
+    InteractionState.Hovered -> if (selected) {
+      colors.subtleFillTertiary
+    } else {
+      colors.subtleFillSecondary
+    }
+    InteractionState.Focused -> if (focusFill || selected) {
+      colors.subtleFillSecondary
+    } else {
+      colors.subtleFillTransparent
+    }
+    else -> if (selected) {
+      if (focusFill) { colors.subtleFillTertiary } else { colors.subtleFillSecondary }
+    } else {
+      colors.subtleFillTransparent
+    }
+  }
+}
+
+/// Unified Fluent 2 subtle foreground color paired with `fluentSubtleFill`.
+internal fun fluentSubtleFg(
+  colors: &FluentColors,
+  state: InteractionState,
+  selected: Bool = false,
+  highContrast: Bool = false,
+  focusFill: Bool = false
+): U32 {
+  if (state == InteractionState.Disabled) {
+    return colors.textDisabled
+  }
+  if (highContrast) {
+    val highlighted = selected || state == InteractionState.Hovered ||
+      state == InteractionState.Pressed ||
+      (focusFill && state == InteractionState.Focused)
+    return if (highlighted) { colors.textOnAccentPrimary } else { colors.textPrimary }
+  }
+  if (state == InteractionState.Pressed) { colors.textSecondary } else { colors.textPrimary }
+}
+
+/// Paints a subtle control fill for `state`; skips painting when transparent.
+internal fun fluentPaintSubtleFill(
+  ui: &mut Ui,
+  bounds: Rect,
+  state: InteractionState,
+  selected: Bool,
+  theme: &FluentTheme,
+  focusFill: Bool = false,
+  radius: F32 = 4.0f32
+) {
+  val fill = fluentSubtleFill(theme.colors, state, selected, theme.highContrast, focusFill)
+  if (fill != 0u32) {
+    val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, radius)
+  }
+}

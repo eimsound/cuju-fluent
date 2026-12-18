@@ -1,0 +1,319 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+import self.navigation.shared.*
+
+// WinUI 3 `TabView`: index-based tab strip with closable tabs and a content panel.
+
+/// Uniform tab metrics of one strip.
+private data NavTabs(
+  val stripBounds: Rect,
+  val tabY: F32,
+  val tabWidth: F32,
+  val tabHeight: F32,
+  val fontSize: F32,
+  val strokeWidth: F32,
+  val count: U32,
+  val closable: Bool
+)
+
+private fun navTabsLayout(
+  stripBounds: Rect,
+  stripHeight: F32,
+  totalWidth: F32,
+  count: U32,
+  closable: Bool,
+  compact: Bool,
+  highContrast: Bool
+): NavTabs {
+  val denominator = if (count > 0u32) { count.toF32() } else { 1.0f32 }
+  val tabHeight = if (compact) { 28.0f32 } else { 32.0f32 }
+  val availableTabWidth = f32Max(1.0f32, (totalWidth - 8.0f32) / denominator)
+  NavTabs(
+    stripBounds = stripBounds,
+    tabY = stripBounds.y + (stripHeight - tabHeight),
+    tabWidth = f32Min(220.0f32, availableTabWidth),
+    tabHeight = tabHeight,
+    fontSize = fluentTypographyStyle(FluentTypeRamp.Caption, compact).fontSize,
+    strokeWidth = fluentStrokeWidth(highContrast),
+    count = count,
+    closable = closable
+  )
+}
+
+private fun navTabRect(ui: &Ui, tabs: NavTabs, index: U32): Rect {
+  val strip = tabs.stripBounds
+  val x = if (ui.isRtl()) {
+    strip.x + strip.width - 4.0f32 - (index +% 1u32).toF32() * tabs.tabWidth
+  } else {
+    strip.x + 4.0f32 + index.toF32() * tabs.tabWidth
+  }
+  fluentSnapRect(ui, Rect(x, tabs.tabY, tabs.tabWidth, tabs.tabHeight))
+}
+
+private fun navTabCloseWidth(tabBounds: Rect): F32 =
+  f32Min(22.0f32, f32Max(14.0f32, tabBounds.width * 0.4f32))
+
+private fun navTabCloseRect(ui: &Ui, tabBounds: Rect): Rect {
+  val closeWidth = navTabCloseWidth(tabBounds)
+  val x = if (ui.isRtl()) {
+    tabBounds.x + 4.0f32
+  } else {
+    tabBounds.x + f32Max(0.0f32, tabBounds.width - closeWidth - 4.0f32)
+  }
+  fluentSnapRect(ui, Rect(x, tabBounds.y + 4.0f32, closeWidth, 24.0f32))
+}
+
+/// Part of the tab beside its close button.
+private fun navTabHitRect(tabBounds: Rect, closeBounds: Rect, rtl: Bool): Rect {
+  if (!rtl) {
+    return Rect(
+      tabBounds.x,
+      tabBounds.y,
+      f32Max(1.0f32, closeBounds.x - tabBounds.x),
+      tabBounds.height
+    )
+  }
+  val startX = closeBounds.x + closeBounds.width
+  Rect(
+    startX,
+    tabBounds.y,
+    f32Max(1.0f32, tabBounds.x + tabBounds.width - startX),
+    tabBounds.height
+  )
+}
+
+private fun navPaintSelectedTab(
+  ui: &mut Ui,
+  tabBounds: Rect,
+  strokeWidth: F32,
+  colors: &FluentColors
+) {
+  {
+    val _ = ui.paintQuad(
+      tabBounds,
+      colors.solidBackgroundTertiary,
+      colors.cardStrokeDefault,
+      strokeWidth,
+      FLUENT_RADIUS_CARD
+    )
+  }
+  // Cover the rounded bottom corners so the tab joins the panel below
+  val joinBounds = fluentSnapRect(
+    ui,
+    Rect(
+      tabBounds.x + strokeWidth,
+      tabBounds.y + tabBounds.height - 8.0f32,
+      f32Max(1.0f32, tabBounds.width - strokeWidth * 2.0f32),
+      8.0f32
+    )
+  )
+  {
+    val _ = ui.paintQuad(joinBounds, colors.solidBackgroundTertiary, 0u32, 0.0f32, 0.0f32)
+  }
+}
+
+private fun navPaintUnselectedTab(
+  ui: &mut Ui,
+  tabBounds: Rect,
+  state: InteractionState,
+  showSeparator: Bool,
+  colors: &FluentColors
+) {
+  val fill = navSubtleFill(colors, state, false)
+  if (fill != 0u32) {
+    val _ = ui.paintQuad(tabBounds, fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  if (showSeparator) {
+    val x = if (ui.isRtl()) { tabBounds.x } else { tabBounds.x + tabBounds.width - 1.0f32 }
+    val separatorBounds = fluentSnapRect(ui, Rect(x, tabBounds.y + 7.0f32, 1.0f32, 18.0f32))
+    val _ = ui.paintQuad(separatorBounds, colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32)
+  }
+}
+
+private fun navPaintTabLabel(
+  ui: &mut Ui,
+  tabBounds: Rect,
+  label: &String,
+  fontSize: F32,
+  isSelected: Bool,
+  closable: Bool,
+  colors: &FluentColors
+) {
+  val rtl = ui.isRtl()
+  val leadingPadding = f32Min(10.0f32, tabBounds.width * 0.15f32)
+  val endReserve = if (closable) { navTabCloseWidth(tabBounds) + 8.0f32 } else { leadingPadding }
+  val maxWidth = tabBounds.width - leadingPadding - endReserve
+  if (!(maxWidth > 1.0f32)) { return }
+  val x = if (rtl) { tabBounds.x + endReserve } else { tabBounds.x + leadingPadding }
+  val scaledSize = ui.scaledFontSize(fontSize)
+  val y = tabBounds.y + f32Max(0.0f32, (tabBounds.height - scaledSize) * 0.5f32)
+  val maxHeight = f32Max(1.0f32, tabBounds.y + tabBounds.height - y)
+  val color = if (isSelected) { colors.textPrimary } else { colors.textSecondary }
+  navPaintClippedText(ui, x, y, maxWidth, maxHeight, label, fontSize, color, isSelected, rtl)
+}
+
+private fun navPaintTabClose(
+  ui: &mut Ui,
+  bounds: Rect,
+  state: InteractionState,
+  nodeId: U64,
+  colors: &FluentColors
+) {
+  val fill = navSubtleFill(colors, state, false)
+  if (fill != 0u32) {
+    val _ = ui.paintQuad(bounds, fill, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+  }
+  val iconBounds = Rect(
+    bounds.x + (bounds.width - 10.0f32) * 0.5f32,
+    bounds.y + (bounds.height - 10.0f32) * 0.5f32,
+    10.0f32,
+    10.0f32
+  )
+  fluentSystemIconPaintAt(ui, fluentIconDismiss12Regular(), iconBounds, colors.textSecondary)
+  if (nodeId != 0u64 && ui.isFocusVisible(nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+private fun navTab(
+  ui: &mut Ui,
+  id: &String,
+  tabs: NavTabs,
+  index: U32,
+  label: &String,
+  activeIndex: &mut U32,
+  onCloseIndex: &mut I32,
+  colors: &FluentColors
+) {
+  val bounds = navTabRect(ui, tabs, index)
+  val closeBounds = if (tabs.closable) { navTabCloseRect(ui, bounds) } else { rectZero() }
+  val hitBounds =
+    if (tabs.closable) { navTabHitRect(bounds, closeBounds, ui.isRtl()) } else { bounds }
+  val tab = ui.headlessClickable(
+    navIndexedId(id, ".tab.", index),
+    hitBounds,
+    false,
+    A11yRole.Tab,
+    label.share()
+  )
+  var closeClicked = false
+  var closeState = InteractionState.Idle
+  var closeNodeId = 0u64
+  if (tabs.closable) {
+    val closeKey = navIndexedId(id, ".close.", index)
+    val close = ui.headlessClickable(closeKey, closeBounds, false, A11yRole.Button, "Close Tab")
+    closeState = close.state
+    closeNodeId = close.nodeId
+    closeClicked = close.clicked
+  }
+  if (closeClicked) {
+    onCloseIndex = index.truncI32()
+  }
+  if (!closeClicked && tab.clicked) {
+    activeIndex = index
+  } else if (tab.focused) {
+    navRovingKeys(ui, id, ".tab.", index, tabs.count, activeIndex)
+  }
+  val isSelected = activeIndex == index
+  var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
+  if (isSelected) { flags = flags | A11Y_FLAG_SELECTED }
+  ui.pushA11yNode(tab.nodeId, A11yRole.Tab, flags, bounds, label.share(), "")
+
+  if (isSelected) {
+    navPaintSelectedTab(ui, bounds, tabs.strokeWidth, colors)
+  } else {
+    val showSeparator = index +% 1u32 < tabs.count && index +% 1u32 != activeIndex
+    navPaintUnselectedTab(ui, bounds, tab.state, showSeparator, colors)
+  }
+  navPaintTabLabel(ui, bounds, label, tabs.fontSize, isSelected, tabs.closable, colors)
+  if (tabs.closable) {
+    navPaintTabClose(ui, closeBounds, closeState, closeNodeId, colors)
+  }
+  if (ui.isFocusVisible(tab.nodeId)) {
+    fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+  }
+}
+
+impl Ui {
+  /// WinUI 3 `TabView`: rounded top-corner active tab, active surface tab strip,
+  /// optional per-tab close button (`onCloseIndex` set to closed index or `-1i32`),
+  /// RTL support, and keyboard switching: Left/Right/Home/End on a tab, Ctrl+Tab / Ctrl+Shift+Tab
+  /// anywhere inside.
+  fun fluentTabView(
+    &mut this,
+    id: String,
+    tabs: &Buf<String>,
+    activeIndex: &mut U32,
+    onCloseIndex: &mut I32,
+    closable: Bool = false,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = "",
+    content: once(&mut Ui).() -> Unit
+  ) {
+    onCloseIndex = -1i32
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val effectiveCompact = theme.compactDensity || compact
+    val count = tabs.len.truncU32()
+    if (count > 0u32 && activeIndex >= count) {
+      activeIndex = count -% 1u32
+    }
+    val totalWidth = fluentResolveWidth(width, minWidth, f32Max(160.0f32, availableWidth()))
+    val wrapper = fluentBeginVerticalWrapper(this, id, totalWidth, activeIndex.toU64())
+
+    val stripHeight = if (effectiveCompact) { 36.0f32 } else { 40.0f32 }
+    val stripBounds = allocRect(totalWidth, stripHeight)
+    val stripKey = "${id}.strip"
+    val stripId = childId(stripKey)
+    val spanStart = beginSpan()
+    val testIdBytes = fluentTestIdBytes(stripKey, testId)
+    val appearanceHash = activeIndex.toU64()
+    val scope = navOpenTabStrip(this, id, stripId, stripBounds, appearanceHash, testIdBytes, colors)
+    val layout =
+      navTabsLayout(
+        stripBounds,
+        stripHeight,
+        totalWidth,
+        count,
+        closable,
+        effectiveCompact,
+        theme.highContrast
+      )
+    val clip = fluentPushClip(this, stripBounds, 0.0f32)
+    for (i in 0u32 until count) {
+      val label = tabs.get(i.toU64())
+      if (label != null) {
+        val text = label
+        navTab(this, id, layout, i, text, activeIndex, onCloseIndex, colors)
+      }
+    }
+    fluentPopClip(this, clip)
+    fluentCloseInlineNode(this, scope, spanStart)
+
+    val totalHeight = fluentSanitizeDim(height)
+    val panelStyle = Style(
+      pad = 12.0f32,
+      gap = 8.0f32,
+      width = totalWidth,
+      height =
+        if (totalHeight > 0.0f32) { f32Max(24.0f32, totalHeight - stripHeight) } else { 0.0f32 },
+      bg = colors.solidBackgroundTertiary,
+      border = colors.cardStrokeDefault,
+      borderWidth = layout.strokeWidth,
+      radius = FLUENT_RADIUS_CONTROL
+    )
+    box("${id}.panel", panelStyle, content)
+    val cycled = navTakeTabCycle(this, wrapper.surfaceFrame.nodeId, activeIndex, count)
+    if (cycled != null) {
+      activeIndex = cycled
+      requestFocusVisible(childId(navIndexedId(id, ".tab.", cycled)))
+    }
+    fluentEndVerticalWrapper(this, wrapper, id.share())
+  }
+}

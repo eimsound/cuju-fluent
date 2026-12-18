@@ -1,0 +1,270 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import cuju.icons.fluent.*
+
+// WinUI 3 `CommandBar`: toolbar with an overflow menu.
+
+/// Position of the focused button among the primary ones; the overflow trigger follows them. `-1` if none.
+private fun ovCommandBarFocusedButton(ui: &Ui, id: &String, split: &OvCommandSplit): I32 {
+  var focused = -1i32
+  for (k in 0u32 until split.primary.len.truncU32()) {
+    if (ui.isFocused(ui.childId(ovIndexedId(id, ".cmd.", split.primary[k.toU64()])))) {
+      focused = k.truncI32()
+    }
+  }
+  if (split.secondary.len > 0u64 && ui.isFocused(ui.childId("${id}.more"))) {
+    focused = split.primary.len.truncI32()
+  }
+  focused
+}
+
+/// Left / Right rove over the enabled primary buttons and the overflow trigger, wrapping around.
+private fun ovCommandBarHandleKeys(
+  ui: &mut Ui,
+  id: &String,
+  items: &Buf<FluentCommandItem>,
+  split: &OvCommandSplit
+) {
+  val primaryCount = split.primary.len.truncU32()
+  val hasOverflow = split.secondary.len > 0u64
+  val total = primaryCount +% (if (hasOverflow) { 1u32 } else { 0u32 })
+  if (total <= 1u32 || !ui.input.keyDown || ui.keyConsumed()) { return }
+  val keyCode = ui.input.keyDownCode
+  if (keyCode != KEY_ARROW_LEFT && keyCode != KEY_ARROW_RIGHT) { return }
+  val focused = ovCommandBarFocusedButton(ui, id, split)
+  if (focused < 0i32) { return }
+  val forward = (keyCode == KEY_ARROW_RIGHT) != ui.isRtl()
+  val direction = if (forward) { 1i32 } else { -1i32 }
+  var current = focused.truncU32()
+  for (step in 0u32 until total) {
+    current = rovingTabIndexStep(current, total, direction, true)
+    if (current < primaryCount) {
+      val originalIndex = split.primary[current.toU64()]
+      val itemOption = items.get(originalIndex.toU64())
+      if (itemOption != null && itemOption.enabled) {
+        ui.requestFocus(ui.childId(ovIndexedId(id, ".cmd.", originalIndex)))
+        ui.markKeyConsumed()
+        return
+      }
+    } else if (hasOverflow) {
+      ui.requestFocus(ui.childId("${id}.more"))
+      ui.markKeyConsumed()
+      return
+    }
+  }
+}
+
+private fun ovCmdItemWidth(ui: &Ui, item: &FluentCommandItem, fontSize: F32): F32 {
+  if (item.kind == FluentCommandKind.Separator) { return OV_COMMAND_SEPARATOR_W }
+  val labelWidth = ui.measureText(item.label, fontSize).width
+  val iconExtra = if (item.icon.share() != null) { 16.0f32 + 8.0f32 } else { 0.0f32 }
+  f32Max(40.0f32, 10.0f32 + iconExtra + labelWidth + 10.0f32)
+}
+
+private fun ovCmdIsSep(items: &Buf<FluentCommandItem>, index: U32): Bool {
+  val item = items.get(index.toU64()) ?: return false
+  item.kind == FluentCommandKind.Separator
+}
+
+private fun ovCmdTrimSeps(items: &Buf<FluentCommandItem>, indices: &Buf<U32>): Buf<U32> {
+  var output = Buf<U32>()
+  for (k in 0u64 until indices.len) {
+    val index = indices.get(k) ?: 0u32
+    if (output.len > 0u64 || !ovCmdIsSep(items, index)) {
+      output.push(index)
+    }
+  }
+  for (step in 0u64 until indices.len) {
+    if (output.len == 0u64) { break }
+    val last = output.get(output.len -% 1u64) ?: 0u32
+    if (!ovCmdIsSep(items, last)) { break }
+    output.truncate(output.len -% 1u64)
+  }
+  output
+}
+
+/// Moves primary items that cannot fit within `bar.bounds.width` (reserving overflow `...` width)
+/// into `secondary` so buttons never spill past the bar edge.
+private fun ovFitCommandSplit(
+  ui: &Ui,
+  items: &Buf<FluentCommandItem>,
+  split: OvCommandSplit,
+  bar: OvBarMetrics
+): OvCommandSplit {
+  val innerWidth = f32Max(0.0f32, bar.bounds.width - 12.0f32)
+  var totalPrimaryWidth = 0.0f32
+  for (k in 0u64 until split.primary.len) {
+    val index = split.primary.get(k) ?: 0u32
+    val item = items.get(index.toU64())
+    val width = if (item != null) { ovCmdItemWidth(ui, item, bar.fontSize) } else { 0.0f32 }
+    totalPrimaryWidth = if (k > 0u64) { totalPrimaryWidth + 4.0f32 + width } else { width }
+  }
+  val hasInitialSecondary = split.secondary.len > 0u64
+  val neededTotal = if (hasInitialSecondary) {
+    totalPrimaryWidth + (if (split.primary.len > 0u64) { 4.0f32 } else { 0.0f32 }) + 40.0f32
+  } else {
+    totalPrimaryWidth
+  }
+  if (neededTotal <= innerWidth) { return split }
+
+  val budget = f32Max(0.0f32, innerWidth - 44.0f32)
+  var fitPrimary = Buf<U32>()
+  var moved = Buf<U32>()
+  var usedWidth = 0.0f32
+  var overflowing = false
+  for (k in 0u64 until split.primary.len) {
+    val index = split.primary.get(k) ?: 0u32
+    val item = items.get(index.toU64())
+    val width = if (item != null) { ovCmdItemWidth(ui, item, bar.fontSize) } else { 0.0f32 }
+    val nextWidth = if (fitPrimary.len > 0u64) { usedWidth + 4.0f32 + width } else { width }
+    if (!overflowing && nextWidth <= budget) {
+      fitPrimary.push(index)
+      usedWidth = nextWidth
+    } else {
+      overflowing = true
+      moved.push(index)
+    }
+  }
+  var allSecondary = Buf<U32>.withCapacity(moved.len +% split.secondary.len)
+  for (k in 0u64 until moved.len) {
+    val index = moved.get(k)
+    if (index != null) { allSecondary.push(index) }
+  }
+  for (k in 0u64 until split.secondary.len) {
+    val index = split.secondary.get(k)
+    if (index != null) { allSecondary.push(index) }
+  }
+  OvCommandSplit(ovCmdTrimSeps(items, fitPrimary), ovCmdTrimSeps(items, allSecondary))
+}
+
+/// Primary command or separator at cursor `cursorX`. Returns `true` on click.
+private fun ovCommandBarButton(
+  ui: &mut Ui,
+  id: &String,
+  items: &Buf<FluentCommandItem>,
+  index: U32,
+  bar: OvBarMetrics,
+  cursorX: &mut F32,
+  theme: &FluentTheme
+): Bool {
+  val item = items.get(index.toU64()) ?: return false
+  if (item.kind == FluentCommandKind.Separator) {
+    val line = ovBarButtonRect(ui, bar, cursorX, OV_COMMAND_SEPARATOR_W)
+    ovCommandSeparator(ui, line.x, line.y, line.height, theme.colors)
+    cursorX = ovBarAdvance(ui, cursorX, OV_COMMAND_SEPARATOR_W)
+    return false
+  }
+  val width = ovCmdItemWidth(ui, item, bar.fontSize)
+  val bounds = ovBarButtonRect(ui, bar, cursorX, width)
+  cursorX = ovBarAdvance(ui, cursorX, width)
+  val key = ovIndexedId(id, ".cmd.", index)
+  ovCommandButton(ui, key, item, bounds, bar.fontSize, theme)
+}
+
+/// Overflow trigger bounds; without overflow only the cursor position anchoring the closed menu.
+private fun ovCommandBarMoreRect(ui: &Ui, bar: OvBarMetrics, cursorX: F32, shown: Bool): Rect {
+  if (shown) { return ovBarButtonRect(ui, bar, cursorX, 40.0f32) }
+  val height = f32Max(22.0f32, bar.height - 8.0f32)
+  Rect(cursorX, bar.bounds.y + (bar.height - height) * 0.5f32, 40.0f32, height)
+}
+
+private fun ovCommandBarMoreButton(
+  ui: &mut Ui,
+  id: &String,
+  bounds: Rect,
+  overflowOpen: &mut Bool,
+  theme: &FluentTheme
+) {
+  val clickable = ui.headlessClickable("${id}.more", bounds, false, A11yRole.Button, "More")
+  if (clickable.clicked) {
+    overflowOpen = !overflowOpen
+  }
+  val iconY = bounds.y + (bounds.height - 16.0f32) * 0.5f32
+  val iconBounds = Rect(bounds.x + 12.0f32, iconY, 16.0f32, 16.0f32)
+  ovPaintIconButton(
+    ui,
+    clickable,
+    bounds,
+    fluentIconMoreHorizontal16Regular(),
+    iconBounds,
+    overflowOpen,
+    theme
+  )
+}
+
+impl Ui {
+  /// WinUI 3 `CommandBar`: primary icon+label buttons up to `maxPrimary` plus a
+  /// `MoreHorizontal` (`...`) overflow trigger opening an overflow `MenuFlyout`.
+  /// Toggles (`fluentCommandToggle`) look pressed while checked; `fluentCommandSeparator` draws a line.
+  fun fluentCommandBar(
+    &mut this,
+    id: String,
+    items: &Buf<FluentCommandItem>,
+    clickedIndex: &mut I32,
+    maxPrimary: U32 = 4u32,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ) {
+    clickedIndex = -1i32
+    val theme = readFluentTheme()
+    val rawSplit = ovSplitCommands(items, maxPrimary)
+    val bar = ovAllocBar(this, theme, FluentLayoutProps(width, minWidth, height, compact))
+    val split = ovFitCommandSplit(this, items, rawSplit, bar)
+    val overflowOpenSlot = widgetIdMixU64(childId(id), FL_SALT_CMD_BAR_OVERFLOW)
+    var overflowOpen = rememberBoolById(overflowOpenSlot, false)
+    val spanStart = beginSpan()
+    val testIdBytes = fluentTestIdBytes(id, testId)
+    val scope =
+      ovOpenBar(this, id, bar, A11yRole.Group, split.primary.len, testIdBytes, theme.colors)
+    ovCommandBarHandleKeys(this, id, items, split)
+
+    val clip = fluentPushClip(this, bar.bounds, 0.0f32)
+    var cursorX = ovBarStartX(this, bar)
+    for (k in 0u64 until split.primary.len) {
+      val originalIndex = split.primary.get(k) ?: 0u32
+      if (ovCommandBarButton(this, id, items, originalIndex, bar, cursorX, theme)) {
+        clickedIndex = originalIndex.truncI32()
+      }
+    }
+    val hasOverflow = split.secondary.len > 0u64
+    val moreBounds = ovCommandBarMoreRect(this, bar, cursorX, hasOverflow)
+    if (hasOverflow) {
+      ovCommandBarMoreButton(this, id, moreBounds, overflowOpen, theme)
+    } else {
+      overflowOpen = false
+    }
+    fluentPopClip(this, clip)
+    fluentCloseInlineNode(this, scope, spanStart)
+
+    val anchorBounds = if (hasOverflow) {
+      ovResolvePrevRect(this, childId("${id}.more"), moreBounds)
+    } else {
+      moreBounds
+    }
+    val menuItems = ovSecondaryMenu(items, split.secondary)
+    var overflowClicked = -1i32
+    ovMenuFlyoutImpl(
+      this,
+      "${id}.overflow",
+      anchorBounds,
+      menuItems,
+      overflowOpen,
+      overflowClicked,
+      false,
+      FluentLayoutProps(compact = bar.compact)
+    )
+    if (overflowClicked >= 0i32) {
+      val overflowIndexU64 = overflowClicked.truncU32().toU64()
+      if (overflowIndexU64 < split.secondary.len) {
+        clickedIndex = split.secondary[overflowIndexU64].truncI32()
+      }
+    }
+    if (clickedIndex >= 0i32) { requestAnimationFrame() }
+    saveBoolById(overflowOpenSlot, overflowOpen)
+  }
+}

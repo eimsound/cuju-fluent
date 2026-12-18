@@ -1,0 +1,14 @@
+package fluent_gallery
+
+import cuju.*
+import cuju.fluent.*
+import cuju.icons.fluent.*
+
+// Numeric constants and rounding used by page painting.
+
+internal fun mlRoundU32(value: F32): U32 =
+  if (!f32IsFinite(value) || value <= 0.0f32) { 0u32 } else { f32Round(value).truncU32() }
+
+internal const MLSM_PI_F64: F64 = 3.14159265358979323846f64
+
+internal fun mlsmRoundI32(value: F32): I32 = f32Round(value).truncI32()

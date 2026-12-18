@@ -1,0 +1,139 @@
+package cuju.fluent
+
+import cuju.*
+import self.theming.*
+import self.primitives.*
+import cuju.icons.fluent.*
+
+// Fluent `Tag`: compact label with optional dismiss button.
+
+impl Ui {
+  /// Fluent 2 `Tag`: compact neutral or Accent pill/rounded chip with optional dismiss button
+  /// (`closed = true` on click). Returns immediately once `closed == true`.
+  fun fluentTag(
+    &mut this,
+    id: String,
+    label: String,
+    closed: &mut Bool,
+    accent: Bool = false,
+    closable: Bool = false,
+    width: F32 = 0.0f32,
+    minWidth: F32 = 0.0f32,
+    height: F32 = 0.0f32,
+    compact: Bool = false,
+    testId: String = ""
+  ) {
+    if (closed) { return }
+    val theme = readFluentTheme()
+    val colors = theme.colors
+    val rtl = isRtl()
+    val effectiveCompact = theme.compactDensity || compact
+    val borderWidth = if (theme.highContrast) { 2.0f32 } else { FLUENT_STROKE_WIDTH_PX }
+
+    val captionStyle = fluentTypographyStyle(FluentTypeRamp.Caption, effectiveCompact)
+    val labelSize = measureText(label, captionStyle.fontSize)
+    val closeExtra = if (closable) { 20.0f32 } else { 0.0f32 }
+    val tagWidth =
+      fluentResolveWidth(width, minWidth, f32Max(32.0f32, labelSize.width + 16.0f32 + closeExtra))
+    val baseHeight = fluentResolveHeight(height, 24.0f32, 20.0f32, effectiveCompact, 18.0f32)
+    val tagHeight = if (height > 0.0f32 || fontScale() == 1.0f32) {
+      baseHeight
+    } else {
+      f32Max(baseHeight, scaledFontSize(captionStyle.fontSize) + 8.0f32)
+    }
+    val bounds = allocRect(tagWidth, tagHeight)
+    val nodeId = childId(id)
+    val idBytes = fluentTestIdBytes(id, testId)
+
+    val background = if (accent) { colors.accentFillDefault } else { colors.controlFillSecondary }
+    val border =
+      if (accent) { colors.controlStrokeOnAccentDefault } else { colors.controlStrokeDefault }
+    val foreground = if (accent) { colors.textOnAccentPrimary } else { colors.textPrimary }
+
+    val arenaIndex = pushArenaNode(
+      nodeId,
+      NodeKind.Box,
+      NODE_FLAG_VISIBLE,
+      nodeId,
+      if (accent) { 1u64 } else { 0u64 },
+      bounds,
+      NODE_NONE
+    )
+    pushA11yNode(nodeId, A11yRole.Group, 0u32, bounds, label.share(), "")
+    val savedA11yDepth = pushA11yParent(nodeId)
+    val savedContainerDepth = pushArenaParent(arenaIndex, bounds)
+
+    var buttonBounds = rectZero()
+    var closeFill = 0u32
+    var dismissFocusVisible = false
+    if (closable) {
+      val buttonSize = 18.0f32
+      val buttonX =
+        if (rtl) { bounds.x + 3.0f32 } else { bounds.x + bounds.width - buttonSize - 3.0f32 }
+      buttonBounds = fluentSnapRect(
+        this,
+        Rect(buttonX, bounds.y + (tagHeight - buttonSize) * 0.5f32, buttonSize, buttonSize)
+      )
+      val clickResult =
+        headlessClickable("${id}.dismiss", buttonBounds, false, A11yRole.Button, "Dismiss")
+      if (clickResult.clicked) {
+        closed = true
+      }
+      closeFill = useAnimatedColor(
+        "${id}.dismiss.bg",
+        fbSubtleFill(colors, clickResult.state, theme.highContrast),
+        83u32,
+        EaseCurve.Linear
+      )
+      dismissFocusVisible = isFocusVisible(clickResult.nodeId)
+    }
+
+    popArenaParent(savedContainerDepth)
+    popA11yParent(savedA11yDepth)
+
+    val flags = (if (accent) { 1u64 } else { 0u64 }) |
+      (if (closable) { 2u64 } else { 0u64 }) |
+      (if (rtl) { 4u64 } else { 0u64 }) |
+      (if (theme.highContrast) { 8u64 } else { 0u64 }) |
+      (if (dismissFocusVisible) { 16u64 } else { 0u64 })
+    var propertiesHash = flHash2(flHash2(nodeId, flags), f32ToBits(fontScale()).toU64())
+    propertiesHash = flHash2(propertiesHash, f32ToBits(captionStyle.fontSize).toU64())
+    propertiesHash = widgetIdMixBytes(flHashStr(propertiesHash, label), idBytes)
+    val appearanceHash = flHash2(
+      flHashU32x4(FNV1A_OFFSET_64, background, border, foreground, closeFill),
+      flHashU32x4(
+        FNV1A_OFFSET_64,
+        colors.focusStrokeInner,
+        colors.focusStrokeOuter,
+        f32ToBits(borderWidth),
+        0u32
+      )
+    )
+    val leaf = FluentLeaf(nodeId, propertiesHash, appearanceHash, bounds)
+    val finalSpan = fluentPaintLeaf(this, leaf, idBytes) {
+      val _ = paintQuad(bounds, background, border, borderWidth, FLUENT_RADIUS_CONTROL)
+      val textX = if (!closable) {
+        bounds.x + f32Max(4.0f32, (bounds.width - labelSize.width) * 0.5f32)
+      } else if (rtl) {
+        bounds.x + bounds.width - 8.0f32 - labelSize.width
+      } else {
+        bounds.x + 8.0f32
+      }
+      val textY = bounds.y + (tagHeight - scaledFontSize(captionStyle.fontSize)) * 0.5f32
+      paintText(textX, textY, label, captionStyle.fontSize, foreground, false)
+      if (closable) {
+        if (closeFill != 0u32) {
+          val _ = paintQuad(buttonBounds, closeFill, 0u32, 0.0f32, 3.0f32)
+        }
+        fluentSystemIconPaintAt(
+          this,
+          fluentIconDismiss12Regular(),
+          Rect(buttonBounds.x + 4.0f32, buttonBounds.y + 4.0f32, 10.0f32, 10.0f32),
+          foreground
+        )
+        if (dismissFocusVisible) { fluentPaintFocusRing(this, colors, buttonBounds, 3.0f32) }
+      }
+    }
+    recordChildMeta(arenaIndex, finalSpan)
+  }
+}
