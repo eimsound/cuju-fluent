@@ -415,7 +415,9 @@ internal fun navCheckShell(): I32 {
     return 76i32
   }
 
-  navCheckStandaloneSidePane()
+  val sidePaneResult = navCheckStandaloneSidePane()
+  if (sidePaneResult != 1i32) { return sidePaneResult }
+  navCheckShellCenterTabsHover()
 }
 
 private data NavTabTarget(val nodeId: U64, val center: Point)
@@ -528,6 +530,85 @@ private fun navCheckStandaloneSidePane(): I32 {
   encodeInputEvent(events, InputEvent.KeyDown(KEY_END, 0u32, 0u32))
   val endActivated = navStandalonePaneStep(runtime, events, items, selected, open)
   if (selected != 4u32 || endActivated != Some(4u32)) { return 85i32 }
+
+  1i32
+}
+
+private fun navShellCenterTabStep(
+  runtime: &mut UiRuntime,
+  events: &Bytes,
+  hoverMask: &mut U32,
+  tabIds: &mut Buf<U64>
+) {
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  hoverMask = 0u32
+  tabIds.clear()
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      fluentTitleBarShell(
+        "sh.tabs.tb",
+        "PoE2 Rune Vision",
+        canGoBack = true,
+        appIcon = Some(fluentIconHome20Regular()),
+        width = 1280.0f32,
+        onBack = {},
+        onTogglePane = {}
+      ) {
+        row(Style(id = "sh.tabs.row", gap = 6.0f32, align = Align.Center)) {
+          row(Style(id = "sh.tabs.strip", gap = 0.0f32, align = Align.Center)) {
+            for (index in 0u32 until 4u32) {
+              val bounds = allocRect(44.0f32, 32.0f32)
+              val id = "sh.tabs.item.${index}"
+              val click = headlessClickable(id.share(), bounds, false, A11yRole.Tab, id.share())
+              val arenaIndex = lastArenaIndex()
+              val span = paintLeaf(
+                click.nodeId,
+                widgetIdMixU64(click.nodeId, click.state.discriminant.toU64()),
+                click.state.discriminant.toU64(),
+                bounds,
+                id.utf8
+              ) {
+                if (click.state == InteractionState.Hovered) {
+                  val _ = paintQuad(bounds, 0xeaea_eaffu32, 0u32, 0.0f32, FLUENT_RADIUS_CONTROL)
+                }
+              }
+              recordChildMeta(arenaIndex, span)
+              tabIds.push(click.nodeId)
+              if (click.state == InteractionState.Hovered) {
+                hoverMask = hoverMask | (1u32 << index)
+              }
+            }
+          }
+          val _ = allocRect(80.0f32, 22.0f32)
+        }
+      }
+    }
+}
+
+/// Regression: zero-gap `headlessClickable` tabs inside `fluentTitleBarShell`'s centered slot at
+/// HiDPI scale = 2.0 must never hover two tabs simultaneously when moving from tab 3 to tab 2.
+private fun navCheckShellCenterTabsHover(): I32 {
+  var runtime = uiRuntimeNew(2560u32, 200u32, 2.0f32, ThemeMode.Light)
+  var hoverMask = 0u32
+  var tabIds = Buf<U64>()
+  navShellCenterTabStep(runtime, Bytes(), hoverMask, tabIds)
+  if (tabIds.len != 4u64 || hoverMask != 0u32) { return 86i32 }
+
+  val tab2Center = navFindClickCenter(runtime, tabIds[2u64]) ?: return 87i32
+  val tab3Center = navFindClickCenter(runtime, tabIds[3u64]) ?: return 88i32
+
+  var moveTab3 = Bytes()
+  encodeInputEvent(moveTab3, InputEvent.PointerMove(tab3Center.x, tab3Center.y, 0u32))
+  navShellCenterTabStep(runtime, moveTab3, hoverMask, tabIds)
+  if (hoverMask != 8u32) { return 89i32 }
+
+  var moveTab2 = Bytes()
+  encodeInputEvent(moveTab2, InputEvent.PointerMove(tab2Center.x, tab2Center.y, 0u32))
+  navShellCenterTabStep(runtime, moveTab2, hoverMask, tabIds)
+  if (hoverMask != 4u32) { return 90i32 }
 
   1i32
 }
