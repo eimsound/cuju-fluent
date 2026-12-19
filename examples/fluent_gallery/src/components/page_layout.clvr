@@ -5,7 +5,7 @@ import cuju.fluent.*
 import self.model.*
 
 // Page chrome and layout metrics: scrollbar, content width, headers.
-// Styling follows Fuju `Examples.cs` and Fluent Design 2 (`FLUENT2_DESIGN_SPEC.md`).
+// Styling follows Fuju `Examples.cs` and Fluent Design 2 (`.agents/docs/FLUENT2_DESIGN_SPEC.md`).
 
 fun galleryScrollbar(ui: &Ui): ScrollbarStyle {
   val theme = ui.fluentTheme()
