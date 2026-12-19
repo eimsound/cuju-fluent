@@ -427,7 +427,13 @@ private fun flTxtPaintFieldText(
   if (field.focused && field.cursor != field.anchor && !field.isEmpty) {
     flTxtPaintSelection(ui, field, rawBytes, drawOriginX, colors)
   }
-  if (displayText.len > 0u64) {
+  val preeditText = if (field.focused && !field.readOnly) {
+    ui.syncImePreedit(field.nodeId, !field.isPassword)
+  } else {
+    ""
+  }
+  val hasPreedit = !field.isPassword && preeditText.len > 0u64
+  if (displayText.len > 0u64 && !(field.isEmpty && hasPreedit)) {
     ui.paintText(drawOriginX, textY, displayText, field.fontSize, textColor, false)
   }
   if (field.focused && !field.readOnly) {
@@ -436,9 +442,7 @@ private fun flTxtPaintFieldText(
     val caretBounds =
       Rect(caretX, bounds.y + 5.0f32, 1.5f32, f32Max(4.0f32, bounds.height - 10.0f32))
     val _ = ui.paintQuad(caretBounds, colors.textPrimary, 0u32, 0.0f32, 0.0f32)
-    val preeditText =
-      ui.syncImePreedit(field.nodeId, field.focused && !field.readOnly && !field.isPassword)
-    if (!field.isPassword && preeditText.len > 0u64) {
+    if (hasPreedit) {
       flTxtPaintPreedit(ui, caretX, textY, preeditText, field.fontSize, colors)
     }
     if (ui.isImeActive()) {

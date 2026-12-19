@@ -1673,6 +1673,175 @@ private fun txtCheckProportionalSelectionWidth(): I32 {
   1i32
 }
 
+/// 7. Empty TextBox hides its placeholder while IME preedit is active and restores it on cancel.
+private fun txtCheckImePreeditHidesPlaceholder(): I32 {
+  val gpuMode = RenderMode.GpuScene.discriminant
+  var fastRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var naiveRuntime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
+  var fastText = ""
+  var naiveText = ""
+  var fastFieldId = 0u64
+  var naiveFieldId = 0u64
+
+  // Frame 1: idle empty TextBox renders placeholder "ABC" (3 sprites, no underline)
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      Bytes(),
+      fastText,
+      "ABC",
+      180.0f32,
+      12.0f32,
+      false,
+      fastFieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      Bytes(),
+      naiveText,
+      "ABC",
+      180.0f32,
+      12.0f32,
+      false,
+      naiveFieldId
+    )
+  }
+  if (
+    !flInpSmokeSame(fastRuntime, naiveRuntime) ||
+      fastRuntime.prevScene.monoSprites.len != 3u64 ||
+      fastRuntime.prevScene.underlines.len != 0u64 ||
+      (bitsToF32(fastRuntime.prevScene.monoSprites[0u64].sourceX) - 65.0f32).abs() > 0.5f32
+  ) {
+    return 135i32
+  }
+
+  // Frame 2: focus + IME preedit "xy" hides placeholder "ABC" and draws only "xy" + underline
+  var preeditEvents = Bytes()
+  encodeInputEvent(preeditEvents, InputEvent.A11yAction(fastFieldId, A11yAction.Focus, Bytes()))
+  encodeInputEvent(preeditEvents, InputEvent.ImePreedit(0u32, 2u32, b"xy"))
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      preeditEvents,
+      fastText,
+      "ABC",
+      180.0f32,
+      12.0f32,
+      false,
+      fastFieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      preeditEvents,
+      naiveText,
+      "ABC",
+      180.0f32,
+      12.0f32,
+      false,
+      naiveFieldId
+    )
+  }
+  if (
+    !flInpSmokeSame(fastRuntime, naiveRuntime) ||
+      fastRuntime.prevScene.underlines.len != 1u64 ||
+      fastRuntime.prevScene.monoSprites.len != 2u64 ||
+      (bitsToF32(fastRuntime.prevScene.monoSprites[0u64].sourceX) - 120.0f32).abs() > 0.5f32 ||
+      (bitsToF32(fastRuntime.prevScene.monoSprites[1u64].sourceX) - 121.0f32).abs() > 0.5f32
+  ) {
+    return 136i32
+  }
+
+  // Frame 3: idle Tick frame keeps preedit visible and placeholder hidden
+  val tickEvent = flInpSmokeEvent(InputEvent.Tick(2000u64))
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      tickEvent,
+      fastText,
+      "ABC",
+      180.0f32,
+      12.0f32,
+      false,
+      fastFieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      tickEvent,
+      naiveText,
+      "ABC",
+      180.0f32,
+      12.0f32,
+      false,
+      naiveFieldId
+    )
+  }
+  if (
+    !flInpSmokeSame(fastRuntime, naiveRuntime) ||
+      fastRuntime.prevScene.underlines.len != 1u64 ||
+      fastRuntime.prevScene.monoSprites.len != 2u64
+  ) {
+    return 137i32
+  }
+
+  // Frame 4: cancelling IME preedit restores placeholder "ABC" cleanly
+  val cancelEvent = flInpSmokeEvent(InputEvent.ImePreedit(0u32, 0u32, Bytes()))
+  {
+    val _ = txtStepSingleBox(
+      fastRuntime,
+      true,
+      gpuMode,
+      cancelEvent,
+      fastText,
+      "ABC",
+      180.0f32,
+      12.0f32,
+      false,
+      fastFieldId
+    )
+  }
+  {
+    val _ = txtStepSingleBox(
+      naiveRuntime,
+      false,
+      gpuMode,
+      cancelEvent,
+      naiveText,
+      "ABC",
+      180.0f32,
+      12.0f32,
+      false,
+      naiveFieldId
+    )
+  }
+  if (
+    !flInpSmokeSame(fastRuntime, naiveRuntime) ||
+      fastRuntime.prevScene.underlines.len != 0u64 ||
+      fastRuntime.prevScene.monoSprites.len != 3u64 ||
+      (bitsToF32(fastRuntime.prevScene.monoSprites[0u64].sourceX) - 65.0f32).abs() > 0.5f32
+  ) {
+    return 138i32
+  }
+  1i32
+}
+
 internal fun txtCheckOverflowScrollAndMetrics(): I32 {
   val overflowResult = txtCheckOverflowAndScrollTracking()
   if (overflowResult != 1i32) { return overflowResult }
@@ -1680,6 +1849,8 @@ internal fun txtCheckOverflowScrollAndMetrics(): I32 {
   if (hitTestResult != 1i32) { return hitTestResult }
   val imeResult = txtCheckImePreeditScrolling()
   if (imeResult != 1i32) { return imeResult }
+  val imePlaceholderResult = txtCheckImePreeditHidesPlaceholder()
+  if (imePlaceholderResult != 1i32) { return imePlaceholderResult }
   val rtlPlaceholderResult = txtCheckRtlAndPaintSinkPlaceholderClip()
   if (rtlPlaceholderResult != 1i32) { return rtlPlaceholderResult }
   txtCheckProportionalSelectionWidth()
