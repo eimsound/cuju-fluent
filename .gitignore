@@ -5,3 +5,8 @@ dist/
 *.so
 *.a
 *.wasm
+/site/
+docs/.venv/
+docs/.cache/
+docs/site/
+docs/uv.lock

@@ -2,6 +2,12 @@
 
 Independent Fluent Design 2 / WinUI 3 design system package for [Cuju](../cuju), written 100% in CleverLang.
 
+## Documentation
+
+- Online site: [https://eimsound.github.io/cuju-fluent/](https://eimsound.github.io/cuju-fluent/)
+- Source docs: [English](./docs/index.md), [简体中文](./docs/zh/index.md)
+- Local build: requires `uv` on `PATH`. Run [scripts/build-docs.sh](./scripts/build-docs.sh) (`bash scripts/build-docs.sh`) to generate the bilingual static site into `site/` and `site/zh/`.
+
 ## Architecture (ADR-011)
 
 - **Strict unidirectional boundary**: `cuju.fluent` depends on `cuju`, while `cuju` has zero knowledge of or dependency on `cuju.fluent`.
@@ -54,7 +60,7 @@ impl Ui {
 
 ## Interactive Fluent 2 Gallery (`examples/fluent_gallery/`)
 
-An independent pure-Clever gallery app (zero Rust boilerplate, no `Cargo.toml`, no hand-written FFI exports) lives in `examples/fluent_gallery/`. It showcases every module across 68 interactive pages with live Light / Dark / High Contrast, Accent preset, Compact density, and RTL switching.
+An independent pure-Clever gallery app (zero Rust boilerplate, no `Cargo.toml`, no hand-written FFI exports) lives in `examples/fluent_gallery/`. It showcases every module across 67 interactive pages with live Light / Dark / High Contrast, Accent preset, Compact density, and RTL switching.
 
 Run with the `cuju` CLI from `examples/fluent_gallery/`:
 
@@ -109,5 +115,5 @@ clever checks src/theming/pure.clvr --input
 
 # Formal proofs & release gate on verified pure core
 clever prove src/theming/pure.clvr -o /tmp/pure.proofs.json
-clever gate src/theming/pure.clvr --wasm-route direct --allow wasm-imports -o /tmp/pure.gate.json
+clever gate src/theming/pure.clvr --wasm-route direct --allow wasm-imports,wasm-unreachable -o /tmp/pure.gate.json
 ```
