@@ -187,8 +187,7 @@ internal fun flTxtEditorField(
   fontSize = fontSize,
   enabled = enabled,
   focused = enabled && ui.isFocused(editor.nodeId),
-  hovered = enabled &&
-    (ui.isHovered(editor.nodeId) || rectContains(bounds, ui.pointerX(), ui.pointerY())),
+  hovered = enabled && ui.isPointerOver(editor.nodeId, bounds),
   isEmpty = isEmpty,
   cursor = editor.cursor,
   anchor = editor.anchor
