@@ -47,7 +47,7 @@ flowchart LR
 
 | Guide | What it covers |
 | --- | --- |
-| [Quickstart](quickstart.md) | Prerequisites, sibling checkout layout, installing Clever 0.3.0, wiring `cuju.fluent` into a Cuju app, and running your first check and gallery build |
+| [Quickstart](quickstart.md) | Prerequisites, sibling checkout layout, installing Clever 0.4.2, wiring `cuju.fluent` into a Cuju app, and running your first check and gallery build |
 | [Theming and tokens](theming-and-tokens.md) | Light, Dark, and High Contrast (Aquatic) palettes, accent derivation, typography, elevation, motion, materials, surfaces, and SlotTable theme scoping |
 | [Components](components.md) | Source-verified reference of public types, controls, options, keyboard navigation, accessibility semantics, and CleverLang examples across every module |
 | [Gallery and verification](gallery-and-verification.md) | Running the 67-page `examples/fluent_gallery` app, `scripts/verify.sh` steps and environment variables, formal proofs, CI workflows, and troubleshooting |

@@ -22,7 +22,7 @@
     cd cuju-fluent
     ```
 
-2. **CleverLang 0.3.0。** 根目录 `clever-toolchain` 与 `examples/fluent_gallery/clever-toolchain` 均锁定为 `0.3.0`。在 Linux `x86_64` 或 `arm64` 上，在 `cuju-fluent` 仓库根目录（`workspace/cuju-fluent`）运行 `./scripts/install-clever.sh` 下载并校验 SHA-256 固定的发行包：
+2. **CleverLang 0.4.2。** 根目录 `clever-toolchain` 与 `examples/fluent_gallery/clever-toolchain` 均锁定为 `0.4.2`。在 Linux `x86_64` 或 `arm64` 上，在 `cuju-fluent` 仓库根目录（`workspace/cuju-fluent`）运行 `./scripts/install-clever.sh` 下载并校验 SHA-256 固定的发行包：
 
     ```bash
     bin_dir=$(./scripts/install-clever.sh)

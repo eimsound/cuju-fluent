@@ -47,7 +47,7 @@ flowchart LR
 
 | 文档 | 内容范围 |
 | --- | --- |
-| [快速上手](quickstart.md) | 环境前置条件、同级仓库布局、安装 Clever 0.3.0、在 Cuju 应用中接入 `cuju.fluent`、运行首次检查与示例画廊 |
+| [快速上手](quickstart.md) | 环境前置条件、同级仓库布局、安装 Clever 0.4.2、在 Cuju 应用中接入 `cuju.fluent`、运行首次检查与示例画廊 |
 | [主题与设计令牌](theming-and-tokens.md) | Light、Dark 与 High Contrast（Aquatic）调色板、强调色派生、排版、阴影、动效、材质、容器与 SlotTable 局部主题作用域 |
 | [组件参考](components.md) | 按源码目录整理的公开类型、控件参数、键盘导航、无障碍语义与 CleverLang 使用示例 |
 | [示例画廊与验证](gallery-and-verification.md) | 运行 67 页 `examples/fluent_gallery` 应用、`scripts/verify.sh` 步骤与环境变量、形式化证明、CI 工作流与故障排查 |

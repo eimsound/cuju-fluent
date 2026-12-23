@@ -47,7 +47,7 @@ scripts/verify.sh smoke
 
 | Step | What it checks |
 | --- | --- |
-| `prereqs` | Verifies required CLI tools (`timeout`, `xargs`, `cmp`, `realpath`, `mktemp`, `python3`, `sed`, `grep`), checks that `./clever-toolchain` and `examples/fluent_gallery/clever-toolchain` match `0.3.0`, validates the resolved `clever` binary version, and confirms `../cuju/clever.toml` and `../cuju-icons-fluent/clever.toml` exist |
+| `prereqs` | Verifies required CLI tools (`timeout`, `xargs`, `cmp`, `realpath`, `mktemp`, `python3`, `sed`, `grep`), checks that `./clever-toolchain` and `examples/fluent_gallery/clever-toolchain` match `0.4.2`, validates the resolved `clever` binary version, and confirms `../cuju/clever.toml` and `../cuju-icons-fluent/clever.toml` exist |
 | `fmt` | Runs `clever fmt --check` on every tracked `.clvr` file under `src`, `tests`, and `examples` |
 | `check` | Runs bounded-parallel `clever check` on every `.clvr` file under `src`, `tests`, and `examples/fluent_gallery/src` |
 | `smoke` | Fails closed if any `tests/*.clvr` file (40 files), any non-private `fun ...Smoke...(` in `tests/`, or any `test "..."` block in a test-only file (a file with no mapped `run` entry; 5 of the 15 `test` blocks across `tests/` are registered individually while 10 live in 3 mixed files that have mapped `run` entries) is missing from `SMOKES`, then runs all 67 entries (51 `run` and 5 `test` entries from `tests/` plus 11 aggregate `src/` module smokes) |
@@ -69,7 +69,7 @@ scripts/verify.sh smoke
 
 ## Formal proofs and runtime checks
 
-`src/theming/pure.clvr` carries `@noabort` guarantees and 23 machine-checked `law` proofs. Verify zero trap sites, inspect the native trust report, discharge all proofs, and run the release gate under Clever 0.3.0 with:
+`src/theming/pure.clvr` carries `@noabort` guarantees and 23 machine-checked `law` proofs. Verify zero trap sites, inspect the native trust report, discharge all proofs, and run the release gate under Clever 0.4.2 with:
 
 ```bash
 clever checks src/theming/pure.clvr --input
@@ -78,7 +78,7 @@ clever prove src/theming/pure.clvr -o /tmp/pure.proofs.json
 clever gate src/theming/pure.clvr --wasm-route direct --allow wasm-imports,wasm-unreachable -o /tmp/pure.gate.json
 ```
 
-On Clever 0.3.0, the direct WebAssembly route emits host-runtime imports and 3 `unreachable` instructions not known to be dead in `isValidFluentConfigMode`, `normalizeFluentConfigMode`, and `pureThemeSmoke`, so `clever gate` requires `--allow wasm-imports,wasm-unreachable` (producing `gate: pass-relaxed` while keeping `noabort`, `prove`, `axioms`, `c-traps`, `c-heap`, `unsafe`, `sorry`, and `axiom` strict).
+On Clever 0.4.2, the direct WebAssembly route emits host-runtime imports and 3 `unreachable` instructions not known to be dead in `isValidFluentConfigMode`, `normalizeFluentConfigMode`, and `pureThemeSmoke`, so `clever gate` requires `--allow wasm-imports,wasm-unreachable` (producing `gate: pass-relaxed` while keeping `noabort`, `prove`, `axioms`, `c-traps`, `c-heap`, `unsafe`, `sorry`, and `axiom` strict).
 
 ## CI workflows
 
@@ -102,6 +102,6 @@ The script builds English into `site/` and Simplified Chinese into `site/zh/` us
 ## Troubleshooting
 
 - **Missing sibling manifest error.** `verify: missing sibling package manifest '../cuju/clever.toml'` means `cuju` or `cuju-icons-fluent` is not checked out beside `cuju-fluent`. Place all three directories under the same parent folder.
-- **Toolchain version mismatch.** `clever-toolchain pins 0.3.0` indicates the `clever` binary on `PATH` does not match `0.3.0`. Install the pinned archive with `scripts/install-clever.sh` or set `CLEVER=/path/to/clever-0.3.0/bin/clever`.
+- **Toolchain version mismatch.** `clever-toolchain pins 0.4.2` indicates the `clever` binary on `PATH` does not match `0.4.2`. Install the pinned archive with `scripts/install-clever.sh` or set `CLEVER=/path/to/clever-0.4.2/bin/clever`.
 - **High memory usage or slow runs.** Lower concurrency with `CUJU_FLUENT_VERIFY_JOBS=2` and `CUJU_FLUENT_SMOKE_JOBS=1`. Never pass `--target c` to `clever run` on UI or gallery files, and never run unrestricted `clever test` without `--law "<test name>"` on files that import transitive `law` declarations.
 - **Unmapped smoke error.** Adding a new `tests/*_smoke.clvr` file or `fun ...Smoke...(` entry requires adding a matching entry to `SMOKES` in `scripts/verify.sh`, because the `smoke` step fails closed on unmapped entries.

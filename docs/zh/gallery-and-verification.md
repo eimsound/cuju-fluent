@@ -47,7 +47,7 @@ scripts/verify.sh smoke
 
 | 步骤 | 检查内容 |
 | --- | --- |
-| `prereqs` | 校验必需命令行工具（`timeout`、`xargs`、`cmp`、`realpath`、`mktemp`、`python3`、`sed`、`grep`），核对 `./clever-toolchain` 与 `examples/fluent_gallery/clever-toolchain` 均锁定为 `0.3.0`，校验解析出的 `clever` 版本，并确认同级 `../cuju/clever.toml` 与 `../cuju-icons-fluent/clever.toml` 存在 |
+| `prereqs` | 校验必需命令行工具（`timeout`、`xargs`、`cmp`、`realpath`、`mktemp`、`python3`、`sed`、`grep`），核对 `./clever-toolchain` 与 `examples/fluent_gallery/clever-toolchain` 均锁定为 `0.4.2`，校验解析出的 `clever` 版本，并确认同级 `../cuju/clever.toml` 与 `../cuju-icons-fluent/clever.toml` 存在 |
 | `fmt` | 对 `src`、`tests`、`examples` 下全部受跟踪 `.clvr` 文件执行 `clever fmt --check` |
 | `check` | 对 `src`、`tests`、`examples/fluent_gallery/src` 下全部 `.clvr` 文件执行限流并行 `clever check` |
 | `smoke` | 检查 `tests/*.clvr`（共 40 个文件）、其中每个非私有 `fun ...Smoke...(` 入口，以及无映射 `run` 条目的纯测试文件中的每个 `test "..."` 块是否均已登记在 `SMOKES` 表中，缺漏时直接报错退出（`tests/` 中共有 15 个 `test` 块：5 个在纯测试文件中单独登记，另 10 个位于已有映射 `run` 条目的 3 个混合文件中），随后运行全部 67 项冒烟条目（`tests/` 中 51 条 `run` 与 5 条 `test`，加 11 条 `src/` 聚合模块冒烟） |
@@ -69,7 +69,7 @@ scripts/verify.sh smoke
 
 ## 形式化证明与运行时检查
 
-`src/theming/pure.clvr` 带有 `@noabort` 约束与 23 条机器证明的 `law`。在 Clever 0.3.0 下，可使用以下命令核验零陷阱点、查看原生信任报告、运行全部证明并执行发布门禁：
+`src/theming/pure.clvr` 带有 `@noabort` 约束与 23 条机器证明的 `law`。在 Clever 0.4.2 下，可使用以下命令核验零陷阱点、查看原生信任报告、运行全部证明并执行发布门禁：
 
 ```bash
 clever checks src/theming/pure.clvr --input
@@ -78,7 +78,7 @@ clever prove src/theming/pure.clvr -o /tmp/pure.proofs.json
 clever gate src/theming/pure.clvr --wasm-route direct --allow wasm-imports,wasm-unreachable -o /tmp/pure.gate.json
 ```
 
-在 Clever 0.3.0 中，`--wasm-route direct` 会产出宿主运行时导入，并在 `isValidFluentConfigMode`、`normalizeFluentConfigMode` 与 `pureThemeSmoke` 中留下未被判定为死代码的三条 `unreachable` 指令，因此 `clever gate` 需要指定 `--allow wasm-imports,wasm-unreachable`（输出 `gate: pass-relaxed`，同时保持 `noabort`、`prove`、`axioms`、`c-traps`、`c-heap`、`unsafe`、`sorry` 与 `axiom` 严格检查）。
+在 Clever 0.4.2 中，`--wasm-route direct` 会产出宿主运行时导入，并在 `isValidFluentConfigMode`、`normalizeFluentConfigMode` 与 `pureThemeSmoke` 中留下未被判定为死代码的三条 `unreachable` 指令，因此 `clever gate` 需要指定 `--allow wasm-imports,wasm-unreachable`（输出 `gate: pass-relaxed`，同时保持 `noabort`、`prove`、`axioms`、`c-traps`、`c-heap`、`unsafe`、`sorry` 与 `axiom` 严格检查）。
 
 ## CI 工作流
 
@@ -102,6 +102,6 @@ bash scripts/build-docs.sh
 ## 故障排查
 
 - **缺少同级包清单。** 报错 `verify: missing sibling package manifest '../cuju/clever.toml'` 表示 `cuju` 或 `cuju-icons-fluent` 未放在 `cuju-fluent` 同级目录。请将三个仓库并排置于同一父目录。
-- **工具链版本不匹配。** 报错 `clever-toolchain pins 0.3.0` 表示当前 `PATH` 中的 `clever` 不是 `0.3.0`。运行 `scripts/install-clever.sh` 安装固定版本，或通过 `CLEVER=/path/to/clever-0.3.0/bin/clever` 显式指定。
+- **工具链版本不匹配。** 报错 `clever-toolchain pins 0.4.2` 表示当前 `PATH` 中的 `clever` 不是 `0.4.2`。运行 `scripts/install-clever.sh` 安装固定版本，或通过 `CLEVER=/path/to/clever-0.4.2/bin/clever` 显式指定。
 - **内存占用偏高或运行缓慢。** 可通过 `CUJU_FLUENT_VERIFY_JOBS=2` 与 `CUJU_FLUENT_SMOKE_JOBS=1` 降低并发度。不要对大型 UI 或画廊文件执行 `clever run ... --target c`，也不要对传递导入大量 `law` 的文件运行未加 `--law "<test name>"` 限定的 `clever test`。
 - **未登记的冒烟测试。** 新增 `tests/*_smoke.clvr` 文件或 `fun ...Smoke...(` 入口后，必须同步登记到 `scripts/verify.sh` 的 `SMOKES` 数组中，否则 `smoke` 步骤会按 fail-closed 策略报错退出。

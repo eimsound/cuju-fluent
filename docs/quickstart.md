@@ -22,7 +22,7 @@ This guide walks through setting up the pinned CleverLang toolchain, laying out 
     cd cuju-fluent
     ```
 
-2. **CleverLang 0.3.0.** Both `clever-toolchain` and `examples/fluent_gallery/clever-toolchain` pin `0.3.0`. On Linux `x86_64` or `arm64`, install the checksum-verified release archive from the `cuju-fluent` repository root (`workspace/cuju-fluent`):
+2. **CleverLang 0.4.2.** Both `clever-toolchain` and `examples/fluent_gallery/clever-toolchain` pin `0.4.2`. On Linux `x86_64` or `arm64`, install the checksum-verified release archive from the `cuju-fluent` repository root (`workspace/cuju-fluent`):
 
     ```bash
     bin_dir=$(./scripts/install-clever.sh)

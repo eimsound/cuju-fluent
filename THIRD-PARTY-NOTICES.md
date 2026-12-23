@@ -264,7 +264,7 @@ or ported moves to section 1 with its upstream's notice.
 A compiled application or gallery binary built with `cuju-fluent` contains, besides `cuju-fluent`'s
 own MIT code and section 1's material, the components below. Each keeps its own license.
 
-### 3.1 CleverLang standard library and runtime (`0.3.0`)
+### 3.1 CleverLang standard library and runtime (`0.4.2`)
 
 Native and WebAssembly builds compile CleverLang's standard library and runtime into the program.
 CleverLang is licensed under `Apache-2.0 WITH LLVM-exception`. Its `NOTICE` states that, under the
@@ -278,7 +278,7 @@ can contain:
 > validator. A program that compiles in this validator contains material under simdutf's MIT
 > license.
 
-A binary distribution built with CleverLang `0.3.0` should therefore include `simdutf`'s notice
+A binary distribution built with CleverLang `0.4.2` should therefore include `simdutf`'s notice
 (from CleverLang's `bench/utf8/NOTICE`):
 
 ```text
