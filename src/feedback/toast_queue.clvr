@@ -20,7 +20,7 @@ data FluentToastItem(
 data FluentToasts(
   val items: Buf<FluentToastItem>,
   val nextId: U32 = 1u32,
-  val pressedId: U32 = 0u32
+  val pressedIds: Buf<U32> = Buf<U32>()
 )
 
 fun fluentToastsNew(): FluentToasts = FluentToasts(Buf<FluentToastItem>())
@@ -93,12 +93,30 @@ impl FluentToasts {
 
   /// `true` once after the button of toast `id` was pressed, which also closed the toast.
   fun takeAction(&mut this, id: U32): Bool {
-    if (id == 0u32 || this.pressedId != id) { return false }
-    this.pressedId = 0u32
+    var found = false
+    for (i in 0u64 until this.pressedIds.len) {
+      if (this.pressedIds[i] == id) {
+        found = true
+        break
+      }
+    }
+    if (!found) { return false }
+    var kept = Buf<U32>.withCapacity(this.pressedIds.len)
+    var removed = false
+    for (i in 0u64 until this.pressedIds.len) {
+      val current = this.pressedIds[i]
+      if (!removed && current == id) {
+        removed = true
+      } else {
+        kept.push(current)
+      }
+    }
+    this.pressedIds = kept
     true
   }
 
   fun dismissAll(&mut this) {
     this.items.clear()
+    this.pressedIds.clear()
   }
 }

@@ -39,42 +39,59 @@ internal fun colBufContainsU64(buffer: &Buf<U64>, target: U64): Bool {
   false
 }
 
-private fun colSetExpandedId(expandedIds: &mut Buf<U64>, id: U64, expanded: Bool) {
-  val has = colBufContainsU64(expandedIds, id)
-  if (expanded && !has) {
-    expandedIds.push(id)
-  } else if (!expanded && has) {
-    var next = Buf<U64>.withCapacity(expandedIds.len)
-    for (i in 0u64 until expandedIds.len) {
-      val valueOption = expandedIds.get(i)
-      if (valueOption != null && valueOption != id) {
-        next.push(valueOption)
-      }
+private fun colExpandedSet(expandedIds: &Buf<U64>): Set<U64> {
+  var set = Set<U64>()
+  for (i in 0u64 until expandedIds.len) {
+    val valueOption = expandedIds.get(i)
+    if (valueOption != null) {
+      val _ = set.add(valueOption)
     }
-    expandedIds = next
   }
+  set
 }
 
 private fun colSyncExpandedIds(expandedIds: &mut Buf<U64>, specifications: &Buf<TreeNodeSpec>) {
+  var collapsedSet = Set<U64>()
+  var expandedNow = Buf<U64>()
   for (i in 0u64 until specifications.len) {
     val specificationOption = specifications.get(i)
     if (specificationOption != null) {
       val specification = specificationOption
       if (specification.hasChildren) {
-        colSetExpandedId(expandedIds, specification.id, specification.expanded)
+        if (specification.expanded) {
+          expandedNow.push(specification.id)
+        } else {
+          val _ = collapsedSet.add(specification.id)
+        }
       }
     }
   }
+  var seen = Set<U64>()
+  var next = Buf<U64>.withCapacity(expandedIds.len +% expandedNow.len)
+  for (i in 0u64 until expandedIds.len) {
+    val valueOption = expandedIds.get(i)
+    if (valueOption != null && !collapsedSet.contains(valueOption) && seen.add(valueOption)) {
+      next.push(valueOption)
+    }
+  }
+  for (i in 0u64 until expandedNow.len) {
+    val id = expandedNow[i]
+    if (seen.add(id)) {
+      next.push(id)
+    }
+  }
+  expandedIds = next
 }
 
 /// Projects `nodes` to the headless tree model with the current expansion.
 private fun colTreeSpecs(nodes: &Buf<TreeNode>, expandedIds: &Buf<U64>): Buf<TreeNodeSpec> {
+  val expandedSet = colExpandedSet(expandedIds)
   var specifications = Buf<TreeNodeSpec>.withCapacity(nodes.len)
   for (i in 0u64 until nodes.len) {
     val nodeOption = nodes.get(i)
     if (nodeOption != null) {
       val node = nodeOption
-      val expanded = node.hasChildren && colBufContainsU64(expandedIds, node.id)
+      val expanded = node.hasChildren && expandedSet.contains(node.id)
       specifications.push(
         TreeNodeSpec(
           node.id,
@@ -105,27 +122,37 @@ private fun colTreeRowNodeId(
   ui.childId(colU64Id(id, ".node.", node.id))
 }
 
-/// Row of the node `nodeKey`, or of the collapsed node it is in. `INDEX_NONE` if there is no such node.
+/// Row of the node `nodeKey`, or of its nearest visible ancestor when collapsed. `INDEX_NONE` if none.
 private fun colTreeRowOf(nodes: &Buf<TreeNode>, visibleRows: &Buf<U32>, nodeKey: U64): U32 {
   var nodeIndex = INDEX_NONE
   for (i in 0u64 until nodes.len) {
     if (nodes[i].id == nodeKey) { nodeIndex = i.truncU32() }
   }
   if (nodeIndex == INDEX_NONE) { return INDEX_NONE }
-  var row = 0u32
+  var visibleRowByNode = Map<U32, U32>()
   for (visibleRow in 0u32 until visibleRows.len.truncU32()) {
-    if (visibleRows[visibleRow.toU64()] <= nodeIndex) { row = visibleRow }
+    visibleRowByNode.set(visibleRows[visibleRow.toU64()], visibleRow)
   }
-  row
+  var current = nodeIndex
+  for (_ in 0u64 until nodes.len) {
+    val foundRow = visibleRowByNode.get(current)
+    if (foundRow != null) { return foundRow }
+    val currentNode = nodes.get(current.toU64()) ?: return INDEX_NONE
+    val parent = currentNode.parentIndex ?: return INDEX_NONE
+    if (parent.toU64() >= nodes.len) { return INDEX_NONE }
+    current = parent
+  }
+  INDEX_NONE
 }
 
 /// Row that Tab reaches while the focus is elsewhere: that of the selected node, else the first.
 private fun colTreeRestingRow(
   nodes: &Buf<TreeNode>,
   visibleRows: &Buf<U32>,
-  selectedId: U64
+  selectedId: U64?
 ): U32 {
-  val row = colTreeRowOf(nodes, visibleRows, selectedId)
+  val selected = selectedId ?: return 0u32
+  val row = colTreeRowOf(nodes, visibleRows, selected)
   if (row == INDEX_NONE) { 0u32 } else { row }
 }
 
@@ -179,13 +206,13 @@ private fun colTreeGoTo(
   nodes: &Buf<TreeNode>,
   visibleRows: &Buf<U32>,
   row: U32,
-  selectedId: &mut U64,
+  selectedId: &mut U64?,
   rows: &mut ColRows,
   focused: &mut U32
 ) {
   val nodeIndex = visibleRows.get(row.toU64()) ?: return
   val target = nodes.get(nodeIndex.toU64()) ?: return
-  selectedId = target.id
+  selectedId = Some(target.id)
   ui.requestFocus(ui.childId(colU64Id(id, ".node.", target.id)))
   colScrollToRow(rows, row)
   focused = row
@@ -198,7 +225,7 @@ private fun colTreeTyping(
   nodeId: U64,
   nodes: &Buf<TreeNode>,
   visibleRows: &Buf<U32>,
-  selectedId: &mut U64,
+  selectedId: &mut U64?,
   rows: &mut ColRows,
   focused: &mut U32
 ): Bool {
@@ -226,7 +253,7 @@ private fun colTreeNavigate(
   specifications: &mut Buf<TreeNodeSpec>,
   visibleRows: &mut Buf<U32>,
   expandedIds: &mut Buf<U64>,
-  selectedId: &mut U64,
+  selectedId: &mut U64?,
   rows: &mut ColRows,
   focused: &mut U32
 ): Bool {
@@ -252,7 +279,7 @@ private fun colTreeKeys(
   specifications: &mut Buf<TreeNodeSpec>,
   visibleRows: &mut Buf<U32>,
   expandedIds: &mut Buf<U64>,
-  selectedId: &mut U64,
+  selectedId: &mut U64?,
   rows: &mut ColRows,
   focused: &mut U32
 ): Bool {
@@ -277,7 +304,7 @@ private fun colTreeKeys(
   if (!ui.activationKeyPressed()) { return false }
   val node = nodes.get(visibleRows[focused.toU64()].toU64())
   if (node == null) { return false }
-  selectedId = node.id
+  selectedId = Some(node.id)
   ui.markKeyConsumed()
   true
 }
@@ -417,7 +444,7 @@ private fun colTreeRow(
   visibleRow: U32,
   specifications: &mut Buf<TreeNodeSpec>,
   expandedIds: &mut Buf<U64>,
-  selectedId: &mut U64,
+  selectedId: &mut U64?,
   rows: ColRows,
   tabStop: Bool,
   theme: &FluentTheme
@@ -433,7 +460,7 @@ private fun colTreeRow(
   )
   var changed = click.clicked
   if (click.clicked) {
-    selectedId = node.id
+    selectedId = Some(node.id)
     ui.requestFocus(click.nodeId)
   }
   var chevronHovered = false
@@ -452,7 +479,7 @@ private fun colTreeRow(
     changed = changed || toggled
   }
   val expanded = colTreeIsExpanded(specifications, nodeIndex)
-  val selected = selectedId == node.id
+  val selected = selectedId == Some(node.id)
   colTreePaintRow(
     ui,
     node,
@@ -489,7 +516,7 @@ impl Ui {
     id: String,
     nodes: &Buf<TreeNode>,
     expandedIds: &mut Buf<U64>,
-    selectedId: &mut U64,
+    selectedId: &mut U64?,
     rowHeight: F32 = 0.0f32,
     viewportHeight: F32 = 220.0f32,
     width: F32 = 0.0f32,

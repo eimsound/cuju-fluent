@@ -283,7 +283,7 @@ private fun renderHomeCardSliderProgress(ui: &mut Ui, state: &mut GalleryState, 
     )
     if (volume != state.homeVolume) { state = state.copy(homeVolume = volume) }
 
-    fluentProgressBar("hm.prog.bar", progress, false, 0u32, width = innerWidth)
+    fluentProgressBar("hm.prog.bar", progress, width = innerWidth)
 
     row(Style(id = "hm.prog.row", gap = 16.0f32, align = Align.Center)) {
       fluentProgressRing("hm.prog.ring", progress, 32.0f32, false)

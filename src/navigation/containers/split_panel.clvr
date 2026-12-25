@@ -171,12 +171,16 @@ private fun ctSplitStepDrag(
   drag: &mut CtSplitDrag
 ): F32 {
   val pointer = if (split.vertical) { ui.pointerY() } else { ui.pointerX() }
+  val windowFocused = ui.windowFocused()
   val pointerDown =
-    ui.input.pointerDown && !ui.pointerConsumed() &&
+    windowFocused && ui.input.pointerDown && !ui.pointerConsumed() &&
     ui.input.pointerButton == PointerButton.Primary
   val pointerUp = ui.input.pointerUp && ui.input.pointerButton == PointerButton.Primary
+  val lostHold =
+    !windowFocused ||
+    (!pointerUp && !ui.input.pointerDown && (ui.pointerButtons() & 1u32) == 0u32)
   var ratio = layout.ratio
-  if (!split.enabled || ui.input.pointerCancel) {
+  if (!split.enabled || ui.input.pointerCancel || lostHold) {
     drag = drag.copy(active = false)
   } else if (pointerUp) {
     if (drag.active) {

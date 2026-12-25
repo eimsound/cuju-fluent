@@ -114,6 +114,54 @@ private fun tsCheckAction(): I32 {
   { val _ = tsFrame(runtime, show, events, 1100u64) }
   if (show.toasts.items.len != 0u64) { return 89i32 }
   if (!show.toasts.takeAction(id) || show.toasts.takeAction(id)) { return 90i32 }
+
+  // Multiple simultaneous action presses (including id == 0u32) and dismissAll clearing pressedIds
+  var multiToasts = FluentToasts(Buf<FluentToastItem>(), 0u32)
+  val zeroId = multiToasts.showWithAction("Zero", "Undo")
+  val secondId = multiToasts.showWithAction("One", "Undo")
+  if (zeroId != 0u32 || secondId != 1u32) { return 93i32 }
+  var multiShow = ToastShow(multiToasts, 0u64, false, RenderMode.GpuScene)
+  { val _ = tsFrame(runtime, multiShow, Bytes(), 2000u64) }
+  var twoActions = Buf<U8>()
+  encodeInputEvent(
+    twoActions,
+    InputEvent.A11yAction(tsNode(multiShow, "ts.0.action"), A11yAction.Click, Bytes())
+  )
+  { val _ = tsFrame(runtime, multiShow, twoActions, 2050u64) }
+  var secondAction = Buf<U8>()
+  encodeInputEvent(
+    secondAction,
+    InputEvent.A11yAction(tsNode(multiShow, "ts.1.action"), A11yAction.Click, Bytes())
+  )
+  { val _ = tsFrame(runtime, multiShow, secondAction, 2100u64) }
+  if (multiShow.toasts.pressedIds.len != 2u64) { return 94i32 }
+  if (!multiShow.toasts.takeAction(zeroId) || multiShow.toasts.takeAction(zeroId)) { return 95i32 }
+  multiShow.toasts.dismissAll()
+  if (multiShow.toasts.takeAction(secondId) || multiShow.toasts.pressedIds.len != 0u64) {
+    return 96i32
+  }
+  1i32
+}
+
+/// Resizing the window smaller pauses countdown on toasts pushed back into the waiting queue.
+private fun tsCheckResizeQueuePause(): I32 {
+  var runtime = tsRuntime()
+  var show = tsShow(false, RenderMode.GpuScene)
+  for (i in 0u32 until 4u32) {
+    show.toasts.show("Toast ${i}", durationMilliseconds = 4000u64)
+  }
+  { val _ = tsFrame(runtime, show, Bytes(), 1000u64) }
+  { val _ = tsFrame(runtime, show, Bytes(), 1500u64) }
+  var shrink = Buf<U8>()
+  encodeInputEvent(shrink, InputEvent.Resize(800u32, 160u32, f32ToBits(1.0f32)))
+  { val _ = tsFrame(runtime, show, shrink, 1600u64) }
+  { val _ = tsFrame(runtime, show, Bytes(), 20000u64) }
+  // At least the queued toasts that did not fit the 160px height must survive with their remaining time
+  if (show.toasts.items.len < 2u64) { return 97i32 }
+  var grow = Buf<U8>()
+  encodeInputEvent(grow, InputEvent.Resize(800u32, 600u32, f32ToBits(1.0f32)))
+  { val _ = tsFrame(runtime, show, grow, 20100u64) }
+  if (show.toasts.items.len < 2u64) { return 98i32 }
   1i32
 }
 
@@ -136,5 +184,7 @@ internal fun toastSmoke(): I32 {
   if (hold != 1i32) { return hold }
   val action = tsCheckAction()
   if (action != 1i32) { return action }
+  val resizePause = tsCheckResizeQueuePause()
+  if (resizePause != 1i32) { return resizePause }
   tsCheckPaintSink()
 }

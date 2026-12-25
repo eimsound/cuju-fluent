@@ -92,13 +92,15 @@ private fun pkCalDayAt(view: &PkCalView, state: PkCalState, index: I32): PkCalDa
   val serial = fluentDateToSerial(firstOfMonth) -% firstDayOfWeek +% index
   val valid = serial >= -719162i32 && serial <= 2932896i32
   val date = if (valid) { fluentDateFromSerial(serial) } else { firstOfMonth }
+  val isSelected = valid && view.selected == Some(date)
+  val isToday = valid && view.today == Some(date)
   PkCalDay(
     date = date,
     valid = valid,
     inMonth = valid && date.year == state.displayYear && date.month == state.displayMonth,
     enabled = view.enabled && valid && pkCalDateInRange(date, view.minDate, view.maxDate),
-    isSelected = valid && date == view.selected,
-    isToday = valid && date == view.today
+    isSelected = isSelected,
+    isToday = isToday
   )
 }
 
@@ -183,13 +185,11 @@ internal fun pkCalMonthBody(
     val cellIndex = i.truncI32()
     val day = pkCalDayAt(view, state, cellIndex)
     if (pkCalDayCell(ui, view, day, cellIndex, theme)) {
-      output = PkCalOut(day.date, true)
+      output = PkCalOut(Some(day.date), true)
       next = next.copy(
         displayYear = day.date.year,
         displayMonth = day.date.month,
-        lastSelectedYear = day.date.year,
-        lastSelectedMonth = day.date.month,
-        lastSelectedDay = day.date.day
+        lastSelected = Some(day.date)
       )
       ui.markChanged()
     }
@@ -239,12 +239,17 @@ private fun pkCalPeriodLook(
   }
   val isCurrent = period.isCurrent && period.enabled
   val border = if (isCurrent) { colors.accentFillDefault } else { 0u32 }
+  val filled = state == InteractionState.Hovered || state == InteractionState.Pressed
   PkCalCellLook(
     background = pkSubtleBg(colors, state, theme.highContrast),
     border = border,
     borderWidth = if (border != 0u32) { fluentStrokeWidth(theme.highContrast) } else { 0.0f32 },
     foreground = if (isCurrent) {
-    colors.accentTextPrimary
+    if (theme.highContrast && filled) {
+      colors.textOnAccentPrimary
+    } else {
+      colors.accentTextPrimary
+    }
   } else {
     pkSubtleFg(colors, state, period.outOfScope, theme.highContrast)
   }
@@ -280,14 +285,26 @@ internal fun pkCalYearBody(
   next: &mut PkCalState,
   theme: &FluentTheme
 ) {
+  val selectedDate = view.selected
+  val todayDate = view.today
   for (i in 0u32 until 12u32) {
     val cellIndex = i.truncI32()
     val month = cellIndex +% 1i32
+    val isSelected = if (selectedDate != null) {
+      selectedDate.year == state.displayYear && selectedDate.month == month
+    } else {
+      false
+    }
+    val isCurrent = if (todayDate != null) {
+      todayDate.year == state.displayYear && todayDate.month == month
+    } else {
+      false
+    }
     val period = PkCalPeriod(
       enabled =
         view.enabled && pkCalMonthInRange(state.displayYear, month, view.minDate, view.maxDate),
-      isSelected = view.selected.year == state.displayYear && view.selected.month == month,
-      isCurrent = view.today.year == state.displayYear && view.today.month == month,
+      isSelected = isSelected,
+      isCurrent = isCurrent,
       outOfScope = false
     )
     val abbreviation = fluentMonthAbbr(month)
@@ -317,15 +334,27 @@ internal fun pkCalDecadeBody(
   next: &mut PkCalState,
   theme: &FluentTheme
 ) {
+  val selectedDate = view.selected
+  val todayDate = view.today
   val decadeStart = (state.displayYear / 10i32) *% 10i32
   for (i in 0u32 until 12u32) {
     val cellIndex = i.truncI32()
     val year = decadeStart +% cellIndex
     val valid = year >= 1i32 && year <= 9999i32
+    val isSelected = if (selectedDate != null) {
+      valid && selectedDate.year == year
+    } else {
+      false
+    }
+    val isCurrent = if (todayDate != null) {
+      valid && todayDate.year == year
+    } else {
+      false
+    }
     val period = PkCalPeriod(
       enabled = view.enabled && valid && pkCalYearInRange(year, view.minDate, view.maxDate),
-      isSelected = valid && view.selected.year == year,
-      isCurrent = valid && view.today.year == year,
+      isSelected = isSelected,
+      isCurrent = isCurrent,
       outOfScope = cellIndex >= 10i32 || !valid
     )
     val text = if (valid) { pkI32ToString(year) } else { "" }

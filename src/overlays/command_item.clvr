@@ -52,7 +52,7 @@ private fun ovIsCommandSeparator(items: &Buf<FluentCommandItem>, index: U32): Bo
   items[index.toU64()].kind == FluentCommandKind.Separator
 
 /// `indices` without the separators at its ends.
-private fun ovTrimSeparators(
+internal fun ovTrimSeparators(
   items: &Buf<FluentCommandItem>,
   indices: &Buf<U32>
 ): Buf<U32> {

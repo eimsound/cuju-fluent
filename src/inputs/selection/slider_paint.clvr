@@ -183,7 +183,10 @@ private fun flSliderPaintTicks(
   face: &FlSliderFace,
   theme: &FluentTheme
 ) {
+  if (!f32IsFinite(ticks.spacing) || !(ticks.spacing > 0.0f32)) { return }
   if (flSliderTravel(track) * ticks.spacing < FL_SLIDER_MIN_TICK_GAP_PX) { return }
+  val intervals = 1.0f32 / ticks.spacing
+  if (!f32IsFinite(intervals) || intervals > 511.0f32) { return }
   val mirrored = track.vertical && ui.isRtl()
   val beforeOffset =
     if (mirrored) { FL_SLIDER_OUTER_TICK_OFFSET_PX } else { -FL_SLIDER_OUTER_TICK_OFFSET_PX }
@@ -198,9 +201,10 @@ private fun flSliderPaintTicks(
   } else {
     theme.colors.textDisabled
   }
-  // A hair over, so that rounding does not lose the mark at the maximum.
-  val last = f32Max(0.0f32, 1.0f32 / ticks.spacing + 0.001f32).truncU32()
-  for (k in 0u32 until last +% 1u32) {
+  // A hair over, so that rounding does not lose the mark at the maximum; bounded to <= 512 ticks.
+  val rawCount = f32Max(0.0f32, intervals + 0.001f32).truncU32() +% 1u32
+  val tickCount = if (rawCount > 512u32) { 512u32 } else { rawCount }
+  for (k in 0u32 until tickCount) {
     val at = flSliderThumbAt(track, f32Min(1.0f32, k.toF32() * ticks.spacing))
     if (ticks.placement == FluentTickPlacement.Inline) {
       flSliderPaintTick(ui, track, at, trackThickness, 0.0f32, theme.colors.controlFillInputActive)

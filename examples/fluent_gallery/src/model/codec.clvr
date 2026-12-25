@@ -8,7 +8,7 @@ import cuju.icons.fluent.*
 
 internal const GALLERY_STATE_MAGIC: U32 = 0x4647_414cu32
 
-internal const GALLERY_STATE_VERSION: U32 = 13u32
+internal const GALLERY_STATE_VERSION: U32 = 14u32
 
 internal fun gWriteBool(output: &mut Buf<U8>, value: Bool) {
   writeU8(output, if (value) { 1u8 } else { 0u8 })

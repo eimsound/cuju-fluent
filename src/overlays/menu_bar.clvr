@@ -167,6 +167,11 @@ impl Ui {
       val menu = menus.get(menuIndex)
       if (menu != null) { activeMenu = menu.share() }
     }
+    val triggerFocusId = if (popupOpen) {
+      childId(ovMenuBarTriggerKey(id, openMenuIndex.truncU32()))
+    } else {
+      0u64
+    }
     var itemClicked = -1i32
     ovMenuFlyoutImpl(
       this,
@@ -176,7 +181,8 @@ impl Ui {
       popupOpen,
       itemClicked,
       openMenuIndex != previousOpenMenu,
-      FluentLayoutProps(compact = bar.compact)
+      FluentLayoutProps(compact = bar.compact),
+      restoreFocusOverride = triggerFocusId
     )
     if (itemClicked >= 0i32) {
       clickedMenuIndex = openMenuIndex

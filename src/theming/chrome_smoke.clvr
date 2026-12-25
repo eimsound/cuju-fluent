@@ -461,19 +461,30 @@ private fun chrCheckAutoSizedCard(): I32 {
   chrCheckAutoCardOps(autoPaintSinkBytes, autoCardId, autoMeasured)
 }
 
-// Guarded dimension helpers against NaN / +/-Inf / negative inputs
+// Guarded dimension helpers against NaN / +/-Inf / negative / oversized inputs & public scrollbar SSOT
 private fun chrCheckDimensionGuards(): I32 {
   val notANumber = bitsToF32(0x7fc0_0000u32)
   val positiveInfinity = bitsToF32(0x7f80_0000u32)
   val negativeInfinity = bitsToF32(0xff80_0000u32)
+  val lightEnvironment =
+    SystemEnv(ThemeMode.Light, FLUENT_DEFAULT_ACCENT_RGBA8, false, false, 1.0f32, false, 0u32, "")
+  val lightTheme = resolveFluentTheme(lightEnvironment, fluentThemeConfigDefault())
+  val publicScrollbar = fluentScrollbarStyle(lightTheme)
+  val internalScrollbar = flScrollbarStyle(lightTheme)
   if (
     fluentSanitizeDim(notANumber) != 0.0f32 || fluentSanitizeDim(positiveInfinity) != 0.0f32 ||
       fluentSanitizeDim(negativeInfinity) != 0.0f32 || fluentSanitizeDim(-12.0f32) != 0.0f32 ||
+      fluentSanitizeDim(1.0e9f32) != FLUENT_MAX_COORD ||
       fluentResolveWidth(notANumber, negativeInfinity, 120.0f32) != 120.0f32 ||
       fluentResolveWidth(positiveInfinity, -5.0f32, notANumber) != 0.0f32 ||
+      fluentResolveWidth(1.0e9f32, 0.0f32, 120.0f32) != FLUENT_MAX_COORD ||
       fluentResolveHeight(notANumber, positiveInfinity, negativeInfinity, false, notANumber) !=
       0.0f32 ||
-      fluentResolveHeight(-8.0f32, 32.0f32, 28.0f32, true, 16.0f32) != 28.0f32
+      fluentResolveHeight(-8.0f32, 32.0f32, 28.0f32, true, 16.0f32) != 28.0f32 ||
+      fluentResolveHeight(1.0e9f32, 32.0f32, 28.0f32, false, 16.0f32) != FLUENT_MAX_COORD ||
+      publicScrollbar.color != internalScrollbar.color ||
+      publicScrollbar.trackColor != internalScrollbar.trackColor ||
+      publicScrollbar.width != internalScrollbar.width
   ) {
     return 72i32
   }

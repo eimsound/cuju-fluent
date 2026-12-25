@@ -57,8 +57,8 @@ private fun fbBuildSample(
       fluentTag("t1", "Fluent 2", defaultTagClosed)
       fluentTag("t.acc", "Fluent 2", tagClosed, true, true)
     }
-    fluentProgressBar("pb.det", 0.65f32, false, 0u32)
-    fluentProgressBar("pb.ind", 0.0f32, true, 2u32)
+    fluentProgressBar("pb.det", 0.65f32, false)
+    fluentProgressBar("pb.ind", 0.0f32, true, Some(FluentSeverity.Warning))
     row(Style(id = "fb.rings", gap = 12.0f32, align = Align.Center)) {
       fluentProgressRing("pr.det", 0.75f32, 32.0f32, false)
       fluentProgressRing("pr.ind", 0.0f32, 28.0f32, true)
@@ -735,6 +735,7 @@ private fun fbCheckLeafMemoParity(): I32 {
         fluentInfoBadge("b.num", value = 12i32, severity = FluentSeverity.Success)
         fluentTag("t.chip", "Stable", fastTagClosed, accent = true)
         fluentProgressBar("p.bar", progress = 0.6f32, width = 200.0f32)
+        fluentProgressRing("p.ring", progress = 0.75f32, sizePixels = 28.0f32)
       }
     }
     var naiveScene = Bytes()
@@ -756,12 +757,13 @@ private fun fbCheckLeafMemoParity(): I32 {
         fluentInfoBadge("b.num", value = 12i32, severity = FluentSeverity.Success)
         fluentTag("t.chip", "Stable", naiveTagClosed, accent = true)
         fluentProgressBar("p.bar", progress = 0.6f32, width = 200.0f32)
+        fluentProgressRing("p.ring", progress = 0.75f32, sizePixels = 28.0f32)
       }
     }
     if (!scenesPrimitivesEq(fastRuntime.prevScene, naiveRuntime.prevScene)) {
       return 60i32 +% step.truncI32()
     }
-    if (step == 1u32 && (fastResult.memoHits < 4u32 || fastResult.fullRebuilds != 0u32)) {
+    if (step == 1u32 && (fastResult.memoHits < 5u32 || fastResult.fullRebuilds != 0u32)) {
       return 62i32
     }
   }

@@ -41,10 +41,37 @@ jobs:
           path: cuju-fluent
           persist-credentials: false
 
+      - name: Resolve sibling branch refs
+        id: sibling_refs
+        working-directory: .
+        env:
+          OWNER: ${{ github.repository_owner }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+        run: |
+          resolve_ref() {
+            local sibling=$1
+            if [ "$EVENT_NAME" = "pull_request" ] && [ "$HEAD_REPO" = "$THIS_REPO" ] && [ -n "$HEAD_REF" ]; then
+              if git ls-remote --exit-code --heads "https://github.com/$OWNER/$sibling.git" "refs/heads/$HEAD_REF" >/dev/null 2>&1; then
+                echo "$HEAD_REF"
+                return 0
+              fi
+            fi
+            echo "main"
+          }
+          cuju_ref=$(resolve_ref cuju)
+          icons_ref=$(resolve_ref cuju-icons-fluent)
+          echo "cuju=$cuju_ref" >>"$GITHUB_OUTPUT"
+          echo "icons=$icons_ref" >>"$GITHUB_OUTPUT"
+          echo "sibling refs: cuju=$cuju_ref, cuju-icons-fluent=$icons_ref"
+
       - name: Check out sibling cuju
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository_owner }}/cuju
+          ref: ${{ steps.sibling_refs.outputs.cuju }}
           path: cuju
           persist-credentials: false
 
@@ -52,6 +79,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository_owner }}/cuju-icons-fluent
+          ref: ${{ steps.sibling_refs.outputs.icons }}
           path: cuju-icons-fluent
           persist-credentials: false
 

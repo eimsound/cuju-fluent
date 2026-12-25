@@ -18,17 +18,17 @@ import self.model.*
 
 internal fun renderProgressPage(ui: &mut Ui, state: &mut GalleryState) {
   val innerWidth = soInnerWidth(ui)
-  val severityCode = if (state.progressError) {
-    3u32
+  val severity: FluentSeverity? = if (state.progressError) {
+    Some(FluentSeverity.Error)
   } else if (state.progressPaused) {
-    2u32
+    Some(FluentSeverity.Warning)
   } else {
-    0u32
+    null
   }
 
   progressDeterminateCard(ui, state, innerWidth)
   progressIndeterminateCard(ui, state, innerWidth)
-  progressStatesCard(ui, state, innerWidth, severityCode)
+  progressStatesCard(ui, state, innerWidth, severity)
 }
 
 // Card 1: A value, shown by a bar and a ring, set by a slider
@@ -59,8 +59,6 @@ private fun progressDeterminateCard(ui: &mut Ui, state: &mut GalleryState, inner
         fluentProgressBar(
           "prog.det.bar",
           progress,
-          false,
-          0u32,
           width = barWidth,
           testId = "progress-bar",
           label = "Download"
@@ -121,9 +119,7 @@ private fun progressIndeterminateCard(ui: &mut Ui, state: &GalleryState, innerWi
     ) {
       fluentProgressBar(
         "prog.indet.bar",
-        0.0f32,
-        true,
-        0u32,
+        indeterminate = true,
         width = barWidth,
         testId = "progress-indet-bar",
         label = "Loading"
@@ -149,10 +145,10 @@ private fun progressStatesCard(
   ui: &mut Ui,
   state: &mut GalleryState,
   innerWidth: F32,
-  severityCode: U32
+  severity: FluentSeverity?
 ) {
   val codeProgressStates =
-    "column(Style(id = \"prog.st.col\", gap = 12.0f32)) {\n  var paused = rememberBool(\"prog.paused.val\", false)\n  var failed = rememberBool(\"prog.error.val\", false)\n  // 0 = normal, 2 = paused, 3 = error; error wins over paused\n  val severity = if (failed) { 3u32 } else if (paused) { 2u32 } else { 0u32 }\n  fluentProgressBar(\"prog.st.value\", 0.6f32, false, severity, width = 240.0f32, label = \"Copying\")\n  fluentProgressBar(\"prog.st.loop\", 0.0f32, true, severity, width = 240.0f32, label = \"Connecting\")\n  wrap(Style(id = \"prog.st.row\", gap = 24.0f32, rowGap = 10.0f32, width = availableWidth())) {\n    fluentToggleSwitch(\"prog.paused\", \"Paused\", paused)\n    fluentToggleSwitch(\"prog.error\", \"Error\", failed)\n  }\n  saveBool(\"prog.paused.val\", paused)\n  saveBool(\"prog.error.val\", failed)\n}"
+    "column(Style(id = \"prog.st.col\", gap = 12.0f32)) {\n  var paused = rememberBool(\"prog.paused.val\", false)\n  var failed = rememberBool(\"prog.error.val\", false)\n  // null = normal Accent, Warning = paused, Error = error; error wins over paused\n  val severity: FluentSeverity? =\n    if (failed) { Some(FluentSeverity.Error) } else if (paused) { Some(FluentSeverity.Warning) } else { null }\n  fluentProgressBar(\"prog.st.value\", 0.6f32, false, severity, width = 240.0f32, label = \"Copying\")\n  fluentProgressBar(\"prog.st.loop\", 0.0f32, true, severity, width = 240.0f32, label = \"Connecting\")\n  wrap(Style(id = \"prog.st.row\", gap = 24.0f32, rowGap = 10.0f32, width = availableWidth())) {\n    fluentToggleSwitch(\"prog.paused\", \"Paused\", paused)\n    fluentToggleSwitch(\"prog.error\", \"Error\", failed)\n  }\n  saveBool(\"prog.paused.val\", paused)\n  saveBool(\"prog.error.val\", failed)\n}"
   galleryExampleCardWithCode(
     ui,
     "progress-states",
@@ -167,7 +163,7 @@ private fun progressStatesCard(
         "prog.st.value",
         0.6f32,
         false,
-        severityCode,
+        severity,
         width = barWidth,
         testId = "progress-states-value",
         label = "Copying"
@@ -176,7 +172,7 @@ private fun progressStatesCard(
         "prog.st.loop",
         0.0f32,
         true,
-        severityCode,
+        severity,
         width = barWidth,
         testId = "progress-states-indet",
         label = "Connecting"

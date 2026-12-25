@@ -61,7 +61,7 @@ private fun navExFormatOfPages(pageCount: U32): String {
   var buffer = Bytes()
   val ofPrefix = "of "
   buffer.append(ofPrefix.utf8)
-  appendI32(buffer, pageCount.truncI32())
+  flAppendU64(buffer, pageCount.toU64())
   String.fromUtf8(buffer) ?: "of 0"
 }
 
@@ -119,7 +119,7 @@ private fun navPagerButtonShown(
 private fun navPagerCenterWidth(
   ui: &Ui,
   mode: FluentPagerControlDisplayMode,
-  entries: &Buf<I32>,
+  entries: &Buf<U32?>,
   buttonSize: F32,
   fontSize: F32
 ): F32 {
@@ -127,7 +127,7 @@ private fun navPagerCenterWidth(
   if (mode != FluentPagerControlDisplayMode.ButtonPanel) { return 88.0f32 }
   var totalWidth = 0.0f32
   for (i in 0u64 until entries.len) {
-    val entry = entries.get(i) ?: 0i32
+    val entry = entries[i]
     totalWidth = totalWidth + navPagerEntryWidth(ui, entry, buttonSize, fontSize)
     if (i +% 1u64 < entries.len) {
       totalWidth = totalWidth + NAV_EX_PAGER_GAP
@@ -151,13 +151,14 @@ private fun navPagerFitEntries(
   ui: &Ui,
   pageCount: U32,
   selected: U32,
-  entries: &Buf<I32>,
+  entries: &Buf<U32?>,
   maxCenterWidth: F32,
   buttonSize: F32,
   fontSize: F32
-): Buf<I32> {
+): Buf<U32?> {
+  val clampedCount = navClampPagerCount(pageCount)
   if (
-    pageCount == 0u32 ||
+    clampedCount == 0u32 ||
       navPagerCenterWidth(
         ui,
         FluentPagerControlDisplayMode.ButtonPanel,
@@ -169,24 +170,24 @@ private fun navPagerFitEntries(
   ) {
     return entries.share()
   }
-  val current = minU32(selected, pageCount -% 1u32) +% 1u32
+  val current = minU32(selected, clampedCount -% 1u32) +% 1u32
   var low = current
   var high = current
-  var usedWidth = navPagerEntryWidth(ui, current.truncI32(), buttonSize, fontSize)
+  var usedWidth = navPagerEntryWidth(ui, Some(current), buttonSize, fontSize)
   for (step in 0u32 until 6u32) {
     val tryLeftFirst = (step & 1u32) == 0u32
     var added = false
     if (tryLeftFirst) {
       if (low > 1u32) {
-        val nextWidth = navPagerEntryWidth(ui, (low -% 1u32).truncI32(), buttonSize, fontSize)
+        val nextWidth = navPagerEntryWidth(ui, Some(low -% 1u32), buttonSize, fontSize)
         if (usedWidth + NAV_EX_PAGER_GAP + nextWidth <= maxCenterWidth) {
           low = low -% 1u32
           usedWidth = usedWidth + NAV_EX_PAGER_GAP + nextWidth
           added = true
         }
       }
-      if (!added && high < pageCount) {
-        val nextWidth = navPagerEntryWidth(ui, (high +% 1u32).truncI32(), buttonSize, fontSize)
+      if (!added && high < clampedCount) {
+        val nextWidth = navPagerEntryWidth(ui, Some(high +% 1u32), buttonSize, fontSize)
         if (usedWidth + NAV_EX_PAGER_GAP + nextWidth <= maxCenterWidth) {
           high = high +% 1u32
           usedWidth = usedWidth + NAV_EX_PAGER_GAP + nextWidth
@@ -194,8 +195,8 @@ private fun navPagerFitEntries(
         }
       }
     } else {
-      if (high < pageCount) {
-        val nextWidth = navPagerEntryWidth(ui, (high +% 1u32).truncI32(), buttonSize, fontSize)
+      if (high < clampedCount) {
+        val nextWidth = navPagerEntryWidth(ui, Some(high +% 1u32), buttonSize, fontSize)
         if (usedWidth + NAV_EX_PAGER_GAP + nextWidth <= maxCenterWidth) {
           high = high +% 1u32
           usedWidth = usedWidth + NAV_EX_PAGER_GAP + nextWidth
@@ -203,7 +204,7 @@ private fun navPagerFitEntries(
         }
       }
       if (!added && low > 1u32) {
-        val nextWidth = navPagerEntryWidth(ui, (low -% 1u32).truncI32(), buttonSize, fontSize)
+        val nextWidth = navPagerEntryWidth(ui, Some(low -% 1u32), buttonSize, fontSize)
         if (usedWidth + NAV_EX_PAGER_GAP + nextWidth <= maxCenterWidth) {
           low = low -% 1u32
           usedWidth = usedWidth + NAV_EX_PAGER_GAP + nextWidth
@@ -213,11 +214,12 @@ private fun navPagerFitEntries(
     }
     if (!added) { break }
   }
-  var output = Buf<I32>()
+  var output = Buf<U32?>()
   var page = low
-  for (i in 0u32 until 7u32) {
+  for (_ in 0u32 until 7u32) {
     if (page > high) { break }
-    output.push(page.truncI32())
+    output.push(Some(page))
+    if (page == high) { break }
     page = page +% 1u32
   }
   output
@@ -404,18 +406,22 @@ impl Ui {
     compact: Bool = false,
     testId: String = ""
   ): U32 {
+    val clampedPageCount = navClampPagerCount(pageCount)
     val theme = readFluentTheme()
     val effectiveCompact = theme.compactDensity || compact
     val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact).fontSize
     val buttonSize = if (effectiveCompact) { 28.0f32 } else { 32.0f32 }
     val mode = fluentPagerResolveDisplayMode(
       displayMode ?: FluentPagerControlDisplayMode.Auto,
-      pageCount
+      clampedPageCount
     )
-    var selected =
-      if (pageCount > 0u32) { minU32(selectedPageIndex, pageCount -% 1u32) } else { 0u32 }
-    val canBack = enabled && pageCount > 0u32 && selected > 0u32
-    val canForward = enabled && pageCount > 0u32 && selected +% 1u32 < pageCount
+    var selected = if (clampedPageCount > 0u32) {
+      minU32(selectedPageIndex, clampedPageCount -% 1u32)
+    } else {
+      0u32
+    }
+    val canBack = enabled && clampedPageCount > 0u32 && selected > 0u32
+    val canForward = enabled && clampedPageCount > 0u32 && selected +% 1u32 < clampedPageCount
     val buttons = NavPagerButtons(
       first = navPagerButtonShown(firstButtonVisibility, canBack),
       previous = navPagerButtonShown(previousButtonVisibility, canBack),
@@ -426,7 +432,7 @@ impl Ui {
       navPagerLabels(
         this,
         mode,
-        pageCount,
+        clampedPageCount,
         prefixText,
         suffixText,
         hidePrefix,
@@ -434,9 +440,9 @@ impl Ui {
         fontSize
       )
     val rawEntries = if (mode == FluentPagerControlDisplayMode.ButtonPanel) {
-      fluentPagerBuildButtonPanel(pageCount, selected)
+      navPagerBuildPanelEntries(clampedPageCount, selected)
     } else {
-      Buf<I32>()
+      Buf<U32?>()
     }
     val rawCenterWidth = navPagerCenterWidth(this, mode, rawEntries, buttonSize, fontSize)
     val defaultWidth = navPagerAutoWidth(buttons, labels, rawCenterWidth, buttonSize)
@@ -452,7 +458,7 @@ impl Ui {
         f32Max(buttonSize, resolvedWidth - navPagerChromeWidth(buttons, buttonSize))
       navPagerFitEntries(
         this,
-        pageCount,
+        clampedPageCount,
         selected,
         rawEntries,
         maxCenterWidth,
@@ -470,7 +476,7 @@ impl Ui {
     val resolvedHeight = fluentResolveHeight(height, buttonSize, 28.0f32, effectiveCompact, 24.0f32)
     val pager = NavPager(
       mode = mode,
-      pageCount = pageCount,
+      pageCount = clampedPageCount,
       enabled = enabled,
       canBack = canBack,
       canForward = canForward,

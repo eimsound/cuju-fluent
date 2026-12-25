@@ -46,7 +46,7 @@ internal fun renderRadioPage(ui: &mut Ui, state: &mut GalleryState, page: &Galle
 // Card 1: A group under a header (Size)
 private fun radioGroupCard(ui: &mut Ui, state: &mut GalleryState) {
   val code =
-    "column(Style(id = \"rad.size.col\", gap = 8.0f32)) {\n  var options = Buf<FluentRadioOption>()\n  options.push(FluentRadioOption(\"Small\"))\n  options.push(FluentRadioOption(\"Medium\"))\n  options.push(FluentRadioOption(\"Large\"))\n  var size = rememberI32(\"rad.size.val\", 0i32).truncU32()\n  fluentRadioGroup(\"size\", \"Size\", options, size)\n  val label = if (size == 0u32) { \"Small\" } else if (size == 1u32) { \"Medium\" } else { \"Large\" }\n  fluentTextBlock(\"size.state\", \"Selected: \${label}\")\n  saveI32(\"rad.size.val\", size.truncI32())\n}"
+    "column(Style(id = \"rad.size.col\", gap = 8.0f32)) {\n  var options = Buf<FluentRadioOption>()\n  options.push(FluentRadioOption(\"Small\"))\n  options.push(FluentRadioOption(\"Medium\"))\n  options.push(FluentRadioOption(\"Large\"))\n  var size: U32? = Some(rememberI32(\"rad.size.val\", 0i32).truncU32())\n  fluentRadioGroup(\"size\", \"Size\", options, size)\n  val selected = size ?: 0u32\n  val label = if (selected == 0u32) { \"Small\" } else if (selected == 1u32) { \"Medium\" } else { \"Large\" }\n  fluentTextBlock(\"size.state\", \"Selected: \${label}\")\n  saveI32(\"rad.size.val\", selected.truncI32())\n}"
   galleryExampleCardWithCode(
     ui,
     "radio-group",
@@ -59,12 +59,13 @@ private fun radioGroupCard(ui: &mut Ui, state: &mut GalleryState) {
     for (i in 0u32 until 3u32) {
       options.push(FluentRadioOption(biSizeLabel(i)))
     }
-    var size = state.radioSize
+    var size: U32? = Some(state.radioSize)
     val changed = fluentRadioGroup("rad.size", "Size", options, size, testId = "radio-size")
-    if (changed) { state = state.copy(radioSize = size) }
+    val resolvedSize = size ?: state.radioSize
+    if (changed) { state = state.copy(radioSize = resolvedSize) }
     fluentTextBlock(
       "rad.size.state",
-      "Selected: ${biSizeLabel(size)}",
+      "Selected: ${biSizeLabel(resolvedSize)}",
       testId = "radio-size-state"
     )
   }
@@ -73,7 +74,7 @@ private fun radioGroupCard(ui: &mut Ui, state: &mut GalleryState) {
 // Card 2: A group in a row (Colour)
 private fun radioHorizontalCard(ui: &mut Ui, state: &mut GalleryState) {
   val code =
-    "column(Style(id = \"rad.colour.col\", gap = 8.0f32)) {\n  var options = Buf<FluentRadioOption>()\n  options.push(FluentRadioOption(\"Red\"))\n  options.push(FluentRadioOption(\"Green\"))\n  options.push(FluentRadioOption(\"Blue\"))\n  var colour = rememberI32(\"rad.colour.val\", 0i32).truncU32()\n  fluentRadioGroup(\"colour\", \"Colour\", options, colour, horizontal = true)\n  val label = if (colour == 0u32) { \"Red\" } else if (colour == 1u32) { \"Green\" } else { \"Blue\" }\n  fluentTextBlock(\"colour.state\", \"Selected: \${label}\")\n  saveI32(\"rad.colour.val\", colour.truncI32())\n}"
+    "column(Style(id = \"rad.colour.col\", gap = 8.0f32)) {\n  var options = Buf<FluentRadioOption>()\n  options.push(FluentRadioOption(\"Red\"))\n  options.push(FluentRadioOption(\"Green\"))\n  options.push(FluentRadioOption(\"Blue\"))\n  var colour: U32? = Some(rememberI32(\"rad.colour.val\", 0i32).truncU32())\n  fluentRadioGroup(\"colour\", \"Colour\", options, colour, horizontal = true)\n  val selected = colour ?: 0u32\n  val label = if (selected == 0u32) { \"Red\" } else if (selected == 1u32) { \"Green\" } else { \"Blue\" }\n  fluentTextBlock(\"colour.state\", \"Selected: \${label}\")\n  saveI32(\"rad.colour.val\", selected.truncI32())\n}"
   galleryExampleCardWithCode(
     ui,
     "radio-horizontal",
@@ -86,7 +87,7 @@ private fun radioHorizontalCard(ui: &mut Ui, state: &mut GalleryState) {
     for (i in 0u32 until 3u32) {
       options.push(FluentRadioOption(biColourLabel(i)))
     }
-    var colour = state.radioColour
+    var colour: U32? = Some(state.radioColour)
     val changed = fluentRadioGroup(
       "rad.colour",
       "Colour",
@@ -95,10 +96,11 @@ private fun radioHorizontalCard(ui: &mut Ui, state: &mut GalleryState) {
       horizontal = true,
       testId = "radio-colour"
     )
-    if (changed) { state = state.copy(radioColour = colour) }
+    val resolvedColour = colour ?: state.radioColour
+    if (changed) { state = state.copy(radioColour = resolvedColour) }
     fluentTextBlock(
       "rad.colour.state",
-      "Selected: ${biColourLabel(colour)}",
+      "Selected: ${biColourLabel(resolvedColour)}",
       testId = "radio-colour-state"
     )
   }
@@ -107,7 +109,7 @@ private fun radioHorizontalCard(ui: &mut Ui, state: &mut GalleryState) {
 // Card 3: Disabled options, and a disabled group
 private fun radioDisabledCard(ui: &mut Ui, state: &GalleryState) {
   val code =
-    "column(Style(id = \"rad.dis.col\", gap = 12.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var plan = rememberI32(\"rad.plan\", 0i32).truncU32()\n  var premium = rememberBool(\"rad.premium\", false)\n  var options = Buf<FluentRadioOption>()\n  options.push(FluentRadioOption(\"Monthly\"))\n  options.push(FluentRadioOption(\"Yearly\"))\n  options.push(FluentRadioOption(\"Lifetime\", enabled = premium))\n  wrap(Style(id = \"rad.dis.row\", gap = 48.0f32, rowGap = 16.0f32, width = innerWidth)) {\n    fluentRadioGroup(\"plan\", \"Plan\", options, plan, width = 160.0f32)\n    var locked = 1u32\n    fluentRadioGroup(\"locked\", \"Locked\", options, locked, enabled = false, width = 160.0f32)\n  }\n  fluentToggleSwitch(\"premium\", \"Premium\", premium)\n  saveI32(\"rad.plan\", plan.truncI32())\n  saveBool(\"rad.premium\", premium)\n}"
+    "column(Style(id = \"rad.dis.col\", gap = 12.0f32)) {\n  val innerWidth = f32Max(200.0f32, availableWidth())\n  var plan: U32? = Some(rememberI32(\"rad.plan\", 0i32).truncU32())\n  var premium = rememberBool(\"rad.premium\", false)\n  var options = Buf<FluentRadioOption>()\n  options.push(FluentRadioOption(\"Monthly\"))\n  options.push(FluentRadioOption(\"Yearly\"))\n  options.push(FluentRadioOption(\"Lifetime\", enabled = premium))\n  wrap(Style(id = \"rad.dis.row\", gap = 48.0f32, rowGap = 16.0f32, width = innerWidth)) {\n    fluentRadioGroup(\"plan\", \"Plan\", options, plan, width = 160.0f32)\n    var locked: U32? = Some(1u32)\n    fluentRadioGroup(\"locked\", \"Locked\", options, locked, enabled = false, width = 160.0f32)\n  }\n  fluentToggleSwitch(\"premium\", \"Premium\", premium)\n  saveI32(\"rad.plan\", (plan ?: 0u32).truncI32())\n  saveBool(\"rad.premium\", premium)\n}"
   galleryExampleCardWithCode(
     ui,
     "radio-disabled",
@@ -117,7 +119,7 @@ private fun radioDisabledCard(ui: &mut Ui, state: &GalleryState) {
     state.showExampleCodeByDefault
   ) {
     val innerWidth = f32Max(200.0f32, availableWidth())
-    var plan = rememberI32("rad.plan.value", 0i32).truncU32()
+    var plan: U32? = Some(rememberI32("rad.plan.value", 0i32).truncU32())
     var premium = rememberBool("rad.premium.value", false)
     var options = Buf<FluentRadioOption>()
     options.push(FluentRadioOption("Monthly"))
@@ -135,7 +137,7 @@ private fun radioDisabledCard(ui: &mut Ui, state: &GalleryState) {
             testId = "radio-plan"
           )
       }
-      var locked = 1u32
+      var locked: U32? = Some(1u32)
       {
         val _ = fluentRadioGroup(
           "rad.locked",
@@ -148,7 +150,7 @@ private fun radioDisabledCard(ui: &mut Ui, state: &GalleryState) {
       }
     }
     val _ = fluentToggleSwitch("rad.premium", "Premium", premium, testId = "radio-premium")
-    saveI32("rad.plan.value", plan.truncI32())
+    saveI32("rad.plan.value", (plan ?: 0u32).truncI32())
     saveBool("rad.premium.value", premium)
   }
 }

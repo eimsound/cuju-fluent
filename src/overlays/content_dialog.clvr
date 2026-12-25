@@ -345,6 +345,15 @@ private fun ovDialogTakeEscape(ui: &mut Ui): Bool {
   true
 }
 
+private fun ovDialogFrameSlot(dialogId: U64): U64 =
+  widgetIdMixTag(dialogId, "cuju.fluent.dialog.frame")
+
+private fun ovSaveDialogFrame(ui: &mut Ui, frameSlot: U64) {
+  var payload = Bytes.withCapacity(8u64)
+  writeU64Le(payload, ui.frameId())
+  ui.saveBytesById(frameSlot, payload)
+}
+
 /// Natural height of the body just built, kept for the next frame. One more pixel keeps it from
 /// scrolling when the card snaps to a smaller height.
 private fun ovDialogMeasureBody(ui: &mut Ui, bodyId: U64, slot: U64, bodyHeight: F32) {
@@ -386,18 +395,35 @@ impl Ui {
     result = FluentDialogResult.None
     val nodeId = childId(id)
     val generationSlot = widgetIdMixU64(nodeId, FL_SALT_DIALOG_GEN)
-    val packed = rememberI32ById(generationSlot, 0i32)
-    val generation = ovTrackOpenGeneration(this, generationSlot, packed, isOpen)
     val focusSlot = widgetIdMixU64(nodeId, FL_SALT_DIALOG_FOCUS)
-    val wasOpen = (packed & 1i32) != 0i32
+    val frameSlot = ovDialogFrameSlot(nodeId)
+    val packed = rememberI32ById(generationSlot, 0i32)
+    val storedWasOpen = (packed & 1i32) != 0i32
+    val lastOpenFrameOption = readU64Le(rememberBytesById(frameSlot, Bytes()), 0u64)
+    val unmountedWhileOpen =
+      storedWasOpen &&
+      (lastOpenFrameOption == null || frameId() > lastOpenFrameOption +% 1u64)
+    if (unmountedWhileOpen) {
+      ovClearDialogImeGuard(this, nodeId)
+    }
+    val effectivePacked = if (unmountedWhileOpen) { packed & (~1i32) } else { packed }
+    val wasOpen = storedWasOpen && !unmountedWhileOpen
+    val generation = ovTrackOpenGeneration(this, generationSlot, effectivePacked, isOpen)
     if (!isOpen) {
       if (wasOpen) {
+        removeSlot(frameSlot)
         ovClearDialogImeGuard(this, nodeId)
         ovRestoreFocus(this, focusSlot)
+      } else if (unmountedWhileOpen) {
+        removeSlot(frameSlot)
       }
       return
     }
-    if (!wasOpen) { ovTakeFocus(this, focusSlot, nodeId) }
+    if (!wasOpen) {
+      ovTakeFocus(this, focusSlot, nodeId)
+    } else {
+      val _ = touchSlotIfPresent(focusSlot)
+    }
     val enterProgress = useEnterProgress(
       ovIndexedId(id, ".enter.", generation),
       250u32,
@@ -455,9 +481,17 @@ impl Ui {
     }
     if (result != FluentDialogResult.None) {
       isOpen = false
+      val _ = ovTrackOpenGeneration(
+        this,
+        generationSlot,
+        ((generation << 1u32) | 1u32).truncI32(),
+        false
+      )
+      removeSlot(frameSlot)
       ovClearDialogImeGuard(this, nodeId)
       ovRestoreFocus(this, focusSlot)
     } else {
+      ovSaveDialogFrame(this, frameSlot)
       ovTrapFocus(this, nodeId, focusScope)
     }
     fluentLeaveNodeScope(this, scope)

@@ -2,6 +2,7 @@ package cuju.fluent
 
 import cuju.*
 import self.theming.*
+import self.primitives.*
 
 // SemanticZoom group model, sticky group headers and the zoomed-out group tile grid.
 
@@ -450,19 +451,49 @@ impl Ui {
     val rawBounds = allocRect(headerWidth, baseHeight)
     val bounds = fluentSnapRect(this, rawBounds)
     val click = headlessClickable(id.share(), bounds, false, A11yRole.Button, title.share())
-
-    val spanStart = beginSpan()
-    val opened = beginPaintNode(click.nodeId, bounds, fluentTestIdBytes(id, ""))
-
-    szPaintGroupHeader(this, bounds, title, subtitle, click.state, theme)
-    if (isFocusVisible(click.nodeId)) {
-      fluentPaintFocusRing(this, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
-    }
-
-    if (opened) { endPaintNode() }
-    val finalSpan = endSpan(spanStart)
     val arenaIndex = lastArenaIndex()
-    markFullRebuild()
+    val idBytes = fluentTestIdBytes(id, "")
+    val focusVisible = isFocusVisible(click.nodeId)
+    val colors = theme.colors
+
+    val stateCode = when (click.state) {
+      InteractionState.Idle -> 0u64
+      InteractionState.Hovered -> 1u64
+      InteractionState.Pressed -> 2u64
+      InteractionState.Focused -> 3u64
+      InteractionState.Disabled -> 4u64
+    }
+    val flags =
+      stateCode |
+      (if (focusVisible) { 8u64 } else { 0u64 }) |
+      (if (isRtl()) { 16u64 } else { 0u64 }) |
+      (if (theme.compactDensity) { 32u64 } else { 0u64 }) |
+      (if (theme.highContrast) { 64u64 } else { 0u64 })
+    var propertiesHash = flHash2(click.nodeId, flags)
+    propertiesHash = flHash2(propertiesHash, f32ToBits(fontScale()).toU64())
+    propertiesHash = flHashStr(flHashStr(propertiesHash, title), subtitle)
+    propertiesHash = widgetIdMixBytes(propertiesHash, idBytes)
+    var appearanceHash = flHashU32x4(
+      FNV1A_OFFSET_64,
+      colors.accentTextPrimary,
+      colors.textSecondary,
+      colors.subtleFillSecondary,
+      colors.subtleFillTertiary
+    )
+    appearanceHash = flHashU32x4(
+      appearanceHash,
+      colors.accentFillDefault,
+      colors.textOnAccentPrimary,
+      colors.focusStrokeInner,
+      colors.focusStrokeOuter
+    )
+    val leaf = FluentLeaf(click.nodeId, propertiesHash, appearanceHash, bounds)
+    val finalSpan = fluentPaintLeaf(this, leaf, idBytes) {
+      szPaintGroupHeader(this, bounds, title, subtitle, click.state, theme)
+      if (focusVisible) {
+        fluentPaintFocusRing(this, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+      }
+    }
     recordChildMeta(arenaIndex, finalSpan)
     click.clicked
   }

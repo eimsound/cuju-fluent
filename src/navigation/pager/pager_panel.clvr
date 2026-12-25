@@ -19,6 +19,12 @@ enum FluentPagerControlButtonVisibility: U8 {
   Hidden = 2,
 }
 
+internal const FLUENT_PAGER_MAX_PAGES: U32 = 0x7fff_fffeu32
+
+@noabort
+internal fun navClampPagerCount(pageCount: U32): U32 =
+  minU32(pageCount, FLUENT_PAGER_MAX_PAGES)
+
 /// Resolves `FluentPagerControlDisplayMode.Auto` against the WinUI 3 / Fuju
 /// threshold (`<= 10` pages -> `ComboBox`, `> 10` pages -> `NumberBox`).
 @noabort
@@ -26,7 +32,7 @@ fun fluentPagerResolveDisplayMode(
   mode: FluentPagerControlDisplayMode,
   pageCount: U32
 ): FluentPagerControlDisplayMode = if (mode == FluentPagerControlDisplayMode.Auto) {
-  if (pageCount <= 10u32) {
+  if (navClampPagerCount(pageCount) <= 10u32) {
     FluentPagerControlDisplayMode.ComboBox
   } else {
     FluentPagerControlDisplayMode.NumberBox
@@ -35,39 +41,52 @@ fun fluentPagerResolveDisplayMode(
   mode
 }
 
-/// Builds the 1-based page entries for `PagerControl` `ButtonPanel` mode
-/// (at most 7 entries; `0i32` represents an ellipsis `"…"`).
-fun fluentPagerBuildButtonPanel(pageCount: U32, selectedIndex: U32): Buf<I32> {
-  var output = Buf<I32>()
-  if (pageCount == 0u32) { return output }
-  if (pageCount <= 7u32) {
-    for (page in 1u32 until pageCount +% 1u32) {
-      output.push(page.truncI32())
+/// Builds typed 1-based page entries (`Some(pageNumber)` or `null` for an ellipsis `"…"`)
+/// with `pageCount` clamped to `0x7fff_fffeu32` so `page +% 1u32` never wraps `U32.MAX` to `0`.
+internal fun navPagerBuildPanelEntries(pageCount: U32, selectedIndex: U32): Buf<U32?> {
+  var output = Buf<U32?>()
+  val clampedCount = navClampPagerCount(pageCount)
+  if (clampedCount == 0u32) { return output }
+  if (clampedCount <= 7u32) {
+    for (page in 1u32 until clampedCount +% 1u32) {
+      output.push(Some(page))
     }
     return output
   }
-  val selected = minU32(selectedIndex, pageCount -% 1u32)
+  val selected = minU32(selectedIndex, clampedCount -% 1u32)
   val current = selected +% 1u32
   if (current <= 4u32) {
     for (page in 1u32 until 6u32) {
-      output.push(page.truncI32())
+      output.push(Some(page))
     }
-    output.push(0i32)
-    output.push(pageCount.truncI32())
-  } else if (current >= pageCount -% 3u32) {
-    output.push(1i32)
-    output.push(0i32)
-    for (page in pageCount -% 4u32 until pageCount +% 1u32) {
-      output.push(page.truncI32())
+    output.push(null)
+    output.push(Some(clampedCount))
+  } else if (current >= clampedCount -% 3u32) {
+    output.push(Some(1u32))
+    output.push(null)
+    for (page in clampedCount -% 4u32 until clampedCount +% 1u32) {
+      output.push(Some(page))
     }
   } else {
-    output.push(1i32)
-    output.push(0i32)
-    output.push((current -% 1u32).truncI32())
-    output.push(current.truncI32())
-    output.push((current +% 1u32).truncI32())
-    output.push(0i32)
-    output.push(pageCount.truncI32())
+    output.push(Some(1u32))
+    output.push(null)
+    output.push(Some(current -% 1u32))
+    output.push(Some(current))
+    output.push(Some(current +% 1u32))
+    output.push(null)
+    output.push(Some(clampedCount))
+  }
+  output
+}
+
+/// Builds the 1-based page entries for `PagerControl` `ButtonPanel` mode
+/// (at most 7 entries; `0i32` represents an ellipsis `"…"`).
+fun fluentPagerBuildButtonPanel(pageCount: U32, selectedIndex: U32): Buf<I32> {
+  val entries = navPagerBuildPanelEntries(pageCount, selectedIndex)
+  var output = Buf<I32>.withCapacity(entries.len)
+  for (i in 0u64 until entries.len) {
+    val pageOption = entries[i]
+    output.push(if (pageOption == null) { 0i32 } else { pageOption.truncI32() })
   }
   output
 }

@@ -44,7 +44,7 @@ data GalleryState(
   val globalScale: F32,
   val toasts: Buf<FluentToastItem>,
   val toastNextId: U32,
-  val toastPressedId: U32,
+  val toastPressedIds: Buf<U32>,
   val toastFilesDeleted: U32,
   val toastUndoIds: Buf<U32>,
   // Home page (1:1 Fuju HomePage.cs)
@@ -228,7 +228,7 @@ fun galleryStateInit(): GalleryState {
     globalScale = 1.0f32,
     toasts = Buf<FluentToastItem>(),
     toastNextId = 1u32,
-    toastPressedId = 0u32,
+    toastPressedIds = Buf<U32>(),
     toastFilesDeleted = 0u32,
     toastUndoIds = Buf<U32>(),
     homeClicks = 0u32,

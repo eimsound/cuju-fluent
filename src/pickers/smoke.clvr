@@ -54,7 +54,7 @@ private fun pkSmokeParityTree(
   ui: &mut Ui,
   calendarDate: &mut FluentDate,
   datePickerDate: &mut FluentDate,
-  calendarDatePickerDate: &mut FluentDate,
+  calendarDatePickerDate: &mut FluentDate?,
   timePickerTime: &mut FluentTime,
   colorPickerColor: &mut U32
 ) {
@@ -98,6 +98,12 @@ private fun pkCheckDateTimeColorMath(): U32 {
     2i32
   ) != FluentDate(2024i32, 3i32, 1i32)) {
     return 20u32
+  }
+  if (fluentDateAddDays(sampleDate, 2147483647i32) != FluentDate(9999i32, 12i32, 31i32)) {
+    return 28u32
+  }
+  if (fluentDateAddDays(sampleDate, -2147483648i32) != FluentDate(1i32, 1i32, 1i32)) {
+    return 29u32
   }
   if (fluentDateFromSerial(fluentDateToSerial(sampleDate)) != sampleDate) { return 21u32 }
 
@@ -163,12 +169,12 @@ private fun pkCheckThemeParity(): U32 {
 
   var fastCalendarDate = FluentDate(2026i32, 12i32, 8i32)
   var fastDatePickerDate = FluentDate(2026i32, 12i32, 8i32)
-  var fastCalendarDatePickerDate = FluentDate(2026i32, 12i32, 8i32)
+  var fastCalendarDatePickerDate: FluentDate? = Some(FluentDate(2026i32, 12i32, 8i32))
   var fastTimePickerTime = FluentTime(14i32, 30i32)
   var fastColorPickerColor = 0x0078_d4ffu32
   var naiveCalendarDate = fastCalendarDate
   var naiveDatePickerDate = fastDatePickerDate
-  var naiveCalendarDatePickerDate = fastCalendarDatePickerDate
+  var naiveCalendarDatePickerDate: FluentDate? = fastCalendarDatePickerDate
   var naiveTimePickerTime = fastTimePickerTime
   var naiveColorPickerColor = fastColorPickerColor
 
@@ -292,7 +298,7 @@ private fun pkCheckCalendarInteractions(): U32 {
 
   // 6. Interactive CalendarDatePicker: open flyout, pick a day, verify date updated & flyout closed
   var calendarDatePickerRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
-  var calendarDatePickerValue = FluentDate(2026i32, 12i32, 8i32)
+  var calendarDatePickerValue: FluentDate? = Some(FluentDate(2026i32, 12i32, 8i32))
   {
     val _ = uiStepFast(
       calendarDatePickerRuntime,
@@ -315,7 +321,7 @@ private fun pkCheckCalendarInteractions(): U32 {
   pkSmokeClick(calendarDatePickerRuntime, 187.0f32, 165.0f32) { ui ->
       calendarDatePickerValue = ui.fluentCalendarDatePicker("cdp", calendarDatePickerValue)
   }
-  if (calendarDatePickerValue != FluentDate(2026i32, 12i32, 10i32)) { return 63u32 }
+  if (calendarDatePickerValue != Some(FluentDate(2026i32, 12i32, 10i32))) { return 63u32 }
   // Sync frame closes popup cleanly
   {
     val _ = uiStepFast(
@@ -341,6 +347,35 @@ private fun pkCheckCalendarInteractions(): U32 {
       calendarDatePickerValue = ui.fluentCalendarDatePicker("cdp", calendarDatePickerValue)
   }
   if (calendarDatePickerRuntime.openPopupId != 0u64) { return 66u32 }
+
+  // Null CalendarDatePicker opens today's month without falsely marking today selected
+  var emptyPickerRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var emptyPickerValue: FluentDate? = null
+  val sampleToday = FluentDate(2026i32, 12i32, 8i32)
+  {
+    val _ = uiStepFast(
+      emptyPickerRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      emptyPickerValue =
+        fluentCalendarDatePicker("cdp.null", emptyPickerValue, today = Some(sampleToday))
+    }
+  }
+  pkSmokeClick(emptyPickerRuntime, 80.0f32, 16.0f32) { ui ->
+      emptyPickerValue =
+      ui.fluentCalendarDatePicker("cdp.null", emptyPickerValue, today = Some(sampleToday))
+  }
+  if (emptyPickerRuntime.openPopupId == 0u64 || emptyPickerValue != null) { return 79u32 }
+  for (i in 0u64 until emptyPickerRuntime.prevA11y.nodes.len) {
+    if ((emptyPickerRuntime.prevA11y.nodes[i].flags & A11Y_FLAG_SELECTED) != 0u32) {
+      return 80u32
+    }
+  }
 
   1u32
 }
@@ -604,7 +639,7 @@ private fun pkCheckPaintSink(): U32 {
   var paintSinkRuntime = uiRuntimeNew(800u32, 900u32, 1.0f32, ThemeMode.Dark)
   var calendarDate = FluentDate(2026i32, 12i32, 8i32)
   var datePickerDate = FluentDate(2026i32, 12i32, 8i32)
-  var calendarDatePickerDate = FluentDate(2026i32, 12i32, 8i32)
+  var calendarDatePickerDate: FluentDate? = Some(FluentDate(2026i32, 12i32, 8i32))
   var timePickerTime = FluentTime(9i32, 45i32)
   var colorPickerColor = 0x0078_d4ffu32
   val _ = uiStepFast(

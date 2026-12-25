@@ -76,6 +76,7 @@ private fun flLinkLeaf(
     (if (face.highContrast) { 16u64 } else { 0u64 }) |
     (if (face.loading && ui.reducedMotion()) { 32u64 } else { 0u64 })
   var propertiesHash = flInpHash2(flInpHash2(target.nodeId, flags), face.visual.background.toU64())
+  propertiesHash = flInpHash2(propertiesHash, f32ToBits(ui.fontScale()).toU64())
   if (face.loading) {
     propertiesHash = flInpHash2(propertiesHash, f32ToBits(face.spinnerSize).toU64())
   }
@@ -125,12 +126,13 @@ private fun flLinkPaintLabel(
   underline: Bool
 ) {
   val foreground = face.visual.foreground
+  val scaledSize = ui.scaledFontSize(face.fontSize)
   val textSize = ui.measureText(label, face.fontSize)
-  val textY = flBtnTextY(bounds, face.fontSize)
+  val textY = flBtnTextY(bounds, scaledSize)
   val textX = bounds.x + f32Max(4.0f32, (bounds.width - textSize.width) * 0.5f32)
   ui.paintText(textX, textY, label, face.fontSize, foreground, false)
   if (underline && textSize.width > 0.0f32) {
-    val underlineBounds = Rect(textX, textY + face.fontSize + 1.0f32, textSize.width, 1.0f32)
+    val underlineBounds = Rect(textX, textY + scaledSize + 1.0f32, textSize.width, 1.0f32)
     ui.paintUnderline(underlineBounds, foreground, 1.0f32, 0u32)
   }
 }

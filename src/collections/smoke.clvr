@@ -109,7 +109,7 @@ private fun colBuildParityTree(
   selection: &mut SelectionModel,
   nodes: &Buf<TreeNode>,
   expanded: &mut Buf<U64>,
-  selectedTreeId: &mut U64,
+  selectedTreeId: &mut U64?,
   columns: &Buf<TableColumn>,
   rows: &Buf<Buf<String>>,
   table: &mut TableModel
@@ -147,8 +147,8 @@ private fun colCheckThemeParity(): I32 {
   fastExpanded.push(1u64)
   var naiveExpanded = Buf<U64>()
   naiveExpanded.push(1u64)
-  var fastTreeSelection = 1u64
-  var naiveTreeSelection = 1u64
+  var fastTreeSelection: U64? = Some(1u64)
+  var naiveTreeSelection: U64? = Some(1u64)
   var fastTable = tableModelNew()
   var naiveTable = tableModelNew()
 
@@ -345,7 +345,7 @@ private fun colCheckTreeView(): I32 {
 
   var treeRuntime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
   var treeExpanded = Buf<U64>()
-  var treeSelection = 0u64
+  var treeSelection: U64? = null
   var chevron1Id = 0u64
   var node1Id = 0u64
   var node2Id = 0u64
@@ -413,7 +413,9 @@ private fun colCheckTreeView(): I32 {
       }
     }
   }
-  if (treeSelection != 1u64 || arenaFindByNodeId(treeRuntime.prevArena, node2Id) == NODE_NONE) {
+  if (
+    treeSelection != Some(1u64) || arenaFindByNodeId(treeRuntime.prevArena, node2Id) == NODE_NONE
+  ) {
     return 34i32
   }
 
@@ -568,7 +570,7 @@ private fun colCheckPaintSink(): I32 {
   var paintSinkSelection = selectionModelNew(SelectionMode.Extended, 100u32)
   var paintSinkExpanded = Buf<U64>()
   paintSinkExpanded.push(1u64)
-  var paintSinkTreeSelection = 1u64
+  var paintSinkTreeSelection: U64? = Some(1u64)
   var paintSinkTable = tableModelNew()
   val _ = uiStepFast(
     paintSinkRuntime,
@@ -611,7 +613,7 @@ private fun colCheckNonFiniteInputs(): I32 {
   var infiniteSelection = selectionModelNew(SelectionMode.Single, 100u32)
   var infiniteExpanded = Buf<U64>()
   infiniteExpanded.push(1u64)
-  var infiniteTreeSelection = 0u64
+  var infiniteTreeSelection: U64? = null
   var infiniteTable = tableModelNew()
   var infiniteColumns = Buf<TableColumn>()
   infiniteColumns.push(tableColumn("c0", "InfCol", f32PosInf(), true))
@@ -726,7 +728,7 @@ private fun colCheckTableInsetAndChevrons(): I32 {
   var regressionHeader1Id = 0u64
   var regressionExpanded = Buf<U64>()
   regressionExpanded.push(1u64)
-  var regressionTreeSelection = 0u64
+  var regressionTreeSelection: U64? = null
   var regressionChevron1Id = 0u64
   var regressionChevron2Id = 0u64
   val _ = uiStepFast(
@@ -780,10 +782,10 @@ private fun colCheckTableInsetAndChevrons(): I32 {
   var compactRuntime = uiRuntimeNew(700u32, 600u32, 1.0f32, ThemeMode.Light)
   var compactDefaultExpanded = Buf<U64>()
   compactDefaultExpanded.push(1u64)
-  var compactDefaultSelection = 0u64
+  var compactDefaultSelection: U64? = null
   var compactExplicitExpanded = Buf<U64>()
   compactExplicitExpanded.push(1u64)
-  var compactExplicitSelection = 0u64
+  var compactExplicitSelection: U64? = null
   var defaultNode1Id = 0u64
   var defaultNode2Id = 0u64
   var explicitNode1Id = 0u64
@@ -856,7 +858,7 @@ private fun colLayoutPage(
   ui: &mut Ui,
   selection: &mut SelectionModel,
   expanded: &mut Buf<U64>,
-  treeSelection: &mut U64,
+  treeSelection: &mut U64?,
   table: &mut TableModel,
   ids: &mut ColLayoutIds
 ) {
@@ -908,7 +910,7 @@ private fun colLayoutPage(
 private fun colCheckLayoutTestIds(
   selection: &mut SelectionModel,
   expanded: &mut Buf<U64>,
-  treeSelection: &mut U64,
+  treeSelection: &mut U64?,
   table: &mut TableModel
 ): I32 {
   val items = colMake100Items()
@@ -988,8 +990,8 @@ private fun colCheckLayoutOverrides(): I32 {
   fastLayoutExpanded.push(1u64)
   var naiveLayoutExpanded = Buf<U64>()
   naiveLayoutExpanded.push(1u64)
-  var fastLayoutTreeSelection = 1u64
-  var naiveLayoutTreeSelection = 1u64
+  var fastLayoutTreeSelection: U64? = Some(1u64)
+  var naiveLayoutTreeSelection: U64? = Some(1u64)
   var fastLayoutTable = tableModelNew()
   var naiveLayoutTable = tableModelNew()
   var ids = ColLayoutIds()

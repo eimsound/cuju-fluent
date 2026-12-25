@@ -24,9 +24,16 @@ internal data FluentLayoutProps(
   val testId: String = ""
 )
 
-/// Returns `value` when finite and strictly positive, otherwise `0.0f32`.
+/// Maximum finite coordinate / layout dimension allowed by Fluent sizing helpers.
+internal const FLUENT_MAX_COORD: F32 = 16384.0f32
+
+/// Returns `value` when finite and strictly positive (clamped to `FLUENT_MAX_COORD`), otherwise `0.0f32`.
 fun fluentSanitizeDim(value: F32): F32 =
-  if (f32IsFinite(value) && value > 0.0f32) { value } else { 0.0f32 }
+  if (f32IsFinite(value) && value > 0.0f32) {
+    f32Min(value, FLUENT_MAX_COORD)
+  } else {
+    0.0f32
+  }
 
 /// Resolves a control width given an explicit `width` (`> 0` overrides auto),
 /// optional `minWidth` floor, and the control's computed `autoWidth`.
@@ -34,11 +41,12 @@ fun fluentResolveWidth(width: F32, minWidth: F32, autoWidth: F32): F32 {
   val effectiveMinimum = fluentSanitizeDim(minWidth)
   val effectiveWidth = fluentSanitizeDim(width)
   val safeAutoWidth = fluentSanitizeDim(autoWidth)
-  if (effectiveWidth > 0.0f32) {
+  val resolved = if (effectiveWidth > 0.0f32) {
     f32Max(effectiveWidth, effectiveMinimum)
   } else {
     f32Max(safeAutoWidth, effectiveMinimum)
   }
+  f32Min(resolved, FLUENT_MAX_COORD)
 }
 
 /// Resolves a control height given an explicit `height` (`> 0` overrides default),
@@ -62,7 +70,7 @@ fun fluentResolveHeight(
   } else {
     effectiveDefault
   }
-  f32Max(effectiveFloor, base)
+  f32Min(f32Max(effectiveFloor, base), FLUENT_MAX_COORD)
 }
 
 /// Resolves the PaintSink node testId bytes: uses `testId` when non-empty, else `id`.

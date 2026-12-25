@@ -10,14 +10,14 @@ import self.inputs.shared.*
 private data RgSmoke(
   val fast: UiRuntime,
   val naive: UiRuntime,
-  val fastSelected: U32,
-  val naiveSelected: U32,
+  val fastSelected: U32?,
+  val naiveSelected: U32?,
   val horizontal: Bool,
   val rtl: Bool,
   val enabled: Bool
 )
 
-private fun rgSmokeNew(selected: U32, horizontal: Bool, rtl: Bool, enabled: Bool = true): RgSmoke {
+private fun rgSmokeNew(selected: U32?, horizontal: Bool, rtl: Bool, enabled: Bool = true): RgSmoke {
   val runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
   var smoke = RgSmoke(runtime.share(), runtime, selected, selected, horizontal, rtl, enabled)
   rgSmokeStep(smoke, Bytes())
@@ -28,7 +28,7 @@ private fun rgSmokePage(
   ui: &mut Ui,
   horizontal: Bool,
   rtl: Bool,
-  selected: &mut U32,
+  selected: &mut U32?,
   enabled: Bool = true
 ) {
   var options = Buf<FluentRadioOption>()
@@ -101,45 +101,45 @@ private fun rgSmokeFocused(smoke: &RgSmoke): String {
 }
 
 /// `selected` in both runtimes, the focus on `focused`, and the same picture.
-private fun rgSmokeIs(smoke: &RgSmoke, selected: U32, focused: &String): Bool =
+private fun rgSmokeIs(smoke: &RgSmoke, selected: U32?, focused: &String): Bool =
   smoke.fastSelected == selected && smoke.naiveSelected == selected &&
   rgSmokeFocused(smoke) == focused && flInpSmokeSame(smoke.fast, smoke.naive)
 
 private fun rgSmokeKeyboard(): I32 {
-  var smoke = rgSmokeNew(2u32, false, false)
+  var smoke = rgSmokeNew(Some(2u32), false, false)
   if (smoke.fast.prevFocusOrder.len != 3u64) { return 40i32 }
   rgSmokeKey(smoke, KEY_TAB)
   rgSmokeKey(smoke, KEY_TAB)
-  if (!rgSmokeIs(smoke, 2u32, "C")) { return 41i32 }
+  if (!rgSmokeIs(smoke, Some(2u32), "C")) { return 41i32 }
   rgSmokeKey(smoke, KEY_TAB)
-  if (!rgSmokeIs(smoke, 2u32, "After")) { return 42i32 }
+  if (!rgSmokeIs(smoke, Some(2u32), "After")) { return 42i32 }
   rgSmokeKey(smoke, KEY_TAB, MOD_SHIFT)
   rgSmokeKey(smoke, KEY_ARROW_UP)
-  if (!rgSmokeIs(smoke, 0u32, "A")) { return 43i32 }
+  if (!rgSmokeIs(smoke, Some(0u32), "A")) { return 43i32 }
   rgSmokeKey(smoke, KEY_ARROW_UP)
-  if (!rgSmokeIs(smoke, 3u32, "D")) { return 44i32 }
+  if (!rgSmokeIs(smoke, Some(3u32), "D")) { return 44i32 }
   rgSmokeKey(smoke, KEY_HOME)
-  if (!rgSmokeIs(smoke, 0u32, "A")) { return 45i32 }
+  if (!rgSmokeIs(smoke, Some(0u32), "A")) { return 45i32 }
   rgSmokeKey(smoke, KEY_ARROW_DOWN, MOD_CONTROL)
-  if (!rgSmokeIs(smoke, 0u32, "A")) { return 46i32 }
+  if (!rgSmokeIs(smoke, Some(0u32), "A")) { return 46i32 }
   rgSmokeKey(smoke, KEY_ARROW_DOWN)
-  if (!rgSmokeIs(smoke, 2u32, "C")) { return 47i32 }
+  if (!rgSmokeIs(smoke, Some(2u32), "C")) { return 47i32 }
   rgSmokeKey(smoke, KEY_END)
-  if (!rgSmokeIs(smoke, 3u32, "D") || smoke.fast.prevFocusOrder.len != 3u64) { return 48i32 }
+  if (!rgSmokeIs(smoke, Some(3u32), "D") || smoke.fast.prevFocusOrder.len != 3u64) { return 48i32 }
   1i32
 }
 
 private fun rgSmokeNothingSelected(): I32 {
-  var smoke = rgSmokeNew(INDEX_NONE, true, true)
+  var smoke = rgSmokeNew(null, true, true)
   rgSmokeKey(smoke, KEY_TAB)
   rgSmokeKey(smoke, KEY_TAB)
-  if (!rgSmokeIs(smoke, INDEX_NONE, "A")) { return 50i32 }
+  if (!rgSmokeIs(smoke, null, "A")) { return 50i32 }
   rgSmokeKey(smoke, KEY_SPACE)
-  if (!rgSmokeIs(smoke, 0u32, "A")) { return 51i32 }
+  if (!rgSmokeIs(smoke, Some(0u32), "A")) { return 51i32 }
   rgSmokeKey(smoke, KEY_ARROW_RIGHT)
-  if (!rgSmokeIs(smoke, 3u32, "D")) { return 52i32 }
+  if (!rgSmokeIs(smoke, Some(3u32), "D")) { return 52i32 }
   rgSmokeKey(smoke, KEY_ARROW_LEFT)
-  if (!rgSmokeIs(smoke, 0u32, "A")) { return 53i32 }
+  if (!rgSmokeIs(smoke, Some(0u32), "A")) { return 53i32 }
   val firstBounds = flInpSmokeA11yRect(smoke.fast, A11yRole.RadioButton, b"A")
   val thirdBounds = flInpSmokeA11yRect(smoke.fast, A11yRole.RadioButton, b"C")
   if (firstBounds.y != thirdBounds.y || firstBounds.x <= thirdBounds.x) { return 54i32 }
@@ -147,7 +147,7 @@ private fun rgSmokeNothingSelected(): I32 {
 }
 
 private fun rgSmokePointerAndA11y(): I32 {
-  var smoke = rgSmokeNew(2u32, false, false)
+  var smoke = rgSmokeNew(Some(2u32), false, false)
   var labels = Buf<Bytes>()
   labels.push(b"B")
   labels.push(b"D")
@@ -156,7 +156,7 @@ private fun rgSmokePointerAndA11y(): I32 {
     rgSmokeStep(smoke, flInpSmokePress(bounds.x + 8.0f32, bounds.y + 8.0f32))
     rgSmokeStep(smoke, flInpSmokeRelease(bounds.x + 8.0f32, bounds.y + 8.0f32))
   }
-  if (!rgSmokeIs(smoke, 3u32, "D")) { return 60i32 }
+  if (!rgSmokeIs(smoke, Some(3u32), "D")) { return 60i32 }
   var checked = 0u32
   var disabled = 0u32
   val nodes = smoke.fast.prevA11y.nodes.share()
@@ -183,16 +183,16 @@ private fun rgSmokeGroupDisabled(smoke: &RgSmoke): Bool {
 
 /// A disabled group carries `A11Y_FLAG_DISABLED`, is no Tab stop and ignores clicks.
 private fun rgSmokeDisabled(): I32 {
-  val enabledSmoke = rgSmokeNew(2u32, false, false)
+  val enabledSmoke = rgSmokeNew(Some(2u32), false, false)
   if (rgSmokeGroupDisabled(enabledSmoke)) { return 56i32 }
-  var disabledSmoke = rgSmokeNew(2u32, false, false, enabled = false)
+  var disabledSmoke = rgSmokeNew(Some(2u32), false, false, enabled = false)
   if (!rgSmokeGroupDisabled(disabledSmoke)) { return 57i32 }
   if (disabledSmoke.fast.prevFocusOrder.len != 2u64) { return 58i32 }
   val bounds = flInpSmokeA11yRect(disabledSmoke.fast, A11yRole.RadioButton, b"D")
   rgSmokeStep(disabledSmoke, flInpSmokePress(bounds.x + 8.0f32, bounds.y + 8.0f32))
   rgSmokeStep(disabledSmoke, flInpSmokeRelease(bounds.x + 8.0f32, bounds.y + 8.0f32))
   if (
-    disabledSmoke.fastSelected != 2u32 || disabledSmoke.naiveSelected != 2u32 ||
+    disabledSmoke.fastSelected != Some(2u32) || disabledSmoke.naiveSelected != Some(2u32) ||
       !flInpSmokeSame(disabledSmoke.fast, disabledSmoke.naive)
   ) {
     return 59i32
@@ -206,7 +206,7 @@ private fun rgSmokePaintSink(): I32 {
   var paint = Bytes()
   var commands = Bytes()
   var a11y = Bytes()
-  var selected = 0u32
+  var selected: U32? = Some(0u32)
   val mode = RenderMode.PaintSink.discriminant
   val _ = uiStepFast(runtime, Bytes(), mode, scene, paint, commands, a11y) {
     rgSmokePage(this, true, false, selected)

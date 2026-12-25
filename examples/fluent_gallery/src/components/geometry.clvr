@@ -7,8 +7,16 @@ import cuju.icons.fluent.*
 // Numeric constants and rounding used by page painting.
 
 internal fun mlRoundU32(value: F32): U32 =
-  if (!f32IsFinite(value) || value <= 0.0f32) { 0u32 } else { f32Round(value).truncU32() }
+  if (!f32IsFinite(value) || value <= 0.0f32) {
+    0u32
+  } else {
+    f32Round(f32Min(value, 4294967040.0f32)).truncU32()
+  }
 
 internal const MLSM_PI_F64: F64 = 3.14159265358979323846f64
 
-internal fun mlsmRoundI32(value: F32): I32 = f32Round(value).truncI32()
+internal fun mlsmRoundI32(value: F32): I32 {
+  if (!f32IsFinite(value)) { return 0i32 }
+  val clamped = clampF32(value, -2147483520.0f32, 2147483520.0f32)
+  f32Round(clamped).truncI32()
+}

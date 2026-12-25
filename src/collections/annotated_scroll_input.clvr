@@ -69,12 +69,16 @@ internal fun asbStepPointer(
   thumb: FluentAnnotatedThumbMetrics,
   scrub: &mut AsbScrub
 ) {
+  val windowFocused = ui.windowFocused()
   val pointerDown =
-    ui.input.pointerDown && !ui.pointerConsumed() &&
+    windowFocused && ui.input.pointerDown && !ui.pointerConsumed() &&
     ui.input.pointerButton == PointerButton.Primary
   val pointerUp = ui.input.pointerUp && ui.input.pointerButton == PointerButton.Primary
+  val lostHold =
+    !windowFocused ||
+    (!pointerUp && !ui.input.pointerDown && (ui.pointerButtons() & 1u32) == 0u32)
   val localY = ui.pointerY() - bar.trackHitBounds.y
-  if (!bar.enabled || ui.input.pointerCancel) {
+  if (!bar.enabled || ui.input.pointerCancel || lostHold) {
     scrub = scrub.copy(scrubbing = false)
   } else if (pointerDown && bar.trackHovered) {
     val onThumb =

@@ -129,9 +129,10 @@ internal fun flTxtPopupRow(
   label: &String,
   lit: Bool,
   marked: Bool,
-  colors: &FluentColors,
+  theme: &FluentTheme,
   tabStop: Bool = true
 ): Bool {
+  val colors = theme.colors
   val fontSize = popup.fontSize
   val rowBounds = Rect(
     popup.bounds.x + FL_TXT_POPUP_PAD_PX,
@@ -141,13 +142,8 @@ internal fun flTxtPopupRow(
   )
   val click =
     ui.headlessClickable(key, rowBounds, false, A11yRole.ListItem, label.share(), tabStop)
-  val rowBackground = if (click.pressed) {
-    colors.subtleFillTertiary
-  } else if (click.hovered || lit) {
-    colors.subtleFillSecondary
-  } else {
-    colors.subtleFillTransparent
-  }
+  val highlighted = lit || marked
+  val rowBackground = fluentSubtleFill(colors, click.state, highlighted, theme.highContrast)
   if (rowBackground != 0u32) {
     val _ = ui.paintQuad(rowBounds, rowBackground, 0u32, 0.0f32, 3.0f32)
   }
@@ -159,7 +155,12 @@ internal fun flTxtPopupRow(
     }
     val pillBounds =
       Rect(pillX, rowBounds.y + (rowBounds.height - 16.0f32) * 0.5f32, 3.0f32, 16.0f32)
-    val _ = ui.paintQuad(pillBounds, colors.accentFillDefault, 0u32, 0.0f32, 1.5f32)
+    val pillColor = if (theme.highContrast) {
+      colors.textOnAccentPrimary
+    } else {
+      colors.accentFillDefault
+    }
+    val _ = ui.paintQuad(pillBounds, pillColor, 0u32, 0.0f32, 1.5f32)
   }
   val rtl = ui.isRtl()
   val scrollReserve = if (popup.hasScrollbar) { FL_TXT_POPUP_SCROLLBAR_W } else { 0.0f32 }
@@ -177,6 +178,7 @@ internal fun flTxtPopupRow(
   val maxTextWidth = f32Max(0.0f32, rowBounds.width - leftPadding - rightPadding)
   val textY = rowBounds.y + (rowBounds.height - ui.scaledFontSize(fontSize)) * 0.5f32
   val maxTextHeight = f32Max(1.0f32, rowBounds.y + rowBounds.height - textY)
+  val textColor = fluentSubtleFg(colors, click.state, highlighted, theme.highContrast)
   fluentPaintClippedText(
     ui,
     textX,
@@ -185,7 +187,7 @@ internal fun flTxtPopupRow(
     maxTextHeight,
     label,
     fontSize,
-    colors.textPrimary,
+    textColor,
     false,
     rtl
   )

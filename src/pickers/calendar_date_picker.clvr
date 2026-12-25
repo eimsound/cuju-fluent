@@ -38,20 +38,20 @@ private fun pkPaintCalendarFace(
 
 private data PkCalendarFlyoutOut(val picked: FluentDate?, val dismissed: Bool)
 
-/// Light-dismiss flyout hosting a CalendarView seeded with `date`, or with today when there is none.
+/// Light-dismiss flyout hosting a CalendarView showing `date`, or browsing today's month when none is selected.
 private fun pkCalendarFlyout(
   ui: &mut Ui,
   id: &String,
   isOpen: Bool,
   trigger: PkTrigger,
-  date: FluentDate,
+  date: FluentDate?,
   calendarOptions: &PkCalendarViewOpts,
   compact: Bool,
   theme: &FluentTheme
 ): PkCalendarFlyoutOut {
   val metrics = pkCalMetrics(0.0f32, compact)
   val place = pkPlaceFlyout(ui, trigger, metrics.cardWidth, metrics.cardHeight)
-  val seed = if (date.year > 0i32) { date } else { pkCalToday(calendarOptions.today) }
+  val browseSeed = date ?: pkCalToday(calendarOptions.today)
   var picked: FluentDate? = null
   val overlay = ui.headlessOverlayScope(
     "${id}.flyout",
@@ -66,9 +66,10 @@ private fun pkCalendarFlyout(
     val opened = beginPaintNode(childId("panel"), bounds, fluentTestIdBytes("${id}.flyout", ""))
     val _ =
       fluentPaintOverlayChrome(this, theme, bounds, FluentElevation.Flyout, FLUENT_RADIUS_OVERLAY)
-    val calendarOutput = pkCalendarViewAt(this, "cal", seed, calendarOptions, bounds, false)
-    if (calendarOutput.dayPicked) {
-      picked = Some(calendarOutput.date)
+    val calendarOutput =
+      pkCalendarViewAt(this, "cal", date, browseSeed, calendarOptions, bounds, false)
+    if (calendarOutput.dayPicked && calendarOutput.date != null) {
+      picked = calendarOutput.date
     }
     pkSwallowFlyoutPress(this, bounds)
     if (opened) { endPaintNode() }
@@ -77,13 +78,13 @@ private fun pkCalendarFlyout(
 }
 
 impl Ui {
-  /// WinUI 3 `CalendarDatePicker`: button displaying formatted date (or placeholder)
+  /// WinUI 3 `CalendarDatePicker`: button displaying formatted date (or placeholder when `value == null`)
   /// + trailing Calendar vector icon; clicking opens a light-dismiss overlay flyout
   /// hosting `fluentCalendarView` that updates the date and closes on selection.
   fun fluentCalendarDatePicker(
     &mut this,
     id: String,
-    value: FluentDate,
+    value: FluentDate? = null,
     header: String = "",
     placeholder: String = "Pick a date",
     isoFormat: Bool = false,
@@ -96,18 +97,18 @@ impl Ui {
     height: F32 = 0.0f32,
     compact: Bool = false,
     testId: String = ""
-  ): FluentDate {
+  ): FluentDate? {
     val theme = readFluentTheme()
     val effectiveCompact = theme.compactDensity || compact
-    val hasDate = value.year > 0i32
-    val date = if (hasDate) { fluentDateNormalize(value) } else { value }
+    val date: FluentDate? = if (value != null) { Some(fluentDateNormalize(value)) } else { null }
+    val hasDate = date != null
 
     val resolvedWidth = fluentResolveWidth(width, minWidth, 180.0f32)
     val buttonHeight = fluentResolveHeight(height, 32.0f32, 28.0f32, effectiveCompact, 24.0f32)
     val box = pkAllocTrigger(this, header, resolvedWidth, buttonHeight, effectiveCompact)
     val openSlot = widgetIdMixU64(childId(pkTriggerKey(id)), FL_SALT_PK_CDP_STATE)
     var isOpen = rememberBoolById(openSlot, false)
-    val text = if (hasDate) { fluentDateFormat(date, isoFormat) } else { placeholder.share() }
+    val text = if (date != null) { fluentDateFormat(date, isoFormat) } else { placeholder.share() }
     val hasHeader = header.len > 0u64
     val label = if (hasHeader) { header.share() } else { text.share() }
     val trigger = pkPushTrigger(this, id, box, label, enabled, effectiveCompact)
@@ -141,6 +142,6 @@ impl Ui {
       markChanged()
     }
     saveBoolById(openSlot, isOpen)
-    flyout.picked ?: date
+    if (flyout.picked != null) { flyout.picked } else { date }
   }
 }

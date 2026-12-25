@@ -2,6 +2,7 @@ package cuju.fluent
 
 import cuju.*
 import self.theming.*
+import self.primitives.*
 
 // WinUI 3 `ToolTip`: hint beside its anchor, kept inside the window.
 
@@ -10,31 +11,41 @@ private const TT_PAD_X: F32 = 9.0f32
 
 /// Rect of a tip of `size` centered beside `anchor`, inside the window.
 private fun ttPlace(ui: &Ui, anchor: Rect, size: Size, side: OverlaySide): OverlayRectResult {
+  val safeAnchor = fluentSanitizeRect(anchor)
+  val safeWidth = fluentFiniteClamp(size.width, 48.0f32, 1.0f32, FLUENT_MAX_COORD)
+  val safeHeight = fluentFiniteClamp(size.height, 28.0f32, 1.0f32, FLUENT_MAX_COORD)
   val upright = side == OverlaySide.Top || side == OverlaySide.Bottom
   val around = if (upright) {
     Rect(
-      anchor.x + (anchor.width - size.width) * 0.5f32,
-      anchor.y - TT_GAP,
-      size.width,
-      anchor.height + TT_GAP * 2.0f32
+      safeAnchor.x + (safeAnchor.width - safeWidth) * 0.5f32,
+      safeAnchor.y - TT_GAP,
+      safeWidth,
+      safeAnchor.height + TT_GAP * 2.0f32
     )
   } else {
     Rect(
-      anchor.x - TT_GAP,
-      anchor.y + (anchor.height - size.height) * 0.5f32,
-      anchor.width + TT_GAP * 2.0f32,
-      size.height
+      safeAnchor.x - TT_GAP,
+      safeAnchor.y + (safeAnchor.height - safeHeight) * 0.5f32,
+      safeAnchor.width + TT_GAP * 2.0f32,
+      safeHeight
     )
   }
+  val aroundX = fluentFiniteClamp(around.x, 0.0f32, -FLUENT_MAX_COORD, FLUENT_MAX_COORD)
+  val aroundY = fluentFiniteClamp(around.y, 0.0f32, -FLUENT_MAX_COORD, FLUENT_MAX_COORD)
+  val aroundWidth = fluentFiniteClamp(around.width, 0.0f32, 0.0f32, FLUENT_MAX_COORD)
+  val aroundHeight = fluentFiniteClamp(around.height, 0.0f32, 0.0f32, FLUENT_MAX_COORD)
+  val safeViewportWidth = fluentFiniteClamp(ui.viewportWidth(), 800.0f32, 1.0f32, FLUENT_MAX_COORD)
+  val safeViewportHeight =
+    fluentFiniteClamp(ui.viewportHeight(), 600.0f32, 1.0f32, FLUENT_MAX_COORD)
   computeOverlayRect(
-    f32Round(around.x).truncI32(),
-    f32Round(around.y).truncI32(),
-    f32Max(0.0f32, f32Round(around.width)).truncI32(),
-    f32Max(0.0f32, f32Round(around.height)).truncI32(),
-    f32Max(1.0f32, f32Ceil(size.width)).truncI32(),
-    f32Max(1.0f32, f32Ceil(size.height)).truncI32(),
-    f32Max(1.0f32, f32Round(ui.viewportWidth())).truncI32(),
-    f32Max(1.0f32, f32Round(ui.viewportHeight())).truncI32(),
+    f32Round(aroundX).truncI32(),
+    f32Round(aroundY).truncI32(),
+    f32Round(aroundWidth).truncI32(),
+    f32Round(aroundHeight).truncI32(),
+    f32Ceil(safeWidth).truncI32(),
+    f32Ceil(safeHeight).truncI32(),
+    f32Round(safeViewportWidth).truncI32(),
+    f32Round(safeViewportHeight).truncI32(),
     side
   )
 }
@@ -49,10 +60,11 @@ internal fun fbShowToolTip(
   layout: &FluentLayoutProps,
   testIdBytes: &Bytes
 ) {
+  val safeAnchor = fluentSanitizeRect(anchor)
   val theme = ui.readFluentTheme()
   val compact = theme.compactDensity || layout.compact
-  val viewportWidth = f32Max(1.0f32, ui.viewportWidth())
-  val viewportHeight = f32Max(1.0f32, ui.viewportHeight())
+  val viewportWidth = fluentFiniteClamp(ui.viewportWidth(), 800.0f32, 1.0f32, FLUENT_MAX_COORD)
+  val viewportHeight = fluentFiniteClamp(ui.viewportHeight(), 600.0f32, 1.0f32, FLUENT_MAX_COORD)
   val maxTooltipWidth = f32Max(24.0f32, f32Min(320.0f32, viewportWidth - 16.0f32))
   val autoMaximumWidth =
     f32Min(viewportWidth, fluentResolveWidth(layout.width, layout.minWidth, maxTooltipWidth))
@@ -72,7 +84,7 @@ internal fun fbShowToolTip(
       fluentResolveHeight(layout.height, autoHeight, autoHeight, compact, 20.0f32)
     )
   )
-  val placed = ttPlace(ui, anchor, size, side)
+  val placed = ttPlace(ui, safeAnchor, size, side)
   val tooltipBounds = fluentSnapRect(
     ui,
     Rect(placed.x.toF32(), placed.y.toF32(), placed.width.toF32(), placed.height.toF32())

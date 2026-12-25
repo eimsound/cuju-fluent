@@ -173,17 +173,23 @@ private fun flNumSyncBits(value: F32): U32 =
 
 private enum FlNumKey { None, Stepped, Commit }
 
-/// Up/Down/PageUp/PageDown/Home/End step the value, Enter commits the typed text.
+/// Unmodified Up/Down/PageUp/PageDown step the value, Enter commits the typed text.
+/// Home/End and modifier combinations pass through to the text editor for cursor & selection.
 private fun flNumHandleKeys(
   ui: &mut Ui,
   numberValue: &mut FlNumValue,
   range: FlNumRange
 ): FlNumKey {
-  if (!ui.input.keyDown || ui.keyConsumed()) { return FlNumKey.None }
+  if (
+    !ui.input.keyDown || ui.keyConsumed() ||
+      (ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META | MOD_SHIFT)) != 0u32
+  ) {
+    return FlNumKey.None
+  }
   val keyCode = ui.input.keyDownCode
   if (
     keyCode == KEY_ARROW_UP || keyCode == KEY_ARROW_DOWN || keyCode == KEY_PAGE_UP ||
-      keyCode == KEY_PAGE_DOWN || keyCode == KEY_HOME || keyCode == KEY_END
+      keyCode == KEY_PAGE_DOWN
   ) {
     val next = adjustableHandleKeyF32(
       numberValue.value,
@@ -296,7 +302,12 @@ impl Ui {
     val theme = readFluentTheme()
     val effectiveCompact = theme.compactDensity || compact
     val typography = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact)
-    val resolvedHeight = fluentResolveHeight(height, 32.0f32, 28.0f32, effectiveCompact, 24.0f32)
+    val baseHeight = fluentResolveHeight(height, 32.0f32, 28.0f32, effectiveCompact, 24.0f32)
+    val resolvedHeight = if (fluentSanitizeDim(height) > 0.0f32 || fontScale() == 1.0f32) {
+      baseHeight
+    } else {
+      f32Max(baseHeight, scaledFontSize(typography.fontSize) + 12.0f32)
+    }
     val range = flNumResolveRange(minValue, maxValue, step, enabled)
     val initial = flNumInitialValue(value, range)
     var numberValue = initial

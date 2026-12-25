@@ -8,7 +8,7 @@ import self.theming.*
 private data PgShow(val wakeMilliseconds: U64, val label: String, val value: String)
 
 /// A settled bar that sweeps, or stands still because of `severity`.
-private fun pgShow(severity: FluentSeverity): PgShow? {
+private fun pgShow(severity: FluentSeverity?): PgShow? {
   var runtime = uiRuntimeNew(400u32, 200u32, 1.0f32, ThemeMode.Light)
   var id = 0u64
   var wakeMilliseconds = 0u64
@@ -21,7 +21,7 @@ private fun pgShow(severity: FluentSeverity): PgShow? {
         fluentProgressBar(
           "pb",
           indeterminate = true,
-          severityCode = fluentSeverityCode(severity),
+          severity = severity,
           label = "Copying files"
         )
       }
@@ -32,11 +32,13 @@ private fun pgShow(severity: FluentSeverity): PgShow? {
 }
 
 internal fun progressSmoke(): I32 {
-  val sweeping = pgShow(FluentSeverity.Informational) ?: return 170i32
+  val accentSweeping = pgShow(null) ?: return 169i32
+  if (accentSweeping.wakeMilliseconds != 0u64) { return 170i32 }
+  val sweeping = pgShow(Some(FluentSeverity.Informational)) ?: return 170i32
   if (sweeping.wakeMilliseconds != 0u64) { return 171i32 }
   if (sweeping.label != "Copying files" || sweeping.value != "indeterminate") { return 172i32 }
-  val paused = pgShow(FluentSeverity.Warning) ?: return 173i32
-  val failed = pgShow(FluentSeverity.Error) ?: return 174i32
+  val paused = pgShow(Some(FluentSeverity.Warning)) ?: return 173i32
+  val failed = pgShow(Some(FluentSeverity.Error)) ?: return 174i32
   if (
     paused.wakeMilliseconds != CUJU_NO_NEXT_FRAME || failed.wakeMilliseconds != CUJU_NO_NEXT_FRAME
   ) {

@@ -20,7 +20,7 @@ internal fun ovMenuRows(
   var clicked = -1i32
   ui.withPointerMasked(covered) {
     val clipGuard = fluentPushClip(this, panel.bounds, FLUENT_RADIUS_OVERLAY)
-    var offsetY = 4.0f32
+    var offsetY = 4.0f32 - panel.scrollY
     for (k in 0u64 until panel.rows.len) {
       val row = panel.rows[k]
       val item = items[row.toU64()].share()
@@ -55,15 +55,15 @@ private fun ovMenuSeparatorRow(
   offsetY: F32,
   colors: &FluentColors
 ) {
-  val separatorBounds = fluentSnapRect(
-    ui,
-    Rect(
-      panel.bounds.x + 8.0f32,
-      panel.bounds.y + offsetY + panel.metrics.separatorHeight * 0.5f32,
-      panel.bounds.width - 16.0f32,
-      1.0f32
-    )
+  val rawBounds = Rect(
+    panel.bounds.x + 8.0f32,
+    panel.bounds.y + offsetY + panel.metrics.separatorHeight * 0.5f32,
+    panel.bounds.width - 16.0f32,
+    1.0f32
   )
+  val clipped = rectIntersect(rawBounds, panel.bounds)
+  if (clipped.width <= 0.0f32 || clipped.height <= 0.0f32) { return }
+  val separatorBounds = fluentSnapRect(ui, rawBounds)
   val _ = ui.paintQuad(separatorBounds, colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32)
 }
 
@@ -76,6 +76,8 @@ private fun ovMenuHeaderRow(
   theme: &FluentTheme
 ) {
   val bounds = ovMenuRowRect(ui, panel.bounds, offsetY, panel.metrics.rowHeight)
+  val clipped = rectIntersect(bounds, panel.bounds)
+  if (clipped.width <= 0.0f32 || clipped.height <= 0.0f32) { return }
   val fontSize = fluentTypographyStyle(FluentTypeRamp.Caption, panel.compact).fontSize
   val x = if (ui.isRtl()) {
     bounds.x + bounds.width - 10.0f32 - ui.measureText(item.label, fontSize).width
@@ -88,7 +90,7 @@ private fun ovMenuHeaderRow(
     ui.childId(ovIndexedId("header", ".", index)),
     A11yRole.Label,
     0u32,
-    bounds,
+    clipped,
     item.label.share(),
     ""
   )
@@ -125,18 +127,20 @@ private fun ovMenuItemRow(
   theme: &FluentTheme
 ): Bool {
   val bounds = ovMenuRowRect(ui, panel.bounds, offsetY, panel.metrics.rowHeight)
+  val hitBounds = rectIntersect(bounds, panel.bounds)
+  val visible = hitBounds.width > 0.0f32 && hitBounds.height > 0.0f32
   val role = ovMenuRole(item.kind)
   val clickable = ui.headlessClickable(
     ovMenuRowKey(index),
-    bounds,
+    hitBounds,
     !item.enabled,
     role,
     item.label.share()
   )
-  val hovered = clickable.hovered && active
+  val hovered = visible && clickable.hovered && active
   val state = if (!item.enabled) {
     InteractionState.Disabled
-  } else if (clickable.pressed) {
+  } else if (visible && clickable.pressed) {
     InteractionState.Pressed
   } else if (hovered || expanded) {
     InteractionState.Hovered
@@ -145,10 +149,12 @@ private fun ovMenuItemRow(
   } else {
     InteractionState.Idle
   }
-  ovPaintSubtleFill(ui, bounds, state, false, theme)
-  ovMenuPaintItemContent(ui, item, bounds, state, panel, theme)
-  if (item.enabled && !hovered && ui.isFocusVisible(clickable.nodeId)) {
-    fluentPaintFocusRing(ui, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+  if (visible) {
+    ovPaintSubtleFill(ui, bounds, state, false, theme)
+    ovMenuPaintItemContent(ui, item, bounds, state, panel, theme)
+    if (item.enabled && !hovered && ui.isFocusVisible(clickable.nodeId)) {
+      fluentPaintFocusRing(ui, theme.colors, bounds, FLUENT_RADIUS_CONTROL)
+    }
   }
 
   var a11yFlags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
@@ -159,7 +165,7 @@ private fun ovMenuItemRow(
     clickable.nodeId,
     role,
     a11yFlags,
-    bounds,
+    hitBounds,
     item.label.share(),
     item.shortcutText.share()
   )

@@ -120,6 +120,7 @@ private fun pkOpenColorCard(
   rgba8: U32,
   testIdBytes: &Bytes,
   isAlphaEnabled: Bool,
+  enabled: Bool,
   theme: &FluentTheme
 ): FluentNodeScope {
   val opened = ui.beginPaintNode(nodeId, cardBounds, testIdBytes)
@@ -140,7 +141,8 @@ private fun pkOpenColorCard(
     NODE_NONE
   )
   val hex = fluentRgba8ToHex(rgba8, isAlphaEnabled)
-  ui.pushA11yNode(nodeId, A11yRole.Group, 0u32, cardBounds, "Color picker", hex)
+  val a11yFlags = if (enabled) { 0u32 } else { A11Y_FLAG_DISABLED }
+  ui.pushA11yNode(nodeId, A11yRole.Group, a11yFlags, cardBounds, "Color picker", hex)
   fluentEnterNodeScope(ui, nodeId, arenaIndex, cardBounds, opened)
 }
 
@@ -158,6 +160,8 @@ private fun pkColorSwatches(
   val colors = theme.colors
   val gap = if (innerWidth < 200.0f32) { 4.0f32 } else { 6.0f32 }
   val swatchWidth = f32Max(8.0f32, (innerWidth - gap * 7.0f32) / 8.0f32)
+  var swatchBoundsList = Buf<Rect>.withCapacity(8u64)
+  var swatchNodeIds = Buf<U64>.withCapacity(8u64)
   for (i in 0u32 until 8u32) {
     val swatchIndex = i.truncI32()
     val visualSwatchIndex = if (ui.isRtl()) { 7i32 -% swatchIndex } else { swatchIndex }
@@ -173,18 +177,38 @@ private fun pkColorSwatches(
       A11yRole.Button,
       fluentRgba8ToHex(swatchColor, false)
     )
-    val isMatch = (edit.rgba8 & 0xffff_ff00u32) == (swatchColor & 0xffff_ff00u32)
-    val border = if (isMatch) { colors.focusStrokeOuter } else { colors.cardStrokeDefault }
-    val borderWidth = if (isMatch) { 2.0f32 } else { fluentStrokeWidth(theme.highContrast) }
-    val _ = ui.paintQuad(bounds, swatchColor, border, borderWidth, FLUENT_RADIUS_CONTROL)
-    if (enabled && ui.isFocusVisible(clickResult.nodeId)) {
-      fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
-    }
+    swatchBoundsList.push(bounds)
+    swatchNodeIds.push(clickResult.nodeId)
     if (clickResult.clicked && enabled) {
       val next = withAlphaRgba8(swatchColor, edit.alpha)
       val hsv = fluentRgba8ToHsv(next)
       edit = PkColorEdit(hsv.hue, hsv.saturation, hsv.value, edit.alpha, next, edit.hsvEdited)
       ui.markChanged()
+    }
+  }
+  for (i in 0u32 until 8u32) {
+    val swatchIndex = i.truncI32()
+    val bounds = swatchBoundsList[i.toU64()]
+    val swatchNodeId = swatchNodeIds[i.toU64()]
+    val swatchColor = pkPresetSwatch(swatchIndex)
+    val isMatch = (edit.rgba8 & 0xffff_ff00u32) == (swatchColor & 0xffff_ff00u32)
+    val border = if (isMatch) { colors.focusStrokeOuter } else { colors.cardStrokeDefault }
+    val borderWidth = if (isMatch) { 2.0f32 } else { fluentStrokeWidth(theme.highContrast) }
+    val _ = ui.paintQuad(bounds, swatchColor, border, borderWidth, FLUENT_RADIUS_CONTROL)
+    if (enabled && ui.isFocusVisible(swatchNodeId)) {
+      fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
+    }
+    if (isMatch) {
+      var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE | A11Y_FLAG_SELECTED
+      if (!enabled) { flags = flags | A11Y_FLAG_DISABLED }
+      ui.pushA11yNode(
+        swatchNodeId,
+        A11yRole.Button,
+        flags,
+        bounds,
+        fluentRgba8ToHex(swatchColor, false),
+        "selected"
+      )
     }
   }
 }
@@ -366,6 +390,7 @@ impl Ui {
       incoming,
       testIdBytes,
       options.isAlphaEnabled,
+      options.enabled,
       theme
     )
 
@@ -383,7 +408,11 @@ impl Ui {
     pkPaintColorPreview(this, previewBounds, edit.rgba8, theme)
 
     pkSaveColorEdit(this, nodeId, edit)
+    setArenaNodeHashes(scope.arenaIndex, nodeId, edit.rgba8.toU64())
     fluentCloseInlineNode(this, scope, spanStart)
+    val finalHex = fluentRgba8ToHex(edit.rgba8, options.isAlphaEnabled)
+    val rootA11yFlags = if (options.enabled) { 0u32 } else { A11Y_FLAG_DISABLED }
+    pushA11yNode(nodeId, A11yRole.Group, rootA11yFlags, cardBounds, "Color picker", finalHex)
     edit.rgba8
   }
 }

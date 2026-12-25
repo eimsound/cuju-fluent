@@ -38,7 +38,7 @@ All public controls in `cuju.fluent` are extension methods on `Ui`, re-exported 
 | `fluentTriStateCheckBox` | `id`, `label`, `state: &mut FluentCheckState`, `enabled = true` returning `Bool` | Cycles `FluentCheckState` (`Unchecked`, `Checked`, `Indeterminate`); helpers `fluentCheckStateToCheckState` and `fluentCheckStateFromCheckState` convert to Cuju's `CheckState` |
 | `fluentToggleSwitch` | `id`, `label`, `checked: &mut Bool`, `onText = "On"`, `offText = "Off"`, `enabled = true` returning `Bool` | Pill toggle switch with knob transitions and state label |
 | `fluentRadioButton` | `id`, `label`, `selected: Bool`, `enabled = true`, `onSelect: once() -> Unit` returning `Bool` | Standalone radio item emitting `onSelect` when activated |
-| `fluentRadioGroup` | `id`, `label`, `options: &Buf<FluentRadioOption>`, `selectedIndex: &mut U32`, `horizontal = false`, `enabled = true` returning `Bool` | Grouped radio options with roving arrow-key navigation and disabled option skipping (`FluentRadioOption(label, enabled = true)`) |
+| `fluentRadioGroup` | `id`, `label`, `options: &Buf<FluentRadioOption>`, `selectedIndex: &mut U32?`, `horizontal = false`, `enabled = true` returning `Bool` | Grouped radio options (`null` when unselected) with roving arrow-key navigation and disabled option skipping (`FluentRadioOption(label, enabled = true)`) |
 | `fluentSlider` | `id`, `value: &mut F32`, `minValue = 0.0f32`, `maxValue = 100.0f32`, `step = 1.0f32`, `vertical = false`, `reversed = false`, `tickFrequency = 0.0f32`, `tickPlacement: FluentTickPlacement? = null`, `label = ""` returning `Bool` | Pointer-draggable and keyboard-steppable range slider supporting `FluentTickPlacement` (`Inline`, `Before`, `After`, `Outside`) |
 
 ### Text and forms (`src/inputs/text/`)
@@ -58,7 +58,7 @@ All public controls in `cuju.fluent` are extension methods on `Ui`, re-exported 
 ### Navigation shells and selectors (`src/navigation/`)
 
 - **`fluentNavigationView`** takes `items: &Buf<FluentNavItem>`, `selectedIndex: &mut U32`, `paneOpen: &mut Bool`, `paneMode: FluentNavPaneMode? = null` (`Left`, `LeftCompact`, `Top`), `hideInlineToggle = false`, and a content callback. Build items with `fluentNavItem`, `fluentNavHeader`, and `fluentNavFooterItem`. For custom shell layouts (such as `examples/fluent_gallery`), `fluentNavPaneExpandedWidth`, `fluentNavPaneWidth`, and `fluentNavSidePane` (which returns `U32?` on item activation) expose the standalone side pane.
-- **`fluentTitleBar`** (`title`, `subtitle`, `showBack`, `onBack`) and **`fluentTitleBarShell`** (`title`, `canGoBack`, `appIcon`, `onBack`, `onTogglePane`, custom content slot) draw a custom window title bar with caption controls wired to Cuju's `WindowActionKind`.
+- **`fluentTitleBar`** (`title`, `subtitle`, `showBack`, `isMaximized: Bool? = null`, `onBack`) and **`fluentTitleBarShell`** (`title`, `canGoBack`, `appIcon`, `isMaximized: Bool? = null`, `onBack`, `onTogglePane`, custom content slot) draw a custom window title bar with caption controls wired to Cuju's `WindowActionKind`.
 - **`fluentBreadcrumbBar`** (`items: &Buf<String>`, `clickedIndex: &mut I32`) renders clickable path segments with overflow clipping.
 - **`fluentSegmented`** (`labels: &Buf<String>`, `selectedIndex: &mut U32`) and **`fluentSelectorBar`** / **`fluentSelectorBarItems`** (`FluentSelectorBarItem`) provide horizontal option strips with an active indicator pill and roving arrow-key navigation.
 - **`fluentPersonPicture`** (`displayName`, `initials`, `size = 48.0f32`, `showRing`, `ringColor`, `backgroundColor`, `presence: FluentPresenceKind? = null`, `badgeCount = 0u32`) renders a circular avatar with extracted initials (`fluentPersonExtractInitials`), deterministic color (`fluentPersonAvatarColor`), and `FluentPresenceKind` badge (`None`, `Available`, `Away`, `Busy`, `Offline`).
@@ -93,8 +93,8 @@ Severity-colored feedback controls share `FluentSeverity` (`Informational`, `Suc
 - **`fluentInfoBar`** and **`fluentInfoBarWithAction`** (`title`, `isOpen: &mut Bool`, `message = ""`, `severity`, `closable = true`, plus `actionText` and `onAction`) render dismissible inline status banners.
 - **`fluentInfoBadge`** (`value = 0i32`, `severity`, `isDot = false`) draws a compact numeric or dot status badge.
 - **`fluentTag`** (`label`, `closed: &mut Bool`, `accent = false`, `closable = false`) renders a pill tag with optional close button.
-- **`fluentProgressBar`** (`progress = 0.0f32`, `indeterminate = false`, `severityCode = 0u32`, `label = ""`) and **`fluentProgressRing`** (`progress = 0.0f32`, `sizePixels = 0.0f32`, `indeterminate = false`, `label = ""`) display determinate or animated indeterminate progress.
-- **`fluentToast`** displays a single inline toast controlled by `visible: &mut Bool`. For managed notification queues, store `FluentToasts` (created with `fluentToastsNew()`), push notifications with `toasts.show(...)` or `toasts.showWithAction(...)`, poll button presses with `toasts.takeAction(id)`, clear with `toasts.dismissAll()`, and render the overlay stack with **`fluentToastHost`** (`maxVisible = 4u32`, `width = 340.0f32`, `margin = 20.0f32`, `topInset = 0.0f32`).
+- **`fluentProgressBar`** (`progress = 0.0f32`, `indeterminate = false`, `severity: FluentSeverity? = null`, `label = ""`) and **`fluentProgressRing`** (`progress = 0.0f32`, `sizePixels = 0.0f32`, `indeterminate = false`, `label = ""`) display determinate or animated indeterminate progress (`severity = null` uses Accent fill; `Some(FluentSeverity.*)` uses the corresponding status color).
+- **`fluentToast`** displays a single inline toast controlled by `visible: &mut Bool`. For managed notification queues, store `FluentToasts` (created with `fluentToastsNew()`, buffering pending action presses in `pressedIds: Buf<U32>`), push notifications with `toasts.show(...)` or `toasts.showWithAction(...)`, consume button presses with `toasts.takeAction(id)`, clear with `toasts.dismissAll()`, and render the overlay stack with **`fluentToastHost`** (`maxVisible = 4u32`, `width = 340.0f32`, `margin = 20.0f32`, `topInset = 0.0f32`).
 - **`fluentToolTip`** renders a positioned tooltip relative to an explicit anchor rect; **`fluentToolTipFor`** (`anchorId: U64`, `text`, `side: OverlaySide? = null`, `openDelayMilliseconds = 500u32`) tracks hover and focus delay automatically, supports warm-up across adjacent tooltips, and dismisses on `Escape`.
 
 ## Overlays and menus (`src/overlays/`)
@@ -116,7 +116,7 @@ Overlays paint through Cuju's overlay layer (`beginOverlay` / `endOverlay`), han
 | Control | Key types and parameters | Behavior |
 | --- | --- | --- |
 | `fluentListView` | `items: &Buf<String>`, `selection: &mut SelectionModel`, `rowHeight = 36.0f32`, `viewportHeight = 200.0f32`, `multiSelect = false` returning `Bool` | Virtualized string list with single, multi, and extended selection, keyboard arrow navigation, and type-ahead search |
-| `fluentTreeView` | `nodes: &Buf<TreeNode>` (`treeNode(id, label, parentIndex = null, depth = 0u32, hasChildren = false)`), `expandedIds: &mut Buf<U64>`, `selectedId: &mut U64` returning `Bool` | Hierarchical expand and collapse tree with keyboard navigation |
+| `fluentTreeView` | `nodes: &Buf<TreeNode>` (`treeNode(id, label, parentIndex = null, depth = 0u32, hasChildren = false)`), `expandedIds: &mut Buf<U64>`, `selectedId: &mut U64?` returning `Bool` | Hierarchical expand and collapse tree (`null` when unselected) with keyboard navigation |
 | `fluentTableView` | `columns: &Buf<TableColumn>` (`tableColumn`), `rows: &Buf<Buf<String>>`, `model: &mut TableModel` (`tableModelNew()`, `tableClearSelection`), `multiSelect = false`, `sortRows = true`, `rowsVersion: U64? = null` returning `Bool` | Virtualized table under a sticky header: clickable sortable headers (including numeric parsing), draggable column resize handles, horizontal and vertical scrolling, `Shift`/`Ctrl`/`Ctrl+A` multi-selection, and `Enter` or double-click row invocation reported in `model.invokedRow` |
 | `fluentGridView` | `itemCount`, `viewportWidth`, `viewportHeight`, `selection: &mut SelectionModel`, `itemWidth = 160.0f32`, `itemHeight = 120.0f32`, `spacing = 8.0f32`, `itemBuilder` | Virtualized multi-column tile grid built on `fluentGridViewStyle` |
 | `fluentLazyList` | `itemCount`, `viewportWidth`, `viewportHeight`, `state: &mut LazyListState`, `gap = 0.0f32`, `overscanPixels = 120.0f32`, `itemBuilder` | Variable-height virtualized list styled with `fluentLazyListStyle` |
@@ -129,7 +129,7 @@ Overlays paint through Cuju's overlay layer (`beginOverlay` / `endOverlay`), han
 
 - **Date math and pickers.** `FluentDate` comes with `fluentIsLeapYear`, `fluentDaysInMonth`, `fluentDateDayOfWeek`, `fluentDateNormalize`, `fluentDateCompare`, `fluentDateClamp`, `fluentDateToSerial`, `fluentDateFromSerial`, `fluentDateAddDays`, `fluentDateFormat`, and `fluentDateFormatIso`.
     - **`fluentCalendarView`** (`selected: FluentDate`, `today = null`, `minDate = null`, `maxDate = null`, `inFlyout = false`) renders an interactive Month, Year, and Decade (`FluentCalendarMode`) calendar and returns the updated `FluentDate`.
-    - **`fluentCalendarDatePicker`** (`value: FluentDate`, `header = ""`, `placeholder = "Pick a date"`, `isoFormat = false`, `today = null`, `minDate = null`, `maxDate = null`) opens `fluentCalendarView` inside a flyout.
+    - **`fluentCalendarDatePicker`** (`value: FluentDate? = null`, `header = ""`, `placeholder = "Pick a date"`, `isoFormat = false`, `today = null`, `minDate = null`, `maxDate = null`) opens `fluentCalendarView` inside a flyout and returns `FluentDate?` (`null` displays `placeholder`).
     - **`fluentDatePicker`** (`value: FluentDate`, `header = ""`, `minYear = 1900i32`, `maxYear = 2100i32`) uses three-column flyout selectors for month, day, and year.
 - **Time math and picker.** `FluentTime` comes with `fluentTimeNormalize`, `fluentTimeHour12`, `fluentTimeIsPm`, `fluentTimeFrom12h`, and `fluentTimeFormat`. **`fluentTimePicker`** (`value: FluentTime`, `header = ""`, `use24HourClock = false`, `minuteIncrement = 1i32`) opens column selectors for hour, minute, and AM/PM.
 - **Color math and picker.** `FluentHsv`, `fluentHsvToRgba8`, `fluentRgba8ToHsv`, `fluentRgba8ToHex`, and `fluentHexToRgba8` back **`fluentColorPicker`** (`rgba8: U32`, `isAlphaEnabled = true`, `showHex = true`, `showChannels = true`, `showSwatches = true`), which returns the selected `U32` RGBA8 color.
@@ -148,7 +148,7 @@ impl Ui {
     infoOpen: &mut Bool,
     dialogOpen: &mut Bool,
     dialogResult: &mut FluentDialogResult,
-    date: &mut FluentDate,
+    date: &mut FluentDate?,
     tableModel: &mut TableModel,
     toasts: &mut FluentToasts
   ) {

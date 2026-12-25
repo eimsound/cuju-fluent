@@ -22,7 +22,7 @@ internal fun ktvReconcileDrag(items: &Buf<FluentKeyedTabItem>, state: &mut KtvSt
   }
 }
 
-/// Ends click suppression on a new press, then cancels the drag on Escape or pointer cancel.
+/// Ends click suppression on a new press, then cancels the drag on Escape, pointer cancel, or lost hold/focus.
 internal fun ktvCancelDrag(ui: &mut Ui, state: &mut KtvState) {
   if (
     state.suppressClick && ui.input.pointerDown && ui.input.pointerButton == PointerButton.Primary
@@ -31,10 +31,13 @@ internal fun ktvCancelDrag(ui: &mut Ui, state: &mut KtvState) {
   }
   if (state.dragKey.len == 0u64) { return }
   val escapeDown = ui.input.keyDown && !ui.keyConsumed() && ui.input.keyDownCode == KEY_ESCAPE
-  if (!ui.input.pointerCancel && !escapeDown) { return }
+  val lostHold =
+    !ui.windowFocused() ||
+    (!ktvPrimaryUp(ui) && !ui.input.pointerDown && (ui.pointerButtons() & 1u32) == 0u32)
+  if (!ui.input.pointerCancel && !escapeDown && !lostHold) { return }
   if (escapeDown) { ui.markKeyConsumed() }
   ktvClearDrag(state)
-  state = state.copy(suppressClick = escapeDown && !ui.input.pointerCancel)
+  state = state.copy(suppressClick = escapeDown && !ui.input.pointerCancel && !lostHold)
   ui.markChanged()
 }
 

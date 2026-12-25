@@ -363,6 +363,282 @@ private fun ovCheckCommandFlyoutKeys(): I32 {
   1i32
 }
 
+// Empty menu after an open submenu still dismisses on Escape, and tall menus scroll & clip hit-rects.
+private fun ovCheckEmptyAndScrollMenu(): I32 {
+  val anchor = ovProbeAnchor(OV_PROBE_ANCHOR_X)
+  var probe = ovProbeNew()
+  ovProbeStep(probe, Bytes(), anchor)
+  ovProbeStep(probe, ovKey(KEY_ARROW_DOWN), anchor)
+  ovProbeStep(probe, ovKey(KEY_ENTER), anchor)
+  if (!ovRowShows(probe, 2i32)) { return 210i32 }
+  val emptyItems = Buf<FluentMenuItem>()
+  ovProbeStep(probe, Bytes(), anchor, menu = Some(emptyItems.share()))
+  ovProbeStep(probe, ovKey(KEY_ESCAPE), anchor, menu = Some(emptyItems))
+  if (probe.open) { return 211i32 }
+
+  var tallRuntime = uiRuntimeNew(800u32, 160u32, 1.0f32, ThemeMode.Light)
+  var tallItems = Buf<FluentMenuItem>()
+  for (i in 0u32 until 12u32) {
+    tallItems.push(fluentMenuItem("item.${i}", "Item ${i}"))
+  }
+  var tallOpen = true
+  var tallClicked = -1i32
+  var tallOverlayId = 0u64
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  {
+    val _ = uiStepFast(
+      tallRuntime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      tallOverlayId = childId("tall")
+      fluentMenuFlyout(
+        "tall",
+        Rect(20.0f32, 4.0f32, 80.0f32, 24.0f32),
+        tallItems,
+        tallOpen,
+        tallClicked
+      )
+    }
+  }
+  val bottomHiddenBefore =
+    ovNodeRect(tallRuntime, ovMenuRowId(tallOverlayId, 11i32)) ?: return 212i32
+  if (bottomHiddenBefore.height > 0.0f32) { return 213i32 }
+
+  val endEvents = ovKey(KEY_END)
+  {
+    val _ = uiStepFast(
+      tallRuntime,
+      endEvents,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      fluentMenuFlyout(
+        "tall",
+        Rect(20.0f32, 4.0f32, 80.0f32, 24.0f32),
+        tallItems,
+        tallOpen,
+        tallClicked
+      )
+    }
+  }
+  val bottomVisibleAfter =
+    ovNodeRect(tallRuntime, ovMenuRowId(tallOverlayId, 11i32)) ?: return 214i32
+  val topHiddenAfter = ovNodeRect(tallRuntime, ovMenuRowId(tallOverlayId, 0i32)) ?: return 215i32
+  if (bottomVisibleAfter.height <= 0.0f32 || topHiddenAfter.height > 0.0f32) { return 216i32 }
+
+  var wheelUp = Bytes()
+  encodeInputEvent(wheelUp, InputEvent.Scroll(60.0f32, 80.0f32, 0.0f32, -500.0f32, 0u32))
+  {
+    val _ = uiStepFast(
+      tallRuntime,
+      wheelUp,
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paintSink,
+      commands,
+      a11y
+    ) {
+      fluentMenuFlyout(
+        "tall",
+        Rect(20.0f32, 4.0f32, 80.0f32, 24.0f32),
+        tallItems,
+        tallOpen,
+        tallClicked
+      )
+    }
+  }
+  val topVisibleAfterWheel =
+    ovNodeRect(tallRuntime, ovMenuRowId(tallOverlayId, 0i32)) ?: return 217i32
+  if (topVisibleAfterWheel.height <= 0.0f32) { return 218i32 }
+  1i32
+}
+
+private data OvFocusRestoreProbe(
+  val menuOpen: Bool = false,
+  val menuClicked: I32 = -1i32,
+  val triggerId: U64 = 0u64,
+  val openBarIndex: I32 = -1i32,
+  val barMenu: I32 = -1i32,
+  val barItem: I32 = -1i32,
+  val editTriggerId: U64 = 0u64
+)
+
+private fun ovStepMenuFocusScene(
+  runtime: &mut UiRuntime,
+  probe: &mut OvFocusRestoreProbe,
+  items: &Buf<FluentMenuItem>,
+  titles: &Buf<String>,
+  menus: &Buf<Buf<FluentMenuItem>>,
+  events: &Bytes
+) {
+  var menuOpen = probe.menuOpen
+  var menuClicked = -1i32
+  var triggerId = probe.triggerId
+  var openBarIndex = probe.openBarIndex
+  var barMenu = -1i32
+  var barItem = -1i32
+  var editTriggerId = probe.editTriggerId
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ = uiStepFast(
+    runtime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    triggerId = childId("launch")
+    val _ = fluentButton("launch", "Launch") {}
+    if (menuOpen) {
+      fluentMenuFlyout(
+        "fly",
+        Rect(20.0f32, 60.0f32, 80.0f32, 32.0f32),
+        items,
+        menuOpen,
+        menuClicked
+      )
+    }
+    editTriggerId = childId("mb.trigger.1")
+    fluentMenuBar("mb", titles, menus, openBarIndex, barMenu, barItem)
+  }
+  probe = OvFocusRestoreProbe(
+    menuOpen = menuOpen,
+    menuClicked = menuClicked,
+    triggerId = triggerId,
+    openBarIndex = openBarIndex,
+    barMenu = barMenu,
+    barItem = barItem,
+    editTriggerId = editTriggerId
+  )
+}
+
+// MenuFlyout and MenuBar restore focus to trigger / pre-open widget on Escape and item activation.
+private fun ovCheckMenuFocusRestore(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  val items = ovMakeSampleMenu()
+  var titles = Buf<String>()
+  titles.push("File")
+  titles.push("Edit")
+  var menus = Buf<Buf<FluentMenuItem>>()
+  menus.push(ovMakeSampleMenu())
+  menus.push(ovMakeSampleMenu())
+  var probe = OvFocusRestoreProbe()
+
+  ovStepMenuFocusScene(runtime, probe, items, titles, menus, Bytes())
+  ovStepMenuFocusScene(runtime, probe, items, titles, menus, ovKey(KEY_TAB))
+  if (runtime.focusedId != probe.triggerId) { return 220i32 }
+  probe = probe.copy(menuOpen = true)
+  ovStepMenuFocusScene(runtime, probe, items, titles, menus, Bytes())
+  if (runtime.focusedId == probe.triggerId) { return 221i32 }
+  ovStepMenuFocusScene(runtime, probe, items, titles, menus, ovKey(KEY_ENTER))
+  if (probe.menuOpen || probe.menuClicked != 0i32 || runtime.focusedId != probe.triggerId) {
+    return 222i32
+  }
+
+  probe = probe.copy(menuOpen = true)
+  ovStepMenuFocusScene(runtime, probe, items, titles, menus, Bytes())
+  ovStepMenuFocusScene(runtime, probe, items, titles, menus, ovKey(KEY_ESCAPE))
+  if (probe.menuOpen || runtime.focusedId != probe.triggerId) { return 223i32 }
+
+  probe = probe.copy(openBarIndex = 1i32)
+  ovStepMenuFocusScene(runtime, probe, items, titles, menus, Bytes())
+  ovStepMenuFocusScene(runtime, probe, items, titles, menus, ovKey(KEY_ESCAPE))
+  if (probe.openBarIndex != -1i32 || runtime.focusedId != probe.editTriggerId) { return 224i32 }
+
+  probe = probe.copy(openBarIndex = 1i32)
+  ovStepMenuFocusScene(runtime, probe, items, titles, menus, Bytes())
+  ovStepMenuFocusScene(runtime, probe, items, titles, menus, ovKey(KEY_ENTER))
+  if (
+    probe.openBarIndex != -1i32 || probe.barMenu != 1i32 || runtime.focusedId != probe.editTriggerId
+  ) {
+    return 225i32
+  }
+  1i32
+}
+
+private fun ovStepCommandFlyoutFit(
+  runtime: &mut UiRuntime,
+  manyItems: &Buf<FluentCommandItem>,
+  isOpen: &mut Bool,
+  clicked: &mut I32,
+  buttonId: &mut U64,
+  flyoutId: &mut U64,
+  events: &Bytes
+) {
+  var scene = Bytes()
+  var paintSink = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  val _ = uiStepFast(
+    runtime,
+    events,
+    RenderMode.GpuScene.discriminant,
+    scene,
+    paintSink,
+    commands,
+    a11y
+  ) {
+    buttonId = childId("host_btn")
+    val _ = fluentButton("host_btn", "Host") {}
+    flyoutId = childId("cbf_fit")
+    fluentCommandBarFlyout(
+      "cbf_fit",
+      Rect(40.0f32, 60.0f32, 80.0f32, 30.0f32),
+      manyItems,
+      isOpen,
+      clicked,
+      width = 140.0f32,
+      expanded = true
+    )
+  }
+}
+
+// Narrow CommandBarFlyout overflows excess primary icons to secondary list and restores pre-open focus.
+private fun ovCheckCommandFlyoutFitAndFocus(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var manyItems = Buf<FluentCommandItem>()
+  for (i in 0u32 until 8u32) {
+    manyItems.push(fluentCommandItem("cmd.${i}", "Command ${i}", fluentIconCopy16Regular()))
+  }
+  var isOpen = false
+  var clicked = -1i32
+  var buttonId = 0u64
+  var flyoutId = 0u64
+
+  ovStepCommandFlyoutFit(runtime, manyItems, isOpen, clicked, buttonId, flyoutId, Bytes())
+  ovStepCommandFlyoutFit(runtime, manyItems, isOpen, clicked, buttonId, flyoutId, ovKey(KEY_TAB))
+  if (runtime.focusedId != buttonId) { return 230i32 }
+  isOpen = true
+  ovStepCommandFlyoutFit(runtime, manyItems, isOpen, clicked, buttonId, flyoutId, Bytes())
+  // Width 140 leaves budget 94 => 2 primary commands (0, 1) + More + 6 secondary rows.
+  if (ovNodeRect(runtime, widgetIdMixTag(flyoutId, "prim.1")) == null) { return 231i32 }
+  if (ovNodeRect(runtime, widgetIdMixTag(flyoutId, "prim.2")) != null) { return 232i32 }
+  if (ovNodeRect(runtime, ovMenuRowId(flyoutId, 0i32)) == null) { return 233i32 }
+  ovStepCommandFlyoutFit(runtime, manyItems, isOpen, clicked, buttonId, flyoutId, ovKey(KEY_ENTER))
+  if (isOpen || clicked != 0i32 || runtime.focusedId != buttonId) { return 234i32 }
+
+  isOpen = true
+  ovStepCommandFlyoutFit(runtime, manyItems, isOpen, clicked, buttonId, flyoutId, Bytes())
+  ovStepCommandFlyoutFit(runtime, manyItems, isOpen, clicked, buttonId, flyoutId, ovKey(KEY_ESCAPE))
+  if (isOpen || runtime.focusedId != buttonId) { return 235i32 }
+  1i32
+}
+
 internal fun ovCheckMenus(): I32 {
   val model = ovCheckMenuModel()
   if (model != 1i32) { return model }
@@ -386,6 +662,10 @@ internal fun ovCheckMenus(): I32 {
   if (paint != 1i32) { return paint }
   val context = ovCheckContextMenu()
   if (context != 1i32) { return context }
+  val emptyAndScroll = ovCheckEmptyAndScrollMenu()
+  if (emptyAndScroll != 1i32) { return emptyAndScroll }
+  val focusRestore = ovCheckMenuFocusRestore()
+  if (focusRestore != 1i32) { return focusRestore }
   ovCheckMenuFlow()
 }
 
@@ -394,5 +674,7 @@ internal fun ovCheckCommandKinds(): I32 {
   if (model != 1i32) { return model }
   val keys = ovCheckCommandFlyoutKeys()
   if (keys != 1i32) { return keys }
+  val fitFocus = ovCheckCommandFlyoutFitAndFocus()
+  if (fitFocus != 1i32) { return fitFocus }
   ovCheckCommandFlow()
 }

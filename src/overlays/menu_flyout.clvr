@@ -14,7 +14,8 @@ internal fun ovMenuFlyoutImpl(
   isOpen: &mut Bool,
   clickedIndex: &mut I32,
   resetActive: Bool,
-  size: FluentLayoutProps
+  size: FluentLayoutProps,
+  restoreFocusOverride: U64 = 0u64
 ) {
   clickedIndex = -1i32
   val theme = ui.readFluentTheme()
@@ -22,9 +23,14 @@ internal fun ovMenuFlyoutImpl(
   val testId = if (size.testId.len > 0u64) { size.testId.share() } else { id.share() }
   val frame = ovMenuFrame(ui, anchorBounds, size, compact)
   val overlayId = ui.childId(id)
+  val savedFocusId = ovMenuTrackOpenFocus(ui, overlayId, isOpen)
+  val targetFocus = if (restoreFocusOverride != 0u64) { restoreFocusOverride } else { savedFocusId }
   val slot = ovMenuStateSlot(overlayId)
   val parents = ovMenuParents(items)
-  if (resetActive) { ui.headlessTypeAheadReset(overlayId) }
+  if (resetActive) {
+    ui.headlessTypeAheadReset(overlayId)
+    ovMenuResetScrolls(ui, overlayId, items)
+  }
   var state = if (isOpen && !resetActive) {
     ovMenuStateLoad(ui, slot, items, parents)
   } else {
@@ -32,7 +38,7 @@ internal fun ovMenuFlyoutImpl(
   }
   val level = ovMenuParent(parents, state.active)
   if (isOpen) { ovMenuHandleEscape(ui, overlayId, parents, state) }
-  val before = ovPlaceMenu(ui, items, parents, state.open, frame)
+  val before = ovPlaceMenu(ui, overlayId, items, parents, state.open, frame)
   val root = before[0u64].share()
 
   val label = id.share()
@@ -50,13 +56,22 @@ internal fun ovMenuFlyoutImpl(
     true,
     overMenu
   ) {
+    val activeBeforeResolve = state.active
     ovMenuResolveActive(this, overlayId, items, parents, state)
-    ovMenuHandlePointer(this, overlayId, items, parents, before, state)
+    val currentPanels = ovPlaceMenu(this, overlayId, items, parents, state.open, frame)
+    ovMenuHandlePointer(this, overlayId, items, parents, currentPanels, state)
+    val activeAfterPointer = state.active
     ovMenuHandleTyping(this, overlayId, items, parents, state)
     selected = ovMenuHandleKeys(this, overlayId, items, parents, state)
 
-    val panels = ovPlaceMenu(this, items, parents, state.open, frame)
-    val clicked = ovPaintMenu(this, label, items, parents, panels, state, testId, theme)
+    var panels = ovPlaceMenu(this, overlayId, items, parents, state.open, frame)
+    if (
+      state.active != activeAfterPointer ||
+        (activeBeforeResolve < 0i32 && state.active >= 0i32)
+    ) {
+      ovMenuRevealActive(this, overlayId, items, parents, panels, state.active)
+    }
+    val clicked = ovPaintMenu(this, overlayId, label, items, parents, panels, state, testId, theme)
     if (ovMenuOpens(items, clicked)) {
       ovMenuClickSubmenu(this, parents, state, clicked)
       requestAnimationFrame()
@@ -67,15 +82,38 @@ internal fun ovMenuFlyoutImpl(
 
   if (selected >= 0i32) {
     clickedIndex = selected
+    isOpen = false
+    val _ = ui.headlessOverlayScope(
+      id.share(),
+      false,
+      frame.anchor,
+      root.bounds.width,
+      root.bounds.height,
+      OverlaySide.Bottom,
+      true,
+      false
+    ) {}
+    if (targetFocus != 0u64 && !ui.isBehindModal(targetFocus)) {
+      ui.requestFocus(targetFocus)
+    }
     ui.requestAnimationFrame()
+  } else if (overlay.dismissed) {
+    isOpen = false
+    if (
+      ui.input.keyDown && ui.input.keyDownCode == KEY_ESCAPE &&
+        targetFocus != 0u64 && !ui.isBehindModal(targetFocus)
+    ) {
+      ui.requestFocus(targetFocus)
+    }
   }
-  if (selected >= 0i32 || overlay.dismissed) { isOpen = false }
   val closed = !isOpen || !overlay.isOpen
   if (closed || ovMenuParent(parents, state.active) != level) {
     ui.headlessTypeAheadReset(overlayId)
   }
   if (closed) {
     state = ovMenuStateNew()
+    ovMenuResetScrolls(ui, overlayId, items)
+    ovMenuClearOpenFocus(ui, overlayId)
   } else if (state.pending) {
     val now = ui.timestampMs()
     ui.requestNextFrame(
@@ -92,6 +130,7 @@ internal fun ovMenuFlyoutImpl(
 /// Paints the popups of an open menu, root first. Returns the clicked item, or `-1`.
 private fun ovPaintMenu(
   ui: &mut Ui,
+  overlayId: U64,
   label: &String,
   items: &Buf<FluentMenuItem>,
   parents: &Buf<I32>,
@@ -101,17 +140,22 @@ private fun ovPaintMenu(
   theme: &FluentTheme
 ): I32 {
   val top = ovMenuPanelAt(panels, ui.pointerX(), ui.pointerY())
+  val wheelPanel = if (ui.input.hasScroll) {
+    ovMenuPanelAt(panels, ui.input.scrollX, ui.input.scrollY)
+  } else {
+    -1i32
+  }
   var clicked = -1i32
   for (k in 0u32 until panels.len.truncU32()) {
-    val panel = panels[k.toU64()].share()
-    val owner = ovMenuItemAt(items, panel.parent)
+    val rawPanel = panels[k.toU64()].share()
+    val owner = ovMenuItemAt(items, rawPanel.parent)
     val scope = if (owner == null) {
       ovOpenMenuSurface(
         ui,
         "menu",
         label.share(),
-        panel.rows.len,
-        panel.bounds,
+        rawPanel.rows.len,
+        rawPanel.bounds,
         testId.utf8,
         theme
       )
@@ -119,14 +163,15 @@ private fun ovPaintMenu(
       val submenuTestId = "${testId}.${owner.id}"
       ovOpenMenuSurface(
         ui,
-        ovIndexedId("menu", ".", panel.parent.truncU32()),
+        ovIndexedId("menu", ".", rawPanel.parent.truncU32()),
         owner.label.share(),
-        panel.rows.len,
-        panel.bounds,
+        rawPanel.rows.len,
+        rawPanel.bounds,
         submenuTestId.utf8,
         theme
       )
     }
+    val panel = ovMenuStepPanelWheel(ui, overlayId, rawPanel, k.truncI32() == wheelPanel)
     val row = ovMenuRows(ui, items, parents, panel, state, k.truncI32() < top, theme)
     if (row >= 0i32) { clicked = row }
     fluentLeaveNodeScope(ui, scope)

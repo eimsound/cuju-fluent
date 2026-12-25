@@ -28,8 +28,55 @@ private fun ovCommandFlyoutStripWidth(
   width
 }
 
+private fun ovCommandFlyoutMaxWidth(ui: &Ui, size: &FluentLayoutProps): F32 {
+  val viewportWidth = ovFiniteClamp(ui.viewportWidth(), 800.0f32, 80.0f32, OV_MAX_COORD)
+  val maxAutoWidth = f32Max(80.0f32, f32Min(320.0f32, viewportWidth - 16.0f32))
+  val targetWidth = if (size.width > 0.0f32) {
+    f32Max(size.width, size.minWidth)
+  } else {
+    f32Max(maxAutoWidth, size.minWidth)
+  }
+  f32Min(viewportWidth, targetWidth)
+}
+
+/// Moves primary commands that cannot fit inside `maxFlyoutWidth` into the front of `secondary`.
+private fun ovFitCommandFlyoutSplit(
+  items: &Buf<FluentCommandItem>,
+  split: OvCommandSplit,
+  maxFlyoutWidth: F32
+): OvCommandSplit {
+  if (ovCommandFlyoutStripWidth(items, split) <= maxFlyoutWidth) { return split }
+  val budget = f32Max(0.0f32, maxFlyoutWidth - 46.0f32)
+  var fitPrimary = Buf<U32>()
+  var moved = Buf<U32>()
+  var usedWidth = 0.0f32
+  var overflowing = false
+  for (k in 0u64 until split.primary.len) {
+    val index = split.primary[k]
+    val kind = items[index.toU64()].kind
+    val itemWidth =
+      if (kind == FluentCommandKind.Separator) { OV_COMMAND_SEPARATOR_W + 2.0f32 } else { 38.0f32 }
+    if (!overflowing && usedWidth + itemWidth <= budget) {
+      fitPrimary.push(index)
+      usedWidth = usedWidth + itemWidth
+    } else {
+      overflowing = true
+      moved.push(index)
+    }
+  }
+  var allSecondary = Buf<U32>.withCapacity(moved.len +% split.secondary.len)
+  for (k in 0u64 until moved.len) {
+    allSecondary.push(moved[k])
+  }
+  for (k in 0u64 until split.secondary.len) {
+    allSecondary.push(split.secondary[k])
+  }
+  OvCommandSplit(ovTrimSeparators(items, fitPrimary), ovTrimSeparators(items, allSecondary))
+}
+
 private fun ovPlaceCommandFlyout(
-  ui: &Ui,
+  ui: &mut Ui,
+  overlayId: U64,
   items: &Buf<FluentCommandItem>,
   split: &OvCommandSplit,
   menu: &Buf<FluentMenuItem>,
@@ -62,7 +109,10 @@ private fun ovPlaceCommandFlyout(
   val listTop = OV_CBF_STRIP_H + 5.0f32
   val listBounds =
     Rect(bounds.x, bounds.y + listTop, bounds.width, f32Max(0.0f32, bounds.height - listTop))
-  val list = OvMenuPanel(-1i32, rows, metrics, listBounds, size.compact)
+  var list = OvMenuPanel(-1i32, rows, metrics, listBounds, size.compact)
+  if (showsList) {
+    list = list.copy(scrollY = ovMenuReadScroll(ui, overlayId, list))
+  }
   OvCommandFlyoutLayout(bounds, showsList, list)
 }
 
@@ -83,6 +133,9 @@ private fun ovCommandFlyoutStrip(
   expanded: &mut Bool,
   theme: &FluentTheme
 ): I32 {
+  val stripBounds =
+    Rect(surface.x, surface.y, surface.width, f32Min(OV_CBF_STRIP_H, surface.height))
+  val clipGuard = fluentPushClip(ui, stripBounds, FLUENT_RADIUS_OVERLAY)
   var clicked = -1i32
   var cursorX = if (ui.isRtl()) {
     surface.x + surface.width - 4.0f32
@@ -94,18 +147,28 @@ private fun ovCommandFlyoutStrip(
     val item = items[index.toU64()].share()
     if (item.kind == FluentCommandKind.Separator) {
       val line = ovCommandFlyoutStripRect(ui, surface, cursorX, OV_COMMAND_SEPARATOR_W)
-      ovCommandSeparator(ui, line.x, line.y, line.height, theme.colors)
+      if (rectIntersect(line, stripBounds).width > 0.0f32) {
+        ovCommandSeparator(ui, line.x, line.y, line.height, theme.colors)
+      }
     } else {
       val bounds = ovCommandFlyoutStripRect(ui, surface, cursorX, 36.0f32)
-      if (ovCommandIconButton(ui, ovIndexedId("prim", ".", index), item, bounds, theme)) {
+      val clippedBounds = rectIntersect(bounds, stripBounds)
+      if (
+        clippedBounds.width > 0.0f32 &&
+          ovCommandIconButton(ui, ovIndexedId("prim", ".", index), item, clippedBounds, theme)
+      ) {
         clicked = index.truncI32()
       }
     }
   }
   if (split.secondary.len > 0u64) {
     val bounds = ovCommandFlyoutStripRect(ui, surface, cursorX, 36.0f32)
-    ovCommandFlyoutMoreButton(ui, bounds, expanded, theme)
+    val clippedBounds = rectIntersect(bounds, stripBounds)
+    if (clippedBounds.width > 0.0f32) {
+      ovCommandFlyoutMoreButton(ui, clippedBounds, expanded, theme)
+    }
   }
+  fluentPopClip(ui, clipGuard)
   clicked
 }
 
@@ -181,6 +244,9 @@ private fun ovCommandFlyoutStripKeys(
   } else if (keyCode == KEY_ARROW_DOWN) {
     val first = ovMenuFirstSelectable(menu, list.rows)
     if (first < 0i32) { return }
+    if (!expanded) {
+      ovMenuWriteScroll(ui, overlayId, -1i32, 0.0f32)
+    }
     expanded = true
     ui.requestFocus(ovMenuRowId(overlayId, first))
     ui.markKeyConsumed()
@@ -211,7 +277,11 @@ private fun ovCommandFlyoutList(
   }
   var panels = Buf<OvMenuPanel>()
   panels.push(list.share())
+  {
+    val _ = ovMenuStepWheel(ui, overlayId, panels)
+  }
   ovMenuHandlePointer(ui, overlayId, menu, parents, panels, state)
+  val activeAfterPointer = state.active
   var chosen = -1i32
   if (state.active < 0i32) {
     ui.headlessTypeAheadReset(overlayId)
@@ -228,7 +298,11 @@ private fun ovCommandFlyoutList(
       chosen = ovMenuHandleKeys(ui, overlayId, menu, parents, state)
     }
   }
-  val clicked = ovMenuRows(ui, menu, parents, list, state, false, theme)
+  if (state.active != activeAfterPointer) {
+    ovMenuRevealActive(ui, overlayId, menu, parents, panels, state.active)
+  }
+  val scrolledList = panels[0u64].share()
+  val clicked = ovMenuRows(ui, menu, parents, scrolledList, state, false, theme)
   if (clicked >= 0i32) { clicked } else { chosen }
 }
 
@@ -246,18 +320,23 @@ private fun ovCommandFlyoutImpl(
 ) {
   clickedIndex = -1i32
   val theme = ui.readFluentTheme()
-  val split = ovSplitCommands(items, 0xffff_ffffu32)
+  val effectiveSize = size.copy(compact = theme.compactDensity || size.compact)
+  val rawSplit = ovSplitCommands(items, 0xffff_ffffu32)
+  val split =
+    ovFitCommandFlyoutSplit(items, rawSplit, ovCommandFlyoutMaxWidth(ui, effectiveSize))
   val menu = ovSecondaryMenu(items, split.secondary)
   val overlayId = ui.childId(id)
+  val savedFocusId = ovMenuTrackOpenFocus(ui, overlayId, isOpen)
   val openSlot = widgetIdMixU64(overlayId, FL_SALT_CMD_FLYOUT_OPEN)
   val expandedSlot = widgetIdMixU64(overlayId, FL_SALT_CMD_FLYOUT_EXPANDED)
   val opening = isOpen && (reopen || !ui.rememberBoolById(openSlot, false))
+  if (opening) { ovMenuWriteScroll(ui, overlayId, -1i32, 0.0f32) }
   var showsMenu =
     if (opening) { expanded } else { ui.rememberBoolById(expandedSlot, expanded) }
   val anchor = ovSanitizeAnchor(anchorBounds)
   val testIdBytes = fluentTestIdBytes(id, size.testId)
-  val effectiveSize = size.copy(compact = theme.compactDensity || size.compact)
-  val layout = ovPlaceCommandFlyout(ui, items, split, menu, showsMenu, anchor, effectiveSize)
+  val layout =
+    ovPlaceCommandFlyout(ui, overlayId, items, split, menu, showsMenu, anchor, effectiveSize)
 
   val label = id.share()
   val showedMenu = layout.showsList
@@ -296,11 +375,39 @@ private fun ovCommandFlyoutImpl(
   if (selected >= 0i32) {
     clickedIndex = selected
     isOpen = items[selected.truncU32().toU64()].kind == FluentCommandKind.Toggle
+    if (!isOpen) {
+      val _ = ui.headlessOverlayScope(
+        id.share(),
+        false,
+        anchor,
+        layout.bounds.width,
+        layout.bounds.height,
+        OverlaySide.Bottom,
+        true
+      ) {}
+      if (savedFocusId != 0u64 && !ui.isBehindModal(savedFocusId)) {
+        ui.requestFocus(savedFocusId)
+      }
+    }
     ui.requestAnimationFrame()
   }
-  if (overlay.dismissed) { isOpen = false }
+  if (overlay.dismissed) {
+    isOpen = false
+    if (
+      ui.input.keyDown && ui.input.keyDownCode == KEY_ESCAPE &&
+        savedFocusId != 0u64 && !ui.isBehindModal(savedFocusId)
+    ) {
+      ui.requestFocus(savedFocusId)
+    }
+  }
   if (showsMenu != showedMenu && menu.len > 0u64) { ui.requestAnimationFrame() }
-  if (!isOpen || !showsMenu) { ui.headlessTypeAheadReset(overlayId) }
+  if (!isOpen || !showsMenu) {
+    ui.headlessTypeAheadReset(overlayId)
+    ovMenuWriteScroll(ui, overlayId, -1i32, 0.0f32)
+  }
+  if (!isOpen) {
+    ovMenuClearOpenFocus(ui, overlayId)
+  }
   ui.saveBoolById(openSlot, isOpen)
   ui.saveBoolById(expandedSlot, showsMenu)
 }

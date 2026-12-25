@@ -111,10 +111,16 @@ Mirrors the exact same lower-triangular `shared/` pattern:
 
 6. **Pure Read Paths & Explicit Option Types (No Magic Sentinels)**:
    - Read/query predicates (`tipLatest`, `tipLoad`, `tipOtherOpen`, `tipHasEscapeKey`, `tipIsDismissed`, `ovImeOwnsKeys`) take `&Ui` and **must never** call `ui.touchSlot`, `ui.markKeyConsumed`, or write slots. Side effects live explicitly in event-handling callers.
-   - Use `T?` instead of magic sentinels at API boundaries:
+   - Use `T?` (or explicit collections) instead of magic sentinels at API boundaries:
      - `fluentSurface`: `radius: F32? = null`, `backgroundOverride: U32? = null`, `borderOverride: U32? = null` (`Some(0u32)` is unambiguously transparent override vs `null` default).
-     - `fluentSplitPanel`: `ratio: F32? = null` (explicit controlled split ratio without callers touching `FL_SALT_SPLIT_RATIO`; `null` preserves uncontrolled interactive persistence).
+     - `fluentSplitPanel`: `ratio: F32? = null` (explicit controlled split ratio without callers touching `FL_SALT_SPLIT_RATIO`; `null` preserves uncontrolled interactive persistence); `fluentSplitView` delegates directly to controlled `fluentSplitPanel`.
+     - `fluentTitleBar` / `fluentTitleBarShell`: `isMaximized: Bool? = null` (`Some(flag)` syncs controlled host window state; `null` uses internal slot persistence).
      - `fluentNavSidePane`: returns `U32?` (`Some(index)` on pointer/keyboard/A11y item activation — including re-activating an already-selected item — or `null`, eliminating white-box `headlessClickable` slot reads in callers).
+     - `fluentCalendarDatePicker`: `value: FluentDate? = null` returning `FluentDate?` (`null` represents unselected placeholder state without magic zero-date sentinels).
+     - `fluentRadioGroup`: `selectedIndex: &mut U32?` (`null` = unselected, `Some(index)` = selected, replacing out-of-bounds `INDEX_NONE` / `U32.MAX` sentinels).
+     - `fluentTreeView`: `selectedId: &mut U64?` (`null` = unselected, `Some(id)` = selected, allowing `id == 0u64` unambiguously).
+     - `fluentProgressBar`: `severity: FluentSeverity? = null` (`null` = Accent fill, `Some(FluentSeverity.*)` = severity status color, replacing bare `severityCode: U32 = 0u32`).
+     - `FluentToasts`: `pressedIds: Buf<U32> = Buf<U32>()` (multi-press buffer replacing single `pressedId: U32 = 0u32` sentinel so `id == 0u32` and multiple same-frame action presses never collide or overwrite).
      - `tipAnchorAt`: `U64?` (`Some(0u64)` for `(0.0, 0.0)` vs `null` absent).
      - `colNumericValue`: `F64?` (replacing `-Infinity` `0xfff0_0000_0000_0000u64` sentinel).
      - `TreeNode.parentIndex` / `treeNode`: `U32? = null` (replacing bare `0xffff_ffffu32`).

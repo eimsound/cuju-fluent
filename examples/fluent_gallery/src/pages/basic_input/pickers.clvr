@@ -19,7 +19,7 @@ internal fun renderPickersPage(ui: &mut Ui, state: &mut GalleryState, page: &Gal
 // Card 1: DatePicker & CalendarDatePicker
 private fun pickersDateCard(ui: &mut Ui, state: &mut GalleryState) {
   val codePickersDate =
-    "val innerWidth = f32Max(200.0f32, availableWidth())\nval datePickerWidth = f32Min(innerWidth, 260.0f32)\nwrap(Style(id = \"pk.date.wrap\", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {\n  val initialDay = fluentDateToSerial(FluentDate(2026i32, 6i32, 15i32))\n  column(Style(id = \"pk.dp.col\", gap = 8.0f32, width = datePickerWidth)) {\n    val date = fluentDateFromSerial(rememberI32(\"pk.dp.day\", initialDay))\n    val nextDate = fluentDatePicker(\"pk.dp\", date,\n      header = \"DatePicker\", width = datePickerWidth)\n    fluentTextBlock(\"pk.dp.out\", \"Date: \${fluentDateFormat(nextDate)}\")\n    saveI32(\"pk.dp.day\", fluentDateToSerial(nextDate))\n  }\n  column(Style(id = \"pk.cdp.col\", gap = 8.0f32, width = datePickerWidth)) {\n    val calendarDate = fluentDateFromSerial(rememberI32(\"pk.cdp.day\", initialDay))\n    val nextCalendarDate = fluentCalendarDatePicker(\"pk.cdp\", calendarDate,\n      header = \"CalendarDatePicker\", placeholder = \"Pick a date\", width = datePickerWidth)\n    fluentTextBlock(\"pk.cdp.out\", \"ISO: \${fluentDateFormatIso(nextCalendarDate)}\")\n    saveI32(\"pk.cdp.day\", fluentDateToSerial(nextCalendarDate))\n  }\n}"
+    "val innerWidth = f32Max(200.0f32, availableWidth())\nval datePickerWidth = f32Min(innerWidth, 260.0f32)\nwrap(Style(id = \"pk.date.wrap\", gap = 24.0f32, rowGap = 16.0f32, width = innerWidth)) {\n  val initialDay = fluentDateToSerial(FluentDate(2026i32, 6i32, 15i32))\n  column(Style(id = \"pk.dp.col\", gap = 8.0f32, width = datePickerWidth)) {\n    val date = fluentDateFromSerial(rememberI32(\"pk.dp.day\", initialDay))\n    val nextDate = fluentDatePicker(\"pk.dp\", date,\n      header = \"DatePicker\", width = datePickerWidth)\n    fluentTextBlock(\"pk.dp.out\", \"Date: \${fluentDateFormat(nextDate)}\")\n    saveI32(\"pk.dp.day\", fluentDateToSerial(nextDate))\n  }\n  column(Style(id = \"pk.cdp.col\", gap = 8.0f32, width = datePickerWidth)) {\n    val calendarDate = fluentDateFromSerial(rememberI32(\"pk.cdp.day\", initialDay))\n    val nextCalendarDate = fluentCalendarDatePicker(\"pk.cdp\", Some(calendarDate),\n      header = \"CalendarDatePicker\", placeholder = \"Pick a date\", width = datePickerWidth) ?: calendarDate\n    fluentTextBlock(\"pk.cdp.out\", \"ISO: \${fluentDateFormatIso(nextCalendarDate)}\")\n    saveI32(\"pk.cdp.day\", fluentDateToSerial(nextCalendarDate))\n  }\n}"
   galleryExampleCardWithCode(
     ui,
     "pickers-date",
@@ -49,15 +49,16 @@ private fun pickersDateCard(ui: &mut Ui, state: &mut GalleryState) {
       column(Style(id = "pk.cdp.col", gap = 8.0f32, width = datePickerWidth)) {
         val nextCalendarDate = fluentCalendarDatePicker(
           "pk.cdp",
-          state.pickerCalendarPickerDate,
+          Some(state.pickerCalendarPickerDate),
           header = "CalendarDatePicker",
           placeholder = "Pick a date",
           width = datePickerWidth,
           minWidth = f32Min(datePickerWidth, 180.0f32),
           testId = "picker-cal-date"
         )
-        if (nextCalendarDate != state.pickerCalendarPickerDate) {
-          state = state.copy(pickerCalendarPickerDate = nextCalendarDate)
+        val pickedCalendarDate = nextCalendarDate ?: state.pickerCalendarPickerDate
+        if (pickedCalendarDate != state.pickerCalendarPickerDate) {
+          state = state.copy(pickerCalendarPickerDate = pickedCalendarDate)
         }
         galleryStatusPill(this, "ISO: ${fluentDateFormatIso(state.pickerCalendarPickerDate)}")
       }

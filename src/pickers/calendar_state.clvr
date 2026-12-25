@@ -13,9 +13,6 @@ enum FluentCalendarMode: U32 {
   Decade = 2
 }
 
-/// Matches no day, month or year of a calendar.
-internal const PK_NO_DATE: FluentDate = FluentDate(0i32, 0i32, 0i32)
-
 // Where a calendar without a date opens when the caller omits `today`
 private const PK_DEFAULT_TODAY_YEAR: I32 = 2026i32
 private const PK_DEFAULT_TODAY_MONTH: I32 = 12i32
@@ -32,47 +29,66 @@ internal data PkCalState(
   val displayYear: I32,
   val displayMonth: I32,
   val mode: FluentCalendarMode,
-  val lastSelectedYear: I32,
-  val lastSelectedMonth: I32,
-  val lastSelectedDay: I32
+  val lastSelected: FluentDate?
 )
 
-internal fun pkDecodeCalState(raw: &Bytes, fallback: FluentDate): PkCalState {
-  if (raw.len < 24u64) {
+internal fun pkDecodeCalState(
+  raw: &Bytes,
+  fallbackDisplay: FluentDate,
+  fallbackSelected: FluentDate?
+): PkCalState {
+  if (raw.len < 25u64) {
     return PkCalState(
-      fallback.year,
-      fallback.month,
+      fallbackDisplay.year,
+      fallbackDisplay.month,
       FluentCalendarMode.Month,
-      fallback.year,
-      fallback.month,
-      fallback.day
+      fallbackSelected
     )
   }
-  val displayYear = (readU32Le(raw, 0u64) ?: fallback.year.truncU32()).truncI32()
-  val displayMonth = (readU32Le(raw, 4u64) ?: fallback.month.truncU32()).truncI32()
+  val displayYear = (readU32Le(raw, 0u64) ?: fallbackDisplay.year.truncU32()).truncI32()
+  val displayMonth = (readU32Le(raw, 4u64) ?: fallbackDisplay.month.truncU32()).truncI32()
   val rawMode = readU32Le(raw, 8u64) ?: FluentCalendarMode.Month.discriminant
-  val selectedYear = (readU32Le(raw, 12u64) ?: fallback.year.truncU32()).truncI32()
-  val selectedMonth = (readU32Le(raw, 16u64) ?: fallback.month.truncU32()).truncI32()
-  val selectedDay = (readU32Le(raw, 20u64) ?: fallback.day.truncU32()).truncI32()
+  val hasSelected = (readU8(raw, 12u64) ?: 0u8) != 0u8
+  val lastSelected: FluentDate? = if (hasSelected) {
+    val selectedYear = (readU32Le(raw, 13u64) ?: fallbackDisplay.year.truncU32()).truncI32()
+    val selectedMonth = (readU32Le(raw, 17u64) ?: fallbackDisplay.month.truncU32()).truncI32()
+    val selectedDay = (readU32Le(raw, 21u64) ?: fallbackDisplay.day.truncU32()).truncI32()
+    Some(
+      FluentDate(
+        clampI32(selectedYear, 1i32, 9999i32),
+        clampI32(selectedMonth, 1i32, 12i32),
+        clampI32(selectedDay, 1i32, 31i32)
+      )
+    )
+  } else {
+    null
+  }
   val safeMode = FluentCalendarMode.fromDiscriminant(rawMode) ?: FluentCalendarMode.Month
   PkCalState(
     clampI32(displayYear, 1i32, 9999i32),
     clampI32(displayMonth, 1i32, 12i32),
     safeMode,
-    clampI32(selectedYear, 1i32, 9999i32),
-    clampI32(selectedMonth, 1i32, 12i32),
-    clampI32(selectedDay, 1i32, 31i32)
+    lastSelected
   )
 }
 
 internal fun pkEncodeCalState(state: &PkCalState): Bytes {
-  var buffer = Bytes.withCapacity(24u64)
+  var buffer = Bytes.withCapacity(25u64)
   writeU32Le(buffer, state.displayYear.truncU32())
   writeU32Le(buffer, state.displayMonth.truncU32())
   writeU32Le(buffer, state.mode.discriminant)
-  writeU32Le(buffer, state.lastSelectedYear.truncU32())
-  writeU32Le(buffer, state.lastSelectedMonth.truncU32())
-  writeU32Le(buffer, state.lastSelectedDay.truncU32())
+  val selected = state.lastSelected
+  if (selected != null) {
+    writeU8(buffer, 1u8)
+    writeU32Le(buffer, selected.year.truncU32())
+    writeU32Le(buffer, selected.month.truncU32())
+    writeU32Le(buffer, selected.day.truncU32())
+  } else {
+    writeU8(buffer, 0u8)
+    writeU32Le(buffer, 0u32)
+    writeU32Le(buffer, 0u32)
+    writeU32Le(buffer, 0u32)
+  }
   buffer
 }
 

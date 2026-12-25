@@ -331,7 +331,43 @@ private fun ttsCheckWidth(): I32 {
   1i32
 }
 
+/// Non-finite and extreme float coordinates / dimensions clamp cleanly without trapping.
+private fun ttsCheckNonFiniteAnchors(): I32 {
+  var runtime = uiRuntimeNew(600u32, 400u32, 1.0f32, ThemeMode.Light)
+  val notANumber = bitsToF32(0x7fc0_0000u32)
+  val huge = 1.0e30f32
+  var root = 0u64
+  val _ = fbSmokeFrame(runtime, Bytes(), RenderMode.GpuScene) {
+    root = currentId()
+    fluentToolTip("nan", "Tip", notANumber, notANumber, notANumber, notANumber)
+    fluentToolTip("inf", "Tip", f32PosInf(), -f32PosInf(), f32PosInf(), f32PosInf())
+    fluentToolTip(
+      "huge",
+      "Tip",
+      -huge,
+      huge,
+      huge,
+      huge,
+      width = huge,
+      height = huge,
+      side = OverlaySide.Left
+    )
+  }
+  val nanBounds = fbNodeRect(runtime, widgetIdMixTag(root, "nan")) ?: return 150i32
+  val infBounds = fbNodeRect(runtime, widgetIdMixTag(root, "inf")) ?: return 151i32
+  val hugeBounds = fbNodeRect(runtime, widgetIdMixTag(root, "huge")) ?: return 152i32
+  if (
+    !f32IsFinite(nanBounds.x) || !f32IsFinite(infBounds.y) || !f32IsFinite(hugeBounds.width) ||
+      hugeBounds.width > 601.0f32 || hugeBounds.height > 401.0f32
+  ) {
+    return 153i32
+  }
+  1i32
+}
+
 export fun toolTipSmoke(): I32 {
+  val nonFinite = ttsCheckNonFiniteAnchors()
+  if (nonFinite != 1i32) { return nonFinite }
   val pointer = ttsCheckPointer()
   if (pointer != 1i32) { return pointer }
   val keyboard = ttsCheckKeyboard()

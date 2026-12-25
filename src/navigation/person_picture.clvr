@@ -11,6 +11,7 @@ package cuju.fluent
 
 import cuju.*
 import self.theming.*
+import self.primitives.*
 import self.navigation.shared.*
 
 // WinUI 3 `PersonPicture`: initials, deterministic avatar color, fallback glyph and presence badge.
@@ -289,8 +290,7 @@ impl Ui {
     val bounds = allocRect(resolvedSize, resolvedSize)
     val snapped = fluentSnapRect(this, bounds)
     val nodeId = childId(id)
-    val spanStart = beginSpan()
-    val opened = beginPaintNode(nodeId, snapped, fluentTestIdBytes(id, testId))
+    val idBytes = fluentTestIdBytes(id, testId)
 
     val resolvedInitials = if (initials.len > 0u64) {
       initials.share()
@@ -314,29 +314,61 @@ impl Ui {
     } else {
       pickReadableForeground(background, FLUENT_WHITE_RGBA8, FLUENT_BLACK_RGBA8)
     }
-
-    if (showRing) {
-      navExPaintPersonRing(this, snapped, ringColor, colors)
-    }
-    val _ = paintQuad(
-      snapped,
-      background,
-      colors.controlStrokeDefault,
-      fluentStrokeWidth(theme.highContrast),
-      snapped.width * 0.5f32
-    )
-    navExPaintPersonFace(this, snapped, resolvedSize, resolvedInitials, foreground)
+    val effectiveRingColor = if (ringColor != 0u32) { ringColor } else { colors.accentFillDefault }
     // The count pill takes priority over the presence dot
     val effectivePresence = presence ?: FluentPresenceKind.None
-    if (badgeCount > 0u32) {
-      navExPaintPersonBadge(this, snapped, badgeCount, colors)
-    } else if (effectivePresence != FluentPresenceKind.None) {
-      navExPaintPresenceDot(this, snapped, resolvedSize, effectivePresence, colors)
+    val presenceColor = when (effectivePresence) {
+      FluentPresenceKind.Available -> colors.systemSuccess
+      FluentPresenceKind.Away -> colors.systemCaution
+      FluentPresenceKind.Busy -> colors.systemCritical
+      FluentPresenceKind.Offline -> colors.textTertiary
+      FluentPresenceKind.None -> 0u32
     }
 
-    if (opened) { endPaintNode() }
-    val finalSpan = endSpan(spanStart)
-    markFullRebuild()
+    val flags =
+      (if (showRing) { 1u64 } else { 0u64 }) |
+      (if (isRtl()) { 2u64 } else { 0u64 }) |
+      (if (theme.highContrast) { 4u64 } else { 0u64 }) |
+      (effectivePresence.discriminant.toU64() << 4u64) |
+      (badgeCount.toU64() << 16u64)
+    var propertiesHash = flHash2(nodeId, flags)
+    propertiesHash = flHash2(propertiesHash, f32ToBits(resolvedSize).toU64())
+    propertiesHash = flHash2(propertiesHash, f32ToBits(fontScale()).toU64())
+    propertiesHash = widgetIdMixBytes(flHashStr(propertiesHash, resolvedInitials), idBytes)
+    var appearanceHash = flHashU32x4(
+      FNV1A_OFFSET_64,
+      background,
+      foreground,
+      colors.controlStrokeDefault,
+      if (showRing) { effectiveRingColor } else { 0u32 }
+    )
+    appearanceHash = flHashU32x4(
+      appearanceHash,
+      presenceColor,
+      colors.accentFillDefault,
+      colors.solidBackgroundBase,
+      colors.textOnAccentPrimary
+    )
+    val leaf = FluentLeaf(nodeId, propertiesHash, appearanceHash, snapped)
+    val finalSpan = fluentPaintLeaf(this, leaf, idBytes) {
+      if (showRing) {
+        navExPaintPersonRing(this, snapped, ringColor, colors)
+      }
+      val _ = paintQuad(
+        snapped,
+        background,
+        colors.controlStrokeDefault,
+        fluentStrokeWidth(theme.highContrast),
+        snapped.width * 0.5f32
+      )
+      navExPaintPersonFace(this, snapped, resolvedSize, resolvedInitials, foreground)
+      if (badgeCount > 0u32) {
+        navExPaintPersonBadge(this, snapped, badgeCount, colors)
+      } else if (effectivePresence != FluentPresenceKind.None) {
+        navExPaintPresenceDot(this, snapped, resolvedSize, effectivePresence, colors)
+      }
+    }
+
     val arenaIndex = pushArenaNode(
       nodeId,
       NodeKind.Box,

@@ -168,7 +168,7 @@ impl Ui {
       anchorBounds = Rect(
         f32Min(primaryBounds.x, dropdownBounds.x),
         primaryBounds.y,
-        metrics.totalWidth,
+        metrics.primaryWidth + metrics.dividerWidth + metrics.dropdownWidth,
         metrics.height
       )
     }

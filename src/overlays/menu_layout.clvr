@@ -8,6 +8,7 @@ import self.theming.*
 internal data OvMenuMetrics(
   val width: F32,
   val height: F32,
+  val contentHeight: F32,
   val rowHeight: F32,
   val separatorHeight: F32,
   val hasGutter: Bool
@@ -19,8 +20,18 @@ internal data OvMenuPanel(
   val rows: Buf<U32>,
   val metrics: OvMenuMetrics,
   val bounds: Rect,
-  val compact: Bool
+  val compact: Bool,
+  val scrollY: F32 = 0.0f32
 )
+
+internal fun ovMenuMaxScroll(panel: &OvMenuPanel): F32 =
+  f32Max(0.0f32, panel.metrics.contentHeight - panel.bounds.height)
+
+internal fun ovMenuReadScroll(ui: &mut Ui, overlayId: U64, panel: &OvMenuPanel): F32 {
+  val maxScroll = ovMenuMaxScroll(panel)
+  if (maxScroll <= 0.0f32) { return 0.0f32 }
+  clampF32(ui.rememberF32ById(ovMenuScrollSlot(overlayId, panel.parent), 0.0f32), 0.0f32, maxScroll)
+}
 
 /// What all popups of one menu share.
 internal data OvMenuFrame(
@@ -87,19 +98,28 @@ internal fun ovMeasureMenu(
   }
   val gutterWidth = if (hasGutter) { 24.0f32 } else { 0.0f32 }
   val rowHeight = if (compact) { 28.0f32 } else { 32.0f32 }
-  var metrics = OvMenuMetrics(160.0f32, OV_MENU_PAD * 2.0f32, rowHeight, 9.0f32, hasGutter)
+  var metrics = OvMenuMetrics(
+    160.0f32,
+    OV_MENU_PAD * 2.0f32,
+    OV_MENU_PAD * 2.0f32,
+    rowHeight,
+    9.0f32,
+    hasGutter
+  )
   for (k in 0u64 until rows.len) {
     val item = items[rows[k].toU64()].share()
+    val nextContentHeight = metrics.contentHeight + ovMenuEntryHeight(metrics, item)
     metrics = metrics.copy(
       width = f32Max(metrics.width, ovMeasureRow(ui, item, gutterWidth, compact)),
-      height = metrics.height + ovMenuEntryHeight(metrics, item)
+      height = nextContentHeight,
+      contentHeight = nextContentHeight
     )
   }
   val maxWidth = f32Max(160.0f32, f32Min(320.0f32, viewport.width - 16.0f32))
   val maxHeight = f32Max(36.0f32, viewport.height - 16.0f32)
   metrics.copy(
     width = f32Min(metrics.width, maxWidth),
-    height = clampF32(metrics.height, 36.0f32, maxHeight)
+    height = clampF32(metrics.contentHeight, 36.0f32, maxHeight)
   )
 }
 
@@ -108,18 +128,21 @@ private fun ovMenuPanel(
   parent: I32,
   rows: Buf<U32>,
   metrics: OvMenuMetrics,
-  bounds: Rect
+  bounds: Rect,
+  scrollY: F32 = 0.0f32
 ): OvMenuPanel =
   OvMenuPanel(
     parent = parent,
     rows = rows,
     metrics = metrics,
     bounds = bounds,
-    compact = frame.compact
+    compact = frame.compact,
+    scrollY = scrollY
   )
 
 private fun ovPlaceRootMenu(
-  ui: &Ui,
+  ui: &mut Ui,
+  overlayId: U64,
   items: &Buf<FluentMenuItem>,
   parents: &Buf<I32>,
   frame: &OvMenuFrame
@@ -141,7 +164,8 @@ private fun ovPlaceRootMenu(
     )
   )
   val bounds = ovComputeRect(ui, frame.anchor, width, height, OverlaySide.Bottom)
-  ovMenuPanel(frame, -1i32, rows, metrics, bounds)
+  val panel = ovMenuPanel(frame, -1i32, rows, metrics, bounds)
+  panel.copy(scrollY = ovMenuReadScroll(ui, overlayId, panel))
 }
 
 /// Side a submenu of `panels` opens to: the way the cascade already runs, at first the reading direction.
@@ -156,7 +180,8 @@ private fun ovSubmenuSide(ui: &Ui, panels: &Buf<OvMenuPanel>): OverlaySide {
 }
 
 private fun ovPlaceSubmenu(
-  ui: &Ui,
+  ui: &mut Ui,
+  overlayId: U64,
   items: &Buf<FluentMenuItem>,
   parents: &Buf<I32>,
   frame: &OvMenuFrame,
@@ -166,40 +191,47 @@ private fun ovPlaceSubmenu(
   val outer = panels[panels.len -% 1u64].share()
   val rows = ovMenuSiblings(parents, parent)
   val metrics = ovMeasureMenu(ui, items, rows, frame.viewport, frame.compact)
+  val maxRowTop = f32Max(OV_MENU_PAD, outer.bounds.height - metrics.rowHeight - OV_MENU_PAD)
+  val rowTop = clampF32(ovMenuRowTop(items, outer, parent), OV_MENU_PAD, maxRowTop)
   val anchor = Rect(
     outer.bounds.x + OV_MENU_PAD,
-    outer.bounds.y + ovMenuRowTop(items, outer, parent) - OV_MENU_PAD,
+    outer.bounds.y + rowTop - OV_MENU_PAD,
     f32Max(0.0f32, outer.bounds.width - OV_MENU_PAD * 2.0f32),
     metrics.rowHeight
   )
   val width = f32Min(frame.viewport.width, metrics.width)
   val height = f32Min(frame.viewport.height, metrics.height)
   val bounds = ovComputeRect(ui, anchor, width, height, ovSubmenuSide(ui, panels))
-  ovMenuPanel(frame, parent, rows, metrics, bounds)
+  val panel = ovMenuPanel(frame, parent, rows, metrics, bounds)
+  panel.copy(scrollY = ovMenuReadScroll(ui, overlayId, panel))
 }
 
 /// Popups of the menu from the root to the innermost open submenu.
 internal fun ovPlaceMenu(
-  ui: &Ui,
+  ui: &mut Ui,
+  overlayId: U64,
   items: &Buf<FluentMenuItem>,
   parents: &Buf<I32>,
   open: I32,
   frame: &OvMenuFrame
 ): Buf<OvMenuPanel> {
   var panels = Buf<OvMenuPanel>()
-  panels.push(ovPlaceRootMenu(ui, items, parents, frame))
+  panels.push(ovPlaceRootMenu(ui, overlayId, items, parents, frame))
   for (i in 0u32 until items.len.truncU32()) {
     val index = i.truncI32()
     if (ovMenuShows(parents, open, index)) {
-      val submenu = ovPlaceSubmenu(ui, items, parents, frame, index, panels)
+      val submenu = ovPlaceSubmenu(ui, overlayId, items, parents, frame, index, panels)
       panels.push(submenu)
     }
   }
   panels
 }
 
-/// Top of item `index` from the top of `panel`.
-private fun ovMenuRowTop(items: &Buf<FluentMenuItem>, panel: &OvMenuPanel, index: I32): F32 {
+private fun ovMenuRowContentTop(
+  items: &Buf<FluentMenuItem>,
+  panel: &OvMenuPanel,
+  index: I32
+): F32 {
   var y = OV_MENU_PAD
   for (k in 0u64 until panel.rows.len) {
     val row = panel.rows[k]
@@ -207,6 +239,84 @@ private fun ovMenuRowTop(items: &Buf<FluentMenuItem>, panel: &OvMenuPanel, index
     y = y + ovMenuEntryHeight(panel.metrics, items[row.toU64()])
   }
   y
+}
+
+/// Top of item `index` from the top of `panel`.
+private fun ovMenuRowTop(items: &Buf<FluentMenuItem>, panel: &OvMenuPanel, index: I32): F32 =
+  ovMenuRowContentTop(items, panel, index) - panel.scrollY
+
+internal fun ovMenuStepPanelWheel(
+  ui: &mut Ui,
+  overlayId: U64,
+  panel: OvMenuPanel,
+  isWheelTarget: Bool
+): OvMenuPanel {
+  if (!isWheelTarget || !ui.input.hasScroll || ui.scrollConsumed()) { return panel }
+  val maxScroll = ovMenuMaxScroll(panel)
+  if (maxScroll <= 0.0f32) { return panel }
+  val deltaY = ui.wheelDelta().y
+  val nextScroll = clampF32(panel.scrollY + deltaY, 0.0f32, maxScroll)
+  if ((nextScroll - panel.scrollY).abs() <= 0.01f32) { return panel }
+  ovMenuWriteScroll(ui, overlayId, panel.parent, nextScroll)
+  ui.markScrollConsumed()
+  panel.copy(scrollY = nextScroll)
+}
+
+internal fun ovMenuStepWheel(
+  ui: &mut Ui,
+  overlayId: U64,
+  panels: &mut Buf<OvMenuPanel>
+): Bool {
+  if (!ui.input.hasScroll || ui.scrollConsumed()) { return false }
+  val panelIndex = ovMenuPanelAt(panels, ui.input.scrollX, ui.input.scrollY)
+  if (panelIndex < 0i32) { return false }
+  val index = panelIndex.truncU32().toU64()
+  val panel = panels[index].share()
+  val maxScroll = ovMenuMaxScroll(panel)
+  if (maxScroll <= 0.0f32) { return false }
+  val deltaY = ui.wheelDelta().y
+  val nextScroll = clampF32(panel.scrollY + deltaY, 0.0f32, maxScroll)
+  if ((nextScroll - panel.scrollY).abs() <= 0.01f32) { return false }
+  panels[index] = panel.copy(scrollY = nextScroll)
+  ovMenuWriteScroll(ui, overlayId, panel.parent, nextScroll)
+  ui.markScrollConsumed()
+  true
+}
+
+internal fun ovMenuRevealActive(
+  ui: &mut Ui,
+  overlayId: U64,
+  items: &Buf<FluentMenuItem>,
+  parents: &Buf<I32>,
+  panels: &mut Buf<OvMenuPanel>,
+  active: I32
+) {
+  if (active < 0i32 || active.truncU32().toU64() >= items.len) { return }
+  val targetParent = ovMenuParent(parents, active)
+  for (k in 0u64 until panels.len) {
+    val panel = panels[k].share()
+    if (panel.parent == targetParent) {
+      val maxScroll = ovMenuMaxScroll(panel)
+      if (maxScroll <= 0.0f32) { return }
+      val rowTop = ovMenuRowContentTop(items, panel, active)
+      val rowBottom =
+        rowTop + ovMenuEntryHeight(panel.metrics, items[active.truncU32().toU64()])
+      val usableBottom = f32Max(OV_MENU_PAD, panel.bounds.height - OV_MENU_PAD)
+      var nextScroll = panel.scrollY
+      if (rowBottom > nextScroll + usableBottom) {
+        nextScroll = rowBottom - usableBottom
+      }
+      if (rowTop < nextScroll + OV_MENU_PAD) {
+        nextScroll = rowTop - OV_MENU_PAD
+      }
+      nextScroll = clampF32(nextScroll, 0.0f32, maxScroll)
+      if ((nextScroll - panel.scrollY).abs() > 0.01f32) {
+        panels[k] = panel.copy(scrollY = nextScroll)
+        ovMenuWriteScroll(ui, overlayId, panel.parent, nextScroll)
+      }
+      return
+    }
+  }
 }
 
 /// Innermost popup under the point, or `-1`.
@@ -228,7 +338,7 @@ internal fun ovMenuRowAt(
   val panelIndex = ovMenuPanelAt(panels, x, y)
   if (panelIndex < 0i32) { return -1i32 }
   val panel = panels[panelIndex.truncU32().toU64()].share()
-  var top = panel.bounds.y + OV_MENU_PAD
+  var top = panel.bounds.y + OV_MENU_PAD - panel.scrollY
   for (k in 0u64 until panel.rows.len) {
     val row = panel.rows[k]
     val bottom = top + ovMenuEntryHeight(panel.metrics, items[row.toU64()])

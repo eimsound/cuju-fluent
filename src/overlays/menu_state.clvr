@@ -41,7 +41,12 @@ internal fun ovMenuStateLoad(
   items: &Buf<FluentMenuItem>,
   parents: &Buf<I32>
 ): OvMenuState {
-  val state = ovMenuStateDecode(ui.rememberBytesById(slot, Bytes()))
+  val raw = ui.rememberBytesById(slot, Bytes())
+  if (items.len == 0u64) { return ovMenuStateNew() }
+  var state = ovMenuStateDecode(raw)
+  if (state.active >= items.len.truncI32()) {
+    state = state.copy(active = -1i32)
+  }
   var current = state.open
   for (step in 0u64 until items.len) {
     if (current < 0i32) { break }
@@ -49,6 +54,54 @@ internal fun ovMenuStateLoad(
     current = ovMenuParent(parents, current)
   }
   state
+}
+
+private fun ovMenuFocusSlot(overlayId: U64): U64 =
+  widgetIdMixTag(overlayId, "cuju.fluent.menu.focus")
+
+/// Tracks pre-open `focusedId()` across open frames (renewing slot TTL every frame and handling external unmount).
+internal fun ovMenuTrackOpenFocus(ui: &mut Ui, overlayId: U64, isOpen: Bool): U64 {
+  val slot = ovMenuFocusSlot(overlayId)
+  val raw = ui.rememberBytesById(slot, Bytes())
+  val wasOpenByte = readU8(raw, 0u64) ?: 0u8
+  val lastFrame = readU64Le(raw, 1u64) ?: 0u64
+  val previousFocus = readU64Le(raw, 9u64) ?: 0u64
+  val currentFrame = ui.frameId()
+  val wasOpen = wasOpenByte != 0u8 && currentFrame <= lastFrame +% 1u64
+  if (!isOpen) {
+    if (wasOpenByte != 0u8) { ui.saveBytesById(slot, Bytes()) }
+    return previousFocus
+  }
+  val savedFocus = if (wasOpen) { previousFocus } else { ui.focusedId() }
+  var encoded = Bytes()
+  writeU8(encoded, 1u8)
+  writeU64Le(encoded, currentFrame)
+  writeU64Le(encoded, savedFocus)
+  ui.saveBytesById(slot, encoded)
+  savedFocus
+}
+
+internal fun ovMenuClearOpenFocus(ui: &mut Ui, overlayId: U64) {
+  ui.saveBytesById(ovMenuFocusSlot(overlayId), Bytes())
+}
+
+internal fun ovMenuScrollSlot(overlayId: U64, parent: I32): U64 =
+  widgetIdMixU64(
+    widgetIdMixTag(overlayId, "cuju.fluent.menu.scroll"),
+    (parent +% 1i32).truncU32().toU64()
+  )
+
+internal fun ovMenuWriteScroll(ui: &mut Ui, overlayId: U64, parent: I32, scrollY: F32) {
+  ui.saveF32ById(ovMenuScrollSlot(overlayId, parent), f32Max(0.0f32, scrollY))
+}
+
+internal fun ovMenuResetScrolls(ui: &mut Ui, overlayId: U64, items: &Buf<FluentMenuItem>) {
+  ovMenuWriteScroll(ui, overlayId, -1i32, 0.0f32)
+  for (i in 0u32 until items.len.truncU32()) {
+    if (items[i.toU64()].kind == FluentMenuItemKind.Submenu) {
+      ovMenuWriteScroll(ui, overlayId, i.truncI32(), 0.0f32)
+    }
+  }
 }
 
 internal fun ovMenuStateSave(ui: &mut Ui, slot: U64, state: OvMenuState) {

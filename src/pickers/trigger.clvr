@@ -21,11 +21,22 @@ internal fun pkAllocTrigger(
   height: F32,
   compact: Bool
 ): PkTriggerBox {
-  val lineHeight = fluentTypographyStyle(FluentTypeRamp.Body, compact).lineHeight
+  val typography = fluentTypographyStyle(FluentTypeRamp.Body, compact)
+  val scale = ui.fontScale()
+  val lineHeight = if (scale == 1.0f32) {
+    typography.lineHeight
+  } else {
+    f32Max(typography.lineHeight * scale, ui.scaledFontSize(typography.fontSize) + 4.0f32)
+  }
+  val scaledHeight = if (scale == 1.0f32) {
+    height
+  } else {
+    f32Max(height, ui.scaledFontSize(typography.fontSize) + 12.0f32)
+  }
   val headerHeight = if (header.len > 0u64) { lineHeight + 4.0f32 } else { 0.0f32 }
-  val total = ui.allocRect(width, headerHeight + height)
-  val button = fluentSnapRect(ui, Rect(total.x, total.y + headerHeight, width, height))
-  PkTriggerBox(total, button, width, height)
+  val total = ui.allocRect(width, headerHeight + scaledHeight)
+  val button = fluentSnapRect(ui, Rect(total.x, total.y + headerHeight, width, scaledHeight))
+  PkTriggerBox(total, button, width, scaledHeight)
 }
 
 /// Trigger button of this frame; `outerNodeId` / `arenaIndex` belong to the node around header and button.
