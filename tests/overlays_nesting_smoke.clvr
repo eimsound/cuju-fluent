@@ -91,7 +91,7 @@ private fun ovNestStep(
           } else if (inner == OvInner.Date) {
             innerId = childId("date.flyout")
             val _ =
-              fluentCalendarDatePicker("date", FluentDate(0i32, 0i32, 0i32), placeholder = "Pick")
+              fluentCalendarDatePicker("date", null, placeholder = "Pick")
           } else {
             innerId = childId("menu")
             if (fluentButton("more", "Pick") {}) { menuOpen = true }

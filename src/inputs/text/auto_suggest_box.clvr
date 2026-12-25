@@ -96,7 +96,38 @@ private fun flSuggestStep(highlighted: I32, matchCount: U32, direction: I32): I3
   if (next < matchCount) { next.truncI32() } else { 0i32 }
 }
 
-/// Up / Down move the highlight, Enter accepts it. Returns whether a suggestion was accepted.
+private const FL_SUGGEST_MAX_ROWS: U64 = 8u64
+
+/// Scroll range of a suggestion popup that shows `shown` of its `total` matches.
+private data FlSuggestScroll(val rowHeight: F32, val shown: U64, val total: U64)
+
+private fun flSuggestScrollMax(scroll: FlSuggestScroll): F32 =
+  if (scroll.total > scroll.shown) {
+    (scroll.total -% scroll.shown).toF32() * scroll.rowHeight
+  } else {
+    0.0f32
+  }
+
+private fun flSuggestScrollClamp(scroll: FlSuggestScroll, offset: F32): F32 =
+  if (f32IsFinite(offset)) { clampF32(offset, 0.0f32, flSuggestScrollMax(scroll)) } else { 0.0f32 }
+
+private fun flSuggestFirstRow(scroll: FlSuggestScroll, offset: F32): U64 {
+  if (scroll.total <= scroll.shown) { return 0u64 }
+  val row = f32Round(flSuggestScrollClamp(scroll, offset) / f32Max(1.0f32, scroll.rowHeight))
+    .truncU32()
+    .toU64()
+  val last = scroll.total -% scroll.shown
+  if (row > last) { last } else { row }
+}
+
+private fun flSuggestScrollTo(scroll: FlSuggestScroll, offset: F32, index: I32): F32 {
+  if (index < 0i32 || scroll.total <= scroll.shown) { return flSuggestScrollClamp(scroll, offset) }
+  val top = index.toF32() * scroll.rowHeight
+  val lowest = top - (scroll.shown -% 1u64).toF32() * scroll.rowHeight
+  flSuggestScrollClamp(scroll, f32Max(lowest, f32Min(top, offset)))
+}
+
+/// Up / Down move the highlight, Enter accepts it. Sets `reveal` when the highlight moved. Returns whether a suggestion was accepted.
 private fun flSuggestHandleKeys(
   ui: &mut Ui,
   nodeId: U64,
@@ -104,17 +135,25 @@ private fun flSuggestHandleKeys(
   suggestions: &Buf<String>,
   list: &mut FlSuggestList,
   query: &mut String,
-  selectedIndex: &mut I32
+  selectedIndex: &mut I32,
+  reveal: &mut Bool
 ): Bool {
   val matchCount = matches.len.truncU32()
-  if (!ui.input.keyDown || ui.keyConsumed() || matchCount == 0u32) { return false }
+  if (
+    !ui.input.keyDown || ui.keyConsumed() || matchCount == 0u32 ||
+      (ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META)) != 0u32
+  ) {
+    return false
+  }
   val keyCode = ui.input.keyDownCode
   if (keyCode == KEY_ARROW_DOWN) {
     list = FlSuggestList(true, flSuggestStep(list.highlighted, matchCount, 1i32), false)
+    reveal = true
     ui.markKeyConsumed()
     ui.markChanged()
   } else if (keyCode == KEY_ARROW_UP && list.isOpen) {
     list = list.copy(highlighted = flSuggestStep(list.highlighted, matchCount, -1i32))
+    reveal = true
     ui.markKeyConsumed()
     ui.markChanged()
   } else if (keyCode == KEY_ENTER && list.isOpen) {
@@ -143,10 +182,10 @@ private fun flSuggestHandleKeys(
   false
 }
 
-private fun flSuggestFocusInPopup(ui: &Ui, popupNodeId: U64, rows: U64): Bool {
+private fun flSuggestFocusInPopup(ui: &Ui, popupNodeId: U64, matchCount: U64): Bool {
   val focusedId = ui.focusedId()
   if (focusedId == 0u64) { return false }
-  for (i in 0u64 until rows) {
+  for (i in 0u64 until matchCount) {
     if (widgetIdMixTag(popupNodeId, flTxtPopupRowKey("opt", i)) == focusedId) {
       return true
     }
@@ -161,7 +200,8 @@ private fun flSuggestUpdateOpen(
   canOpen: Bool,
   fieldFocused: Bool,
   popup: FlTxtPopup,
-  popupNodeId: U64
+  popupNodeId: U64,
+  matchCount: U64
 ) {
   if (!canOpen) {
     list = list.copy(isOpen = false)
@@ -170,7 +210,7 @@ private fun flSuggestUpdateOpen(
       list = list.copy(isOpen = true)
     }
   } else {
-    val focusInPopup = flSuggestFocusInPopup(ui, popupNodeId, popup.rows)
+    val focusInPopup = flSuggestFocusInPopup(ui, popupNodeId, matchCount)
     val pointerInPopup = rectContains(popup.bounds, ui.pointerX(), ui.pointerY())
     if (!list.isOpen || !(pointerInPopup || focusInPopup)) {
       val release = !focusInPopup && ui.openPopupId() != popupNodeId
@@ -220,17 +260,25 @@ private fun flSuggestMaxLabelWidth(
   maxWidth
 }
 
-/// Shows the matches while `list.isOpen`. Returns the original index of the clicked one, or `-1`.
+/// Shows the matches while `list.isOpen`, scrolling by whole rows when more than 8 match.
+/// Returns the original index of the clicked one, or `-1`.
 private fun flSuggestPopup(
   ui: &mut Ui,
+  nodeId: U64,
   popupId: String,
   popup: FlTxtPopup,
   matches: &Buf<U32>,
   suggestions: &Buf<String>,
   list: &mut FlSuggestList,
   selectedIndex: I32,
+  reveal: Bool,
   theme: &FluentTheme
 ): I32 {
+  val scroll = FlSuggestScroll(popup.rowHeight, popup.rows, matches.len)
+  val scrollSlot = widgetIdMixU64(nodeId, FL_SALT_AUTO_SCROLL)
+  val viewHeight = popup.rows.toF32() * popup.rowHeight
+  val view =
+    Rect(popup.bounds.x, popup.bounds.y + FL_TXT_POPUP_PAD_PX, popup.bounds.width, viewHeight)
   var clicked: I32 = -1i32
   val overlay = fluentWithPopupHost(
     ui,
@@ -244,21 +292,55 @@ private fun flSuggestPopup(
     true
   ) {
     flTxtPaintPopupList(this, popup, theme, "list", "Suggestions")
-    for (i in 0u64 until popup.rows) {
-      val originalIndex = matches[i]
-      val index = originalIndex.toU64()
-      if (index < suggestions.len) {
-        val isHighlighted = list.highlighted >= 0i32 && list.highlighted.truncU32().toU64() == i
-        val isSelected = selectedIndex >= 0i32 && selectedIndex.truncU32() == originalIndex
-        val marked = isHighlighted || isSelected
-        val key = flTxtPopupRowKey("opt", i)
-        if (
-          flTxtPopupRow(this, popup, i, key, suggestions[index], marked, marked, theme.colors)
-        ) {
-          clicked = originalIndex.truncI32()
+    var offset = flSuggestScrollClamp(scroll, rememberF32ById(scrollSlot, 0.0f32))
+    if (reveal) { offset = flSuggestScrollTo(scroll, offset, list.highlighted) }
+    if (matches.len > popup.rows) {
+      val _ = pushArenaNode(
+        childId("scroll"),
+        NodeKind.Scroll,
+        NODE_FLAG_VISIBLE,
+        nodeId,
+        matches.len,
+        view,
+        NODE_NONE
+      )
+      if (fluentPopupCaptureWheel(this, view)) {
+        offset = flSuggestScrollClamp(scroll, offset + wheelDelta().y)
+      }
+    }
+    val totalHeight = matches.len.toF32() * popup.rowHeight
+    val bar = interactiveScrollBarStep(
+      "vbar",
+      view,
+      offset,
+      viewHeight,
+      totalHeight,
+      ScrollBarAxis.Vertical,
+      flScrollbarStyle(theme)
+    )
+    offset = bar.nextOffset
+    val first = flSuggestFirstRow(scroll, offset)
+    for (row in 0u64 until popup.rows) {
+      val matchIndex = first +% row
+      if (matchIndex < matches.len) {
+        val originalIndex = matches[matchIndex]
+        val index = originalIndex.toU64()
+        if (index < suggestions.len) {
+          val isHighlighted =
+            list.highlighted >= 0i32 && list.highlighted.truncU32().toU64() == matchIndex
+          val isSelected = selectedIndex >= 0i32 && selectedIndex.truncU32() == originalIndex
+          val marked = isHighlighted || isSelected
+          val key = flTxtPopupRowKey("opt", matchIndex)
+          if (
+            flTxtPopupRow(this, popup, row, key, suggestions[index], marked, marked, theme)
+          ) {
+            clicked = originalIndex.truncI32()
+          }
         }
       }
     }
+    interactiveScrollBarPaint(bar)
+    saveF32ById(scrollSlot, offset)
   }
   if (overlay.dismissed) {
     list = flSuggestClosedList()
@@ -290,9 +372,11 @@ impl Ui {
     val idBytes = fluentTestIdBytes(id, testId)
     var list = flSuggestReadList(this, nodeId)
     var changed = false
+    var reveal = false
     if (enabled && isFocused(nodeId)) {
       val shown = flSuggestFilter(suggestions, query)
-      changed = flSuggestHandleKeys(this, nodeId, shown, suggestions, list, query, selectedIndex)
+      changed =
+        flSuggestHandleKeys(this, nodeId, shown, suggestions, list, query, selectedIndex, reveal)
     }
 
     flTxtSyncBeforeEdit(this, nodeId, query)
@@ -315,6 +399,7 @@ impl Ui {
     if (editor.changed) {
       query = editor.text.share()
       list = list.copy(suppressed = false, highlighted = 0i32)
+      reveal = true
       changed = true
     }
     flTxtSyncAfterEdit(this, nodeId, query)
@@ -322,16 +407,18 @@ impl Ui {
     // Place the popup before the open/collapse decision so clicking popup items
     // or focusing popup options does not prematurely collapse the overlay.
     val matches = flSuggestFilter(suggestions, query)
-    val shownRows = if (matches.len > 8u64) { 8u64 } else { matches.len }
+    val shownRows =
+      if (matches.len > FL_SUGGEST_MAX_ROWS) { FL_SUGGEST_MAX_ROWS } else { matches.len }
+    val hasScrollbar = matches.len > shownRows
     val desiredWidth = if (enabled && shownRows > 0u64) {
       flTxtPopupRequiredWidth(
-        flSuggestMaxLabelWidth(this, suggestions, matches, shownRows, metrics.fontSize),
-        false
+        flSuggestMaxLabelWidth(this, suggestions, matches, matches.len, metrics.fontSize),
+        hasScrollbar
       )
     } else {
       metrics.width
     }
-    val popup = flTxtPlacePopup(this, metrics, shownRows, desiredWidth, false)
+    val popup = flTxtPlacePopup(this, metrics, shownRows, desiredWidth, hasScrollbar)
     val popupId = "${id}.popup"
     val popupNodeId = childId(popupId)
     val isEmpty = query.len == 0u64
@@ -344,7 +431,8 @@ impl Ui {
       enabled && matches.len > 0u64,
       field.focused,
       popup,
-      popupNodeId
+      popupNodeId,
+      matches.len
     )
     endPopupInput()
 
@@ -369,8 +457,18 @@ impl Ui {
     )
     flSuggestPushFieldA11y(this, field, list.isOpen, placeholder, query)
 
-    val clickedMatch =
-      flSuggestPopup(this, popupId, popup, matches, suggestions, list, selectedIndex, theme)
+    val clickedMatch = flSuggestPopup(
+      this,
+      nodeId,
+      popupId,
+      popup,
+      matches,
+      suggestions,
+      list,
+      selectedIndex,
+      reveal,
+      theme
+    )
     if (
       clickedMatch >= 0i32 &&
         flSuggestAccept(

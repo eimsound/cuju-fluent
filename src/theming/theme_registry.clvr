@@ -115,8 +115,13 @@ private fun uiWithFluentScopedToken(
     ui.peekDesignTokenBytes(fluentThemeNamespace(), fluentThemeSlotKey())
   val themeEpochBefore = ui.themeEpoch()
   val themeModeBefore = ui.themeMode()
-  val outerForeground = ui.setForegroundColors(Some(scopedForeground))
-  ui.withDesignTokenBytes(fluentThemeNamespace(), slotKey, payload, body)
+  ui.withDesignTokenAndForeground(
+    fluentThemeNamespace(),
+    slotKey,
+    payload,
+    Some(scopedForeground),
+    body
+  )
   val persistentThemeChanged = !fluentOptionBytesEq(
     ui.peekDesignTokenBytes(fluentThemeNamespace(), fluentThemeSlotKey()),
     persistentThemeBefore
@@ -125,8 +130,6 @@ private fun uiWithFluentScopedToken(
     ui.themeEpoch() != themeEpochBefore || ui.themeMode() != themeModeBefore
   if (persistentThemeChanged || systemThemeChanged) {
     uiSyncFluentForeground(ui)
-  } else {
-    val _ = ui.setForegroundColors(outerForeground)
   }
 }
 

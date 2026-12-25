@@ -247,6 +247,11 @@ impl Ui {
       moreBounds
     }
     val menuItems = ovSecondaryMenu(items, split.secondary)
+    val overflowFocusId = if (hasOverflow && overflowOpen) {
+      childId("${id}.more")
+    } else {
+      0u64
+    }
     var overflowClicked = -1i32
     ovMenuFlyoutImpl(
       this,
@@ -256,7 +261,8 @@ impl Ui {
       overflowOpen,
       overflowClicked,
       false,
-      FluentLayoutProps(compact = bar.compact)
+      FluentLayoutProps(compact = bar.compact),
+      restoreFocusOverride = overflowFocusId
     )
     if (overflowClicked >= 0i32) {
       val overflowIndexU64 = overflowClicked.truncU32().toU64()

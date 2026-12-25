@@ -18,35 +18,6 @@ internal fun fbFormatPercent(normalizedProgress: F32): String {
 internal fun fbClampProgress(progress: F32): F32 =
   if (f32IsFinite(progress)) { clampF32(progress, 0.0f32, 1.0f32) } else { 0.0f32 }
 
-/// Ends the paint node of a progress indicator and records its arena and accessibility nodes.
-internal fun fbCloseProgress(
-  ui: &mut Ui,
-  id: &String,
-  kind: NodeKind,
-  appearanceKey: U64,
-  bounds: Rect,
-  paintOpened: Bool,
-  spanStart: PrimitiveSpan,
-  label: &String,
-  a11yValue: String
-) {
-  val nodeId = ui.childId(id)
-  if (paintOpened) { ui.endPaintNode() }
-  val span = ui.endSpan(spanStart)
-  ui.markFullRebuild()
-  val arenaIndex = ui.pushArenaNode(
-    nodeId,
-    kind,
-    NODE_FLAG_VISIBLE,
-    nodeId,
-    appearanceKey,
-    bounds,
-    NODE_NONE
-  )
-  ui.recordChildMeta(arenaIndex, span)
-  ui.pushA11yNode(nodeId, A11yRole.ProgressIndicator, 0u32, bounds, label.share(), a11yValue)
-}
-
 /// Vertically centered 1px track, outlined in High Contrast.
 private fun fbPaintProgressTrack(ui: &mut Ui, bounds: Rect, barHeight: F32, theme: &FluentTheme) {
   val trackBounds = fluentSnapRect(
@@ -113,16 +84,16 @@ private fun fbPaintIndeterminateBars(
 }
 
 impl Ui {
-  /// WinUI 3 `ProgressBar`: 3px Accent bar (or status color via `severityCode`:
-  /// `0` = Accent/Informational, `1` = Success, `2` = Warning/Paused, `3` = Error)
+  /// WinUI 3 `ProgressBar`: 3px Accent bar (or status color via `severity`:
+  /// `null` = Accent, `Some(FluentSeverity.*)` = corresponding severity accent color)
   /// over a 1px track, mirrored in RTL. An indeterminate one sweeps, and stands still, full, while
-  /// paused or in error. `label` says to a screen reader what is in progress.
+  /// paused (`Warning`) or in error (`Error`). `label` says to a screen reader what is in progress.
   fun fluentProgressBar(
     &mut this,
     id: String,
     progress: F32 = 0.0f32,
     indeterminate: Bool = false,
-    severityCode: U32 = 0u32,
+    severity: FluentSeverity? = null,
     width: F32 = 0.0f32,
     minWidth: F32 = 0.0f32,
     height: F32 = 0.0f32,
@@ -131,11 +102,15 @@ impl Ui {
     label: String = ""
   ) {
     val theme = readFluentTheme()
-    val severity = fluentSeverityFromCode(severityCode)
-    val fillColor = if (severityCode == 0u32) {
+    val fillColor = if (severity == null) {
       theme.colors.accentFillDefault
     } else {
       fluentSeverityAccentColor(theme.colors, severity)
+    }
+    val severityTag = if (severity == null) {
+      0u64
+    } else {
+      (fluentSeverityCode(severity) +% 1u32).toU64()
     }
     val effectiveCompact = theme.compactDensity || compact
     val totalWidth = fluentResolveWidth(width, minWidth, f32Max(80.0f32, availableWidth()))
@@ -146,7 +121,7 @@ impl Ui {
     val rtl = isRtl()
     val reducedMotionEnabled = reducedMotion()
     val solidIndeterminate = indeterminate &&
-      (severity == FluentSeverity.Warning || severity == FluentSeverity.Error)
+      (severity == Some(FluentSeverity.Warning) || severity == Some(FluentSeverity.Error))
 
     var a11yValue = "indeterminate"
     var phase = 0.0f32
@@ -158,7 +133,7 @@ impl Ui {
       phase = useLoopProgress("${id}.indet", 2000u32, true)
     }
 
-    val flags = severityCode.toU64() |
+    val flags = severityTag |
       (if (indeterminate) { 16u64 } else { 0u64 }) |
       (if (rtl) { 32u64 } else { 0u64 }) |
       (if (theme.highContrast) { 64u64 } else { 0u64 }) |
@@ -192,7 +167,7 @@ impl Ui {
         fbPaintIndeterminateBars(this, bounds, barHeight, phase, fillColor)
       }
     }
-    val key = widgetIdMixU64(severityCode.toU64(), f32ToBits(phase).toU64())
+    val key = widgetIdMixU64(severityTag, f32ToBits(phase).toU64())
     val arenaIndex = pushArenaNode(
       nodeId,
       NodeKind.Custom,

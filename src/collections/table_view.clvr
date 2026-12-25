@@ -170,17 +170,32 @@ private fun colTableRow(
 private fun colTableSummary(rowCount: U32, columnCount: U32): String =
   "table, ${rowCount} rows, ${columnCount} columns"
 
-/// Fits the model to the rows there are, and moves the focus on from a row that is gone.
-private fun colTableFit(ui: &mut Ui, id: &String, model: &mut TableModel, rowCount: U32): Bool {
+/// Fits the model to the rows there are, and parks or advances focus when a focused row disappears.
+private fun colTableFit(
+  ui: &mut Ui,
+  id: &String,
+  nodeId: U64,
+  last: ColRowFocus,
+  model: &mut TableModel,
+  rowCount: U32
+): Bool {
   val active = model.activeRow
-  val stranded = active != null && active >= rowCount &&
-    ui.isFocused(ui.childId(colTableRowId(id, active)))
+  val activeFocused = active != null && ui.isFocused(ui.childId(colTableRowId(id, active)))
+  val keptFocus = colKeptFocus(ui, nodeId, last) || activeFocused
+  val strandedRow =
+    (active != null && active >= rowCount && activeFocused) ||
+    (last.widgetId != 0u64 && last.widgetId != nodeId && ui.isFocused(last.widgetId) &&
+        last.key >= rowCount.toU64())
   val changed = colTableFitModel(model, rowCount)
-  if (stranded) {
+  if (keptFocus && rowCount == 0u32) {
+    if (!ui.isFocused(nodeId)) { ui.requestFocus(nodeId) }
+  } else if (strandedRow && rowCount > 0u32) {
     val next = model.activeRow
-    ui.setFocus(
-      if (next == null) { 0u64 } else { ui.childId(colTableRowId(id, next)) }
-    )
+    if (next != null) {
+      ui.requestFocus(ui.childId(colTableRowId(id, next)))
+    } else {
+      ui.requestFocus(nodeId)
+    }
   }
   changed
 }
@@ -242,8 +257,9 @@ impl Ui {
     val scrollSlot = widgetIdMixU64(nodeId, FL_SALT_TABLE_SCROLL_Y)
     val scrollXSlot = widgetIdMixU64(nodeId, FL_SALT_TABLE_SCROLL_X)
     val focusSlot = widgetIdMixU64(nodeId, FL_SALT_TABLE_FOCUS)
+    val lastFocus = colLastFocus(this, nodeId)
     val fontSize = fluentTypographyStyle(FluentTypeRamp.Body, effectiveCompact).fontSize
-    var changed = colTableFit(this, id, model, rowCount)
+    var changed = colTableFit(this, id, nodeId, lastFocus, model, rowCount)
     if (model.invokedRow != null) { model = model.copy(invokedRow = null) }
 
     val grip = colTableStepResize(this, id, nodeId, columns)
@@ -263,6 +279,10 @@ impl Ui {
     colStepWheel(this, nodeId, bounds, view)
     val sortedBy = if (sortRows) { model.sort } else { tableSortNone() }
     var order = colTableOrder(this, nodeId, columns, rows, sortedBy, rowsVersion)
+    if (rowCount > 0u32 && isFocused(nodeId)) {
+      val resumedStop = colTableTabStop(order, model.activeRow)
+      requestFocus(childId(colTableRowId(id, resumedStop)))
+    }
     val focused =
       colTableFocusedRow(this, id, order, view, colTableTabStop(order, model.activeRow))
     colTableShowFocus(this, focusSlot, order, view, focused)
@@ -333,9 +353,22 @@ impl Ui {
     }
     fluentPopClip(this, clip)
     // After the rows: a click on one of them may have made it the active one.
+    var focusNow = ColRowFocus(0u64, 0u64)
     if (rowCount > 0u32) {
-      registerFocusable(childId(colTableRowId(id, colTableTabStop(order, model.activeRow))), false)
+      val stopRow = colTableTabStop(order, model.activeRow)
+      registerFocusable(childId(colTableRowId(id, stopRow)), false)
+      for (visibleIndex in built) {
+        val rowIndex = colTableRowAt(order, visibleIndex)
+        val rowWidgetId = childId(colTableRowId(id, rowIndex))
+        if (isFocused(rowWidgetId)) {
+          focusNow = ColRowFocus(rowWidgetId, rowIndex.toU64())
+        }
+      }
+    } else if (isFocused(nodeId)) {
+      registerFocusable(nodeId, false)
+      focusNow = ColRowFocus(nodeId, 0u64)
     }
+    colSaveFocus(this, nodeId, lastFocus, focusNow)
     interactiveScrollBarPaint(sideBar, bodyBounds, view.scrollX)
     colWriteScroll(this, scrollXSlot, view.scrollX, body.contentWidth)
     colCloseView(this, scrollBar, view, scrollSlot, scope, spanStart)

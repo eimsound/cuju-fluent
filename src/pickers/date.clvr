@@ -235,10 +235,16 @@ fun fluentDateFromSerial(serialDays: I32): FluentDate {
   FluentDate(year, month, day)
 }
 
-/// Adds `deltaDays` (positive or negative) to a `FluentDate`.
 @noabort
-fun fluentDateAddDays(date: FluentDate, deltaDays: I32): FluentDate =
-  fluentDateFromSerial(fluentDateToSerial(date) +% deltaDays)
+private fun pkClampI64(value: I64, low: I64, high: I64): I64 =
+  if (value < low) { low } else if (value > high) { high } else { value }
+
+/// Adds `deltaDays` (positive or negative) to a `FluentDate`, clamping cleanly to `0001-01-01..9999-12-31`.
+@noabort
+fun fluentDateAddDays(date: FluentDate, deltaDays: I32): FluentDate {
+  val sum = fluentDateToSerial(date).toI64() +% deltaDays.toI64()
+  fluentDateFromSerial(pkClampI64(sum, -719162i64, 2932896i64).truncI32())
+}
 
 internal fun pkAppendPadded2(output: &mut Buf<U8>, value: I32) {
   val clamped = clampI32(value, 0i32, 99i32)

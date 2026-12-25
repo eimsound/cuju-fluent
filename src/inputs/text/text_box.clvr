@@ -42,7 +42,9 @@ impl Ui {
     val editable = enabled && !readOnly
     flTxtSyncBeforeEdit(this, nodeId, text)
     val clearBounds = flTxtTrailingButtonRect(this, metrics.bounds)
-    val pointerInClear = rectContains(clearBounds, this.pointerX(), this.pointerY())
+    val pointerInClear =
+      !isBlockedByOpenPopup() && !this.input.pointerLeave && !this.input.pointerCancel &&
+      rectContains(clearBounds, this.pointerX(), this.pointerY())
     val hadClear = editable && prevFocusedId() == nodeId && text.len > 0u64
     val cleared = hadClear && pointerInClear && flTextBoxHandleClear(this, nodeId, text)
     val trailingWidth = if (hadClear && !cleared) { 28.0f32 } else { 0.0f32 }

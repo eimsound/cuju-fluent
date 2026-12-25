@@ -6,8 +6,6 @@ import self.theming.*
 // Unified subtle fill/foreground state resolution, coordinate clamping, and alpha scaling
 // shared across overlays, navigation, feedback, collections, and pickers.
 
-internal const FLUENT_MAX_COORD: F32 = 16384.0f32
-
 internal fun fluentFiniteClamp(value: F32, fallback: F32, low: F32, high: F32): F32 {
   val safe = if (f32IsFinite(value)) { value } else { fallback }
   clampF32(safe, low, high)

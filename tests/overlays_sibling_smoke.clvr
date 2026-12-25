@@ -22,7 +22,7 @@ private data OvPair(
 private fun ovPairPicker(ui: &mut Ui, id: String): U64 {
   val popupId = ui.childId("${id}.flyout")
   val label = id.share()
-  val _ = ui.fluentCalendarDatePicker(id, FluentDate(0i32, 0i32, 0i32), placeholder = label)
+  val _ = ui.fluentCalendarDatePicker(id, null, placeholder = label)
   popupId
 }
 

@@ -266,6 +266,7 @@ private fun galleryHandleGlobalZoomShortcut(ui: &mut Ui, state: &mut GalleryStat
   val hasAlternative = (modifiers & MOD_ALT) != 0u32
   if (!hasPrimary || hasAlternative) { return }
   val keyCode = ui.input.keyDownCode
+  val previousScale = state.globalScale
   if (keyCode == GALLERY_KEY_EQUAL || keyCode == GALLERY_KEY_PLUS) {
     state = state.copy(globalScale = galleryStepGlobalScaleUp(state.globalScale))
     ui.markKeyConsumed()
@@ -275,6 +276,10 @@ private fun galleryHandleGlobalZoomShortcut(ui: &mut Ui, state: &mut GalleryStat
   } else if (keyCode == GALLERY_KEY_ZERO) {
     state = state.copy(globalScale = 1.0f32)
     ui.markKeyConsumed()
+  }
+  if ((state.globalScale - previousScale).abs() > 1.0e-5f32) {
+    ui.markChanged()
+    ui.requestAnimationFrame()
   }
 }
 
@@ -295,7 +300,6 @@ fun galleryFrame(ui: &mut Ui, state: &mut GalleryState) {
 
 /// Core gallery shell frame renderer.
 fun galleryFrameWithEffects(ui: &mut Ui, state: &mut GalleryState, effects: &mut EffectQueue) {
-  galleryHandleGlobalZoomShortcut(ui, state)
   galleryTakeFileDialogs(ui, state, effects)
   gallerySyncFontAndScale(ui, state)
   ui.setScrollBarMode(
@@ -318,5 +322,6 @@ fun galleryFrameWithEffects(ui: &mut Ui, state: &mut GalleryState, effects: &mut
       galleryRenderToasts(this, state)
     }
   }
+  galleryHandleGlobalZoomShortcut(ui, state)
   gallerySyncFontAndScale(ui, state)
 }

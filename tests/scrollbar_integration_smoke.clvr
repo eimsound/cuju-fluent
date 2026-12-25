@@ -490,8 +490,8 @@ private fun sbTestParityAndPaintSink(): U32 {
   fastTreeExpanded.push(1u64)
   var naiveTreeExpanded = Buf<U64>()
   naiveTreeExpanded.push(1u64)
-  var fastTreeSelection = 1u64
-  var naiveTreeSelection = 1u64
+  var fastTreeSelection: U64? = Some(1u64)
+  var naiveTreeSelection: U64? = Some(1u64)
   var fastTableModel = tableModelNew()
   var naiveTableModel = tableModelNew()
 

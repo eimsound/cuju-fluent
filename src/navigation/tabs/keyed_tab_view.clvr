@@ -45,6 +45,78 @@ private fun ktvResolveStrip(
   fontSize = fluentTypographyStyle(FluentTypeRamp.Caption, compact).fontSize
 )
 
+private fun ktvFocusSlot(nodeId: U64): U64 =
+  widgetIdMixTag(nodeId, "cuju.fluent.ktv.focus")
+
+/// Reconciles focus when the previously focused tab disappeared (closed), transferring focus to
+/// the newly selected surviving neighbor tab, `${id}.add`, or the strip container when `count == 0`.
+private fun ktvReconcileFocus(
+  ui: &mut Ui,
+  strip: &KtvStrip,
+  nodeId: U64,
+  focusSlot: U64,
+  items: &Buf<FluentKeyedTabItem>,
+  showAddButton: Bool,
+  state: &mut KtvState,
+  outcome: &KtvOutcome
+) {
+  val saved = ui.rememberBytesById(focusSlot, Bytes())
+  if (saved.len == 0u64) { return }
+  val tag = readU8(saved, 0u64) ?: 0u8
+  if (tag == 1u8 && saved.len > 1u64) {
+    val previousKey = String.fromUtf8(saved.sub(1u64, saved.len -% 1u64).toBuf()) ?: ""
+    if (previousKey.len == 0u64) { return }
+    val previousTabId = ui.childId(ktvKeyedId(strip.id, ".tab.", previousKey))
+    val previousCloseId = ui.childId(ktvKeyedId(strip.id, ".close.", previousKey))
+    if (
+      (ui.isFocused(previousTabId) || ui.isFocused(previousCloseId)) &&
+        ktvFindIndexByKey(items, previousKey) < 0i32
+    ) {
+      if (outcome.selectedIndex >= 0i32) {
+        navTransferTabFocus(ui, ui.childId(ktvKeyedId(strip.id, ".tab.", outcome.selectedKey)))
+        val scrolled =
+          ktvScrollIntoView(strip.layout, outcome.selectedIndex.truncU32(), state.scrollX)
+        state = state.copy(scrollX = scrolled)
+      } else if (showAddButton) {
+        navTransferTabFocus(ui, ui.childId("${strip.id}.add"))
+      } else {
+        navTransferTabFocus(ui, nodeId)
+      }
+    }
+  } else if (tag == 2u8 && ui.isFocused(nodeId)) {
+    if (outcome.selectedIndex >= 0i32) {
+      navTransferTabFocus(ui, ui.childId(ktvKeyedId(strip.id, ".tab.", outcome.selectedKey)))
+    } else if (showAddButton) {
+      navTransferTabFocus(ui, ui.childId("${strip.id}.add"))
+    }
+  }
+}
+
+private fun ktvSaveFocus(
+  ui: &mut Ui,
+  nodeId: U64,
+  focusSlot: U64,
+  items: &Buf<FluentKeyedTabItem>,
+  metadataList: &Buf<KtvTabMeta>
+) {
+  var payload = Bytes()
+  for (i in 0u64 until metadataList.len) {
+    val metadata = metadataList[i]
+    val tabFocused = ui.isFocused(metadata.tabNodeId)
+    val closeFocused = metadata.closeNodeId != 0u64 && ui.isFocused(metadata.closeNodeId)
+    if (tabFocused || closeFocused) {
+      writeU8(payload, 1u8)
+      payload.append(items[i].key.utf8)
+      ui.saveBytesById(focusSlot, payload)
+      return
+    }
+  }
+  if (items.len == 0u64 && ui.isFocused(nodeId)) {
+    writeU8(payload, 2u8)
+  }
+  ui.saveBytesById(focusSlot, payload)
+}
+
 /// Ctrl+Tab / Ctrl+Shift+Tab with the focus in the panel body, which had the first chance to take it.
 private fun ktvCyclePanelTab(
   ui: &mut Ui,
@@ -113,6 +185,20 @@ impl Ui {
     val spanStart = beginSpan()
     val scope =
       navOpenTabStrip(this, strip.id, nodeId, layout.stripBounds, 0u64, testIdBytes, theme.colors)
+    val focusSlot = ktvFocusSlot(nodeId)
+    ktvReconcileFocus(
+      this,
+      strip,
+      nodeId,
+      focusSlot,
+      items,
+      options.showAddButton,
+      state,
+      outcome
+    )
+    if (layout.count == 0u32 && !options.showAddButton && isFocused(nodeId)) {
+      registerFocusable(nodeId, false)
+    }
     val idleButton = KtvButton(0u64, InteractionState.Idle, false)
     var scrollButtons = KtvScrollButtons(idleButton, idleButton)
     if (layout.hasOverflow) {
@@ -128,6 +214,7 @@ impl Ui {
     state = state.copy(scrollX = clampF32(outcome.scrollTarget, 0.0f32, layout.maxScroll))
     ktvSettleTabs(this, layout, items, state.scrollX, outcome.selectedIndex, metadataList)
     ktvTrackDrag(this, strip, items, state, outcome)
+    ktvSaveFocus(this, nodeId, focusSlot, items, metadataList)
     ktvWriteState(this, stateSlot, state)
     setArenaNodeHashes(scope.arenaIndex, nodeId, ktvStripHash(state, outcome.selectedKey))
 

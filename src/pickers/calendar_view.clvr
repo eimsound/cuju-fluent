@@ -16,15 +16,15 @@ internal data PkCalendarViewOpts(
   val testId: String = ""
 )
 internal data PkCalOut(
-  val date: FluentDate,
+  val date: FluentDate?,
   val dayPicked: Bool
 )
 
 /// Inputs shared by the header, keyboard navigation and cells of one calendar.
 internal data PkCalView(
   val id: String,
-  val selected: FluentDate,
-  val today: FluentDate,
+  val selected: FluentDate?,
+  val today: FluentDate?,
   val minDate: FluentDate?,
   val maxDate: FluentDate?,
   val enabled: Bool,
@@ -37,7 +37,7 @@ internal data PkCalView(
 
 private fun pkCalResolveView(
   id: String,
-  selected: FluentDate,
+  selected: FluentDate?,
   options: &PkCalendarViewOpts,
   frame: Rect,
   compact: Bool
@@ -45,8 +45,8 @@ private fun pkCalResolveView(
   val today = options.today
   PkCalView(
     id = id,
-    selected = fluentDateNormalize(selected),
-    today = if (today != null) { fluentDateNormalize(today) } else { PK_NO_DATE },
+    selected = if (selected != null) { Some(fluentDateNormalize(selected)) } else { null },
+    today = if (today != null) { Some(fluentDateNormalize(today)) } else { null },
     minDate = options.minDate,
     maxDate = options.maxDate,
     enabled = options.enabled,
@@ -58,21 +58,22 @@ private fun pkCalResolveView(
   )
 }
 
-/// Restores the displayed period, jumping to `selected` when the caller changed it.
-private fun pkReadCalState(ui: &mut Ui, slotId: U64, selected: FluentDate): PkCalState {
-  val state = pkDecodeCalState(ui.rememberBytesById(slotId, Bytes()), selected)
-  if (
-    state.lastSelectedYear == selected.year && state.lastSelectedMonth == selected.month &&
-      state.lastSelectedDay == selected.day
-  ) {
+/// Restores the displayed period, jumping to `selected` (or `browseSeed`) when the caller changed it.
+private fun pkReadCalState(
+  ui: &mut Ui,
+  slotId: U64,
+  browseSeed: FluentDate,
+  selected: FluentDate?
+): PkCalState {
+  val state = pkDecodeCalState(ui.rememberBytesById(slotId, Bytes()), browseSeed, selected)
+  if (state.lastSelected == selected) {
     return state
   }
+  val target = selected ?: browseSeed
   state.copy(
-    displayYear = selected.year,
-    displayMonth = selected.month,
-    lastSelectedYear = selected.year,
-    lastSelectedMonth = selected.month,
-    lastSelectedDay = selected.day
+    displayYear = target.year,
+    displayMonth = target.month,
+    lastSelected = selected
   )
 }
 
@@ -104,13 +105,15 @@ private fun pkOpenCalCard(
     view.frame,
     NODE_NONE
   )
+  val selectedDate = view.selected
+  val selectedValue = if (selectedDate != null) { fluentDateFormat(selectedDate, true) } else { "" }
   ui.pushA11yNode(
     nodeId,
     A11yRole.Group,
     0u32,
     view.frame,
     pkCalFormatHeader(state.displayYear, state.displayMonth, state.mode),
-    fluentDateFormat(view.selected, true)
+    selectedValue
   )
   fluentEnterNodeScope(ui, nodeId, arenaIndex, view.frame, opened)
 }
@@ -118,7 +121,8 @@ private fun pkOpenCalCard(
 internal fun pkCalendarViewAt(
   ui: &mut Ui,
   id: String,
-  selected: FluentDate,
+  selected: FluentDate?,
+  browseSeed: FluentDate,
   options: &PkCalendarViewOpts,
   bounds: Rect,
   allocateLayout: Bool
@@ -129,7 +133,7 @@ internal fun pkCalendarViewAt(
   val view =
     pkCalResolveView(id, selected, options, bounds, theme.compactDensity || options.compact)
   val slotId = widgetIdMixU64(nodeId, FL_SALT_PK_CAL_STATE)
-  val state = pkReadCalState(ui, slotId, view.selected)
+  val state = pkReadCalState(ui, slotId, fluentDateNormalize(browseSeed), view.selected)
 
   val spanStart = ui.beginSpan()
   val scope = pkOpenCalCard(ui, nodeId, view, state, testIdBytes, theme)
@@ -185,7 +189,16 @@ impl Ui {
     val effectiveCompact = theme.compactDensity || options.compact
     val metrics = pkCalMetrics(options.width, effectiveCompact)
     val bounds = allocRect(metrics.cardWidth, metrics.cardHeight)
-    val output = pkCalendarViewAt(this, id, selected, options, bounds, true)
-    output.date
+    val normalizedSelected = fluentDateNormalize(selected)
+    val output = pkCalendarViewAt(
+      this,
+      id,
+      Some(normalizedSelected),
+      normalizedSelected,
+      options,
+      bounds,
+      true
+    )
+    output.date ?: normalizedSelected
   }
 }

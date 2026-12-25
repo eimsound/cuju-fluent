@@ -146,7 +146,7 @@ private fun ctCheckInteractions(): I32 {
           text("Expanded detail body")
         }
         box("sv.wrap", Style(width = 700.0f32, height = 200.0f32)) {
-          splitId = childId("sv.split")
+          splitId = childId("sv.divider")
           fluentSplitView("sv", paneWidth, 120.0f32, 420.0f32, pane = {
             text("Pane")
           }, content = {
@@ -534,6 +534,70 @@ private fun ctCheckVerticalSeparator(): I32 {
   1i32
 }
 
+// Controlled SplitView programmatic paneWidthPixels update + narrow < 102px safe clamping
+private fun ctCheckControlledSplitView(): I32 {
+  var runtime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var paneWidth = 180.0f32
+  {
+    val _ =
+      uiStepFast(runtime, Bytes(), RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+        fluentSplitView(
+          "ctrl.sv",
+          paneWidth,
+          120.0f32,
+          360.0f32,
+          width = 600.0f32,
+          height = 160.0f32,
+          pane = { text("P") },
+          content = { text("C") }
+        )
+      }
+  }
+  if ((paneWidth - 180.0f32).abs() > 1.0f32) { return 36i32 }
+  // Programmatically update paneWidthPixels; must not be overwritten by a stale uncontrolled slot
+  paneWidth = 310.0f32
+  {
+    val _ =
+      uiStepFast(runtime, Bytes(), RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+        fluentSplitView(
+          "ctrl.sv",
+          paneWidth,
+          120.0f32,
+          360.0f32,
+          width = 600.0f32,
+          height = 160.0f32,
+          pane = { text("P") },
+          content = { text("C") }
+        )
+      }
+  }
+  if ((paneWidth - 310.0f32).abs() > 1.0f32) { return 37i32 }
+
+  var narrowPane = 140.0f32
+  {
+    val _ =
+      uiStepFast(runtime, Bytes(), RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+        fluentSplitView(
+          "narrow.sv",
+          narrowPane,
+          120.0f32,
+          360.0f32,
+          width = 80.0f32,
+          height = 120.0f32,
+          pane = { text("P") },
+          content = { text("C") }
+        )
+      }
+  }
+  // totalWidth=80, divider=6 -> usable=74, contentFloor=37, upperPaneBound=37
+  if (!(narrowPane >= 0.0f32 && narrowPane <= 37.5f32)) { return 38i32 }
+  1i32
+}
+
 export fun containersSmoke(): I32 {
   val parityResult = ctCheckThemeParity()
   if (parityResult != 1i32) { return parityResult }
@@ -543,5 +607,7 @@ export fun containersSmoke(): I32 {
   if (overridesResult != 1i32) { return overridesResult }
   val separatorResult = ctCheckVerticalSeparator()
   if (separatorResult != 1i32) { return separatorResult }
+  val controlledResult = ctCheckControlledSplitView()
+  if (controlledResult != 1i32) { return controlledResult }
   1i32
 }

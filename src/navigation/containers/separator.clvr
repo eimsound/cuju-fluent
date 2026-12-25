@@ -2,6 +2,7 @@ package cuju.fluent
 
 import cuju.*
 import self.theming.*
+import self.primitives.*
 
 // Horizontal / vertical separator line.
 
@@ -26,14 +27,20 @@ impl Ui {
     val resolvedHeight = fluentResolveHeight(height, defaultHeight, defaultHeight, false, 1.0f32)
     val bounds = allocRect(resolvedWidth, resolvedHeight)
     val nodeId = childId(id)
-    val spanStart = beginSpan()
-    val opened = beginPaintNode(nodeId, bounds, fluentTestIdBytes(id, testId))
-
-    val _ = paintQuad(bounds, colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32)
-
-    if (opened) { endPaintNode() }
-    val finalSpan = endSpan(spanStart)
-    markFullRebuild()
+    val idBytes = fluentTestIdBytes(id, testId)
+    val flags = if (vertical) { 1u64 } else { 0u64 }
+    val propertiesHash = widgetIdMixBytes(flHash2(nodeId, flags), idBytes)
+    val appearanceHash = flHashU32x4(
+      FNV1A_OFFSET_64,
+      colors.dividerStrokeDefault,
+      if (vertical) { 1u32 } else { 0u32 },
+      0u32,
+      0u32
+    )
+    val leaf = FluentLeaf(nodeId, propertiesHash, appearanceHash, bounds)
+    val finalSpan = fluentPaintLeaf(this, leaf, idBytes) {
+      val _ = paintQuad(bounds, colors.dividerStrokeDefault, 0u32, 0.0f32, 0.0f32)
+    }
     val arenaIndex = pushArenaNode(
       nodeId,
       NodeKind.Box,

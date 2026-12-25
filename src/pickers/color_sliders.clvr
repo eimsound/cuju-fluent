@@ -103,6 +103,8 @@ private fun pkSpectrumHandleA11y(ui: &mut Ui, nodeId: U64, edit: &mut PkColorEdi
   }
 }
 
+private const PK_MAX_GRADIENT_STRIPS: U32 = 256u32
+
 /// Width of one strip of a gradient: two pixels or more, and whole pixels of the screen, so that
 /// translucent strips meet without a seam.
 private fun pkStripWidth(ui: &Ui): F32 {
@@ -110,30 +112,40 @@ private fun pkStripWidth(ui: &Ui): F32 {
   f32Ceil(2.0f32 * scale) / scale
 }
 
+private fun pkAdaptiveStripWidth(ui: &Ui, axisLength: F32): F32 =
+  f32Max(pkStripWidth(ui), axisLength / PK_MAX_GRADIENT_STRIPS.toF32())
+
+private fun pkAdaptiveStripCount(axisLength: F32, stripWidth: F32): U32 {
+  if (!(axisLength > 0.0f32 && stripWidth > 0.0f32)) { return 0u32 }
+  val rawCount = f32Ceil(axisLength / stripWidth).truncU32()
+  if (rawCount > PK_MAX_GRADIENT_STRIPS) { PK_MAX_GRADIENT_STRIPS } else { rawCount }
+}
+
 /// The saturation / value plane at `hue`: white to the hue across, under transparent to black down.
 private fun pkPaintSpectrum(ui: &mut Ui, bounds: Rect, hue: F32) {
   if (!(bounds.width > 0.0f32 && bounds.height > 0.0f32)) { return }
-  val stripWidth = pkStripWidth(ui)
-  val columnCount = f32Ceil(bounds.width / stripWidth).truncU32()
+  val columnStripWidth = pkAdaptiveStripWidth(ui, bounds.width)
+  val columnCount = pkAdaptiveStripCount(bounds.width, columnStripWidth)
   for (columnIndex in 0u32 until columnCount) {
-    val offsetX = columnIndex.toF32() * stripWidth
-    val saturation = clampF32((offsetX + stripWidth * 0.5f32) / bounds.width, 0.0f32, 1.0f32)
+    val offsetX = columnIndex.toF32() * columnStripWidth
+    val saturation = clampF32((offsetX + columnStripWidth * 0.5f32) / bounds.width, 0.0f32, 1.0f32)
     val columnColor = fluentHsvToRgba8(hue, saturation, 1.0f32, 255u8)
     val _ = ui.paintQuad(
-      Rect(bounds.x + offsetX, bounds.y, stripWidth, bounds.height),
+      Rect(bounds.x + offsetX, bounds.y, columnStripWidth, bounds.height),
       columnColor,
       0u32,
       0.0f32,
       0.0f32
     )
   }
-  val rowCount = f32Ceil(bounds.height / stripWidth).truncU32()
+  val rowStripHeight = pkAdaptiveStripWidth(ui, bounds.height)
+  val rowCount = pkAdaptiveStripCount(bounds.height, rowStripHeight)
   for (rowIndex in 0u32 until rowCount) {
-    val offsetY = rowIndex.toF32() * stripWidth
-    val shade = pkUnitToByte((offsetY + stripWidth * 0.5f32) / bounds.height)
+    val offsetY = rowIndex.toF32() * rowStripHeight
+    val shade = pkUnitToByte((offsetY + rowStripHeight * 0.5f32) / bounds.height)
     val blackOverlay = withAlphaRgba8(0x0000_00ffu32, shade)
     val _ = ui.paintQuad(
-      Rect(bounds.x, bounds.y + offsetY, bounds.width, stripWidth),
+      Rect(bounds.x, bounds.y + offsetY, bounds.width, rowStripHeight),
       blackOverlay,
       0u32,
       0.0f32,
@@ -296,8 +308,8 @@ private fun pkHueHandleA11y(ui: &mut Ui, nodeId: U64, edit: &mut PkColorEdit, en
 private fun pkPaintHueBar(ui: &mut Ui, barBounds: Rect) {
   if (!(barBounds.width > 0.0f32 && barBounds.height > 0.0f32)) { return }
   val clip = fluentPushClip(ui, barBounds, PK_TRACK_BAR_H * 0.5f32)
-  val stripWidth = pkStripWidth(ui)
-  val segmentCount = f32Ceil(barBounds.width / stripWidth).truncU32()
+  val stripWidth = pkAdaptiveStripWidth(ui, barBounds.width)
+  val segmentCount = pkAdaptiveStripCount(barBounds.width, stripWidth)
   for (segmentIndex in 0u32 until segmentCount) {
     val offsetX = segmentIndex.toF32() * stripWidth
     val fraction = clampF32((offsetX + stripWidth * 0.5f32) / barBounds.width, 0.0f32, 1.0f32)
@@ -377,8 +389,8 @@ private fun pkPaintAlphaBar(ui: &mut Ui, barBounds: Rect, rgba8: U32, theme: &Fl
   if (!(barBounds.width > 0.0f32 && barBounds.height > 0.0f32)) { return }
   val clip = fluentPushClip(ui, barBounds, PK_TRACK_BAR_H * 0.5f32)
   pkPaintCheckerboard(ui, barBounds, 5.0f32, theme)
-  val stripWidth = pkStripWidth(ui)
-  val segmentCount = f32Ceil(barBounds.width / stripWidth).truncU32()
+  val stripWidth = pkAdaptiveStripWidth(ui, barBounds.width)
+  val segmentCount = pkAdaptiveStripCount(barBounds.width, stripWidth)
   for (segmentIndex in 0u32 until segmentCount) {
     val offsetX = segmentIndex.toF32() * stripWidth
     val fraction = clampF32((offsetX + stripWidth * 0.5f32) / barBounds.width, 0.0f32, 1.0f32)

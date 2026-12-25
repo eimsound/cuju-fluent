@@ -288,9 +288,28 @@ private fun pkPaintHexSelection(
   )
 }
 
-/// Clipped selection, text and caret.
+/// Draws the IME composition string after the caret with an accent underline.
+private fun pkPaintHexPreedit(
+  ui: &mut Ui,
+  caretX: F32,
+  textY: F32,
+  preeditText: &String,
+  fontSize: F32,
+  colors: &FluentColors
+) {
+  if (preeditText.len == 0u64) { return }
+  val scaledSize = ui.scaledFontSize(fontSize)
+  ui.paintText(caretX + 2.0f32, textY, preeditText, fontSize, colors.textPrimary, false)
+  val preeditWidth = ui.measureText(preeditText, fontSize).width
+  val underlineBounds =
+    Rect(caretX + 2.0f32, textY + scaledSize + 1.0f32, f32Max(4.0f32, preeditWidth), 2.0f32)
+  ui.paintUnderline(underlineBounds, colors.accentFillDefault, 2.0f32, 1u32)
+}
+
+/// Clipped selection, text, caret and GPU IME preedit.
 private fun pkPaintHexText(
   ui: &mut Ui,
+  nodeId: U64,
   box: Rect,
   shown: &PkHexText,
   scrollX: F32,
@@ -307,17 +326,29 @@ private fun pkPaintHexText(
     pkPaintHexSelection(ui, box, textX, shown, fontSize, colors)
   }
   val scaledSize = ui.scaledFontSize(fontSize)
+  val textY = box.y + (PK_HEX_ROW_H - scaledSize) * 0.5f32
+  val preeditText = ui.syncImePreedit(nodeId, focused && enabled)
   if (shown.text.len > 0u64) {
-    val textY = box.y + (PK_HEX_ROW_H - scaledSize) * 0.5f32
     val foreground = if (enabled) { colors.textPrimary } else { colors.textDisabled }
     ui.paintText(textX, textY, shown.text, fontSize, foreground, false)
   }
-  if (focused) {
+  if (focused && enabled) {
     val caretOffset = ui.measureBytesPrefix(shown.text.utf8, shown.cursor, fontSize)
     val caretX = textX + caretOffset
     val caretBounds =
       Rect(caretX, box.y + 4.0f32, PK_HEX_CARET_WIDTH, f32Max(4.0f32, box.height - 8.0f32))
     val _ = ui.paintQuad(caretBounds, colors.textPrimary, 0u32, 0.0f32, 0.0f32)
+    if (preeditText.len > 0u64) {
+      pkPaintHexPreedit(ui, caretX, textY, preeditText, fontSize, colors)
+    }
+    if (ui.isImeActive()) {
+      val imeX = clampF32(
+        caretX,
+        clipBounds.x,
+        clipBounds.x + f32Max(0.0f32, clipBounds.width - 1.0f32)
+      )
+      ui.claimIme(Rect(imeX, box.y, 1.0f32, box.height))
+    }
   }
   ui.popClip(clip)
 }
@@ -334,15 +365,13 @@ private fun pkPaintHexField(
   fontSize: F32,
   theme: &FluentTheme
 ) {
-  val hitBounds = pkResolvePrevRect(ui, nodeId, box)
-  val hovered =
-    enabled &&
-    (ui.isHovered(nodeId) || rectContains(hitBounds, ui.pointerX(), ui.pointerY()))
+  val hovered = enabled && !ui.isBlockedByOpenPopup() && ui.isPointerOver(nodeId, box)
   pkPaintHexSurface(ui, box, hovered, focused, enabled, theme)
+  val _ = ui.syncNativeTextComposing(nodeId, focused)
   if (ui.usesNativeTextFields()) {
     pkPlaceNativeHexField(ui, nodeId, box, shown, focused, enabled, theme, fontSize)
   } else {
-    pkPaintHexText(ui, box, shown, scrollX, focused, enabled, theme, fontSize)
+    pkPaintHexText(ui, nodeId, box, shown, scrollX, focused, enabled, theme, fontSize)
   }
   if (enabled && ui.isFocusVisible(nodeId)) {
     fluentPaintFocusRing(ui, theme.colors, box, FLUENT_RADIUS_CONTROL)

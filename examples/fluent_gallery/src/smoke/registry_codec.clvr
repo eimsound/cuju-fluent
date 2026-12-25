@@ -283,6 +283,13 @@ private fun gCustomToasts(): Buf<FluentToastItem> {
   toasts.items.share()
 }
 
+private fun gCustomPressedIds(): Buf<U32> {
+  var ids = Buf<U32>()
+  ids.push(1u32)
+  ids.push(2u32)
+  ids
+}
+
 private fun gCustomUndoIds(): Buf<U32> {
   var ids = Buf<U32>()
   ids.push(2u32)
@@ -312,7 +319,7 @@ private fun gCustomAppModel(substates: &GCustomSubStates): AppModel {
       globalScale = 1.5f32,
       toasts = gCustomToasts(),
       toastNextId = 3u32,
-      toastPressedId = 1u32,
+      toastPressedIds = gCustomPressedIds(),
       toastFilesDeleted = 4u32,
       toastUndoIds = gCustomUndoIds(),
       homeClicks = 42u32,

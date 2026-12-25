@@ -63,21 +63,10 @@ impl Ui {
     val strokeWidth = f32Max(2.0f32, diameter * (3.0f32 / 32.0f32))
     val bounds = allocRect(diameter, diameter)
     val nodeId = childId(id)
-    val spanStart = beginSpan()
-    val opened = beginPaintNode(nodeId, bounds, fluentTestIdBytes(id, testId))
-
-    val center = diameter * 0.5f32
-    val radius = f32Max(2.0f32, (diameter - strokeWidth) * 0.5f32 - 0.5f32)
-    val trackSvg = fluentBuildCircleSvg(center, center, radius)
+    val idBytes = fluentTestIdBytes(id, testId)
+    val reducedMotionEnabled = reducedMotion()
     val trackColor = theme.colors.dividerStrokeDefault
-    fluentEmitVectorStroke(
-      this,
-      fbRingPathId(nodeId, false),
-      trackSvg,
-      bounds,
-      strokeWidth,
-      trackColor
-    )
+    val arcColor = theme.colors.accentFillDefault
 
     var a11yValue = "indeterminate"
     var arc = FbRingArc(0.0f32, 0.0f32)
@@ -89,23 +78,64 @@ impl Ui {
       a11yValue = fbFormatPercent(clampedProgress)
     } else {
       val phase = useLoopProgress("${id}.indet", 2000u32, true)
-      arc = fbRingSpinArc(phase, reducedMotion())
+      arc = fbRingSpinArc(phase, reducedMotionEnabled)
     }
-    if (arc.sweepDegrees > 0.5f32) {
-      val arcSvg = fluentBuildArcSvg(center, center, radius, arc.startDegrees, arc.sweepDegrees)
-      val arcColor = theme.colors.accentFillDefault
+
+    val flags =
+      (if (indeterminate) { 1u64 } else { 0u64 }) |
+      (if (theme.highContrast) { 2u64 } else { 0u64 }) |
+      (if (reducedMotionEnabled) { 4u64 } else { 0u64 })
+    var propertiesHash = flHash2(nodeId, flags)
+    propertiesHash = flHash2(propertiesHash, f32ToBits(diameter).toU64())
+    propertiesHash = widgetIdMixBytes(
+      flHash2(propertiesHash, f32ToBits(strokeWidth).toU64()),
+      idBytes
+    )
+    val appearanceHash = flHashU32x4(
+      FNV1A_OFFSET_64,
+      trackColor,
+      arcColor,
+      f32ToBits(arc.startDegrees),
+      f32ToBits(arc.sweepDegrees)
+    )
+    val leaf = FluentLeaf(nodeId, propertiesHash, appearanceHash, bounds)
+    val span = fluentPaintLeaf(this, leaf, idBytes) {
+      val center = diameter * 0.5f32
+      val radius = f32Max(2.0f32, (diameter - strokeWidth) * 0.5f32 - 0.5f32)
+      val trackSvg = fluentBuildCircleSvg(center, center, radius)
       fluentEmitVectorStroke(
         this,
-        fbRingPathId(nodeId, true),
-        arcSvg,
+        fbRingPathId(nodeId, false),
+        trackSvg,
         bounds,
         strokeWidth,
-        arcColor
+        trackColor
       )
+      if (arc.sweepDegrees > 0.5f32) {
+        val arcSvg = fluentBuildArcSvg(center, center, radius, arc.startDegrees, arc.sweepDegrees)
+        fluentEmitVectorStroke(
+          this,
+          fbRingPathId(nodeId, true),
+          arcSvg,
+          bounds,
+          strokeWidth,
+          arcColor
+        )
+      }
     }
 
     val key =
       widgetIdMixU64(f32ToBits(arc.startDegrees).toU64(), f32ToBits(arc.sweepDegrees).toU64())
-    fbCloseProgress(this, id, NodeKind.Path, key, bounds, opened, spanStart, label, a11yValue)
+    val arenaIndex = pushArenaNode(
+      nodeId,
+      NodeKind.Path,
+      NODE_FLAG_VISIBLE,
+      nodeId,
+      key,
+      bounds,
+      NODE_NONE
+    )
+    recordChildMeta(arenaIndex, span)
+    pushA11yNode(nodeId, A11yRole.ProgressIndicator, 0u32, bounds, label.share(), a11yValue)
   }
 }

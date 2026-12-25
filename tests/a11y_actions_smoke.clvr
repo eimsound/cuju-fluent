@@ -121,7 +121,7 @@ impl Ui {
     val day = FluentDate(2026i32, 6i32, 15i32)
     val date = fluentDatePicker("date", day)
     val time = fluentTimePicker("time", FluentTime(10i32, 30i32))
-    val popup = fluentCalendarDatePicker("calendarDate", day)
+    val popup = fluentCalendarDatePicker("calendarDate", Some(day)) ?: day
     val calendar = fluentCalendarView("calendar", day)
     note(log, "${date.year} ${date.month} ${date.day}, ${time.hour} ${time.minute}")
     note(log, "${popup.month} ${popup.day}, ${calendar.month} ${calendar.day}")
@@ -138,9 +138,9 @@ impl Ui {
     nodes.push(treeNode(4u64, "Inner", 2u32, 1u32))
     var expanded = Buf<U64>()
     expanded.push(1u64)
-    var selected = 0u64
+    var selected: U64? = null
     { val _ = fluentTreeView("tree", nodes, expanded, selected) }
-    note(log, "tree ${expanded.len} $selected")
+    note(log, "tree ${expanded.len} ${selected ?: 0u64}")
     var columns = Buf<TableColumn>()
     columns.push(tableColumn("name", "Name"))
     columns.push(tableColumn("size", "Size"))
@@ -294,7 +294,7 @@ impl Ui {
     val day = FluentDate(2026i32, 6i32, 15i32)
     val date = fluentDatePicker("date", day, enabled = false)
     val time = fluentTimePicker("time", FluentTime(10i32, 30i32), enabled = false)
-    val popup = fluentCalendarDatePicker("calendar", day, enabled = false)
+    val popup = fluentCalendarDatePicker("calendar", Some(day), enabled = false) ?: day
     note(log, "${date.day} ${time.hour} ${popup.day}")
     noteF32(
       log,

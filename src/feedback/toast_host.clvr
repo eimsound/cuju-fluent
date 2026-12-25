@@ -93,6 +93,13 @@ private fun thStackHeight(plans: &Buf<FbToastPlan>): F32 {
   totalHeight
 }
 
+private fun thRecordPressedId(pressedIds: &mut Buf<U32>, id: U32) {
+  for (i in 0u64 until pressedIds.len) {
+    if (pressedIds[i] == id) { return }
+  }
+  pressedIds.push(id)
+}
+
 // What lies under a toast does not see the pointer over it.
 private fun thPushLayer(ui: &mut Ui, toastId: &String, bounds: Rect): U32 {
   val nodeId = widgetIdMixU64(ui.childId(toastId), FL_SALT_TOAST_LAYER)
@@ -158,7 +165,7 @@ impl Ui {
       y = y + plans[i].height + TH_GAP
 
       val next = fbToastCount(toasts.items[i], timestampMs(), held)
-      if (press == FbToastPress.Action) { toasts.pressedId = next.id }
+      if (press == FbToastPress.Action) { thRecordPressedId(toasts.pressedIds, next.id) }
       val remaining = next.remainingMilliseconds
       val over = remaining != null && remaining == 0u64
       if (press != FbToastPress.None || over) {
@@ -173,7 +180,7 @@ impl Ui {
     endOverlay()
     val shown = kept.len
     for (i in plans.len until toasts.items.len) {
-      kept.push(toasts.items[i].share())
+      kept.push(toasts.items[i].share().copy(lastSeenMilliseconds = 0u64))
     }
     val lostFocusPosition = lostFocusAt
     if (lostFocusPosition != null) {

@@ -40,10 +40,10 @@ private fun colTableRowSet(rows: &Buf<U32>, rowCount: U32): Buf<U32> {
 
 private fun colTableToggled(rows: &Buf<U32>, row: U32): Buf<U32> {
   val at = rows.lowerBound(row)
-  var next = Buf<U32>.withCapacity(rows.len + 1u64)
+  var next = Buf<U32>.withCapacity(rows.len +% 1u64)
   for (i in 0u64 until at) { next.push(rows[i]) }
   var rest = at
-  if (at < rows.len && rows[at] == row) { rest = at + 1u64 } else { next.push(row) }
+  if (at < rows.len && rows[at] == row) { rest = at +% 1u64 } else { next.push(row) }
   for (i in rest until rows.len) { next.push(rows[i]) }
   next
 }
@@ -56,6 +56,7 @@ internal fun colTableSelect(
   gesture: ColTableGesture,
   multiSelect: Bool
 ) {
+  if (order.count == 0u32 || visibleIndex >= order.count) { return }
   val row = colTableRowAt(order, visibleIndex)
   if (!multiSelect) {
     model = model.copy(selectedRow = Some(row), activeRow = Some(row))
@@ -67,7 +68,11 @@ internal fun colTableSelect(
     val modelAnchor = model.anchorRow
     if (modelAnchor != null) { anchor = modelAnchor }
     val range = selectionRangeBounds(colTableDisplayIndex(order, anchor), visibleIndex, order.count)
-    for (i in range.low until range.high + 1u32) { selected.push(colTableRowAt(order, i)) }
+    val span = (range.high -% range.low) +% 1u32
+    for (offset in 0u32 until span) {
+      val i = range.low +% offset
+      selected.push(colTableRowAt(order, i))
+    }
     if (gesture.toggle) {
       val kept = model.selectedRows.share()
       selected.append(kept)

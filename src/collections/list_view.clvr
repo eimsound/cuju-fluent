@@ -85,7 +85,11 @@ private fun colListKeys(
     return true
   }
   if (ui.activationKeyPressed()) {
-    selection = selection.copy(activeIndex = focused)
+    if (selection.mode == SelectionMode.Single || selectionModelCount(selection) == 0u32) {
+      selectionModelPress(selection, focused, 0u32)
+    } else {
+      selection = selection.copy(activeIndex = focused)
+    }
     ui.markKeyConsumed()
     return true
   }

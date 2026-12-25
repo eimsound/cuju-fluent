@@ -20,20 +20,34 @@ internal fun navHandleDragRegionPress(
   nextMaximized: &mut Bool
 ) {
   val now = ui.timestampMs()
+  val clickX = ui.input.pointerX
+  val clickY = ui.input.pointerY
   var hasPrevious = false
   var lastMilliseconds = 0u64
+  var lastX = 0.0f32
+  var lastY = 0.0f32
   val _ = ui.withSlotBytes(dragClickSlot) { payload ->
-      if (payload.len == 9u64) {
+      if (payload.len == 17u64) {
         hasPrevious = (readU8(payload, 0u64) ?: 0u8) != 0u8
         lastMilliseconds = readU64Le(payload, 1u64) ?: 0u64
+        lastX = readF32Bits(payload, 9u64) ?: 0.0f32
+        lastY = readF32Bits(payload, 13u64) ?: 0.0f32
       }
   }
+  val deltaX = clickX - lastX
+  val deltaY = clickY - lastY
+  val withinDistance =
+    f32IsFinite(deltaX) && f32IsFinite(deltaY) &&
+    (deltaX * deltaX + deltaY * deltaY) <= 16.0f32
   val isDoubleClick =
-    hasPrevious && now > 0u64 && now >= lastMilliseconds && (now -% lastMilliseconds) <= 400u64
+    hasPrevious && now > 0u64 && now >= lastMilliseconds &&
+    (now -% lastMilliseconds) <= 400u64 && withinDistance
   if (isDoubleClick) {
-    var cleared = Bytes.withCapacity(9u64)
+    var cleared = Bytes.withCapacity(17u64)
     writeU8(cleared, 0u8)
     writeU64Le(cleared, 0u64)
+    writeU32Le(cleared, 0u32)
+    writeU32Le(cleared, 0u32)
     ui.saveBytesById(dragClickSlot, cleared)
     nextMaximized = !nextMaximized
     ui.saveBoolById(maximizeSlotId, nextMaximized)
@@ -41,9 +55,11 @@ internal fun navHandleDragRegionPress(
       if (nextMaximized) { WindowActionKind.Maximize } else { WindowActionKind.Restore }
     ui.emitPlatformCmd(PlatformCmd.WindowAction(action.discriminant, 0u8))
   } else {
-    var recordBytes = Bytes.withCapacity(9u64)
+    var recordBytes = Bytes.withCapacity(17u64)
     writeU8(recordBytes, 1u8)
     writeU64Le(recordBytes, now)
+    writeU32Le(recordBytes, f32ToBits(clickX))
+    writeU32Le(recordBytes, f32ToBits(clickY))
     ui.saveBytesById(dragClickSlot, recordBytes)
     ui.emitPlatformCmd(PlatformCmd.WindowAction(WindowActionKind.BeginDrag.discriminant, 0u8))
   }
@@ -125,7 +141,8 @@ internal fun navStepCaptions(
   id: &String,
   bounds: Rect,
   barHeight: F32,
-  maximized: &mut Bool
+  maximized: &mut Bool,
+  isMaximized: Bool? = null
 ): NavCaptions {
   val captionWidth = NAV_CAPTION_W
   val rtl = ui.isRtl()
@@ -139,7 +156,12 @@ internal fun navStepCaptions(
   val closeBounds = fluentSnapRect(ui, Rect(closeX, bounds.y, captionWidth, barHeight))
 
   val maximizeSlotId = ui.childId("${id}.maximized")
-  maximized = ui.rememberBoolById(maximizeSlotId, false)
+  if (isMaximized != null) {
+    maximized = isMaximized
+    ui.saveBoolById(maximizeSlotId, maximized)
+  } else {
+    maximized = ui.rememberBoolById(maximizeSlotId, false)
+  }
   ui.beginWindowChrome()
   val minimize =
     ui.headlessClickable("${id}.min", minimizeBounds, false, A11yRole.Button, "Minimize")

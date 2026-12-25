@@ -133,6 +133,7 @@ impl Ui {
     height: F32 = 0.0f32,
     compact: Bool = false,
     testId: String = "",
+    isMaximized: Bool? = null,
     onBack: once() -> Unit
   ) {
     val theme = readFluentTheme()
@@ -152,7 +153,7 @@ impl Ui {
       navOpenTitleBar(this, nodeId, bounds, appearanceHash, title, testIdBytes, theme.colors)
 
     var maximized = false
-    val captions = navStepCaptions(this, id, bounds, barHeight, maximized)
+    val captions = navStepCaptions(this, id, bounds, barHeight, maximized, isMaximized)
     val backClicked = showBack && navTitleBarBackButton(this, id, bounds, barHeight, theme.colors)
     val startOffset = if (showBack) { 46.0f32 } else { 12.0f32 }
     beginWindowChrome()
@@ -198,6 +199,7 @@ impl Ui {
     height: F32 = 0.0f32,
     compact: Bool = false,
     testId: String = "",
+    isMaximized: Bool? = null,
     onBack: once() -> Unit,
     onTogglePane: once() -> Unit,
     centerContent: once(&mut Ui).() -> Unit
@@ -216,7 +218,7 @@ impl Ui {
 
     val clicks = navShellStartButtons(this, id, bounds, barHeight, canGoBack, theme.colors)
     var maximized = false
-    val captions = navStepCaptions(this, id, bounds, barHeight, maximized)
+    val captions = navStepCaptions(this, id, bounds, barHeight, maximized, isMaximized)
     val middle =
       navShellLayoutMiddle(this, bounds, barHeight, title, appIcon != null, effectiveCompact)
     navShellPaintTitle(this, title, appIcon, bounds, barHeight, middle, theme.colors)

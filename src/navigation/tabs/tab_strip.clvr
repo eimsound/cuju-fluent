@@ -5,6 +5,26 @@ import self.theming.*
 
 // Tab strip node shared by the index-based and keyed TabView.
 
+private const NAV_TAB_KEY_W: U32 = 87u32
+
+/// Ctrl+W, Ctrl+F4 or unmodified Delete closes a closable focused tab.
+internal fun navIsTabCloseKey(ui: &Ui): Bool {
+  val keyCode = ui.input.keyDownCode
+  val modifiers = ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META | MOD_SHIFT)
+  (keyCode == NAV_TAB_KEY_W && modifiers == MOD_CONTROL) ||
+    (keyCode == KEY_F4 && modifiers == MOD_CONTROL) ||
+    (keyCode == KEY_DELETE && modifiers == 0u32)
+}
+
+/// Transfers focus to a surviving tab / fallback target while preserving keyboard focus modality.
+internal fun navTransferTabFocus(ui: &mut Ui, targetId: U64) {
+  if (ui.isAnyFocusVisible() || ui.lastInputWasKeyboard()) {
+    ui.requestFocusVisible(targetId)
+  } else {
+    ui.requestFocus(targetId)
+  }
+}
+
 /// Opens the TabList node and paints the strip background and bottom line.
 internal fun navOpenTabStrip(
   ui: &mut Ui,

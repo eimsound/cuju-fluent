@@ -7,7 +7,6 @@ import cuju.icons.fluent.*
 // Keyed TabView input: wheel, overflow / add buttons, tab selection, closing and roving keys.
 
 private const KTV_SCROLL_STEP: F32 = 50.0f32
-private const KTV_KEY_W: U32 = 87u32
 
 /// Inputs shared by the passes over one strip.
 internal data KtvStrip(
@@ -183,15 +182,9 @@ private fun ktvKeyTarget(ui: &Ui, index: U32, count: U32): U32? {
 }
 
 /// Ctrl+W, Ctrl+F4 or Delete.
-private fun ktvIsCloseKey(ui: &Ui): Bool {
-  val keyCode = ui.input.keyDownCode
-  val modifiers = ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META | MOD_SHIFT)
-  (keyCode == KTV_KEY_W && modifiers == MOD_CONTROL) ||
-    (keyCode == KEY_F4 && modifiers == MOD_CONTROL) ||
-    (keyCode == KEY_DELETE && modifiers == 0u32)
-}
+private fun ktvIsCloseKey(ui: &Ui): Bool = navIsTabCloseKey(ui)
 
-private fun ktvScrollIntoView(layout: KtvLayout, index: U32, scrollX: F32): F32 {
+internal fun ktvScrollIntoView(layout: KtvLayout, index: U32, scrollX: F32): F32 {
   if (!layout.hasOverflow) { return scrollX }
   val tabOffset = index.toF32() * layout.tabWidth
   if (tabOffset < scrollX) { return tabOffset }
@@ -274,7 +267,8 @@ private fun ktvArmsDrag(
   hitBounds: Rect,
   state: &KtvState
 ): Bool =
-  state.dragKey.len == 0u64 && (strip.canReorder || (strip.canTearOut && item.canTearOut)) &&
+  ui.windowFocused() && state.dragKey.len == 0u64 &&
+  (strip.canReorder || (strip.canTearOut && item.canTearOut)) &&
   ui.input.pointerDown && !ui.pointerConsumed() &&
   ui.input.pointerButton == PointerButton.Primary && hitBounds.width > 0.5f32 &&
   rectContains(hitBounds, ui.pointerX(), ui.pointerY())

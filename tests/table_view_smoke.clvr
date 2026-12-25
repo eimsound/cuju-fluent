@@ -709,7 +709,7 @@ private fun tbFocusSingleSelect(): I32 {
   1i32
 }
 
-/// The focus moves on from the last row when that goes away, and is free when no row is left.
+/// The focus moves on from the last row when that goes away, and parks on the table when no row is left.
 private fun tbFocusRowGone(): I32 {
   var smoke = tbFocusNew(tableModelNew(), count = 4u32)
   tbFocusClickRow(smoke, 3u32)
@@ -735,7 +735,30 @@ private fun tbFocusRowGone(): I32 {
     false
   )
   tbFocusStep(smoke, Bytes())
-  if (smoke.runtime.focusedId != 0u64 || smoke.model.activeRow != null) { return 553i32 }
+  if (tbFocusAt(smoke) != "t" || smoke.model.activeRow != null) { return 553i32 }
+  // When rows return while parked on `t`, focus resumes on the first row
+  smoke = TbFocus(
+    smoke.runtime.share(),
+    smoke.model.share(),
+    3u32,
+    smoke.multiSelect,
+    smoke.memo,
+    false
+  )
+  tbFocusStep(smoke, Bytes())
+  if (tbFocusAt(smoke) != "r0" || smoke.model.activeRow != Some(0u32)) { return 554i32 }
+  // When emptied again, Tab from parked `t` moves cleanly to `After`
+  smoke = TbFocus(
+    smoke.runtime.share(),
+    smoke.model.share(),
+    0u32,
+    smoke.multiSelect,
+    smoke.memo,
+    false
+  )
+  tbFocusStep(smoke, Bytes())
+  tbFocusKey(smoke, KEY_TAB)
+  if (tbFocusAt(smoke) != "After") { return 555i32 }
   1i32
 }
 

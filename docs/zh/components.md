@@ -38,7 +38,7 @@
 | `fluentTriStateCheckBox` | `id`、`label`、`state: &mut FluentCheckState`、`enabled = true`，返回 `Bool` | 循环切换 `FluentCheckState`（`Unchecked`、`Checked`、`Indeterminate`）；`fluentCheckStateToCheckState` 与 `fluentCheckStateFromCheckState` 用于和 Cuju `CheckState` 互转 |
 | `fluentToggleSwitch` | `id`、`label`、`checked: &mut Bool`、`onText = "On"`、`offText = "Off"`、`enabled = true`，返回 `Bool` | 胶囊形拨动开关，带滑块过渡动画与开关状态标签 |
 | `fluentRadioButton` | `id`、`label`、`selected: Bool`、`enabled = true`、`onSelect: once() -> Unit`，返回 `Bool` | 独立单选项，激活时调用 `onSelect` |
-| `fluentRadioGroup` | `id`、`label`、`options: &Buf<FluentRadioOption>`、`selectedIndex: &mut U32`、`horizontal = false`、`enabled = true`，返回 `Bool` | 成组单选列表，支持方向键游走导航并跳过禁用项（`FluentRadioOption(label, enabled = true)`） |
+| `fluentRadioGroup` | `id`、`label`、`options: &Buf<FluentRadioOption>`、`selectedIndex: &mut U32?`、`horizontal = false`、`enabled = true`，返回 `Bool` | 成组单选列表（`null` 表示未选中），支持方向键游走导航并跳过禁用项（`FluentRadioOption(label, enabled = true)`） |
 | `fluentSlider` | `id`、`value: &mut F32`、`minValue = 0.0f32`、`maxValue = 100.0f32`、`step = 1.0f32`、`vertical = false`、`reversed = false`、`tickFrequency = 0.0f32`、`tickPlacement: FluentTickPlacement? = null`、`label = ""`，返回 `Bool` | 支持指针拖拽与键盘步进的范围滑块，`FluentTickPlacement` 可选 `Inline`、`Before`、`After`、`Outside` |
 
 ### 文本与表单（`src/inputs/text/`）
@@ -58,7 +58,7 @@
 ### 导航壳层与选择器（`src/navigation/`）
 
 - **`fluentNavigationView`** 接收 `items: &Buf<FluentNavItem>`、`selectedIndex: &mut U32`、`paneOpen: &mut Bool`、`paneMode: FluentNavPaneMode? = null`（`Left`、`LeftCompact`、`Top`）、`hideInlineToggle = false` 与内容回调。使用 `fluentNavItem`、`fluentNavHeader` 与 `fluentNavFooterItem` 构造导航项。需要自定义窗口壳层（如 `examples/fluent_gallery`）时，可直接调用 `fluentNavPaneExpandedWidth`、`fluentNavPaneWidth` 与独立侧栏 `fluentNavSidePane`（激活项时返回 `U32?`）。
-- **`fluentTitleBar`**（`title`、`subtitle`、`showBack`、`onBack`）与 **`fluentTitleBarShell`**（`title`、`canGoBack`、`appIcon`、`onBack`、`onTogglePane` 及自定义中间内容槽）绘制自定义窗口标题栏，窗口控制按钮对接 Cuju `WindowActionKind`。
+- **`fluentTitleBar`**（`title`、`subtitle`、`showBack`、`isMaximized: Bool? = null`、`onBack`）与 **`fluentTitleBarShell`**（`title`、`canGoBack`、`appIcon`、`isMaximized: Bool? = null`、`onBack`、`onTogglePane` 及自定义中间内容槽）绘制自定义窗口标题栏，窗口控制按钮对接 Cuju `WindowActionKind`。
 - **`fluentBreadcrumbBar`**（`items: &Buf<String>`、`clickedIndex: &mut I32`）绘制可点击的路径面包屑，窄宽度下自动裁剪。
 - **`fluentSegmented`**（`labels: &Buf<String>`、`selectedIndex: &mut U32`）与 **`fluentSelectorBar`** / **`fluentSelectorBarItems`**（`FluentSelectorBarItem`）提供带激活态指示条和方向键游走的水平选项条。
 - **`fluentPersonPicture`**（`displayName`、`initials`、`size = 48.0f32`、`showRing`、`ringColor`、`backgroundColor`、`presence: FluentPresenceKind? = null`、`badgeCount = 0u32`）绘制圆形头像，支持首字母提取（`fluentPersonExtractInitials`）、确定性背景色（`fluentPersonAvatarColor`）及 `FluentPresenceKind` 在线状态徽章（`None`、`Available`、`Away`、`Busy`、`Offline`）。
@@ -93,8 +93,8 @@
 - **`fluentInfoBar`** 与 **`fluentInfoBarWithAction`**（`title`、`isOpen: &mut Bool`、`message = ""`、`severity`、`closable = true`，以及 `actionText`、`onAction`）绘制可关闭的内联状态横幅。
 - **`fluentInfoBadge`**（`value = 0i32`、`severity`、`isDot = false`）绘制数字或圆点状态徽章。
 - **`fluentTag`**（`label`、`closed: &mut Bool`、`accent = false`、`closable = false`）绘制胶囊标签，可选关闭按钮。
-- **`fluentProgressBar`**（`progress = 0.0f32`、`indeterminate = false`、`severityCode = 0u32`、`label = ""`）与 **`fluentProgressRing`**（`progress = 0.0f32`、`sizePixels = 0.0f32`、`indeterminate = false`、`label = ""`）显示确定进度或不确定循环动画。
-- **`fluentToast`** 绘制由 `visible: &mut Bool` 控制的单条内联通知。若需托管通知队列，在应用状态中保存 `FluentToasts`（由 `fluentToastsNew()` 创建），使用 `toasts.show(...)` 或 `toasts.showWithAction(...)` 入队，用 `toasts.takeAction(id)` 读取动作点击，用 `toasts.dismissAll()` 清空，并通过 **`fluentToastHost`**（`maxVisible = 4u32`、`width = 340.0f32`、`margin = 20.0f32`、`topInset = 0.0f32`）在浮层渲染通知栈。
+- **`fluentProgressBar`**（`progress = 0.0f32`、`indeterminate = false`、`severity: FluentSeverity? = null`、`label = ""`）与 **`fluentProgressRing`**（`progress = 0.0f32`、`sizePixels = 0.0f32`、`indeterminate = false`、`label = ""`）显示确定进度或不确定循环动画（`severity = null` 使用强调色，`Some(FluentSeverity.*)` 使用对应状态色）。
+- **`fluentToast`** 绘制由 `visible: &mut Bool` 控制的单条内联通知。若需托管通知队列，在应用状态中保存 `FluentToasts`（由 `fluentToastsNew()` 创建，使用 `pressedIds: Buf<U32>` 缓冲待消费的动作点击），使用 `toasts.show(...)` 或 `toasts.showWithAction(...)` 入队，用 `toasts.takeAction(id)` 消费动作点击，用 `toasts.dismissAll()` 清空，并通过 **`fluentToastHost`**（`maxVisible = 4u32`、`width = 340.0f32`、`margin = 20.0f32`、`topInset = 0.0f32`）在浮层渲染通知栈。
 - **`fluentToolTip`** 按显式锚点矩形绘制工具提示；**`fluentToolTipFor`**（`anchorId: U64`、`text`、`side: OverlaySide? = null`、`openDelayMilliseconds = 500u32`）自动管理悬停与焦点延迟、相邻提示预热窗口以及 `Escape` 关闭。
 
 ## 浮层与菜单（`src/overlays/`）
@@ -116,7 +116,7 @@
 | 控件 | 关键类型与参数 | 行为说明 |
 | --- | --- | --- |
 | `fluentListView` | `items: &Buf<String>`、`selection: &mut SelectionModel`、`rowHeight = 36.0f32`、`viewportHeight = 200.0f32`、`multiSelect = false`，返回 `Bool` | 虚拟化字符串列表，支持单选、多选、扩展选择、方向键导航与键入首字定位（type-ahead） |
-| `fluentTreeView` | `nodes: &Buf<TreeNode>`（`treeNode(id, label, parentIndex = null, depth = 0u32, hasChildren = false)`）、`expandedIds: &mut Buf<U64>`、`selectedId: &mut U64`，返回 `Bool` | 支持节点展开/收起与键盘导航的层级树视图 |
+| `fluentTreeView` | `nodes: &Buf<TreeNode>`（`treeNode(id, label, parentIndex = null, depth = 0u32, hasChildren = false)`）、`expandedIds: &mut Buf<U64>`、`selectedId: &mut U64?`，返回 `Bool` | 支持节点展开/收起（`null` 表示未选中）与键盘导航的层级树视图 |
 | `fluentTableView` | `columns: &Buf<TableColumn>`（`tableColumn`）、`rows: &Buf<Buf<String>>`、`model: &mut TableModel`（`tableModelNew()`、`tableClearSelection`）、`multiSelect = false`、`sortRows = true`、`rowsVersion: U64? = null`，返回 `Bool` | 带吸顶表头的虚拟化数据表：点击可排序列头切换排序（支持数值解析）、拖拽列边界调整列宽、纵横双向滚动、`Shift`/`Ctrl`/`Ctrl+A` 多选，以及通过 `model.invokedRow` 上报双击或 `Enter` 激活行 |
 | `fluentGridView` | `itemCount`、`viewportWidth`、`viewportHeight`、`selection: &mut SelectionModel`、`itemWidth = 160.0f32`、`itemHeight = 120.0f32`、`spacing = 8.0f32`、`itemBuilder` | 基于 `fluentGridViewStyle` 的虚拟化多列网格视图 |
 | `fluentLazyList` | `itemCount`、`viewportWidth`、`viewportHeight`、`state: &mut LazyListState`、`gap = 0.0f32`、`overscanPixels = 120.0f32`、`itemBuilder` | 基于 `fluentLazyListStyle` 的不定高虚拟化列表 |
@@ -129,7 +129,7 @@
 
 - **日期计算与选择器。** `FluentDate` 配套提供 `fluentIsLeapYear`、`fluentDaysInMonth`、`fluentDateDayOfWeek`、`fluentDateNormalize`、`fluentDateCompare`、`fluentDateClamp`、`fluentDateToSerial`、`fluentDateFromSerial`、`fluentDateAddDays`、`fluentDateFormat` 与 `fluentDateFormatIso`。
     - **`fluentCalendarView`**（`selected: FluentDate`、`today = null`、`minDate = null`、`maxDate = null`、`inFlyout = false`）绘制支持月/年/十年视图切换（`FluentCalendarMode`）的交互日历，并返回更新后的 `FluentDate`。
-    - **`fluentCalendarDatePicker`**（`value: FluentDate`、`header = ""`、`placeholder = "Pick a date"`、`isoFormat = false`、`today = null`、`minDate = null`、`maxDate = null`）在浮层中打开 `fluentCalendarView`。
+    - **`fluentCalendarDatePicker`**（`value: FluentDate? = null`、`header = ""`、`placeholder = "Pick a date"`、`isoFormat = false`、`today = null`、`minDate = null`、`maxDate = null`）在浮层中打开 `fluentCalendarView` 并返回 `FluentDate?`（`null` 时显示 `placeholder`）。
     - **`fluentDatePicker`**（`value: FluentDate`、`header = ""`、`minYear = 1900i32`、`maxYear = 2100i32`）通过月、日、年三列浮层选择器选取日期。
 - **时间计算与选择器。** `FluentTime` 配套提供 `fluentTimeNormalize`、`fluentTimeHour12`、`fluentTimeIsPm`、`fluentTimeFrom12h` 与 `fluentTimeFormat`。**`fluentTimePicker`**（`value: FluentTime`、`header = ""`、`use24HourClock = false`、`minuteIncrement = 1i32`）提供小时、分钟和 AM/PM 分列选择浮层。
 - **颜色计算与选择器。** `FluentHsv`、`fluentHsvToRgba8`、`fluentRgba8ToHsv`、`fluentRgba8ToHex` 与 `fluentHexToRgba8` 支撑 **`fluentColorPicker`**（`rgba8: U32`、`isAlphaEnabled = true`、`showHex = true`、`showChannels = true`、`showSwatches = true`），返回所选的 `U32` RGBA8 颜色值。
@@ -148,7 +148,7 @@ impl Ui {
     infoOpen: &mut Bool,
     dialogOpen: &mut Bool,
     dialogResult: &mut FluentDialogResult,
-    date: &mut FluentDate,
+    date: &mut FluentDate?,
     tableModel: &mut TableModel,
     toasts: &mut FluentToasts
   ) {

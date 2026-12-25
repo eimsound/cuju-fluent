@@ -9,7 +9,7 @@ private data Page(
   val items: Buf<String>,
   val nodes: Buf<TreeNode>,
   val expanded: Buf<U64>,
-  val tree: U64,
+  val tree: U64?,
   val memo: Bool = false,
   val changed: Bool = false
 )
@@ -38,7 +38,7 @@ private fun startPage(mode: SelectionMode, memo: Bool = false): Page {
   var expanded = Buf<U64>()
   expanded.push(1u64)
   val list = selectionModelNew(mode, 30u32)
-  var page = Page(runtime, list, items(30u32), treeNodes(), expanded, 5u64, memo)
+  var page = Page(runtime, list, items(30u32), treeNodes(), expanded, Some(5u64), memo)
   step(page, Bytes())
   page
 }
@@ -205,13 +205,13 @@ private fun typingEnds(): I32 {
 
   clickRow(page, "Docs")
   type(page, "f")
-  if (page.tree != 4u64) { return 5i32 }
+  if (page.tree != Some(4u64)) { return 5i32 }
   press(page, KEY_HOME)
   type(page, "d")
-  if (page.tree != 2u64) { return 6i32 }
+  if (page.tree != Some(2u64)) { return 6i32 }
   clickRow(page, "Folder 4")
   type(page, "d")
-  if (page.tree != 1u64) { return 7i32 }
+  if (page.tree != Some(1u64)) { return 7i32 }
   1i32
 }
 
@@ -239,7 +239,7 @@ private fun scrolledAway(memo: Bool): I32 {
 
   // The chevron focuses a node that is not selected.
   step(page, click(center(nodeRect(page, A11yRole.Button, "Collapse"))))
-  if (focus(page) != "Docs" || page.tree != 5u64) { return 7i32 }
+  if (focus(page) != "Docs" || page.tree != Some(5u64)) { return 7i32 }
   wheel(page, "tree", 900.0f32)
   if (focus(page) != "Docs!") { return 8i32 }
   press(page, KEY_TAB)
@@ -293,7 +293,7 @@ private fun listRowGone(): I32 {
 private fun treeRowGone(): I32 {
   var page = startPage(SelectionMode.Extended)
   step(page, click(center(nodeRect(page, A11yRole.Button, "Expand"))))
-  if (focus(page) != "Deep" || page.expanded.len != 2u64 || page.tree != 5u64) { return 2i32 }
+  if (focus(page) != "Deep" || page.expanded.len != 2u64 || page.tree != Some(5u64)) { return 2i32 }
   page = page.copy(runtime = page.runtime.share(), list = page.list.share(), expanded = Buf<U64>())
   step(page, Bytes())
   if (focus(page) != "Docs") { return 3i32 }

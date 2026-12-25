@@ -164,10 +164,17 @@ internal fun pkPaintChannelStepper(
   val borderWidth = fluentStrokeWidth(theme.highContrast)
   var current = channelValue.toI32()
 
+  val rtl = ui.isRtl()
   // Channel short label ("R", "G", "B", "A") above the stepper box
   val labelHeight = 14.0f32
+  val labelWidth = ui.measureText(label, captionTypography.fontSize).width
+  val labelX = if (rtl) {
+    f32Max(bounds.x, bounds.x + bounds.width - 2.0f32 - labelWidth)
+  } else {
+    bounds.x + 2.0f32
+  }
   ui.paintText(
-    bounds.x + 2.0f32,
+    labelX,
     bounds.y,
     label,
     captionTypography.fontSize,
@@ -188,17 +195,12 @@ internal fun pkPaintChannelStepper(
   )
 
   val buttonWidth = clampF32(bounds.width * 0.28f32, 16.0f32, 22.0f32)
+  val decrementX = if (rtl) { bounds.x + bounds.width - buttonWidth } else { bounds.x }
+  val incrementX = if (rtl) { bounds.x } else { bounds.x + bounds.width - buttonWidth }
   val decrementBounds =
-    fluentSnapRect(ui, Rect(bounds.x, bounds.y + boxYOffset, buttonWidth, boxHeight))
-  val incrementBounds = fluentSnapRect(
-    ui,
-    Rect(
-      bounds.x + bounds.width - buttonWidth,
-      bounds.y + boxYOffset,
-      buttonWidth,
-      boxHeight
-    )
-  )
+    fluentSnapRect(ui, Rect(decrementX, bounds.y + boxYOffset, buttonWidth, boxHeight))
+  val incrementBounds =
+    fluentSnapRect(ui, Rect(incrementX, bounds.y + boxYOffset, buttonWidth, boxHeight))
 
   val canDecrement = enabled && current > 0i32
   val decrementClick = ui.headlessClickable(

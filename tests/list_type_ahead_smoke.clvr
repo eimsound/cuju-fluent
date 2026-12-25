@@ -7,7 +7,7 @@ private const ITEMS: U32 = 100u32
 
 private data Page(
   val list: SelectionModel,
-  val tree: U64,
+  val tree: U64?,
   val comboBox: I32,
   val listChanged: Bool = false,
   val comboBoxChanged: Bool = false,
@@ -40,7 +40,7 @@ private fun treeNodes(): Buf<TreeNode> {
 }
 
 private fun startPage(mode: SelectionMode): Page =
-  Page(selectionModelNew(mode, ITEMS), 3u64, -1i32, ids = Buf<U64>())
+  Page(selectionModelNew(mode, ITEMS), Some(3u64), -1i32, ids = Buf<U64>())
 
 private fun step(
   uiRuntime: &mut UiRuntime,
@@ -165,15 +165,15 @@ private fun treeTyping(): I32 {
   val items = labels("Apple")
   step(uiRuntime, page, Bytes(), items, "tree.node.3")
   step(uiRuntime, page, typed("h"), items)
-  if (page.tree != 3u64) { return 2i32 }
+  if (page.tree != Some(3u64)) { return 2i32 }
   step(uiRuntime, page, Bytes(), items, "list.row.0")
   step(uiRuntime, page, Bytes(), items, "tree.node.3")
   step(uiRuntime, page, typed("v"), items)
-  if (page.tree != 60u64 || itemAt(uiRuntime, "Videos") == null) { return 3i32 }
+  if (page.tree != Some(60u64) || itemAt(uiRuntime, "Videos") == null) { return 3i32 }
   step(uiRuntime, page, keyDown(KEY_ARROW_UP), items)
-  if (page.tree != 59u64) { return 4i32 }
+  if (page.tree != Some(59u64)) { return 4i32 }
   step(uiRuntime, page, keyDown(KEY_HOME), items)
-  if (page.tree != 1u64) { return 5i32 }
+  if (page.tree != Some(1u64)) { return 5i32 }
   1i32
 }
 
@@ -230,7 +230,7 @@ private fun comboDropDown(): I32 {
   step(uiRuntime, page, typed("z"), items)
   if (page.comboBox != -1i32 || itemAt(uiRuntime, "Zebra") == null) { return 4i32 }
   if (itemAt(uiRuntime, "Item 9") != null || itemAt(uiRuntime, "Item 90") == null) { return 5i32 }
-  val at = itemAt(uiRuntime, "Item 95")!!
+  val at = itemAt(uiRuntime, "Item 95") ?: return 12i32
   step(uiRuntime, page, wheel(at, -64.0f32), items)
   if (itemAt(uiRuntime, "Zebra") != null || itemAt(uiRuntime, "Item 88") == null) { return 6i32 }
   step(uiRuntime, page, press(at), items)

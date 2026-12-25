@@ -382,7 +382,67 @@ private fun ovCheckDialogTextAreaComposition(): I32 {
   1i32
 }
 
+/// Saved return focus survives >64 open frames, and external unmounting while open resets
+/// stale IME/open state so re-mounting saves the current focused widget cleanly.
+private fun ovCheckDialogTtlAndUnmount(): I32 {
+  var runtime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
+  var model = ovFocusModel()
+  val initialIds = ovFocusStep(runtime, model, Bytes())
+  ovFocusKey(runtime, model, KEY_TAB)
+  if (runtime.focusedId != initialIds.opener) { return 114i32 }
+  ovFocusKey(runtime, model, KEY_ENTER)
+  if (!model.dialogOpen) { return 115i32 }
+  // Stay open for 80 frames (> 64-frame SlotTable sweep TTL)
+  for (_ in 0u32 until 80u32) {
+    val _ = ovFocusStep(runtime, model, Bytes())
+  }
+  ovFocusKey(runtime, model, KEY_ESCAPE)
+  if (model.dialogOpen || runtime.focusedId != initialIds.opener) { return 116i32 }
+
+  // Open dialog, start IME preedit, then unmount the dialog externally for 5 frames
+  model = model.copy(dialogOpen = true, focusNote = true)
+  { val _ = ovFocusStep(runtime, model, Bytes()) }
+  { val _ = ovFocusPreedit(runtime, model, b"ni", KEY_HOME) }
+  var afterId = 0u64
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  for (step in 0u32 until 5u32) {
+    val _ = uiStepFast(
+      runtime,
+      Bytes(),
+      RenderMode.GpuScene.discriminant,
+      scene,
+      paint,
+      commands,
+      a11y
+    ) {
+      column(Style(id = "focus.root", pad = 8.0f32, gap = 8.0f32)) {
+        afterId = childId("after")
+        if (step == 0u32) { requestFocus(afterId) }
+        val _ = fluentButton("after", "After") {}
+      }
+    }
+  }
+  if (runtime.focusedId != afterId) { return 117i32 }
+
+  // Re-mount dialog while still `dialogOpen == true` (with `focusNote = false`):
+  // stale IME guard must be cleared (so Enter closes it) and focus must restore to `afterId`!
+  model = model.copy(focusNote = false)
+  { val _ = ovFocusStep(runtime, model, Bytes()) }
+  ovFocusKey(runtime, model, KEY_ENTER)
+  if (
+    model.dialogOpen || model.result != FluentDialogResult.Primary || runtime.focusedId != afterId
+  ) {
+    return 118i32
+  }
+  1i32
+}
+
 export fun overlaysFocusSmoke(): I32 {
+  val ttlAndUnmountResult = ovCheckDialogTtlAndUnmount()
+  if (ttlAndUnmountResult != 1i32) { return ttlAndUnmountResult }
   val defaultButtonResult = ovCheckDefaultButton()
   if (defaultButtonResult != 1i32) { return defaultButtonResult }
   val enterTargetsResult = ovCheckDialogEnterTargets()

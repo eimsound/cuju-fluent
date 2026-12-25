@@ -7,10 +7,10 @@ import self.navigation.shared.*
 
 // PagerControl center selectors: numbered button panel and NumberBox with inline spin buttons.
 
-/// Width of a panel entry: a page number, or `0` for the ellipsis.
-internal fun navPagerEntryWidth(ui: &Ui, entry: I32, buttonSize: F32, fontSize: F32): F32 {
-  if (entry == 0i32) { return buttonSize * 0.5f32 }
-  val label = navExFormatU32(entry.truncU32())
+/// Width of a panel entry: `Some(pageNumber)` (1-based), or `null` for the ellipsis.
+internal fun navPagerEntryWidth(ui: &Ui, entry: U32?, buttonSize: F32, fontSize: F32): F32 {
+  if (entry == null) { return buttonSize * 0.5f32 }
+  val label = navExFormatU32(entry)
   f32Max(buttonSize, ui.measureText(label, fontSize, bold = true).width + 16.0f32)
 }
 
@@ -20,7 +20,7 @@ private fun navPagerPaintEllipsis(
   currentX: &mut F32,
   colors: &FluentColors
 ) {
-  val entryWidth = navPagerEntryWidth(ui, 0i32, pager.buttonSize, pager.fontSize)
+  val entryWidth = navPagerEntryWidth(ui, null, pager.buttonSize, pager.fontSize)
   val x = navPagerTake(ui, currentX, entryWidth)
   val textWidth = ui.measureText("…", pager.fontSize).width
   ui.paintText(
@@ -89,7 +89,7 @@ private fun navPagerPageButton(
 ) {
   val pageIndex = pageNumber -% 1u32
   val label = navExFormatU32(pageNumber)
-  val entryWidth = navPagerEntryWidth(ui, pageNumber.truncI32(), pager.buttonSize, pager.fontSize)
+  val entryWidth = navPagerEntryWidth(ui, Some(pageNumber), pager.buttonSize, pager.fontSize)
   val x = navPagerTake(ui, currentX, entryWidth)
   val bounds = fluentSnapRect(ui, Rect(x, navPagerItemY(pager), entryWidth, pager.buttonSize))
   val key = navIndexedId(id, ".page.", pageNumber)
@@ -125,7 +125,7 @@ internal fun navPagerButtonPanel(
   ui: &mut Ui,
   id: &String,
   pager: NavPager,
-  entries: &Buf<I32>,
+  entries: &Buf<U32?>,
   currentX: &mut F32,
   selected: &mut U32,
   colors: &FluentColors
@@ -133,10 +133,10 @@ internal fun navPagerButtonPanel(
   var keyTarget: U32? = null
   for (i in 0u64 until entries.len) {
     val entry = entries[i]
-    if (entry == 0i32) {
+    if (entry == null) {
       navPagerPaintEllipsis(ui, pager, currentX, colors)
     } else {
-      navPagerPageButton(ui, id, pager, entry.truncU32(), currentX, selected, keyTarget, colors)
+      navPagerPageButton(ui, id, pager, entry, currentX, selected, keyTarget, colors)
     }
   }
   val target = keyTarget

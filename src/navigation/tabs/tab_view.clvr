@@ -216,6 +216,11 @@ private fun navTab(
     activeIndex = index
   } else if (tab.focused) {
     navRovingKeys(ui, id, ".tab.", index, tabs.count, activeIndex)
+    if (tabs.closable && ui.input.keyDown && !ui.keyConsumed() && navIsTabCloseKey(ui)) {
+      onCloseIndex = index.truncI32()
+      ui.markKeyConsumed()
+      ui.markChanged()
+    }
   }
   val isSelected = activeIndex == index
   var flags = A11Y_FLAG_FOCUSABLE | A11Y_FLAG_CLICKABLE
@@ -235,6 +240,70 @@ private fun navTab(
   if (ui.isFocusVisible(tab.nodeId)) {
     fluentPaintFocusRing(ui, colors, bounds, FLUENT_RADIUS_CONTROL)
   }
+}
+
+private fun navTabViewFocusSlot(stripId: U64): U64 =
+  widgetIdMixTag(stripId, "cuju.fluent.tv.focus")
+
+private fun navTabViewReconcileFocus(
+  ui: &mut Ui,
+  id: &String,
+  stripId: U64,
+  focusSlot: U64,
+  count: U32,
+  activeIndex: U32,
+  closable: Bool
+) {
+  val saved = ui.rememberBytesById(focusSlot, Bytes())
+  if (saved.len < 12u64) { return }
+  val previousCount = readU32Le(saved, 0u64) ?: 0u32
+  val previousFocusedIndex = readI32Le(saved, 4u64) ?: -1i32
+  val previousClosedIndex = readI32Le(saved, 8u64) ?: -1i32
+  if (previousFocusedIndex >= 0i32) {
+    val previousIndexU32 = previousFocusedIndex.truncU32()
+    val previousTabId = ui.childId(navIndexedId(id, ".tab.", previousIndexU32))
+    val previousCloseId = ui.childId(navIndexedId(id, ".close.", previousIndexU32))
+    val onPreviousTab = ui.isFocused(previousTabId)
+    val onPreviousClose = closable && ui.isFocused(previousCloseId)
+    val disappeared = previousIndexU32 >= count ||
+      (count < previousCount && previousClosedIndex == previousFocusedIndex)
+    if ((onPreviousTab && disappeared) || (onPreviousClose && (disappeared || previousClosedIndex == previousFocusedIndex))) {
+      if (count > 0u32) {
+        navTransferTabFocus(ui, ui.childId(navIndexedId(id, ".tab.", activeIndex)))
+      } else {
+        navTransferTabFocus(ui, stripId)
+      }
+    }
+  } else if (previousFocusedIndex == -2i32 && ui.isFocused(stripId) && count > 0u32) {
+    navTransferTabFocus(ui, ui.childId(navIndexedId(id, ".tab.", activeIndex)))
+  }
+}
+
+private fun navTabViewSaveFocus(
+  ui: &mut Ui,
+  id: &String,
+  stripId: U64,
+  focusSlot: U64,
+  count: U32,
+  closable: Bool,
+  closedIndex: I32
+) {
+  var focusedIndex = -1i32
+  for (i in 0u32 until count) {
+    val tabId = ui.childId(navIndexedId(id, ".tab.", i))
+    val closeId = ui.childId(navIndexedId(id, ".close.", i))
+    if (ui.isFocused(tabId) || (closable && ui.isFocused(closeId))) {
+      focusedIndex = i.truncI32()
+    }
+  }
+  if (focusedIndex < 0i32 && count == 0u32 && ui.isFocused(stripId)) {
+    focusedIndex = -2i32
+  }
+  var payload = Bytes.withCapacity(12u64)
+  writeU32Le(payload, count)
+  writeI32Le(payload, focusedIndex)
+  writeI32Le(payload, closedIndex)
+  ui.saveBytesById(focusSlot, payload)
 }
 
 impl Ui {
@@ -275,6 +344,11 @@ impl Ui {
     val testIdBytes = fluentTestIdBytes(stripKey, testId)
     val appearanceHash = activeIndex.toU64()
     val scope = navOpenTabStrip(this, id, stripId, stripBounds, appearanceHash, testIdBytes, colors)
+    val focusSlot = navTabViewFocusSlot(stripId)
+    navTabViewReconcileFocus(this, id, stripId, focusSlot, count, activeIndex, closable)
+    if (count == 0u32 && isFocused(stripId)) {
+      registerFocusable(stripId, false)
+    }
     val layout =
       navTabsLayout(
         stripBounds,
@@ -314,6 +388,7 @@ impl Ui {
       activeIndex = cycled
       requestFocusVisible(childId(navIndexedId(id, ".tab.", cycled)))
     }
+    navTabViewSaveFocus(this, id, stripId, focusSlot, count, closable, onCloseIndex)
     fluentEndVerticalWrapper(this, wrapper, id.share())
   }
 }

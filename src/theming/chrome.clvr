@@ -508,6 +508,12 @@ internal fun flSaveScroll(ui: &mut Ui, slotId: U64, scrollOffset: F32) {
   ui.saveF32ById(slotId, safeOffset)
 }
 
+/// Canonical Fluent 2 scrollbar styling derived from `theme` (Light, Dark, and High Contrast).
+fun fluentScrollbarStyle(
+  theme: &FluentTheme,
+  modeOverride: ScrollBarMode? = null
+): ScrollbarStyle = flScrollbarStyle(theme, modeOverride)
+
 internal fun flScrollbarStyle(
   theme: &FluentTheme,
   modeOverride: ScrollBarMode? = null

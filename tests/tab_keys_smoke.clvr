@@ -219,7 +219,152 @@ private fun navCheckSelectorIcons(): I32 {
   1i32
 }
 
+private data NavCloseFocusProbe(
+  val keyedItems: Buf<FluentKeyedTabItem>,
+  val selectedKey: String,
+  val indexedTabs: Buf<String>,
+  val activeIndex: U32 = 1u32,
+  val addId: U64 = 0u64,
+  val tabAId: U64 = 0u64,
+  val tabCId: U64 = 0u64,
+  val indexedTab1Id: U64 = 0u64,
+  val indexedStripId: U64 = 0u64
+)
+
+private fun navStepCloseFocus(
+  runtime: &mut UiRuntime,
+  probe: &mut NavCloseFocusProbe,
+  events: &Bytes
+) {
+  var keyedItems = probe.keyedItems.share()
+  var selectedKey = probe.selectedKey.share()
+  var indexedTabs = probe.indexedTabs.share()
+  var activeIndex = probe.activeIndex
+  var addId = probe.addId
+  var tabAId = probe.tabAId
+  var tabCId = probe.tabCId
+  var indexedTab1Id = probe.indexedTab1Id
+  var indexedStripId = probe.indexedStripId
+  var scene = Bytes()
+  var paint = Bytes()
+  var commands = Bytes()
+  var a11y = Bytes()
+  var closeIndex = -1i32
+  var closedKey = ""
+  val _ =
+    uiStepFast(runtime, events, RenderMode.GpuScene.discriminant, scene, paint, commands, a11y) {
+      column(Style(id = "close.root", pad = 8.0f32, gap = 8.0f32, width = 480.0f32)) {
+        val keyedResult = fluentKeyedTabViewPanel("ktv", keyedItems, selectedKey.share()) {}
+        selectedKey = keyedResult.selectedKey.share()
+        closedKey = keyedResult.closedKey.share()
+        addId = childId("ktv.strip.add")
+        tabAId = childId("ktv.strip.tab.a")
+        tabCId = childId("ktv.strip.tab.c")
+        fluentTabView("itv", indexedTabs, activeIndex, closeIndex, closable = true) {}
+        indexedTab1Id = childId("itv.tab.1")
+        indexedStripId = childId("itv.strip")
+      }
+    }
+  if (closedKey.len > 0u64) {
+    var remaining = Buf<FluentKeyedTabItem>()
+    var removedIndex = 0u64
+    for (i in 0u64 until keyedItems.len) {
+      if (keyedItems[i].key.utf8 == closedKey.utf8) {
+        removedIndex = i
+      } else {
+        remaining.push(keyedItems[i].share())
+      }
+    }
+    keyedItems = remaining
+    if (keyedItems.len == 0u64) {
+      selectedKey = ""
+    } else {
+      val survivor =
+        if (removedIndex < keyedItems.len) { removedIndex } else { keyedItems.len -% 1u64 }
+      selectedKey = keyedItems[survivor].key.share()
+    }
+  }
+  if (closeIndex >= 0i32 && closeIndex.truncU32().toU64() < indexedTabs.len) {
+    var remainingTabs = Buf<String>()
+    for (i in 0u64 until indexedTabs.len) {
+      if (i != closeIndex.truncU32().toU64()) {
+        remainingTabs.push(indexedTabs[i].share())
+      }
+    }
+    indexedTabs = remainingTabs
+    if (indexedTabs.len > 0u64 && activeIndex >= indexedTabs.len.truncU32()) {
+      activeIndex = indexedTabs.len.truncU32() -% 1u32
+    }
+  }
+  probe = NavCloseFocusProbe(
+    keyedItems = keyedItems,
+    selectedKey = selectedKey,
+    indexedTabs = indexedTabs,
+    activeIndex = activeIndex,
+    addId = addId,
+    tabAId = tabAId,
+    tabCId = tabCId,
+    indexedTab1Id = indexedTab1Id,
+    indexedStripId = indexedStripId
+  )
+}
+
+/// Consecutive `Ctrl+W` / `Delete` tab closes keep focus on surviving neighbor tabs (or `.add` /
+/// strip container when empty), so consecutive closes and `Ctrl+Tab` never lose focus.
+private fun navCheckCloseFocusPreservation(): I32 {
+  var runtime = uiRuntimeNew(800u32, 400u32, 1.0f32, ThemeMode.Light)
+  var keyedItems = Buf<FluentKeyedTabItem>()
+  keyedItems.push(FluentKeyedTabItem("a", "Alpha"))
+  keyedItems.push(FluentKeyedTabItem("b", "Beta"))
+  keyedItems.push(FluentKeyedTabItem("c", "Gamma"))
+  var indexedTabs = Buf<String>()
+  indexedTabs.push("One")
+  indexedTabs.push("Two")
+  var probe = NavCloseFocusProbe(keyedItems, "c", indexedTabs)
+
+  navStepCloseFocus(runtime, probe, Bytes())
+  // Focus tab "c" and press Ctrl+W (87u32) twice consecutively, then Ctrl+Tab, then Delete!
+  var closeFirst = Bytes()
+  encodeInputEvent(closeFirst, InputEvent.A11yAction(probe.tabCId, A11yAction.Focus, Bytes()))
+  encodeInputEvent(closeFirst, InputEvent.KeyDown(87u32, MOD_CONTROL, 0u32))
+  navStepCloseFocus(runtime, probe, closeFirst)
+  if (probe.keyedItems.len != 2u64 || probe.selectedKey.utf8 != b"b") { return 90i32 }
+  // Without re-focusing, press Ctrl+Tab immediately on the next frame -> cycles from "b" to "a"!
+  var cycleAfterClose = Bytes()
+  encodeInputEvent(cycleAfterClose, InputEvent.KeyDown(KEY_TAB, MOD_CONTROL, 0u32))
+  navStepCloseFocus(runtime, probe, cycleAfterClose)
+  if (probe.selectedKey.utf8 != b"a" || runtime.focusedId != probe.tabAId) { return 91i32 }
+  // Consecutive Ctrl+W closes "a" (focus moves to "b"), then another Ctrl+W closes "b" (focus moves to `.add`)!
+  var ctrlW = Bytes()
+  encodeInputEvent(ctrlW, InputEvent.KeyDown(87u32, MOD_CONTROL, 0u32))
+  navStepCloseFocus(runtime, probe, ctrlW)
+  if (probe.keyedItems.len != 1u64 || probe.selectedKey.utf8 != b"b") { return 92i32 }
+  navStepCloseFocus(runtime, probe, ctrlW)
+  if (probe.keyedItems.len != 0u64) { return 93i32 }
+  navStepCloseFocus(runtime, probe, Bytes())
+  if (runtime.focusedId != probe.addId) { return 94i32 }
+
+  // Index-based `fluentTabView`: focus tab 1, close with Delete -> focus transfers to tab 0, then Delete -> parked on stripId!
+  var closeIndexed1 = Bytes()
+  encodeInputEvent(
+    closeIndexed1,
+    InputEvent.A11yAction(probe.indexedTab1Id, A11yAction.Focus, Bytes())
+  )
+  encodeInputEvent(closeIndexed1, InputEvent.KeyDown(KEY_DELETE, 0u32, 0u32))
+  navStepCloseFocus(runtime, probe, closeIndexed1)
+  if (probe.indexedTabs.len != 1u64) { return 95i32 }
+  var deleteAgain = Bytes()
+  encodeInputEvent(deleteAgain, InputEvent.KeyDown(KEY_DELETE, 0u32, 0u32))
+  navStepCloseFocus(runtime, probe, deleteAgain)
+  if (probe.indexedTabs.len != 0u64) { return 96i32 }
+  navStepCloseFocus(runtime, probe, Bytes())
+  if (runtime.focusedId != probe.indexedStripId) { return 97i32 }
+  1i32
+}
+
 export fun tabKeysSmoke(): I32 {
+  val closeFocus = navCheckCloseFocusPreservation()
+  if (closeFocus != 1i32) { return closeFocus }
   var runtime = uiRuntimeNew(800u32, 700u32, 1.0f32, ThemeMode.Light)
   var model = NavKeysModel(0u32, "k0", 0u32, NavKeysIds(0u64, 0u64, 0u64, 0u64, 0u64))
   navKeysStep(runtime, model, Bytes())

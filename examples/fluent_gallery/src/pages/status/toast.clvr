@@ -27,7 +27,7 @@ internal fun renderToastPage(ui: &mut Ui, state: &mut GalleryState) {
   val undoId = toastActionCard(ui, toasts, state.toastFilesDeleted, showCode, innerWidth)
 
   gallerySetToasts(state, toasts)
-  if (undoId != 0u32) { galleryFileDeleted(state, undoId) }
+  if (undoId != null) { galleryFileDeleted(state, undoId) }
 }
 
 private fun toastSeveritiesCard(
@@ -131,17 +131,17 @@ private fun toastStackCard(
   }
 }
 
-/// Returns the id of the toast for a file deleted this frame, or 0.
+/// Returns the id of the toast for a file deleted this frame, or null.
 private fun toastActionCard(
   ui: &mut Ui,
   toasts: &mut FluentToasts,
   deleted: U32,
   showCode: Bool,
   innerWidth: F32
-): U32 {
+): U32? {
   val code =
     "column(Style(id = \"tst.act.col\", gap = 8.0f32)) {\n  var toasts = fluentToastsNew() // App state: create once and keep across frames (e.g. in your model)\n  var deleted = rememberI32(\"tst.deleted\", 0i32)\n  var undoIds = Buf<U32>() // App state: create once and keep across frames (e.g. in your model)\n  wrap(Style(id = \"tst.act.row\", gap = 12.0f32, rowGap = 8.0f32, align = Align.Center, width = availableWidth())) {\n    fluentButton(\"delete\", \"Delete a file\") {\n      deleted = deleted +% 1i32\n      undoIds.push(toasts.showWithAction(\"File deleted\", \"Undo\"))\n    }\n    fluentTextBlock(\"files\", \"Files deleted: \${deleted}\")\n  }\n  fluentToastHost(\"toasts.act\", toasts)\n  // Once per frame, after fluentToastHost\n  for (id in undoIds) {\n    if (toasts.takeAction(id)) { deleted = deleted -% 1i32 }\n  }\n  saveI32(\"tst.deleted\", deleted)\n}"
-  var undoId = 0u32
+  var undoId: U32? = null
   galleryExampleCardWithCode(
     ui,
     "toast-action",
@@ -160,7 +160,7 @@ private fun toastActionCard(
       )
     ) {
       fluentButton("tst.delete", "Delete a file", testId = "toast-delete") {
-        undoId = toasts.showWithAction("File deleted", "Undo")
+        undoId = Some(toasts.showWithAction("File deleted", "Undo"))
       }
       fluentTextBlock("tst.files", "Files deleted: ${deleted}", testId = "toast-files")
     }

@@ -251,7 +251,7 @@ private fun testCalendarDatePickerDismiss(): U32 {
   var a11y = Bytes()
 
   var calendarDatePickerRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
-  var selectedDate = FluentDate(2026i32, 12i32, 8i32)
+  var selectedDate: FluentDate? = Some(FluentDate(2026i32, 12i32, 8i32))
   val _ = uiStepFast(
     calendarDatePickerRuntime,
     Bytes(),
@@ -277,7 +277,7 @@ private fun testCalendarDatePickerDismiss(): U32 {
   }
   if (
     calendarDatePickerRuntime.openPopupId != 0u64 ||
-      selectedDate != FluentDate(2026i32, 12i32, 8i32)
+      selectedDate != Some(FluentDate(2026i32, 12i32, 8i32))
   ) {
     return 117u32
   }
@@ -371,7 +371,7 @@ private fun testPickersPaintSinkBalance(): U32 {
   var paintSinkRuntime = uiRuntimeNew(800u32, 900u32, 1.0f32, ThemeMode.Light)
   var calendarValue = FluentDate(2026i32, 12i32, 8i32)
   var datePickerValue = FluentDate(2026i32, 12i32, 8i32)
-  var calendarDatePickerValue = FluentDate(2026i32, 12i32, 8i32)
+  var calendarDatePickerValue: FluentDate? = Some(FluentDate(2026i32, 12i32, 8i32))
   var timePickerValue = FluentTime(14i32, 30i32)
   var colorPickerValue = 0x0078_d4ffu32
   {
@@ -441,7 +441,7 @@ private fun testPickersPaintSinkBalance(): U32 {
 
   // PaintSink balance with CalendarDatePicker overlay open
   var calendarDatePaintSinkRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.HighContrast)
-  var openCalendarDateValue = FluentDate(2026i32, 12i32, 8i32)
+  var openCalendarDateValue: FluentDate? = Some(FluentDate(2026i32, 12i32, 8i32))
   {
     val _ = uiStepFast(
       calendarDatePaintSinkRuntime,
@@ -520,7 +520,7 @@ private fun testHeaderPickersInCenteredContainers(): U32 {
 
   var alignedRuntime = uiRuntimeNew(800u32, 600u32, 1.0f32, ThemeMode.Light)
   var alignedDate = FluentDate(2026i32, 12i32, 8i32)
-  var alignedCalendarDate = FluentDate(2026i32, 12i32, 8i32)
+  var alignedCalendarDate: FluentDate? = Some(FluentDate(2026i32, 12i32, 8i32))
   var alignedTime = FluentTime(14i32, 30i32)
   var datePickerOuterId = 0u64
   var datePickerButtonId = 0u64

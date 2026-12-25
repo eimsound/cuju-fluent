@@ -50,7 +50,7 @@ internal fun navCardInteractiveFill(
 
 internal fun navExFormatU32(value: U32): String {
   var buffer = Bytes()
-  appendI32(buffer, value.truncI32())
+  flAppendU64(buffer, value.toU64())
   String.fromUtf8(buffer) ?: "0"
 }
 

@@ -28,7 +28,7 @@ private fun flRadioFocusedOption(ui: &Ui, count: U32): U32 {
 }
 
 /// Arrows, Home and End select and focus another option. Returns the option that has the focus.
-private fun flRadioNavigate(ui: &mut Ui, choosable: &Buf<Bool>, selectedIndex: &mut U32): U32 {
+private fun flRadioNavigate(ui: &mut Ui, choosable: &Buf<Bool>, selectedIndex: &mut U32?): U32 {
   val focused = flRadioFocusedOption(ui, choosable.len.truncU32())
   val plainKey = (ui.input.keyDownModifiers & (MOD_CONTROL | MOD_ALT | MOD_META)) == 0u32
   if (focused == INDEX_NONE || !ui.input.keyDown || ui.keyConsumed() || !plainKey) {
@@ -36,23 +36,29 @@ private fun flRadioNavigate(ui: &mut Ui, choosable: &Buf<Bool>, selectedIndex: &
   }
   val target =
     radioGroupKeyTarget(choosable, focused, ui.input.keyDownCode, ui.isRtl()) ?: return focused
-  selectedIndex = target
+  val nextSelected: U32? = Some(target)
+  if (selectedIndex != nextSelected) {
+    selectedIndex = nextSelected
+    ui.markChanged()
+  }
   ui.requestFocus(ui.childId(flRadioOptionId(target)))
   ui.markKeyConsumed()
   target
 }
 
 /// The option Tab stops at: the focused one, else the selected one, else the first that can be chosen.
-private fun flRadioTabStop(choosable: &Buf<Bool>, focused: U32, selected: U32): U32 {
+private fun flRadioTabStop(choosable: &Buf<Bool>, focused: U32, selected: U32?): U32 {
   if (choosable.get(focused.toU64()) ?: false) { return focused }
-  if (choosable.get(selected.toU64()) ?: false) { return selected }
+  if (selected != null) {
+    if (choosable.get(selected.toU64()) ?: false) { return selected }
+  }
   radioGroupKeyTarget(choosable, INDEX_NONE, KEY_HOME) ?: INDEX_NONE
 }
 
 private fun flRadioOptions(
   ui: &mut Ui,
   options: &Buf<FluentRadioOption>,
-  selectedIndex: &mut U32,
+  selectedIndex: &mut U32?,
   choosable: &Buf<Bool>,
   compact: Bool,
   testId: &String
@@ -61,16 +67,18 @@ private fun flRadioOptions(
   val tabStop = flRadioTabStop(choosable, focused, selectedIndex)
   for (i in 0u32 until options.len.truncU32()) {
     val option = options[i.toU64()].share()
+    val current = selectedIndex
+    val isSelected = if (current != null) { current == i } else { false }
     val clicked = flSelRadio(
       ui,
       flRadioOptionId(i),
       option.label.share(),
-      selectedIndex == i,
+      isSelected,
       choosable[i.toU64()],
       FlInpLayout(compact = compact, testId = "${testId}.${i}"),
       i == tabStop
     )
-    if (clicked) { selectedIndex = i }
+    if (clicked) { selectedIndex = Some(i) }
   }
 }
 
@@ -84,13 +92,13 @@ private fun flRadioNameGroup(ui: &mut Ui, nodeId: U64, name: String, enabled: Bo
 impl Ui {
   /// Radio buttons of which one is selected, under a `label` (header) when there is one. The group is
   /// one Tab stop; arrows, Home and End move the selection, passing over disabled options. Start with
-  /// `selectedIndex = INDEX_NONE` for no selection. Returns whether the selection changed.
+  /// `selectedIndex = null` for no selection. Returns whether the selection changed.
   fun fluentRadioGroup(
     &mut this,
     id: String,
     label: String,
     options: &Buf<FluentRadioOption>,
-    selectedIndex: &mut U32,
+    selectedIndex: &mut U32?,
     horizontal: Bool = false,
     enabled: Bool = true,
     width: F32 = 0.0f32,
